@@ -1,5 +1,6 @@
 #include "fv/core/io/FitsSections.h"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <charconv>
@@ -91,6 +92,69 @@ Region sectionRegion(std::string name, const FitsSection& section) {
 bool isImageFrameSection(std::string_view keyword) {
     const KnownSection* k = known(keyword);
     return k ? k->imageFrame : true;   // unknown *SEC keywords: assume this HDU's pixels
+}
+
+std::string sectionProblem(std::string_view text) {
+    if (parseFitsSection(text)) return {};
+    std::string_view s = text;
+    skipSpaces(s);
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
+    if (s.size() < 2 || s.front() != '[' || s.back() != ']') return "is not enclosed in [ ]";
+    s = s.substr(1, s.size() - 2);
+
+    // Split into axes and fields, noting each kind of problem once.
+    std::vector<std::string_view> axes;
+    for (std::size_t start = 0;;) {
+        const std::size_t comma = s.find(',', start);
+        axes.push_back(s.substr(start, comma == std::string_view::npos ? std::string_view::npos : comma - start));
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+    }
+    std::vector<std::string> problems;
+    const auto note = [&](std::string p) {
+        if (std::find(problems.begin(), problems.end(), p) == problems.end()) problems.push_back(std::move(p));
+    };
+    if (axes.size() != 2) note("has " + std::to_string(axes.size()) + " axes instead of 2");
+    for (std::string_view axis : axes) {
+        std::size_t fields = 1;
+        for (char c : axis) fields += c == ':' ? 1 : 0;
+        if (fields == 3) note("has a third (step) field per axis, as in start:stop:step");
+        else if (fields != 2) note("has an axis that is not a range a:b");
+        for (std::size_t start = 0;;) {
+            const std::size_t colon = axis.find(':', start);
+            std::string_view field = axis.substr(start, colon == std::string_view::npos ? std::string_view::npos : colon - start);
+            while (!field.empty() && std::isspace(static_cast<unsigned char>(field.front()))) field.remove_prefix(1);
+            while (!field.empty() && std::isspace(static_cast<unsigned char>(field.back()))) field.remove_suffix(1);
+            long long value = 0;
+            const auto [end, ec] = std::from_chars(field.data(), field.data() + field.size(), value);
+            if (field.empty() || ec != std::errc{} || end != field.data() + field.size())
+                note("has values that are not integers");
+            else if (value < 1)
+                note("has zero or negative pixel indices (FITS pixels start at 1)");
+            if (colon == std::string_view::npos) break;
+            start = colon + 1;
+        }
+    }
+    if (problems.empty()) return "is not of the form [x1:x2,y1:y2]";
+    std::string out;
+    for (std::size_t i = 0; i < problems.size(); ++i) out += (i == 0 ? "" : "; ") + problems[i];
+    return out;
+}
+
+std::vector<UnreadableSection> unreadableHeaderSections(const Metadata& header) {
+    std::vector<UnreadableSection> out;
+    std::set<std::string> seen;
+    for (const MetadataRecord& record : header.records()) {
+        const std::string& key = record.key;
+        if (key.size() < 4 || key.compare(key.size() - 3, 3, "SEC") != 0) continue;
+        if (!seen.insert(key).second) continue;
+        std::string_view value = record.value;
+        skipSpaces(value);
+        if (value.empty() || value.front() != '[') continue;   // not meant as a section (e.g. a number)
+        std::string problem = sectionProblem(record.value);
+        if (!problem.empty()) out.push_back({key, record.value, std::move(problem), {}});
+    }
+    return out;
 }
 
 std::vector<Region> headerSectionRegions(const Metadata& header) {

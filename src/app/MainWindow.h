@@ -4,6 +4,7 @@
 
 #include "fv/core/Frame.h"
 #include "fv/core/Render.h"
+#include "fv/core/io/FitsSections.h"
 #include "fv/core/remote/RemoteApi.h"
 
 #include <QMainWindow>
@@ -143,6 +144,7 @@ private:
     QDockWidget* roiDock_ = nullptr;
     QAction* roiToolAction_ = nullptr;
     std::vector<fv::Region> baseRegions_;   // the file's header/frame sections
+    std::vector<io::UnreadableSection> baseUnreadable_;   // its *SEC keywords that cannot be drawn
     QAction* mosaicAction_ = nullptr;
     QAction* nextHduAction_ = nullptr;
     QAction* previousHduAction_ = nullptr;

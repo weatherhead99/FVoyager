@@ -7,6 +7,7 @@
 #include "fv/core/export.h"
 
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -33,6 +34,23 @@ FV_CORE_EXPORT Region sectionRegion(std::string name, const FitsSection& section
 /// (DATASEC, BIASSEC, TRIMSEC, …), false for other frames (DETSEC: the
 /// detector/mosaic, CCDSEC: the CCD, AMPSEC: the amplifier).
 FV_CORE_EXPORT bool isImageFrameSection(std::string_view keyword);
+
+/// A *SEC keyword whose value looks like a section ("[…]") but is not a
+/// standard one, so it cannot be drawn (e.g. numpy-style "[r0:r1:step,c0:c1:step]").
+struct UnreadableSection {
+    std::string keyword;
+    std::string value;
+    std::string reason;   ///< why it was not understood, e.g. "has a third (step) field"
+    std::string layer;    ///< layer name in a mosaic; empty for one HDU
+};
+
+/// Why `text` is not a standard section, or empty if parseFitsSection
+/// accepts it.
+FV_CORE_EXPORT std::string sectionProblem(std::string_view text);
+
+/// *SEC keywords whose value starts with '[' but does not parse (first
+/// occurrence of each keyword, as headerSectionRegions).
+FV_CORE_EXPORT std::vector<UnreadableSection> unreadableHeaderSections(const Metadata& header);
 
 /// One region per header keyword ending in "SEC" whose value parses as a
 /// section (first occurrence wins). Each gets a fixed colour per keyword;

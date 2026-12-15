@@ -37,6 +37,18 @@ Frame loadFitsMosaic(FitsFile& file, const std::vector<std::shared_ptr<ILayoutPr
     return frame;
 }
 
+std::vector<UnreadableSection> frameUnreadableSections(const Frame& frame) {
+    std::vector<UnreadableSection> out;
+    for (const Layer& layer : frame.layers()) {
+        if (!layer.document) continue;
+        for (UnreadableSection u : unreadableHeaderSections(layer.document->metadata())) {
+            u.layer = frame.layers().size() > 1 ? layer.name : std::string();
+            out.push_back(std::move(u));
+        }
+    }
+    return out;
+}
+
 std::vector<Region> frameSectionRegions(const Frame& frame) {
     std::vector<Region> out;
     const bool detsecFrame = frame.layoutName() == "DETSEC";

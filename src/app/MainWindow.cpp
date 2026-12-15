@@ -454,6 +454,7 @@ void MainWindow::selectHdu(int hdu) {
 
 void MainWindow::showHeaderRegions(const fv::Metadata& header) {
     baseRegions_ = io::headerSectionRegions(header);
+    baseUnreadable_ = io::unreadableHeaderSections(header);
     refreshRegions();   // adds the file's ROIs
 }
 
@@ -473,6 +474,7 @@ bool MainWindow::showMosaic() {
         layerPanel_->setPerLayerLevels(imageView_->perLayerLevels());
         mosaicMode_ = true;
         baseRegions_ = io::frameSectionRegions(frame);
+        baseUnreadable_ = io::frameUnreadableSections(frame);
         refreshRegions();
         hduDock_->hide();
         layerDock_->show();
@@ -737,6 +739,8 @@ void MainWindow::clearView() {
     imageView_->setFrame(fv::Frame{});
     header_->setMetadata(fv::Metadata{});
     baseRegions_.clear();
+    baseUnreadable_.clear();
+    regionList_->setUnreadableSections({});
     regionList_->setRegions({});
     roiPanel_->setRois({}, {});
     layerPanel_->clear();
@@ -810,13 +814,17 @@ void MainWindow::showRemoteRegions() {
 
 void MainWindow::refreshRegions() {
     std::vector<fv::Region> regions;
+    std::vector<io::UnreadableSection> unreadable;
     if (fileShown()) {
         regions = baseRegions_;
+        unreadable = baseUnreadable_;
         const std::vector<fv::Region> rois = remote_->currentRois();
         regions.insert(regions.end(), rois.begin(), rois.end());
-    } else if (remote_->displayedTarget()) {
+    } else if (const remote::Target* t = remote_->displayedTarget()) {
         regions = remote_->displayedRegions();
+        unreadable = io::frameUnreadableSections(t->frame);
     }
+    regionList_->setUnreadableSections(std::move(unreadable));
     regionList_->setRegions(std::move(regions));   // -> canvas
     if (!regionList_->regions().empty()) regionDock_->show();
     updateRoiStats();

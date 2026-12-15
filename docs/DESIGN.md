@@ -452,7 +452,13 @@ tests/
 5. Multi-file mosaics: grouping/placement registry; JSON layout
    descriptions; multi-file Open Mosaic…; instrument plugin directory;
    save/load mosaic definitions. Target: DEIMOS upgrade (8 detectors × 2
-   outputs). *(Formerly "3b".)*
+   outputs). *(Formerly "3b".)* The DEIMOS-upgrade test data write their
+   sections numpy-style, `[row0:row1:step,col0:col1:step]` (1-based,
+   inclusive), with negative indices for the mirrored amplifier and no
+   DATASEC (DETSEC holds the data section in amplifier pixels); the AMPF
+   values look off by one and its BIASSEC malformed. Read them through an
+   instrument plugin, not the core parser; until then such keywords are
+   listed greyed out with the reason (`io::unreadableHeaderSections`).
 6. Tile pyramid, `FitsFileCache` and background loading, so large mosaics
    (ZTF, DEIMOS at full resolution) stay interactive. *(Formerly "3c".)*
 7. Embedded Python console + PyDIP.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fv/core/Region.h"
+#include "fv/core/io/FitsSections.h"
 #include "fv/ui/export.h"
 
 #include <QTreeWidget>
@@ -18,6 +19,9 @@ namespace fv::ui {
 /// tooltip. Right-click for Show all / Hide all, or to convert the row's
 /// regions to ROIs (one per region) to measure them.
 ///
+/// *SEC keywords that look like sections but cannot be read (non-standard
+/// syntax) are listed greyed out below, with the reason in their tooltip.
+///
 /// Visibility the user chooses is remembered by name, so switching to
 /// another HDU or mosaic with the same keywords keeps it.
 class FV_UI_EXPORT RegionList : public QTreeWidget {
@@ -29,6 +33,8 @@ public:
     /// Replaces the list, applying remembered visibility; emits regionsChanged.
     void setRegions(std::vector<fv::Region> regions);
     const std::vector<fv::Region>& regions() const { return regions_; }
+    /// Header sections that could not be read; shown as greyed rows.
+    void setUnreadableSections(std::vector<fv::io::UnreadableSection> sections);
 
 signals:
     /// The full list (visible and hidden), after any change.
@@ -45,6 +51,7 @@ private:
     void setAllVisible(bool visible);
 
     std::vector<fv::Region> regions_;
+    std::vector<fv::io::UnreadableSection> unreadable_;
     std::vector<std::string> names_;                 // one per row, first-seen order
     std::map<std::string, bool> chosenVisibility_;   // by region name
 };

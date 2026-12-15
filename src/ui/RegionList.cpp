@@ -1,6 +1,9 @@
 #include "fv/ui/RegionList.h"
 
+#include <QBrush>
 #include <QContextMenuEvent>
+#include <QFont>
+#include <QPalette>
 #include <QHeaderView>
 #include <QMenu>
 #include <QPainter>
@@ -94,6 +97,52 @@ void RegionList::rebuild() {
         item->setText(Source, QString::fromStdString(first->source));
         item->setToolTip(Description, descriptions.join(QLatin1Char('\n')));
     }
+
+    // Unreadable sections: one greyed row per keyword (after the regions,
+    // so row indices of names_ stay valid), not checkable.
+    std::vector<std::string> keywords;
+    for (const auto& u : unreadable_)
+        if (std::find(keywords.begin(), keywords.end(), u.keyword) == keywords.end()) keywords.push_back(u.keyword);
+    const QBrush grey = palette().brush(QPalette::Disabled, QPalette::Text);
+    for (const std::string& keyword : keywords) {
+        QStringList lines;
+        std::size_t count = 0;
+        const fv::io::UnreadableSection* first = nullptr;
+        for (const auto& u : unreadable_) {
+            if (u.keyword != keyword) continue;
+            if (!first) first = &u;
+            ++count;
+            if (lines.size() < kMaxTooltipLines) {
+                const QString where = u.layer.empty() ? QString() : QString::fromStdString(u.layer) + QStringLiteral(": ");
+                lines << tr("%1%2 = '%3' %4.")
+                             .arg(where, QString::fromStdString(u.keyword), QString::fromStdString(u.value),
+                                  QString::fromStdString(u.reason));
+            }
+        }
+        if (count > static_cast<std::size_t>(kMaxTooltipLines)) lines << tr("… %1 more").arg(count - kMaxTooltipLines);
+        const QString tip = tr("Not drawn: this is not a standard FITS image section [x1:x2,y1:y2] "
+                               "(1-based, inclusive, x first).\n%1")
+                                .arg(lines.join(QLatin1Char('\n')));
+
+        auto* item = new QTreeWidgetItem(this);
+        item->setFlags(Qt::ItemIsEnabled);   // no checkbox: nothing to show
+        item->setText(Name, QString::fromStdString(keyword));
+        item->setText(Description,
+                      count == 1 ? QString::fromStdString(first->value) : tr("%1 sections").arg(count));
+        item->setText(Source, tr("header (unreadable)"));
+        for (int c = 0; c < ColumnCount; ++c) {
+            item->setForeground(c, grey);
+            item->setToolTip(c, tip);
+        }
+        QFont font = item->font(Name);
+        font.setItalic(true);
+        for (int c = 0; c < ColumnCount; ++c) item->setFont(c, font);
+    }
+}
+
+void RegionList::setUnreadableSections(std::vector<fv::io::UnreadableSection> sections) {
+    unreadable_ = std::move(sections);
+    rebuild();
 }
 
 void RegionList::setVisible(const std::string& name, bool visible) {

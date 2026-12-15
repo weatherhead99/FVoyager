@@ -47,9 +47,12 @@ fvoyager --name lab2 --no-remote image.fits   # viewer name; no Python API
   BIASSEC, TRIMSEC, DETSEC) with a checkbox each to outline it on the image.
   Sections in this image's own pixels are shown by default; DETSEC, CCDSEC
   and AMPSEC refer to other coordinate frames, so they start hidden and are
-  drawn dashed. Your choices are kept when switching HDUs; right-click for
-  Show all / Hide all, or right-click a row ▸ *Convert to ROI* to measure
-  that section in the **ROIs** panel (and from Python). In a mosaic a row
+  drawn dashed. `*SEC` keywords written in a non-standard form (e.g.
+  numpy-style `[2:4105:1,51:1074:1]`) are listed greyed out; hover over
+  them for the reason they are not drawn. Your choices are kept when
+  switching HDUs; right-click for Show all / Hide all, or right-click a
+  row ▸ *Convert to ROI* to measure that section in the **ROIs** panel (and
+  from Python). In a mosaic a row
   holds one section per layer and becomes one ROI each (`DATASEC_1`,
   `DATASEC_2`, …). Dashed sections are converted where they are drawn,
   i.e. in this image's pixels.

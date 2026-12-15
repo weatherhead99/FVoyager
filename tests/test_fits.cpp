@@ -360,6 +360,29 @@ void testSectionRegions() {
     FV_CHECK(io::isImageFrameSection("DATASEC") && !io::isImageFrameSection("DETSEC"));
 }
 
+void testUnreadableSections() {
+    FV_CHECK(io::sectionProblem("[11:522,1:2002]").empty());
+    // numpy-style sections with steps and negative indices (seen in DEIMOS-upgrade test data)
+    FV_CHECK(io::sectionProblem("[2:4105:1,51:1074:1]") == "has a third (step) field per axis, as in start:stop:step");
+    FV_CHECK(io::sectionProblem("[2:4105:1,-50:-1075:-1]") ==
+             "has a third (step) field per axis, as in start:stop:step; "
+             "has zero or negative pixel indices (FITS pixels start at 1)");
+    FV_CHECK(io::sectionProblem("[1:2,3:4,5:6]") == "has 3 axes instead of 2");
+    FV_CHECK(io::sectionProblem("[1:2,3]") == "has an axis that is not a range a:b");
+    FV_CHECK(io::sectionProblem("[a:2,3:4]") == "has values that are not integers");
+    FV_CHECK(io::sectionProblem("1:2,3:4") == "is not enclosed in [ ]");
+
+    Metadata header;
+    header.append({"DETSEC", "[2:4105:1,51:1074:1]", ""});
+    header.append({"BIASSEC", "[2:4105:1,-1074:1094:1]", ""});
+    header.append({"DATASEC", "[11:522,1:2002]", "readable: not listed"});
+    header.append({"EXPOSEC", "30", "not a section: not listed"});
+    header.append({"DETSEC", "[1:2,1:2]", "duplicate: ignored"});
+    const auto bad = io::unreadableHeaderSections(header);
+    FV_CHECK(bad.size() == 2 && bad[0].keyword == "DETSEC" && bad[1].keyword == "BIASSEC");
+    FV_CHECK(bad[0].value == "[2:4105:1,51:1074:1]" && !bad[0].reason.empty() && bad[0].layer.empty());
+}
+
 void testMissingFile() {
     FV_CHECK_THROWS(FitsFile::open((tempDir() / "does-not-exist.fits").string()), FitsError);
 }
@@ -377,6 +400,7 @@ int main() {
     test::run("compressed, keywords reordered", testCompressedWithReorderedKeywords);
     test::run("section parsing", testSectionParsing);
     test::run("section regions", testSectionRegions);
+    test::run("unreadable sections", testUnreadableSections);
     test::run("missing file", testMissingFile);
     std::error_code ec;
     fs::remove_all(tempDir(), ec);

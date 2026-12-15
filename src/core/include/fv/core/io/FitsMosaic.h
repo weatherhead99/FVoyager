@@ -7,6 +7,7 @@
 #include "fv/core/Region.h"
 #include "fv/core/export.h"
 #include "fv/core/io/FitsFile.h"
+#include "fv/core/io/FitsSections.h"
 
 #include <memory>
 #include <string>
@@ -29,5 +30,8 @@ FV_CORE_EXPORT Frame loadFitsMosaic(FitsFile& file,
 /// frame; other frames (CCDSEC, AMPSEC) are left out. Descriptions are
 /// prefixed with the layer name.
 FV_CORE_EXPORT std::vector<Region> frameSectionRegions(const Frame& frame);
+
+/// unreadableHeaderSections of every layer, with the layer name set.
+FV_CORE_EXPORT std::vector<UnreadableSection> frameUnreadableSections(const Frame& frame);
 
 } // namespace fv::io
