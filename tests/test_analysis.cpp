@@ -149,6 +149,15 @@ void testEntropy() {
     const auto [fmin, fmax] = std::minmax_element(few.begin(), few.end());
     bz = chooseBinning(few, *fmin, *fmax, {BinRule::Entropy});   // e^3.72/√400 ≈ 2.1: 2 per bin
     FV_CHECK(bz.low == *fmin - 0.5 && (bz.high - bz.low) == 2.0 * double(bz.bins) && bz.high >= *fmax + 0.5);
+    // M: width e^h/n^(1/M), so M = 3 is wider by n^(1/2 - 1/3); bad M falls back to 2.
+    BinChoice m3{BinRule::Entropy};
+    m3.entropyM = 3.0;
+    const Binning bu3 = chooseBinning(u, 0, 1, m3);   // n^(1/3) ≈ 27 bins
+    FV_CHECK(bu3.bins >= 26 && bu3.bins <= 29);
+    m3.entropyM = 0.5;
+    FV_CHECK(chooseBinning(u, 0, 1, m3).bins == bu.bins);
+    m3.entropyM = std::numeric_limits<double>::quiet_NaN();
+    FV_CHECK(chooseBinning(u, 0, 1, m3).bins == bu.bins);
     FV_CHECK(chooseBinning({5, 5, 5}, 0, 10, {BinRule::Entropy}).bins == 64);
     FV_CHECK(binRuleFromName("entropy") == BinRule::Entropy && std::string(binRuleName(BinRule::Entropy)) == "entropy");
 }

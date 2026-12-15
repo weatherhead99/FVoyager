@@ -213,6 +213,7 @@ class Histogram:
     bin_rule: str = ""   # how the bins were chosen (see Viewer.histogram)
     bin_width: float = float("nan")
     widened: bool = False  # integer/width bins merged to stay within 100000 bins
+    entropy_m: float = float("nan")  # M of the "entropy" rule (set even when another rule is used)
 
     @property
     def centers(self) -> np.ndarray:
@@ -440,11 +441,14 @@ class Viewer:
         source      "image" (all pixels shown), "view" (the visible area) or
                     an ROI name
         bins        a count, or a rule: "auto" / "fd" (Freedman-Diaconis),
-                    "scott", "doane", "entropy" (width e^h/sqrt(n) from
+                    "scott", "doane", "entropy" (width e^h/n^(1/M) from
                     the differential entropy h), "sturges", "rice",
                     "sqrt", or "integer" (one bin per integer, centred
                     on it)
         bin_width   fixed-width bins starting at the low end
+        entropy_m   M of the "entropy" rule, 1..10 (default 2; 2-3 is
+                    well binned, below 2 noisy, above 3 too coarse);
+                    alone it also selects that rule
         range       "data", "levels" (the display levels) or "manual"
         low, high   the range binned (implies range="manual")
         log         logarithmic count axis in the plot
@@ -471,6 +475,7 @@ class Viewer:
             bin_rule=result.get("bin_rule", ""),
             bin_width=float(result.get("bin_width", float("nan"))),
             widened=bool(result.get("widened", False)),
+            entropy_m=float(result.get("entropy_m", float("nan"))),
         )
 
     # --- events -------------------------------------------------------------------

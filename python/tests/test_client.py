@@ -323,4 +323,4 @@ def test_histogram(viewer):
     np.testing.assert_array_equal(h.centers, [0.5, 1.5])
     assert (h.source, h.plane, h.low, h.high, h.below, h.above, h.total) == ("image", 0, 0.0, 2.0, 1, 0, 6)
     assert h.log and not h.cumulative and h.error == ""
-    assert h.bin_rule == "" and not h.widened  # fields a viewer may leave out
+    assert h.bin_rule == "" and not h.widened and np.isnan(h.entropy_m)  # fields a viewer may leave out

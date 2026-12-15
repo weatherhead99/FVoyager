@@ -10,6 +10,7 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QDoubleSpinBox>
 #include <QDoubleValidator>
 #include <QFile>
 #include <QFileDialog>
@@ -90,8 +91,8 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
         {fv::BinRule::Scott, tr("Auto (Scott)"), tr("Bin width 3.49·σ/n^⅓: best for roughly Gaussian data")},
         {fv::BinRule::Doane, tr("Auto (Doane)"), tr("Sturges corrected for skewness: suits skewed data (e.g. a bright tail)")},
         {fv::BinRule::Entropy, tr("Auto (Entropy)"),
-         tr("Bin width e^h/√n from the data's entropy h (Watts & Crow 2022): keeps fine structure without "
-            "Poisson noise; whole-step bins for integer data")},
+         tr("Bin width e^h/n^(1/M) from the data's entropy h (Watts & Crow 2022); M = 2 keeps fine "
+            "structure without Poisson noise. Whole-step bins for integer data")},
         {fv::BinRule::Sturges, tr("Auto (Sturges)"), tr("log₂n + 1 bins: few bins, for small samples")},
         {fv::BinRule::Rice, tr("Auto (Rice)"), tr("2·n^⅓ bins")},
         {fv::BinRule::SquareRoot, tr("Auto (√N)"), tr("√n bins")},
@@ -119,6 +120,14 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
         binWidth_->setMaximumWidth(90);
         binWidth_->setToolTip(tr("Bin width"));
     }
+    entropyM_ = new QDoubleSpinBox;
+    entropyM_->setRange(1.0, 10.0);
+    entropyM_->setDecimals(2);
+    entropyM_->setSingleStep(0.1);
+    entropyM_->setPrefix(tr("M = "));
+    entropyM_->setToolTip(tr("The histogram holds (1/M)·log n of entropy, so larger M gives wider bins.\n"
+                             "Below 2 the bins over-resolve and Poisson noise shows; 2 to 3 is well binned;\n"
+                             "above 3 shape is lost (3 matches Scott's rule). Default 2."));
     range_ = new QComboBox;
     range_->addItems({tr("Data range"), tr("Display levels"), tr("Manual")});
     range_->setToolTip(tr("Value range binned; values outside it are counted as below/above"));
@@ -170,6 +179,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     controls->addWidget(binRule_);
     controls->addWidget(bins_);
     controls->addWidget(binWidth_);
+    controls->addWidget(entropyM_);
     controls->addWidget(range_);
     controls->addWidget(low_);
     controls->addWidget(new QLabel(QStringLiteral("–")));
@@ -192,6 +202,8 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     connect(binRule_, &QComboBox::activated, this, &Panel::readControls);
     connect(bins_, &QSpinBox::editingFinished, this, &Panel::readControls);
     connect(binWidth_, &QLineEdit::editingFinished, this, &Panel::readControls);
+    // Arrows and typing apply at once, so M can be stepped while watching the plot.
+    connect(entropyM_, &QDoubleSpinBox::valueChanged, this, &Panel::readControls);
     connect(range_, &QComboBox::activated, this, &Panel::readControls);
     connect(low_, &QLineEdit::editingFinished, this, &Panel::readControls);
     connect(high_, &QLineEdit::editingFinished, this, &Panel::readControls);
@@ -238,13 +250,15 @@ void Panel::refreshSources() {
 
 void Panel::syncControls() {
     const QSignalBlocker b1(source_), b2(bins_), b3(range_), b4(low_), b5(high_), b6(log_), b7(cumulative_),
-        b8(binRule_), b9(binWidth_);
+        b8(binRule_), b9(binWidth_), b10(entropyM_);
     refreshSources();
     binRule_->setCurrentIndex(binRule_->findData(static_cast<int>(settings_.binRule)));
     bins_->setValue(settings_.bins);
     bins_->setVisible(settings_.binRule == fv::BinRule::Count);
     binWidth_->setText(QString::number(settings_.binWidth, 'g', 8));
     binWidth_->setVisible(settings_.binRule == fv::BinRule::Width);
+    entropyM_->setValue(settings_.entropyM);
+    entropyM_->setVisible(settings_.binRule == fv::BinRule::Entropy);
     range_->setCurrentIndex(static_cast<int>(settings_.range));
     const bool manual = settings_.range == RangeMode::Manual;
     low_->setEnabled(manual);
@@ -273,6 +287,7 @@ void Panel::readControls() {
                      static_cast<double>(result_.histogram.counts.size());
     else if (okWidth && width > 0.0)
         s.binWidth = width;
+    s.entropyM = entropyM_->value();
     s.binRule = rule;
     s.range = static_cast<RangeMode>(range_->currentIndex());
     if (s.range == RangeMode::Manual) {
@@ -296,6 +311,7 @@ void Panel::setSettings(const Settings& settings) {
     const bool compute = settings.source != settings_.source || settings.binRule != settings_.binRule ||
                          (settings.binRule == fv::BinRule::Count && settings.bins != settings_.bins) ||
                          (settings.binRule == fv::BinRule::Width && settings.binWidth != settings_.binWidth) ||
+                         (settings.binRule == fv::BinRule::Entropy && settings.entropyM != settings_.entropyM) ||
                          settings.range != settings_.range || settings.cumulative != settings_.cumulative ||
                          (settings.range == RangeMode::Manual &&
                           (settings.low != settings_.low || settings.high != settings_.high));
@@ -363,6 +379,7 @@ void Panel::recompute() {
         choice.rule = settings_.binRule;
         choice.count = static_cast<std::size_t>(std::max(settings_.bins, 1));
         choice.width = settings_.binWidth;
+        choice.entropyM = settings_.entropyM;
         const fv::Binning b = fv::chooseBinning(values, r.low, r.high, choice);
         r.low = b.low;   // integer and width bins may extend the range to whole bins
         r.high = b.high;
@@ -473,6 +490,11 @@ void Panel::applyJson(const QJsonObject& p) {
             if (!(w > 0.0)) throw RemoteError(RemoteError::Code::BadRequest, "histogram: 'bin_width' must be > 0");
             s.binRule = fv::BinRule::Width;
             s.binWidth = w;
+        } else if (key == "entropy_m") {
+            const double m = number(v, "entropy_m");
+            if (!(m >= 1.0 && m <= 10.0))
+                throw RemoteError(RemoteError::Code::BadRequest, "histogram: 'entropy_m' must be 1..10");
+            s.entropyM = m;
         } else if (key == "range") {
             const QString r = v.toString();
             if (r == "data") s.range = RangeMode::Data;
@@ -492,6 +514,8 @@ void Panel::applyJson(const QJsonObject& p) {
             throw RemoteError(RemoteError::Code::BadRequest, "histogram: unknown setting '" + key.toStdString() + "'");
         }
     }
+    // entropy_m alone selects the entropy rule; with bins it only sets M.
+    if (p.contains("entropy_m") && !p.contains("bins") && !p.contains("bin_width")) s.binRule = fv::BinRule::Entropy;
     // Only one of low/high given: keep the other from the range shown.
     if (s.range == RangeMode::Manual && settings_.range != RangeMode::Manual && !result_.histogram.edges.empty()) {
         if (!p.contains("low")) s.low = result_.low;
@@ -511,6 +535,7 @@ QJsonObject Panel::resultJson() {
                        {"bin_width", h.counts.empty() ? 0.0
                                                       : (h.edges.back() - h.edges.front()) / double(h.counts.size())},
                        {"widened", r.widened},
+                       {"entropy_m", settings_.entropyM},
                        {"low", r.low},
                        {"high", r.high},
                        {"range", rangeName(settings_.range)},

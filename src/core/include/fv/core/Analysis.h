@@ -50,7 +50,7 @@ enum class BinRule {
     SquareRoot,         ///< √n bins
     Rice,               ///< 2·n^(1/3) bins
     Doane,              ///< Sturges corrected for skewness (better for skewed data)
-    Entropy,            ///< width e^h/√n from the differential entropy h (Watts & Crow 2022, M = 2)
+    Entropy,            ///< width e^h/n^(1/M) from the differential entropy h (Watts & Crow 2022)
     Integer,            ///< one bin per integer, centred on it (k - 0.5, k + 0.5)
     Count,              ///< a given number of bins
     Width,              ///< bins of a given width, starting at the low end
@@ -60,7 +60,15 @@ struct BinChoice {
     BinRule rule = BinRule::FreedmanDiaconis;
     std::size_t count = 64;   ///< for BinRule::Count
     double width = 1.0;       ///< for BinRule::Width
+    /// For BinRule::Entropy: the histogram holds (1/M)·ln n of entropy.
+    /// M < 2 over-bins (Poisson noise), M > 3 under-bins (Scott's rule is
+    /// M = 3); M = 2 is the paper's choice. Values below 1 (or not finite)
+    /// use kDefaultEntropyM.
+    double entropyM = 2.0;
 };
+
+/// The M of BinChoice::entropyM when none is given.
+inline constexpr double kDefaultEntropyM = 2.0;
 
 /// Most bins any rule gives; more would be widened (Binning::widened).
 inline constexpr std::size_t kMaxHistogramBins = 100000;

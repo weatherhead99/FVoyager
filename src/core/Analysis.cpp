@@ -293,7 +293,8 @@ Binning chooseBinning(const std::vector<double>& values, double low, double high
         // a histogram of n values should hold (1/M)·log n of entropy, so its
         // width is e^h / n^(1/M); M = 2 is the least that avoids Poisson
         // noise (M = 3 is Scott's rule).
-        constexpr double kM = 2.0;
+        const double kM =
+            std::isfinite(choice.entropyM) && choice.entropyM >= 1.0 ? choice.entropyM : kDefaultEntropyM;
         constexpr std::size_t kMaxSamples = 1'000'000;   // enough to estimate h; bounds the sort
         std::vector<double> inside = valuesInside(values, low, high);
         const double n = static_cast<double>(inside.size());

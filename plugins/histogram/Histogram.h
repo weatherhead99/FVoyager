@@ -14,6 +14,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QSpinBox;
@@ -36,6 +37,7 @@ struct Settings {
     fv::BinRule binRule = fv::BinRule::FreedmanDiaconis;
     int bins = 64;                               ///< for BinRule::Count
     double binWidth = 1.0;                       ///< for BinRule::Width
+    double entropyM = fv::kDefaultEntropyM;      ///< for BinRule::Entropy (fv::BinChoice::entropyM)
     RangeMode range = RangeMode::Data;
     double low = 0.0;                            ///< for RangeMode::Manual
     double high = 1.0;
@@ -94,6 +96,7 @@ private:
     QComboBox* binRule_ = nullptr;
     QSpinBox* bins_ = nullptr;
     QLineEdit* binWidth_ = nullptr;
+    QDoubleSpinBox* entropyM_ = nullptr;
     QComboBox* range_ = nullptr;
     QLineEdit* low_ = nullptr;
     QLineEdit* high_ = nullptr;
