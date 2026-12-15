@@ -216,6 +216,40 @@ Run:
 
 If Qwt is installed somewhere unusual, pass `-DQWT_ROOT=/path/to/qwt`.
 
+### Building in a container (podman)
+
+The `Containerfile` builds, installs and tests FVoyager on openSUSE
+Tumbleweed with the same packages as above, without touching the host:
+
+```bash
+podman build -t fvoyager .
+```
+
+Add `--build-arg PYTHON_TESTS=1` to run the Python client tests too, or
+`--build-arg CMAKE_ARGS=-DFV_WARNINGS_AS_ERRORS=ON` to fail on warnings.
+To copy the installed program (`bin/`, `lib64/`) to `./out` instead, for
+running on an openSUSE host with the same libraries:
+
+```bash
+podman build --target artifacts -o out .
+```
+
+```bash
+./out/bin/fvoyager
+```
+
+To run the GUI from the image on a Wayland desktop (use `-e DISPLAY -v
+/tmp/.X11-unix:/tmp/.X11-unix` for X11), with the current directory mounted
+for files (SELinux labelling is turned off so the container can reach the
+display socket):
+
+```bash
+podman run --rm -it --userns=keep-id --security-opt label=disable -e WAYLAND_DISPLAY -e XDG_RUNTIME_DIR=/tmp/xdg -v $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY:/tmp/xdg/$WAYLAND_DISPLAY -e QT_QPA_PLATFORM=wayland -v "$PWD":/data -w /data fvoyager fvoyager
+```
+
+The Python API inside the container is only reachable from the container
+(viewers listen on 127.0.0.1).
+
 ### DIPlib: distro package or built from source
 
 `FV_DIPLIB_PROVIDER` controls where DIPlib comes from:
