@@ -31,6 +31,7 @@ struct Target {
     TargetDisplay display;
     std::vector<Region> remoteRegions;      ///< added through the API
     std::vector<Region> rois;               ///< ROIs (source "roi"), kept across updates
+    std::optional<ViewCommand> pendingView; ///< set while not on screen; applied when shown
 };
 
 class FV_CORE_EXPORT TargetStore : public RemoteApi {
@@ -71,6 +72,15 @@ public:
     using WindowFrameSource = std::function<std::optional<WindowFrame>()>;
     void setWindowFrameSource(WindowFrameSource source) { windowFrameSource_ = std::move(source); }
 
+    /// The window's canvas, for view()/setView() of what is on screen
+    /// (validated commands; `target` already resolved). Without it (headless),
+    /// views are only kept as Target::pendingView.
+    struct WindowView {
+        std::function<ViewState()> get;
+        std::function<void(const ViewCommand&)> set;
+    };
+    void setWindowView(WindowView view) { windowView_ = std::move(view); }
+
     /// Places the layers of a show command: explicit transforms if any
     /// layer has one (or layout "explicit"), else "grid", "detsec" or
     /// automatic (identity for one layer, DETSEC if the metadata allows,
@@ -85,13 +95,17 @@ public:
     void show(ShowCommand command) override;
     std::vector<TargetSummary> targets() override;
     std::vector<Region> regions(const std::string& target) override;
-    std::vector<LayerData> data(const std::string& target, const std::string& layer) override;
+    std::vector<LayerData> data(const std::string& target, const std::string& layer,
+                                std::optional<std::size_t> plane = std::nullopt) override;
     void setDisplay(const DisplayCommand& command) override;
     void addRegions(RegionsCommand command) override;
     void closeTarget(const std::string& target) override;
+    ViewState view(const std::string& target) override;
+    void setView(const ViewCommand& command) override;
     Region setRoi(const std::string& target, Region roi) override;
     void removeRoi(const std::string& target, const std::string& name) override;
-    std::vector<LayerData> roiData(const std::string& target, const std::string& roi) override;
+    std::vector<LayerData> roiData(const std::string& target, const std::string& roi,
+                                   std::optional<std::size_t> plane = std::nullopt) override;
     RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane) override;
 
 protected:
@@ -118,6 +132,7 @@ private:
     Listener listener_;
     RegionsListener regionsListener_;
     WindowFrameSource windowFrameSource_;
+    WindowView windowView_;
     std::vector<Region> fileRois_;   ///< ROIs of the window's file
 };
 

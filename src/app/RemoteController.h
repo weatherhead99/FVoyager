@@ -10,7 +10,9 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -55,6 +57,12 @@ public:
     /// What the window shows when it is not a target (an opened file), so
     /// clients asking for the displayed data get it; see TargetStore.
     void setWindowFrameSource(remote::TargetStore::WindowFrameSource source);
+    /// The canvas, for clients' view()/setView() of what is on screen.
+    /// Pending updates are shown first, so a view set right after show()
+    /// applies to that target.
+    void setWindowView(std::function<remote::ViewState()> get, std::function<void(const remote::ViewCommand&)> set);
+    /// A view a client set while the target was not on screen; cleared.
+    std::optional<remote::ViewCommand> takePendingView(const std::string& target);
 
 signals:
     /// The displayed target is new to the window, or its data changed.

@@ -346,7 +346,7 @@ Each viewer binds three ZeroMQ sockets:
 - Data: show/update arrays (command or stream), get layer data (current
   plane or whole cube), set metadata.
 - Display: levels (manual/auto mode), stretch, colour map, view (centre,
-  zoom), navigation.
+  zoom, fit, plane; read back with the visible area), navigation.
 - Regions/ROIs: list, get (ROIs with cut-outs and statistics), add/update/remove from
   Python (e.g. draw a box computed in a notebook), events on change.
 - Processing (later milestones): run a processor on a layer or ROI, run a
@@ -568,14 +568,22 @@ tests/
   Shift+drag), selects, moves and resizes ROIs with 8 handles;
   `RoiPanel` (bottom dock) shows the statistics, live while dragging boxes
   up to 4 Mpixel.
+- View control: `get_view`/`set_view` (centre in frame coordinates, zoom in
+  screen pixels per image pixel, fit, plane). For what is on screen they go
+  to the canvas (`TargetStore::WindowView`; the app flushes pending updates
+  first, so a view set right after `show` applies to that target). For a
+  target not on screen the view is kept (`Target::pendingView`, merged, and
+  reset by `fit`) and applied once when it is shown. A file that is not on
+  screen has no view. `get_data` and `get_roi_data` take an optional plane
+  and then return 2-D arrays.
 - Not done yet: CURVE for direct non-local connections (a non-loopback bind
-  is refused; use `connect(ssh=...)`), other ROI shapes (ellipse, polygon,
-  line cuts), view control (centre/zoom) and per-plane data requests.
+  is refused; use `connect(ssh=...)`) and other ROI shapes (ellipse,
+  polygon, line cuts).
 
 ## 12. Open items
 
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
-  connections; non-rectangular ROIs; view control; ship the Python client on PyPI.
+  connections; non-rectangular ROIs; ship the Python client on PyPI.
   The SSH tunnel (`connect(ssh=...)`) is untested so far (no SSH server in
   the development sandbox).
 - Data-space colour strip beside the data histogram (see §5, pyqtgraph-style

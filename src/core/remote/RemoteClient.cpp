@@ -140,10 +140,12 @@ std::vector<Region> RemoteClient::regions(const std::string& target) {
     return out;
 }
 
-std::vector<LayerData> RemoteClient::data(const std::string& target, const std::string& layer) {
+std::vector<LayerData> RemoteClient::data(const std::string& target, const std::string& layer,
+                                          std::optional<std::size_t> plane) {
     fvpb::Request req;
     req.mutable_get_data()->set_target(target);
     req.mutable_get_data()->set_layer(layer);
+    if (plane) req.mutable_get_data()->set_plane(static_cast<std::uint32_t>(*plane));
     std::vector<zmq::message_t> buffers;
     const fvpb::Reply r = impl_->call(req, {}, &buffers);
     return decodeLayers(r.data().arrays(), buffers, 0);
@@ -192,13 +194,33 @@ void RemoteClient::removeRoi(const std::string& target, const std::string& name)
     impl_->call(req);
 }
 
-std::vector<LayerData> RemoteClient::roiData(const std::string& target, const std::string& roi) {
+std::vector<LayerData> RemoteClient::roiData(const std::string& target, const std::string& roi,
+                                             std::optional<std::size_t> plane) {
     fvpb::Request req;
     req.mutable_get_roi_data()->set_target(target);
     req.mutable_get_roi_data()->set_roi(roi);
+    if (plane) req.mutable_get_roi_data()->set_plane(static_cast<std::uint32_t>(*plane));
     std::vector<zmq::message_t> buffers;
     const fvpb::Reply r = impl_->call(req, {}, &buffers);
     return decodeLayers(r.data().arrays(), buffers, 0);
+}
+
+ViewState RemoteClient::view(const std::string& target) {
+    fvpb::Request req;
+    req.mutable_get_view()->set_target(target);
+    return fromPb(impl_->call(req).view());
+}
+
+ViewState RemoteClient::setView(const ViewCommand& c) {
+    fvpb::Request req;
+    fvpb::SetViewRequest* s = req.mutable_set_view();
+    s->set_target(c.target);
+    if (c.centerX) s->set_center_x(*c.centerX);
+    if (c.centerY) s->set_center_y(*c.centerY);
+    if (c.zoom) s->set_zoom(*c.zoom);
+    s->set_fit(c.fit);
+    if (c.plane) s->set_plane(static_cast<std::uint32_t>(*c.plane));
+    return fromPb(impl_->call(req).view());
 }
 
 RoiStats RemoteClient::roiStats(const std::string& target, const std::string& roi, std::size_t plane) {

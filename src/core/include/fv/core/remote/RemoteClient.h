@@ -51,13 +51,18 @@ public:
     void stream(const ShowCommand& command);
     std::vector<TargetSummary> targets();
     std::vector<Region> regions(const std::string& target = {});
-    std::vector<LayerData> data(const std::string& target = {}, const std::string& layer = {});
+    std::vector<LayerData> data(const std::string& target = {}, const std::string& layer = {},
+                                std::optional<std::size_t> plane = std::nullopt);
     void setDisplay(const DisplayCommand& command);
     void addRegions(const RegionsCommand& command);
     void closeTarget(const std::string& target);
     Region setRoi(const std::string& target, const Region& roi);
     void removeRoi(const std::string& target, const std::string& name);
-    std::vector<LayerData> roiData(const std::string& target, const std::string& roi);
+    std::vector<LayerData> roiData(const std::string& target, const std::string& roi,
+                                   std::optional<std::size_t> plane = std::nullopt);
+    ViewState view(const std::string& target = {});
+    /// Returns the view after the change.
+    ViewState setView(const ViewCommand& command);
     RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane = 0);
 
     /// Starts receiving events (call before the changes of interest; a

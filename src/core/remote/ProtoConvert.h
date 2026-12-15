@@ -29,6 +29,8 @@ void toPb(const Region& region, fvpb::Region* out);
 Region fromPb(const fvpb::Region& region);
 void toPb(const RoiStats& stats, fvpb::RoiStats* out);
 RoiStats fromPb(const fvpb::RoiStats& stats);
+void toPb(const ViewState& view, fvpb::ViewReply* out);
+ViewState fromPb(const fvpb::ViewReply& view);
 
 void toPb(const TargetSummary& summary, fvpb::TargetInfo* out);
 TargetSummary fromPb(const fvpb::TargetInfo& info);

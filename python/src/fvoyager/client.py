@@ -24,6 +24,7 @@ __all__ = [
     "Roi",
     "RoiStats",
     "TargetInfo",
+    "View",
     "Event",
     "Viewer",
     "Target",
@@ -154,6 +155,35 @@ class RoiStats:
     @classmethod
     def _from_pb(cls, s: "pb.RoiStats") -> "RoiStats":
         return cls(int(s.pixels), int(s.count), s.sum, s.mean, s.median, s.stddev, s.min, s.max, s.mad)
+
+
+@dataclass
+class View:
+    """The viewer's view of a target. Coordinates are 0-based pixel indices
+    with y = 0 the bottom row (pixel centres at integers). `zoom` is screen
+    pixels per image pixel. When the target is not on screen (`shown` is
+    False), this is the view kept for when it is shown: NaN zoom means it
+    will be fitted, and `bounds` are NaN."""
+
+    target: str
+    shown: bool
+    center: Tuple[float, float]
+    zoom: float
+    bounds: Tuple[float, float, float, float]  # (x_min, x_max, y_min, y_max): visible pixel edges
+    plane: int
+    planes: int
+
+    @classmethod
+    def _from_pb(cls, v: "pb.ViewReply") -> "View":
+        return cls(
+            v.target,
+            v.shown,
+            (v.center_x, v.center_y),
+            v.zoom,
+            (v.x_min, v.x_max, v.y_min, v.y_max),
+            int(v.plane),
+            int(v.planes),
+        )
 
 
 @dataclass
@@ -417,11 +447,14 @@ class Target:
         reply, _ = self.viewer._call(request)
         return [Region._from_pb(r) for r in reply.regions.regions]
 
-    def layers(self, layer: str = "", origin: str = "lower") -> List[Layer]:
-        """Pixel data with metadata and placement, one Layer per layer."""
+    def layers(self, layer: str = "", origin: str = "lower", plane: Optional[int] = None) -> List[Layer]:
+        """Pixel data with metadata and placement, one Layer per layer: all
+        planes of a cube, or only `plane` (a 2-D array)."""
         request = pb.Request()
         request.get_data.target = self.name
         request.get_data.layer = layer
+        if plane is not None:
+            request.get_data.plane = _plane(plane)
         reply, frames = self.viewer._call(request)
         if len(frames) != len(reply.data.arrays):
             raise FVoyagerError("internal", "reply has a different number of headers and buffers")
@@ -435,10 +468,13 @@ class Target:
             raise ValueError("origin must be 'lower' or 'upper'")
         return out
 
-    def data(self, layer: str = "", origin: str = "lower") -> Union[np.ndarray, Dict[str, np.ndarray]]:
+    def data(
+        self, layer: str = "", origin: str = "lower", plane: Optional[int] = None
+    ) -> Union[np.ndarray, Dict[str, np.ndarray]]:
         """The array of a one-layer target (or of `layer`); otherwise a
-        {layer name: array} dict."""
-        ls = self.layers(layer, origin)
+        {layer name: array} dict. plane=n returns only that plane of a cube
+        (e.g. plane=t.view().plane for the one on screen)."""
+        ls = self.layers(layer, origin, plane)
         if len(ls) == 1:
             return ls[0].data
         return {l.name: l.data for l in ls}
@@ -462,6 +498,39 @@ class Target:
         s.stretch = stretch or ""
         s.colormap = colormap or ""
         self.viewer._call(request)
+
+    def view(self) -> View:
+        """Centre, zoom, visible area and plane in the viewer."""
+        request = pb.Request()
+        request.get_view.target = self.name
+        reply, _ = self.viewer._call(request)
+        return View._from_pb(reply.view)
+
+    def set_view(
+        self,
+        center: Optional[Tuple[float, float]] = None,
+        zoom: Optional[float] = None,
+        *,
+        fit: bool = False,
+        plane: Optional[int] = None,
+    ) -> View:
+        """Pans to `center` (x, y pixel indices, y = 0 at the bottom), sets
+        `zoom` (screen pixels per image pixel; 1 = one to one), zooms to fit
+        (`fit=True`; a centre may be given too) and/or shows cube `plane`.
+        Unset values are kept. Applies at once if the target is on screen,
+        otherwise when it is next shown. Returns the new view."""
+        request = pb.Request()
+        s = request.set_view
+        s.target = self.name
+        if center is not None:
+            s.center_x, s.center_y = (float(c) for c in center)
+        if zoom is not None:
+            s.zoom = float(zoom)
+        s.fit = bool(fit)
+        if plane is not None:
+            s.plane = _plane(plane)
+        reply, _ = self.viewer._call(request)
+        return View._from_pb(reply.view)
 
     def set_levels(self, low: float, high: float) -> None:
         self.set_display(levels=(low, high))
@@ -575,12 +644,15 @@ class Roi:
         w, h = self.region().size
         return (int(round(w)), int(round(h)))
 
-    def layers(self, origin: str = "lower") -> List[Layer]:
-        """Cut-outs with metadata, one per layer the ROI covers (all planes);
-        each Layer's transform places it in frame coordinates."""
+    def layers(self, origin: str = "lower", plane: Optional[int] = None) -> List[Layer]:
+        """Cut-outs with metadata, one per layer the ROI covers (all planes,
+        or only `plane`); each Layer's transform places it in frame
+        coordinates."""
         request = pb.Request()
         request.get_roi_data.target = self.target.name
         request.get_roi_data.roi = self.name
+        if plane is not None:
+            request.get_roi_data.plane = _plane(plane)
         reply, frames = self.target.viewer._call(request)
         out = [arrays.decode(h, f.buffer) for h, f in zip(reply.data.arrays, frames)]
         if origin == "upper":
@@ -592,9 +664,10 @@ class Roi:
             raise ValueError("origin must be 'lower' or 'upper'")
         return out
 
-    def data(self, origin: str = "lower") -> Union[np.ndarray, Dict[str, np.ndarray]]:
-        """The ROI's pixels: an array, or {layer name: array} if it spans layers."""
-        ls = self.layers(origin)
+    def data(self, origin: str = "lower", plane: Optional[int] = None) -> Union[np.ndarray, Dict[str, np.ndarray]]:
+        """The ROI's pixels: an array, or {layer name: array} if it spans
+        layers; all planes, or only `plane`."""
+        ls = self.layers(origin, plane)
         if len(ls) == 1:
             return ls[0].data
         return {l.name: l.data for l in ls}
@@ -613,6 +686,13 @@ class Roi:
 
     def remove(self) -> None:
         self.target.remove_roi(self.name)
+
+
+def _plane(plane: int) -> int:
+    p = int(plane)
+    if p < 0:
+        raise ValueError("plane must be >= 0")
+    return p
 
 
 def connect(

@@ -13,6 +13,7 @@
 
 #include <diplib.h>
 
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -72,6 +73,33 @@ struct RegionsCommand {
     bool replace = false;        ///< drop earlier remote regions first
 };
 
+/// Change the window's view (centre and zoom in frame coordinates: pixel
+/// centres at integers, 0-based, y up) and/or the cube plane shown.
+struct ViewCommand {
+    std::string target;              ///< empty = what the window shows
+    std::optional<double> centerX;   ///< unset: keep (or the image centre after fit)
+    std::optional<double> centerY;
+    std::optional<double> zoom;      ///< screen pixels per image pixel; unset: keep
+    bool fit = false;                ///< zoom to fit first (then centre/zoom apply)
+    std::optional<std::size_t> plane;
+};
+
+/// The window's view of a target.
+struct ViewState {
+    std::string target;              ///< "" for a file without a Python name
+    bool shown = false;              ///< on screen; else a view kept for later (if any)
+    static constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    double centerX = kNaN;
+    double centerY = kNaN;
+    double zoom = kNaN;              ///< NaN: fit (not shown yet / headless)
+    double xMin = kNaN;              ///< visible rectangle (pixel edges); NaN if not shown
+    double xMax = kNaN;
+    double yMin = kNaN;
+    double yMax = kNaN;
+    std::size_t plane = 0;
+    std::size_t planes = 1;          ///< plane count of the frame
+};
+
 enum class TargetEvent { Updated, Added, Removed, Displayed };
 
 /// Calls arrive on the host thread, one at a time. Throw RemoteError for
@@ -83,11 +111,19 @@ public:
     virtual void show(ShowCommand command) = 0;
     virtual std::vector<TargetSummary> targets() = 0;
     virtual std::vector<Region> regions(const std::string& target) = 0;
-    /// All layers, or the one named `layer`.
-    virtual std::vector<LayerData> data(const std::string& target, const std::string& layer) = 0;
+    /// All layers, or the one named `layer`; every plane, or only `plane`
+    /// (then 2-D; BadRequest if a layer has no such plane).
+    virtual std::vector<LayerData> data(const std::string& target, const std::string& layer,
+                                        std::optional<std::size_t> plane = std::nullopt) = 0;
     virtual void setDisplay(const DisplayCommand& command) = 0;
     virtual void addRegions(RegionsCommand command) = 0;
     virtual void closeTarget(const std::string& target) = 0;
+    /// The view of the target (see ViewState).
+    virtual ViewState view(const std::string& target) = 0;
+    /// Applies to the window if the target is on screen; otherwise kept and
+    /// applied when the target is next shown. Throws BadRequest for invalid
+    /// values (non-finite centre, zoom <= 0, plane out of range).
+    virtual void setView(const ViewCommand& command) = 0;
 
     // ROIs (fv/core/Roi.h): rectangles the user or a client draws, edited
     // from either side. `target` as above (empty: what the window shows).
@@ -97,9 +133,10 @@ public:
     virtual Region setRoi(const std::string& target, Region roi) = 0;
     /// Removes the ROI named `name`, or all ROIs if `name` is empty.
     virtual void removeRoi(const std::string& target, const std::string& name) = 0;
-    /// The ROI's pixels: one cut-out per layer it covers (all planes), placed
-    /// in frame coordinates by LayerData::toFrame.
-    virtual std::vector<LayerData> roiData(const std::string& target, const std::string& roi) = 0;
+    /// The ROI's pixels: one cut-out per layer it covers (all planes, or
+    /// only `plane`), placed in frame coordinates by LayerData::toFrame.
+    virtual std::vector<LayerData> roiData(const std::string& target, const std::string& roi,
+                                           std::optional<std::size_t> plane = std::nullopt) = 0;
     virtual RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane) = 0;
 };
 

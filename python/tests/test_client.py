@@ -269,3 +269,35 @@ def test_stream(viewer):
 def test_large_array(viewer):
     a = np.random.default_rng(1).normal(size=(2048, 2048)).astype(np.float32)
     np.testing.assert_array_equal(viewer.show(a, "big").data(), a)
+
+
+def test_planes(viewer):
+    cube = np.arange(4 * 3 * 5, dtype=np.float32).reshape(4, 3, 5)  # (planes, rows, columns)
+    t = viewer.show(cube, "pycube")
+    np.testing.assert_array_equal(t.data(), cube)
+    np.testing.assert_array_equal(t.data(plane=2), cube[2])
+    np.testing.assert_array_equal(t.data(plane=2, origin="upper"), cube[2][::-1])
+    with pytest.raises(fv.FVoyagerError, match="out of range"):
+        t.data(plane=4)
+    with pytest.raises(ValueError):
+        t.data(plane=-1)
+    r = t.add_roi(1, 3, 0, 1)
+    np.testing.assert_array_equal(r.data(plane=3), cube[3, 0:2, 1:4])
+    assert r.data().shape == (4, 2, 3)
+
+
+def test_view(viewer):
+    viewer.show(np.zeros((40, 60)), "pyview")
+    t = viewer.frame("pyview")
+    v = t.view()
+    assert v.target == "pyview" and v.shown and v.planes == 1 and v.plane == 0
+    assert v.center == (29.5, 19.5)  # image centre
+    v = t.set_view(center=(10, 5), zoom=4)
+    assert v.center == (10.0, 5.0) and v.zoom == 4.0
+    assert viewer.frame().view().zoom == 4.0  # "" = what the window shows
+    v = t.set_view(fit=True)
+    assert np.isnan(v.zoom) and v.center == (29.5, 19.5)
+    with pytest.raises(fv.FVoyagerError, match="zoom"):
+        t.set_view(zoom=0)
+    with pytest.raises(fv.FVoyagerError, match="out of range"):
+        t.set_view(plane=1)

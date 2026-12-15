@@ -123,6 +123,11 @@ cut = roi.data()                           # numpy cut-out ({layer: array} for m
 for r in v.frame().rois():                 # ROIs drawn in the viewer too
     print(r.name, r.pixels)
 v.frame().roi("roi1").move_to(0, 9, 0, 9)  # or .remove(); v.frame().clear_rois()
+v.frame().set_view(center=(512, 300), zoom=4)  # pan/zoom the window; fit=True
+print(v.frame().view())                    # centre, zoom, visible bounds, plane
+cube = v.frame("cube")
+cube.set_view(plane=10)                    # show plane 10 of a cube
+img = cube.data(plane=cube.view().plane)   # just the plane on screen (2-D)
 v.on("updated", lambda e: print(e.target)) # events, on a background thread
 for frame in camera:                       # live data: newer frames replace
     v.stream(frame, "camera")              # older ones the viewer has not shown
@@ -147,6 +152,11 @@ for frame in camera:                       # live data: newer frames replace
   an ROI with an existing name moves it. Drawing, moving or deleting an ROI
   in the viewer sends a regions event for that target
   (`v.on("regions_changed", ...)`), as do changes made from Python.
+- `set_view()` uses the same pixel coordinates; `zoom` is screen pixels per
+  image pixel (1 = one to one). Values left out are kept. It changes the
+  window when that target is on screen; otherwise the view is kept and
+  applied when the target is next shown. `data(plane=n)` and
+  `roi.data(plane=n)` return one plane of a cube instead of all of them.
 - Several viewers: each gets a name (`fvoyager`, `fvoyager-2`, … or
   `--name`); `fv.connect("fvoyager-2")` picks one, `fv.list_viewers()` lists
   them. The status bar shows this viewer's name.

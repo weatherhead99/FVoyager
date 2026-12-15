@@ -116,6 +116,7 @@ message GetRegionsRequest {
 message GetDataRequest {
   string target = 1;            // empty = the displayed target
   string layer = 2;             // empty = all layers
+  optional uint32 plane = 3;    // unset = all planes; set = that 2-D plane
 }
 
 message SetDisplayRequest {
@@ -154,6 +155,37 @@ message RemoveRoiRequest {
 message GetRoiDataRequest {
   string target = 1;
   string roi = 2;
+  optional uint32 plane = 3;    // unset = all planes
+}
+
+message GetViewRequest {
+  string target = 1;            // empty = what the window shows
+}
+
+// Applies to the window if the target is on screen, else kept and applied
+// when it is next shown. Frame coordinates: pixel centres at integers, y up.
+// Reply: ViewReply.
+message SetViewRequest {
+  string target = 1;
+  optional double center_x = 2;
+  optional double center_y = 3;
+  optional double zoom = 4;     // screen pixels per image pixel
+  bool fit = 5;                 // zoom to fit first
+  optional uint32 plane = 6;    // cube plane to show
+}
+
+message ViewReply {
+  string target = 1;
+  bool shown = 2;               // on screen (else the view kept for later)
+  double center_x = 3;
+  double center_y = 4;
+  double zoom = 5;              // NaN: fitted when shown
+  double x_min = 6;             // visible pixel edges; NaN if not shown
+  double x_max = 7;
+  double y_min = 8;
+  double y_max = 9;
+  uint32 plane = 10;
+  uint32 planes = 11;
 }
 
 message GetRoiStatsRequest {
@@ -178,6 +210,8 @@ message Request {
     RemoveRoiRequest remove_roi = 19;     // reply: ack
     GetRoiDataRequest get_roi_data = 20;  // reply: data
     GetRoiStatsRequest get_roi_stats = 21; // reply: roi_stats
+    GetViewRequest get_view = 22;          // reply: view
+    SetViewRequest set_view = 23;          // reply: view (after the change)
   }
 }
 
@@ -249,6 +283,7 @@ message Reply {
     RegionList regions = 14;
     DataReply data = 15;
     RoiStats roi_stats = 16;
+    ViewReply view = 17;
   }
 }
 

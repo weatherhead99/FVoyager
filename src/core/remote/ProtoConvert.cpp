@@ -89,6 +89,36 @@ RoiStats fromPb(const fvpb::RoiStats& in) {
     return s;
 }
 
+void toPb(const ViewState& v, fvpb::ViewReply* out) {
+    out->set_target(v.target);
+    out->set_shown(v.shown);
+    out->set_center_x(v.centerX);
+    out->set_center_y(v.centerY);
+    out->set_zoom(v.zoom);
+    out->set_x_min(v.xMin);
+    out->set_x_max(v.xMax);
+    out->set_y_min(v.yMin);
+    out->set_y_max(v.yMax);
+    out->set_plane(static_cast<std::uint32_t>(v.plane));
+    out->set_planes(static_cast<std::uint32_t>(v.planes));
+}
+
+ViewState fromPb(const fvpb::ViewReply& in) {
+    ViewState v;
+    v.target = in.target();
+    v.shown = in.shown();
+    v.centerX = in.center_x();
+    v.centerY = in.center_y();
+    v.zoom = in.zoom();
+    v.xMin = in.x_min();
+    v.xMax = in.x_max();
+    v.yMin = in.y_min();
+    v.yMax = in.y_max();
+    v.plane = in.plane();
+    v.planes = in.planes();
+    return v;
+}
+
 Region fromPb(const fvpb::Region& in) {
     Region r;
     r.name = in.name();

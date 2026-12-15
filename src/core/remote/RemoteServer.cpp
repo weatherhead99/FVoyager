@@ -11,6 +11,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 #include <utility>
@@ -385,9 +386,11 @@ void RemoteServer::Impl::handleCommand() {
             break;
         case fvpb::Request::kGetData:
             hostCall(env, id,
-                     [a, target = req.get_data().target(), layer = req.get_data().layer()](
+                     [a, target = req.get_data().target(), layer = req.get_data().layer(),
+                      plane = req.get_data().has_plane() ? std::optional<std::size_t>(req.get_data().plane())
+                                                         : std::nullopt](
                          fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
-                         encodeLayers(a->data(target, layer), r.mutable_data()->mutable_arrays(), buffers);
+                         encodeLayers(a->data(target, layer, plane), r.mutable_data()->mutable_arrays(), buffers);
                      });
             break;
         case fvpb::Request::kSetDisplay: {
@@ -436,10 +439,13 @@ void RemoteServer::Impl::handleCommand() {
             });
             break;
         case fvpb::Request::kGetRoiData:
-            hostCall(env, id, [a, target = req.get_roi_data().target(), roi = req.get_roi_data().roi()](
-                                  fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
-                encodeLayers(a->roiData(target, roi), r.mutable_data()->mutable_arrays(), buffers);
-            });
+            hostCall(env, id,
+                     [a, target = req.get_roi_data().target(), roi = req.get_roi_data().roi(),
+                      plane = req.get_roi_data().has_plane() ? std::optional<std::size_t>(req.get_roi_data().plane())
+                                                             : std::nullopt](
+                         fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
+                         encodeLayers(a->roiData(target, roi, plane), r.mutable_data()->mutable_arrays(), buffers);
+                     });
             break;
         case fvpb::Request::kGetRoiStats:
             hostCall(env, id,
@@ -448,6 +454,26 @@ void RemoteServer::Impl::handleCommand() {
                          toPb(a->roiStats(target, roi, plane), r.mutable_roi_stats());
                      });
             break;
+        case fvpb::Request::kGetView:
+            hostCall(env, id, [a, target = req.get_view().target()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                toPb(a->view(target), r.mutable_view());
+            });
+            break;
+        case fvpb::Request::kSetView: {
+            const fvpb::SetViewRequest& s = req.set_view();
+            ViewCommand cmd;
+            cmd.target = s.target();
+            if (s.has_center_x()) cmd.centerX = s.center_x();
+            if (s.has_center_y()) cmd.centerY = s.center_y();
+            if (s.has_zoom()) cmd.zoom = s.zoom();
+            cmd.fit = s.fit();
+            if (s.has_plane()) cmd.plane = s.plane();
+            hostCall(env, id, [a, cmd](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                a->setView(cmd);
+                toPb(a->view(cmd.target), r.mutable_view());
+            });
+            break;
+        }
         case fvpb::Request::BODY_NOT_SET:
         default:
             sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "unknown request"));

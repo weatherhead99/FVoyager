@@ -4,6 +4,7 @@
 
 #include "fv/core/Frame.h"
 #include "fv/core/Render.h"
+#include "fv/core/remote/RemoteApi.h"
 
 #include <QMainWindow>
 #include <QRectF>
@@ -104,6 +105,9 @@ private:
     bool fileShown() const { return file_ && showingFile_; }
     /// Remembers how the file is shown, before a remote target replaces it.
     void saveFileView();
+    /// The canvas view for the remote API, and changing it (centre, zoom, plane).
+    remote::ViewState currentView() const;
+    void applyView(const remote::ViewCommand& command);
     /// Shows the open file again (HDU or mosaic, levels, zoom) after a target.
     void showFile();
     /// Closes the open file; if it was shown, the newest remote target (if

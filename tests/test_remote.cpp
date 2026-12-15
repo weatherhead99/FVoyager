@@ -613,6 +613,20 @@ void testServer() {
     FV_CHECK(cutout.size() == 1 && cutout[0].name == "A" && cutout[0].image.Sizes() == dip::UnsignedArray({2, 1}));
     FV_CHECK(errorCode([&] { client.roiStats("", "roi1", 5); }) == RemoteError::Code::BadRequest);
     FV_CHECK(errorCode([&] { client.roiData("", "nope"); }) == RemoteError::Code::NotFound);
+    FV_CHECK(client.data("mosaic", "B", 0)[0].image.Sizes() == dip::UnsignedArray({6, 4}));
+    FV_CHECK(errorCode([&] { client.data("mosaic", "B", 1); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(client.roiData("mosaic", "roi1", 0)[0].image.Sizes() == dip::UnsignedArray({2, 1}));
+    {
+        ViewCommand vc;
+        vc.target = "mosaic";
+        vc.centerX = 3.0;
+        vc.zoom = 2.5;
+        const ViewState vs = client.setView(vc);
+        FV_CHECK(vs.target == "mosaic" && vs.centerX == 3.0 && vs.zoom == 2.5 && vs.planes == 1);
+        FV_CHECK(client.view("mosaic").zoom == 2.5);
+        vc.zoom = -1.0;
+        FV_CHECK(errorCode([&] { client.setView(vc); }) == RemoteError::Code::BadRequest);
+    }
     client.removeRoi("", "roi1");
     ev = client.nextEvent(std::chrono::milliseconds(2000));
     FV_CHECK(ev && ev->kind == RemoteEvent::Kind::Regions);
@@ -887,6 +901,92 @@ void testWindowFrame() {
     FV_CHECK_THROWS(store.data("raw", ""), RemoteError);
 }
 
+// 3 x 2 x 4 cube: value = 100 * plane + pixel index.
+dip::Image cube() {
+    dip::Image img({3, 2, 4}, 1, dip::DT_SFLOAT);
+    for (dip::uint z = 0; z < 4; ++z)
+        for (dip::uint y = 0; y < 2; ++y)
+            for (dip::uint x = 0; x < 3; ++x)
+                img.At(dip::UnsignedArray{x, y, z}) = 100.0 * static_cast<double>(z) + static_cast<double>(3 * y + x);
+    return img;
+}
+
+void testPlanesAndView() {
+    TargetStore store;
+    store.show({"c", {layer("", cube())}, "", false, false});
+    store.show({"flat", {layer("", ramp(5, 4))}, "", false, false});   // displayed
+
+    // Per-plane data: 2-D, the right plane; out of range is a bad request.
+    std::vector<LayerData> d = store.data("c", "", 2);
+    FV_CHECK(d.size() == 1 && d[0].image.Sizes() == dip::UnsignedArray({3, 2}));
+    FV_CHECK_NEAR(d[0].image.At(0, 0).As<double>(), 200, 0);
+    FV_CHECK_NEAR(d[0].image.At(2, 1).As<double>(), 205, 0);
+    FV_CHECK(store.data("c", "")[0].image.Dimensionality() == 3);   // all planes
+    FV_CHECK(errorCode([&] { store.data("c", "", 4); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(store.data("flat", "", 0)[0].image.Sizes() == dip::UnsignedArray({5, 4}));
+
+    // Per-plane ROI cut-out.
+    store.setRoi("c", Region::pixelRect("box", 1, 2, 1, 1));
+    std::vector<LayerData> cut = store.roiData("c", "box", 3);
+    FV_CHECK(cut.size() == 1 && cut[0].image.Sizes() == dip::UnsignedArray({2, 1}));
+    FV_CHECK_NEAR(cut[0].image.At(0, 0).As<double>(), 304, 0);
+    FV_CHECK(store.roiData("c", "box")[0].image.Sizes() == dip::UnsignedArray({2, 1, 4}));
+    FV_CHECK(errorCode([&] { store.roiData("c", "box", 9); }) == RemoteError::Code::BadRequest);
+
+    // Headless views: kept per target, merged, reset by fit.
+    ViewState v = store.view("c");
+    FV_CHECK(v.target == "c" && !v.shown && v.planes == 4 && v.plane == 0);
+    FV_CHECK_NEAR(v.centerX, 1.0, 1e-12);
+    FV_CHECK_NEAR(v.centerY, 0.5, 1e-12);
+    FV_CHECK(std::isnan(v.zoom));
+    ViewCommand set;
+    set.target = "c";
+    set.zoom = 4.0;
+    set.plane = 2;
+    store.setView(set);
+    set = ViewCommand{};
+    set.target = "c";
+    set.centerX = 2.0;
+    store.setView(set);
+    v = store.view("c");
+    FV_CHECK(v.zoom == 4.0 && v.centerX == 2.0 && v.plane == 2);
+    set = ViewCommand{};
+    set.target = "c";
+    set.fit = true;
+    store.setView(set);
+    v = store.view("c");
+    FV_CHECK(std::isnan(v.zoom) && v.centerX == 1.0 && v.plane == 0);
+    const auto bad = [&](auto edit) {
+        ViewCommand c;
+        c.target = "c";
+        edit(c);
+        return errorCode([&] { store.setView(c); });
+    };
+    FV_CHECK(bad([](ViewCommand& c) { c.zoom = 0.0; }) == RemoteError::Code::BadRequest);
+    FV_CHECK(bad([](ViewCommand& c) { c.centerX = std::nan(""); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(bad([](ViewCommand& c) { c.plane = 4; }) == RemoteError::Code::BadRequest);
+    FV_CHECK(bad([](ViewCommand& c) { c.fit = true; c.zoom = 2.0; }) == RemoteError::Code::BadRequest);
+    FV_CHECK(bad([](ViewCommand& c) { c.target = "nope"; }) == RemoteError::Code::NotFound);
+
+    // With a window: the displayed target's view goes to the window; others are kept.
+    std::vector<ViewCommand> applied;
+    ViewState window;
+    window.centerX = 1.5;
+    window.zoom = 2.0;
+    store.setWindowView({[&] { return window; }, [&](const ViewCommand& c) { applied.push_back(c); }});
+    set = ViewCommand{};
+    set.zoom = 8.0;                       // "" = what the window shows: "flat"
+    store.setView(set);
+    FV_CHECK(applied.size() == 1 && applied[0].zoom == 8.0);
+    FV_CHECK(!store.find("flat")->pendingView);
+    v = store.view("");
+    FV_CHECK(v.target == "flat" && v.shown && v.zoom == 2.0 && v.centerX == 1.5 && v.planes == 1);
+    set.target = "c";
+    store.setView(set);
+    FV_CHECK(applied.size() == 1 && store.find("c")->pendingView && store.find("c")->pendingView->zoom == 8.0);
+    FV_CHECK(!store.view("c").shown);
+}
+
 int main() {
     fv::test::run("typestr", testTypestr);
     fv::test::run("decode contiguous (zero-copy)", testDecodeContiguousSharesBuffer);
@@ -901,6 +1001,7 @@ int main() {
     fv::test::run("target store", testTargetStore);
     fv::test::run("window frame", testWindowFrame);
     fv::test::run("rois", testRois);
+    fv::test::run("planes and view", testPlanesAndView);
     fv::test::run("server", testServer);
     fv::test::run("server latest wins", testServerLatestWins);
     fv::test::run("server refuses non-local bind", testServerRefusesNonLocal);

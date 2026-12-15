@@ -9,10 +9,12 @@
     arr = v.frame("dark").data()             # numpy array back
     r = v.frame("dark").add_roi(10, 40, 20, 50)   # an ROI over pixels x 10..40, y 20..50
     r.stats().mean, r.data(), r.pixels
+    v.frame("dark").set_view(center=(100, 200), zoom=4)   # pan and zoom the window
+    v.frame("cube").data(plane=3)            # one plane of a cube
 """
 
 from .arrays import Layer, translation
-from .client import Event, FVoyagerError, Region, Roi, RoiStats, Target, TargetInfo, Viewer, connect
+from .client import Event, FVoyagerError, Region, Roi, RoiStats, Target, TargetInfo, View, Viewer, connect
 from .connection import ConnectionInfo, list_viewers, runtime_dir
 
 __version__ = "0.1.0"
@@ -27,6 +29,7 @@ __all__ = [
     "RoiStats",
     "Target",
     "TargetInfo",
+    "View",
     "Viewer",
     "connect",
     "list_viewers",

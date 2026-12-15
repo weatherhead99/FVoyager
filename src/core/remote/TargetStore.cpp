@@ -15,6 +15,30 @@ namespace {
 
 RemoteError badRequest(const std::string& message) { return RemoteError(RemoteError::Code::BadRequest, message); }
 
+/// One plane of `image` as a 2-D view: dimensions 2.. indexed as one number,
+/// dimension 2 fastest (as planeView()).
+dip::Image planeOf(const dip::Image& image, std::size_t plane) {
+    const dip::uint nd = image.Dimensionality();
+    if (nd <= 2) return image;
+    dip::RangeArray ranges(nd);
+    std::size_t rest = plane;
+    for (dip::uint d = 2; d < nd; ++d) {
+        ranges[d] = dip::Range(static_cast<dip::sint>(rest % image.Size(d)));
+        rest /= image.Size(d);
+    }
+    dip::Image out = image.At(ranges);
+    for (dip::uint d = nd; d-- > 2;) out.Squeeze(d);
+    return out;
+}
+
+std::size_t framePlanes(const Frame& frame) { return std::max<std::size_t>(frame.planeCount(), 1); }
+
+void checkFramePlane(const Frame& frame, std::size_t plane) {
+    if (plane >= framePlanes(frame))
+        throw badRequest("plane " + std::to_string(plane) + " out of range (" + std::to_string(framePlanes(frame)) +
+                         " plane(s))");
+}
+
 } // namespace
 
 const Target* TargetStore::find(const std::string& name) const {
@@ -240,15 +264,18 @@ void TargetStore::removeRoi(const std::string& target, const std::string& name) 
     emitRegions(owner.eventName);
 }
 
-std::vector<LayerData> TargetStore::roiData(const std::string& target, const std::string& roi) {
+std::vector<LayerData> TargetStore::roiData(const std::string& target, const std::string& roi,
+                                            std::optional<std::size_t> plane) {
     const RoiOwner owner = roiOwner(target);
     const Region& r = findRoi(*owner.rois, roi);
+    if (plane) checkFramePlane(*owner.frame, *plane);
     std::vector<LayerData> out;
     for (const Layer& layer : owner.frame->layers()) {
         if (!layer.visible || !layer.document) continue;
+        if (plane && *plane >= std::max<std::size_t>(layer.document->planeCount(), 1)) continue;
         const PixelRect p = layerPixelsInside(layer, r);
         if (p.empty()) continue;
-        const dip::Image& image = layer.document->image();
+        const dip::Image image = plane ? planeOf(layer.document->image(), *plane) : layer.document->image();
         dip::RangeArray ranges(image.Dimensionality());
         ranges[0] = dip::Range(static_cast<dip::sint>(p.x0), static_cast<dip::sint>(p.x1));
         ranges[1] = dip::Range(static_cast<dip::sint>(p.y0), static_cast<dip::sint>(p.y1));
@@ -265,12 +292,83 @@ std::vector<LayerData> TargetStore::roiData(const std::string& target, const std
 RoiStats TargetStore::roiStats(const std::string& target, const std::string& roi, std::size_t plane) {
     const RoiOwner owner = roiOwner(target);
     const Region& r = findRoi(*owner.rois, roi);
-    if (plane >= std::max<std::size_t>(owner.frame->planeCount(), 1))
-        throw RemoteError(RemoteError::Code::BadRequest, "plane " + std::to_string(plane) + " out of range");
+    checkFramePlane(*owner.frame, plane);
     return fv::roiStats(*owner.frame, r, plane);
 }
 
-std::vector<LayerData> TargetStore::data(const std::string& target, const std::string& layer) {
+ViewState TargetStore::view(const std::string& target) {
+    if (windowFrame(target)) {
+        const std::optional<WindowFrame> w = windowFrameSource_();
+        if (!w->shown || !displayed_.empty()) throw badRequest("file '" + target + "' is not on screen");
+        ViewState s;
+        if (windowView_.get) s = windowView_.get();
+        s.target = w->name;
+        s.shown = true;
+        s.planes = framePlanes(*w->frame);
+        return s;
+    }
+    const Target& t = resolve(target);
+    const bool shown = t.name == displayed_;
+    if (shown && windowView_.get) {
+        ViewState s = windowView_.get();
+        s.target = t.name;
+        s.shown = true;
+        s.planes = framePlanes(t.frame);
+        return s;
+    }
+    // Not on screen (or headless): the kept view, else the image centre, fitted.
+    ViewState s;
+    s.target = t.name;
+    s.shown = shown;
+    s.planes = framePlanes(t.frame);
+    const Bounds b = t.frame.bounds();
+    if (b.valid) {
+        s.centerX = 0.5 * (b.xMin + b.xMax);
+        s.centerY = 0.5 * (b.yMin + b.yMax);
+    }
+    if (const auto& v = t.pendingView) {
+        if (v->centerX) s.centerX = *v->centerX;
+        if (v->centerY) s.centerY = *v->centerY;
+        if (v->zoom) s.zoom = *v->zoom;
+        if (v->plane) s.plane = *v->plane;
+    }
+    return s;
+}
+
+void TargetStore::setView(const ViewCommand& command) {
+    const auto finite = [](const std::optional<double>& v) { return !v || std::isfinite(*v); };
+    if (!finite(command.centerX) || !finite(command.centerY)) throw badRequest("the view centre must be finite");
+    if (command.zoom && !(std::isfinite(*command.zoom) && *command.zoom > 0.0))
+        throw badRequest("zoom must be a positive number");
+    if (command.fit && command.zoom) throw badRequest("give either fit or zoom, not both");
+
+    if (const Frame* file = windowFrame(command.target)) {
+        const std::optional<WindowFrame> w = windowFrameSource_();
+        if (!w->shown || !displayed_.empty()) throw badRequest("file '" + command.target + "' is not on screen");
+        if (command.plane) checkFramePlane(*file, *command.plane);
+        if (windowView_.set) windowView_.set(command);
+        return;
+    }
+    Target& t = resolve(command.target);
+    if (command.plane) checkFramePlane(t.frame, *command.plane);
+    if (t.name == displayed_ && windowView_.set) {
+        windowView_.set(command);
+        return;
+    }
+    // Keep it for when the target is shown, merged with an earlier one.
+    ViewCommand kept = t.pendingView.value_or(ViewCommand{});
+    if (command.fit) kept = ViewCommand{};
+    kept.target = t.name;
+    kept.fit = kept.fit || command.fit;
+    if (command.centerX) kept.centerX = command.centerX;
+    if (command.centerY) kept.centerY = command.centerY;
+    if (command.zoom) kept.zoom = command.zoom;
+    if (command.plane) kept.plane = command.plane;
+    t.pendingView = kept;
+}
+
+std::vector<LayerData> TargetStore::data(const std::string& target, const std::string& layer,
+                                         std::optional<std::size_t> plane) {
     const Frame* frame = windowFrame(target);
     const std::string name = !frame            ? "target '" + resolve(target).name + "'"
                              : target.empty() ? std::string("the window")
@@ -281,7 +379,14 @@ std::vector<LayerData> TargetStore::data(const std::string& target, const std::s
         if (!l.document) continue;
         if (!layer.empty() && l.name != layer) continue;
         const ImageDocument& doc = *l.document;
-        out.push_back(LayerData{l.name, doc.image(), doc.metadata(), l.toFrame, l.crop});
+        if (!plane) {
+            out.push_back(LayerData{l.name, doc.image(), doc.metadata(), l.toFrame, l.crop});
+            continue;
+        }
+        if (*plane >= std::max<std::size_t>(doc.planeCount(), 1))
+            throw badRequest("plane " + std::to_string(*plane) + " out of range: layer '" + l.name + "' has " +
+                             std::to_string(std::max<std::size_t>(doc.planeCount(), 1)) + " plane(s)");
+        out.push_back(LayerData{l.name, planeOf(doc.image(), *plane), doc.metadata(), l.toFrame, l.crop});
     }
     if (out.empty())
         throw RemoteError(RemoteError::Code::NotFound, name + " has no layer '" + layer + "'");

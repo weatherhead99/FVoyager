@@ -46,6 +46,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -128,6 +129,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         w.name = filePythonName_.toStdString();
         return w;
     });
+    remote_->setWindowView([this] { return currentView(); },
+                           [this](const remote::ViewCommand& command) { applyView(command); });
     connect(targetList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (item->data(kIsFileRole).toBool()) showFile();
         else remote_->displayTarget(item->data(Qt::UserRole).toString());
@@ -609,6 +612,38 @@ void MainWindow::updateRemoteStatus() {
             .arg(name == QLatin1String("fvoyager") ? QString() : QStringLiteral("\"%1\"").arg(name)));
 }
 
+remote::ViewState MainWindow::currentView() const {
+    remote::ViewState s;
+    const ui::CanvasView* canvas = imageView_->canvas();
+    const QRectF r = canvas->viewRect();
+    const QSize size = canvas->canvas()->size();
+    s.xMin = r.left();
+    s.xMax = r.right();
+    s.yMin = r.top();
+    s.yMax = r.bottom();
+    s.centerX = r.center().x();
+    s.centerY = r.center().y();
+    if (size.width() >= 2 && r.width() > 0) s.zoom = size.width() / r.width();
+    s.plane = imageView_->plane();
+    return s;
+}
+
+void MainWindow::applyView(const remote::ViewCommand& command) {
+    ui::CanvasView* canvas = imageView_->canvas();
+    if (command.plane) imageView_->setPlane(*command.plane);
+    if (command.fit) canvas->zoomToFit();
+    if (!command.centerX && !command.centerY && !command.zoom) return;
+    const QRectF r = canvas->viewRect();
+    const QSize size = canvas->canvas()->size();
+    if (size.width() < 2 || size.height() < 2 || !(r.width() > 0)) return;   // not laid out yet
+    const double zoom = command.zoom.value_or(size.width() / r.width());
+    const double cx = command.centerX.value_or(r.center().x());
+    const double cy = command.centerY.value_or(r.center().y());
+    const double halfW = size.width() / zoom / 2.0;
+    const double halfH = size.height() / zoom / 2.0;
+    canvas->setViewRect(QRectF(QPointF(cx - halfW, cy - halfH), QPointF(cx + halfW, cy + halfH)));
+}
+
 void MainWindow::saveFileView() {
     if (!fileShown()) return;
     fileView_.valid = true;
@@ -730,6 +765,8 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
         imageView_->updateFrame(frame, resetLevels);
     }
     if (newTarget) applyRemoteDisplay(t->display);
+    // A view a client set while this target was not on screen.
+    if (const std::optional<remote::ViewCommand> view = remote_->takePendingView(t->name)) applyView(*view);
 
     if (newTarget || resetView) {
         if (frame.layers().size() > 1) {

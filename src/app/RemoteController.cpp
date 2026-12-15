@@ -182,6 +182,26 @@ void RemoteController::setWindowFrameSource(remote::TargetStore::WindowFrameSour
     store_->setWindowFrameSource(std::move(source));
 }
 
+void RemoteController::setWindowView(std::function<remote::ViewState()> get,
+                                     std::function<void(const remote::ViewCommand&)> set) {
+    remote::TargetStore::WindowView view;
+    view.get = [this, get = std::move(get)] {
+        if (flushQueued_) flush();
+        return get();
+    };
+    view.set = [this, set = std::move(set)](const remote::ViewCommand& command) {
+        if (flushQueued_) flush();
+        set(command);
+    };
+    store_->setWindowView(std::move(view));
+}
+
+std::optional<remote::ViewCommand> RemoteController::takePendingView(const std::string& target) {
+    remote::Target* t = store_->find(target);
+    if (!t) return std::nullopt;
+    return std::exchange(t->pendingView, std::nullopt);
+}
+
 void RemoteController::closeTarget(const QString& name) {
     const std::string n = name.toStdString();
     if (!store_->find(n)) return;
