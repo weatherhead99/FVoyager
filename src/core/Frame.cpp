@@ -1,0 +1,99 @@
+#include "fv/core/Frame.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <limits>
+
+namespace fv {
+
+// --- geometry (Geometry.h) -----------------------------------------------------
+
+Bounds pixelEdges(const PixelRect& rect) {
+    if (rect.empty()) return {};
+    return {static_cast<double>(rect.x0) - 0.5, static_cast<double>(rect.x1) + 0.5,
+            static_cast<double>(rect.y0) - 0.5, static_cast<double>(rect.y1) + 0.5, true};
+}
+
+Bounds mapBounds(const Affine2D& t, const Bounds& box) {
+    Bounds out;
+    if (!box.valid) return out;
+    for (double x : {box.xMin, box.xMax}) {
+        for (double y : {box.yMin, box.yMax}) {
+            const auto [fx, fy] = t.apply(x, y);
+            out.include(fx, fy);
+        }
+    }
+    return out;
+}
+
+Region transformed(Region region, const Affine2D& t) {
+    const Bounds mapped = mapBounds(t, Bounds{region.xMin, region.xMax, region.yMin, region.yMax, true});
+    region.xMin = mapped.xMin;
+    region.xMax = mapped.xMax;
+    region.yMin = mapped.yMin;
+    region.yMax = mapped.yMax;
+    return region;
+}
+
+// --- SourceRef / Layer ---------------------------------------------------------------
+
+std::string SourceRef::displayName() const {
+    std::string name = std::filesystem::path(path).filename().string();
+    if (hdu >= 0) name += "[" + std::to_string(hdu) + "]";
+    return name;
+}
+
+PixelRect Layer::shownPixels() const {
+    const PixelRect all{0, static_cast<long long>(width()) - 1, 0, static_cast<long long>(height()) - 1};
+    return crop ? crop->intersected(all) : all;
+}
+
+Bounds Layer::frameBounds() const {
+    return mapBounds(toFrame, pixelEdges(shownPixels()));
+}
+
+// --- Frame -------------------------------------------------------------------------
+
+Frame Frame::single(std::shared_ptr<ImageDocument> document) {
+    Frame frame;
+    Layer layer;
+    if (document) {
+        layer.name = document->provenance().hduName;
+        layer.source = SourceRef{document->provenance().path, document->provenance().hdu};
+    }
+    layer.document = std::move(document);
+    frame.layers_.push_back(std::move(layer));
+    frame.layoutName_ = "single";
+    return frame;
+}
+
+Bounds Frame::bounds() const {
+    Bounds b;
+    for (const Layer& layer : layers_)
+        if (layer.visible && layer.document) b.include(layer.frameBounds());
+    return b;
+}
+
+std::optional<Frame::Hit> Frame::hitTest(double frameX, double frameY) const {
+    for (std::size_t i = layers_.size(); i-- > 0;) {
+        const Layer& layer = layers_[i];
+        if (!layer.visible || !layer.document || !layer.toFrame.invertible()) continue;
+        const auto [x, y] = layer.toFrame.inverse().apply(frameX, frameY);
+        const auto px = static_cast<long long>(std::floor(x + 0.5));
+        const auto py = static_cast<long long>(std::floor(y + 0.5));
+        if (!layer.shownPixels().contains(px, py)) continue;
+        return Hit{i, x, y, px, py};
+    }
+    return std::nullopt;
+}
+
+std::size_t Frame::planeCount() const {
+    if (layers_.empty()) return 0;
+    std::size_t planes = std::numeric_limits<std::size_t>::max();
+    for (const Layer& layer : layers_)
+        planes = std::min(planes, layer.document ? layer.document->planeCount() : std::size_t{0});
+    return planes;
+}
+
+} // namespace fv

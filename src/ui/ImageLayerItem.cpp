@@ -8,6 +8,17 @@
 
 namespace fv::ui {
 
+namespace {
+
+/// Frame (data) -> canvas pixels for linear scales.
+QTransform frameToScreen(const QwtScaleMap& xMap, const QwtScaleMap& yMap) {
+    const double sx = (xMap.p2() - xMap.p1()) / (xMap.s2() - xMap.s1());
+    const double sy = (yMap.p2() - yMap.p1()) / (yMap.s2() - yMap.s1());
+    return QTransform(sx, 0.0, 0.0, sy, xMap.p1() - xMap.s1() * sx, yMap.p1() - yMap.s1() * sy);
+}
+
+} // namespace
+
 ImageLayerItem::ImageLayerItem() : QwtPlotItem(QStringLiteral("image")) {
     setItemAttribute(QwtPlotItem::AutoScale, true);
     setZ(0.0);
@@ -22,37 +33,53 @@ void ImageLayerItem::setImage(const QImage& image) {
     itemChanged();
 }
 
+void ImageLayerItem::setPlacement(const QTransform& toFrame, const QRectF& clip) {
+    toFrame_ = toFrame;
+    clip_ = clip;
+    itemChanged();
+}
+
+QRectF ImageLayerItem::clipRect() const {
+    const QRectF whole(-0.5, -0.5, image_.width(), image_.height());
+    return clip_.isEmpty() ? whole : clip_.intersected(whole);
+}
+
 QRectF ImageLayerItem::boundingRect() const {
     if (image_.isNull()) return QRectF(1.0, 1.0, -2.0, -2.0);   // Qwt's "invalid" rect
-    return QRectF(-0.5, -0.5, image_.width(), image_.height());
+    return toFrame_.mapRect(clipRect());
 }
 
 void ImageLayerItem::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
                           const QRectF& canvasRect) const {
-    if (image_.isNull()) return;
+    if (image_.isNull() || xMap.s1() == xMap.s2() || yMap.s1() == yMap.s2()) return;
 
+    const QTransform layerToScreen = toFrame_ * frameToScreen(xMap, yMap);   // toFrame first
+    bool invertible = false;
+    const QTransform screenToLayer = layerToScreen.inverted(&invertible);
+    if (!invertible) return;
+
+    // Whole pixels of the clip area that are on screen.
+    const QRectF visible = screenToLayer.mapRect(canvasRect).intersected(clipRect());
+    if (visible.isEmpty()) return;
     const int w = image_.width();
     const int h = image_.height();
-    const QRectF dataRect = boundingRect();
-    const QRectF visible =
-        dataRect.intersected(QwtScaleMap::invTransform(xMap, yMap, canvasRect).normalized());
-    if (visible.isEmpty()) return;
+    // The tolerance keeps rounding error at a clip edge (e.g. 521.5000001)
+    // from pulling in the neighbouring overscan column.
+    constexpr double eps = 1e-6;
+    const int x0 = std::clamp(static_cast<int>(std::floor(visible.left() + 0.5 + eps)), 0, w);
+    const int x1 = std::clamp(static_cast<int>(std::ceil(visible.right() + 0.5 - eps)), 0, w);
+    const int y0 = std::clamp(static_cast<int>(std::floor(visible.top() + 0.5 + eps)), 0, h);
+    const int y1 = std::clamp(static_cast<int>(std::ceil(visible.bottom() + 0.5 - eps)), 0, h);
+    if (x1 <= x0 || y1 <= y0) return;
 
-    // Whole pixels covering the visible area. Image rows count down from the
-    // top (highest y), data y counts up.
-    const double topY = dataRect.bottom();   // largest y in data coordinates
-    const int x0 = std::clamp(static_cast<int>(std::floor(visible.left() - dataRect.left())), 0, w);
-    const int x1 = std::clamp(static_cast<int>(std::ceil(visible.right() - dataRect.left())), 0, w);
-    const int r0 = std::clamp(static_cast<int>(std::floor(topY - visible.bottom())), 0, h);
-    const int r1 = std::clamp(static_cast<int>(std::ceil(topY - visible.top())), 0, h);
-    if (x1 <= x0 || r1 <= r0) return;
-
-    const QRect source(x0, r0, x1 - x0, r1 - r0);
-    const QRectF sourceInData(dataRect.left() + x0, topY - r1, x1 - x0, r1 - r0);
-    const QRectF target = QwtScaleMap::transform(xMap, yMap, sourceInData).normalized();
+    // Image row y is data row y, so source and target rects correspond
+    // directly in layer coordinates; the transform does the flips.
+    const QRect source(x0, y0, x1 - x0, y1 - y0);
+    const QRectF target(x0 - 0.5, y0 - 0.5, x1 - x0, y1 - y0);
 
     painter->save();
     painter->setRenderHint(QPainter::SmoothPixmapTransform, false);
+    painter->setWorldTransform(layerToScreen, /*combine=*/true);
     painter->drawImage(target, image_, source);
     painter->restore();
 }

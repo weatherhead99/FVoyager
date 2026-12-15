@@ -82,6 +82,21 @@ double applyStretch(Stretch stretch, double t) {
     return t;
 }
 
+PlaneStats planeStats(const std::vector<PlaneView>& views) {
+    PlaneStats total;
+    bool any = false;
+    for (const PlaneView& view : views) {
+        const PlaneStats s = planeStats(view);
+        total.pixelCount += s.pixelCount;
+        if (s.validCount == 0) continue;
+        total.min = any ? std::min(total.min, s.min) : s.min;
+        total.max = any ? std::max(total.max, s.max) : s.max;
+        total.validCount += s.validCount;
+        any = true;
+    }
+    return total;
+}
+
 PlaneStats planeStats(const PlaneView& view) {
     PlaneStats stats;
     if (!view.valid()) return stats;
@@ -101,19 +116,34 @@ PlaneStats planeStats(const PlaneView& view) {
 }
 
 Levels autoLevels(const PlaneView& view, AutoLevelMode mode, double lowPercent, double highPercent) {
-    if (!view.valid()) return {};
+    return autoLevels(std::vector<PlaneView>{view}, mode, lowPercent, highPercent);
+}
+
+Levels autoLevels(const std::vector<PlaneView>& views, AutoLevelMode mode, double lowPercent,
+                  double highPercent) {
+    std::vector<PlaneView> valid;
+    std::size_t totalPixels = 0;
+    for (const PlaneView& v : views) {
+        if (!v.valid()) continue;
+        valid.push_back(v);
+        totalPixels += v.pixelCount();
+    }
+    if (valid.empty()) return {};
 
     if (mode == AutoLevelMode::MinMax) {
-        const PlaneStats stats = planeStats(view);
+        const PlaneStats stats = planeStats(valid);
         if (stats.validCount == 0) return {};
         return ensureIncreasing({stats.min, stats.max});
     }
 
-    // Sample a regular grid so that at most ~kMaxPercentileSamples pixels are used.
-    const std::size_t step = sampleStep(view, kMaxPercentileSamples);
+    // Sample each plane on a regular grid; together at most ~kMaxPercentileSamples.
     std::vector<double> samples;
-    samples.reserve(std::min(view.pixelCount(), kMaxPercentileSamples + view.width + view.height));
-    forEachValid(view, step, [&](double v) { samples.push_back(v); });
+    samples.reserve(std::min(totalPixels, kMaxPercentileSamples) + 4096);
+    for (const PlaneView& v : valid) {
+        const double share = static_cast<double>(v.pixelCount()) / static_cast<double>(totalPixels);
+        const auto budget = std::max<std::size_t>(1, static_cast<std::size_t>(share * kMaxPercentileSamples));
+        forEachValid(v, sampleStep(v, budget), [&](double x) { samples.push_back(x); });
+    }
     if (samples.empty()) return {};
 
     const double low = percentileOf(samples, lowPercent);
@@ -136,6 +166,18 @@ Histogram computeHistogram(const PlaneView& view, double low, double high, std::
         ++hist.counts[bin];
     });
     return hist;
+}
+
+Histogram computeHistogram(const std::vector<PlaneView>& views, double low, double high, std::size_t bins) {
+    Histogram total;
+    total.low = low;
+    total.high = high;
+    total.counts.assign(bins, 0);
+    for (const PlaneView& view : views) {
+        const Histogram h = computeHistogram(view, low, high, bins);
+        for (std::size_t i = 0; i < bins && i < h.counts.size(); ++i) total.counts[i] += h.counts[i];
+    }
+    return total;
 }
 
 StretchedHistogram computeStretchedHistogram(const PlaneView& view, Levels levels, Stretch stretch,

@@ -7,23 +7,30 @@ add_library(fvcore SHARED
   include/fv/core/BuildInfo.h
   include/fv/core/ColorMap.h
   include/fv/core/Display.h
+  include/fv/core/Frame.h
+  include/fv/core/Geometry.h
   include/fv/core/ImageDocument.h
   include/fv/core/ImagePlane.h
+  include/fv/core/Layout.h
   include/fv/core/Metadata.h
   include/fv/core/Region.h
   include/fv/core/Render.h
   include/fv/core/io/FitsFile.h
+  include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
   PlaneAccess.h
   BuildInfo.cpp
   ColorMap.cpp
   Display.cpp
+  Frame.cpp
   ImageDocument.cpp
   ImagePlane.cpp
+  Layout.cpp
   Metadata.cpp
   Region.cpp
   Render.cpp
   io/FitsFile.cpp
+  io/FitsMosaic.cpp
   io/FitsSections.cpp)
 add_library(fv::core ALIAS fvcore)
 

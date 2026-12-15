@@ -2,11 +2,13 @@
 
 #include "fv/core/BuildInfo.h"
 #include "fv/core/io/FitsFile.h"
+#include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/ui/BuildInfo.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/HduList.h"
 #include "fv/ui/ImageView.h"
+#include "fv/ui/LayerPanel.h"
 #include "fv/ui/MetadataTable.h"
 #include "fv/ui/RegionList.h"
 
@@ -62,6 +64,27 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     regionDock_->hide();
     connect(regionList_, &ui::RegionList::regionsChanged, imageView_->canvas(), &ui::CanvasView::setRegions);
 
+    layerPanel_ = new ui::LayerPanel(this);
+    layerDock_ = new QDockWidget(tr("Layers"), this);
+    layerDock_->setObjectName(QStringLiteral("layerDock"));
+    layerDock_->setWidget(layerPanel_);
+    addDockWidget(Qt::LeftDockWidgetArea, layerDock_);
+    layerDock_->hide();
+    connect(layerPanel_, &ui::LayerPanel::layerVisibilityChanged, imageView_, &ui::ImageView::setLayerVisible);
+    connect(layerPanel_, &ui::LayerPanel::perLayerLevelsToggled, imageView_, &ui::ImageView::setPerLayerLevels);
+    connect(imageView_, &ui::ImageView::perLayerLevelsChanged, layerPanel_, &ui::LayerPanel::setPerLayerLevels);
+    connect(layerPanel_, &ui::LayerPanel::layerSelected, this, &MainWindow::showLayerHeader);
+    connect(imageView_, &ui::ImageView::layerClicked, this, [this](std::size_t layer) {
+        if (!mosaicMode_) return;
+        layerPanel_->selectLayer(layer);
+        showLayerHeader(layer);
+    });
+    connect(layerPanel_, &ui::LayerPanel::layerActivated, this, [this](std::size_t layer) {
+        // Open that layer's HDU on its own (simple mode).
+        const auto& layers = imageView_->frame().layers();
+        if (layer < layers.size()) showHdu(layers[layer].source.hdu);
+    });
+
     statusBar()->addPermanentWidget(createNavigationSelector());
     pixelInfo_ = new QLabel(this);
     statusBar()->addPermanentWidget(pixelInfo_);
@@ -109,8 +132,11 @@ QWidget* MainWindow::createNavigationSelector() {
 
 void MainWindow::createMenus() {
     QMenu* file = menuBar()->addMenu(tr("&File"));
-    QAction* open = file->addAction(tr("&Open…"), this, &MainWindow::showOpenDialog);
+    QAction* open = file->addAction(tr("&Open…"), this, [this] { showOpenDialog(false); });
     open->setShortcut(QKeySequence::Open);
+    QAction* openMosaic = file->addAction(tr("Open &Mosaic…"), this, [this] { showOpenDialog(true); });
+    openMosaic->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
+    openMosaic->setToolTip(tr("Open a file with all its image HDUs placed as one mosaic"));
     file->addSeparator();
     QAction* settings = file->addAction(tr("&Settings…"), this, &MainWindow::showSettings);
     settings->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
@@ -123,14 +149,22 @@ void MainWindow::createMenus() {
     QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
     view->addSeparator();
-    QAction* next = view->addAction(tr("&Next Image HDU"), this, [this] { stepHdu(+1); });
-    next->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageDown));
-    QAction* previous = view->addAction(tr("&Previous Image HDU"), this, [this] { stepHdu(-1); });
-    previous->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageUp));
+    mosaicAction_ = view->addAction(tr("Show All HDUs as &Mosaic"));
+    mosaicAction_->setCheckable(true);
+    mosaicAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    connect(mosaicAction_, &QAction::triggered, this, &MainWindow::toggleMosaic);
+    nextHduAction_ = view->addAction(tr("&Next Image HDU"), this, [this] { stepHdu(+1); });
+    nextHduAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageDown));
+    previousHduAction_ = view->addAction(tr("&Previous Image HDU"), this, [this] { stepHdu(-1); });
+    previousHduAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageUp));
     QAction* showHdus = hduDock_->toggleViewAction();
     showHdus->setText(tr("HDU &List"));
     showHdus->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     view->addAction(showHdus);
+    QAction* showLayers = layerDock_->toggleViewAction();
+    showLayers->setText(tr("&Layers"));
+    showLayers->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
+    view->addAction(showLayers);
     QAction* showRegions = regionDock_->toggleViewAction();
     showRegions->setText(tr("&Regions"));
     showRegions->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
@@ -142,16 +176,18 @@ void MainWindow::createMenus() {
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&About FVoyager"), this, &MainWindow::showAbout);
     help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
+    updateModeActions();
 }
 
-void MainWindow::showOpenDialog() {
+void MainWindow::showOpenDialog(bool asMosaic) {
+    // Milestone 5: several files per mosaic (multi-selection + grouping).
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Open FITS file"), lastDirectory_,
+        this, asMosaic ? tr("Open FITS file as mosaic") : tr("Open FITS file"), lastDirectory_,
         tr("FITS files (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz);;All files (*)"));
-    if (!path.isEmpty()) openFile(path);
+    if (!path.isEmpty()) openFile(path, asMosaic);
 }
 
-bool MainWindow::openFile(const QString& path) {
+bool MainWindow::openFile(const QString& path, bool asMosaic) {
     const QString name = QFileInfo(path).fileName();
     try {
         // CFITSIO takes a narrow path: UTF-8 on Linux, the ANSI code page on Windows.
@@ -164,10 +200,33 @@ bool MainWindow::openFile(const QString& path) {
 
         QApplication::setOverrideCursor(Qt::WaitCursor);
         const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+        if (asMosaic) {
+            if (io::mosaicHdus(*file).size() < 2) {
+                statusBar()->showMessage(tr("%1 has a single image; opened normally").arg(name), 8000);
+            } else {
+                auto previousFile = std::move(file_);
+                const int previousHdu = displayedHdu_;
+                file_ = std::move(file);
+                displayedHdu_ = hdu;
+                if (showMosaic()) {
+                    hduList_->setHdus(file_->hdus());
+                    hduList_->setDisplayedHdu(hdu);
+                    lastDirectory_ = QFileInfo(path).absolutePath();
+                    return true;
+                }
+                file_ = std::move(previousFile);   // keep showing what was there
+                displayedHdu_ = previousHdu;
+                updateModeActions();
+                return false;
+            }
+        }
         auto document = file->readImage(hdu);   // read before replacing the current file
 
         file_ = std::move(file);
         hduList_->setHdus(file_->hdus());
+        mosaicMode_ = false;
+        layerDock_->hide();
+        layerPanel_->clear();
         if (file_->hdus().size() > 1) hduDock_->show();
         imageView_->setDocument(document);
         header_->setMetadata(document->metadata());
@@ -175,6 +234,7 @@ bool MainWindow::openFile(const QString& path) {
         if (!regionList_->regions().empty()) regionDock_->show();
         displayedHdu_ = hdu;
         hduList_->setDisplayedHdu(hdu);
+        updateModeActions();
 
         const QString title = QString::fromStdString(document->displayName());
         setWindowTitle(tr("%1 — FVoyager").arg(title));
@@ -200,14 +260,21 @@ bool MainWindow::showHdu(int hdu) {
         auto document = file_->readImage(hdu);
 
         // Same-sized HDUs (e.g. detector amplifiers) keep the zoom and pan.
-        const auto& previous = imageView_->document();
+        const auto previous = imageView_->document();   // null in mosaic mode
         const bool sameSize = previous && previous->width() == document->width() &&
                               previous->height() == document->height();
         imageView_->setDocument(document, /*resetView=*/!sameSize);
+        if (mosaicMode_) {   // leaving mosaic mode
+            mosaicMode_ = false;
+            layerDock_->hide();
+            layerPanel_->clear();
+            if (file_->hdus().size() > 1) hduDock_->show();
+        }
         header_->setMetadata(document->metadata());
         showHeaderRegions(document->metadata());
         displayedHdu_ = hdu;
         hduList_->setDisplayedHdu(hdu);
+        updateModeActions();
 
         const QString title = QString::fromStdString(document->displayName());
         setWindowTitle(tr("%1 — FVoyager").arg(title));
@@ -222,6 +289,7 @@ bool MainWindow::showHdu(int hdu) {
 
 void MainWindow::selectHdu(int hdu) {
     if (!file_ || hdu < 0 || hdu >= static_cast<int>(file_->hdus().size())) return;
+    if (mosaicMode_) return;   // the HDU list is hidden in mosaic mode
     if (hdu == displayedHdu_) {   // back from a header-only HDU: restore the image's header
         if (imageView_->document()) header_->setMetadata(imageView_->document()->metadata());
         return;
@@ -245,8 +313,85 @@ void MainWindow::showHeaderRegions(const fv::Metadata& header) {
     regionList_->setRegions(io::headerSectionRegions(header));
 }
 
+bool MainWindow::showMosaic() {
+    if (!file_) return false;
+    try {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+        fv::Frame frame = io::loadFitsMosaic(*file_);
+        if (frame.layers().size() < 2) {
+            updateModeActions();
+            return false;
+        }
+
+        imageView_->setFrame(frame);
+        layerPanel_->setFrame(frame);
+        layerPanel_->setPerLayerLevels(imageView_->perLayerLevels());
+        regionList_->setRegions(io::frameSectionRegions(frame));
+        mosaicMode_ = true;
+        hduDock_->hide();
+        layerDock_->show();
+        if (!regionList_->regions().empty()) regionDock_->show();
+        layerPanel_->selectLayer(0);
+        showLayerHeader(0);
+        updateModeActions();
+
+        const QString name = QString::fromStdString(SourceRef{file_->path(), -1}.displayName());
+        setWindowTitle(tr("%1 (mosaic) — FVoyager").arg(name));
+        const fv::Bounds b = frame.bounds();
+        statusBar()->showMessage(tr("Mosaic of %1: %2 layers placed by %3, %4 x %5 pixels")
+                                     .arg(name)
+                                     .arg(frame.layers().size())
+                                     .arg(QString::fromStdString(frame.layoutName()))
+                                     .arg(b.xMax - b.xMin)
+                                     .arg(b.yMax - b.yMin),
+                                 10000);
+        return true;
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, tr("Could not build mosaic"), QString::fromLocal8Bit(e.what()));
+        updateModeActions();
+        return false;
+    }
+}
+
+void MainWindow::toggleMosaic(bool mosaic) {
+    if (!file_ || mosaic == mosaicMode_) {
+        updateModeActions();
+        return;
+    }
+    if (mosaic) {
+        showMosaic();
+        return;
+    }
+    // Back to simple mode: the HDU shown before, else the first layer's.
+    int hdu = displayedHdu_;
+    if (hdu < 0 && !imageView_->frame().empty()) hdu = imageView_->frame().layers().front().source.hdu;
+    if (hdu < 0) hdu = file_->defaultImageHdu();
+    displayedHdu_ = -1;   // force showHdu to reload it
+    showHdu(hdu);
+}
+
+void MainWindow::showLayerHeader(std::size_t layer) {
+    const auto& layers = imageView_->frame().layers();
+    if (!mosaicMode_ || layer >= layers.size() || !layers[layer].document) return;
+    header_->setMetadata(layers[layer].document->metadata());
+    statusBar()->showMessage(tr("Header of %1 (%2)")
+                                 .arg(QString::fromStdString(layers[layer].name),
+                                      QString::fromStdString(layers[layer].source.displayName())),
+                             5000);
+}
+
+void MainWindow::updateModeActions() {
+    if (!mosaicAction_) return;   // menus not created yet
+    const bool canMosaic = file_ && io::mosaicHdus(*file_).size() >= 2;
+    mosaicAction_->setEnabled(canMosaic);
+    mosaicAction_->setChecked(mosaicMode_);
+    nextHduAction_->setEnabled(file_ && !mosaicMode_);
+    previousHduAction_->setEnabled(file_ && !mosaicMode_);
+}
+
 void MainWindow::stepHdu(int step) {
-    if (!file_) return;
+    if (!file_ || mosaicMode_) return;
     const int hdu = hduList_->nextImageHdu(displayedHdu_, step);
     if (hdu >= 0 && hdu != displayedHdu_) showHdu(hdu);
 }
@@ -259,7 +404,7 @@ void MainWindow::dropEvent(QDropEvent* event) {
     for (const QUrl& url : event->mimeData()->urls()) {
         if (url.isLocalFile()) {
             openFile(url.toLocalFile());
-            break;   // one image per window until frames arrive (milestone 3)
+            break;   // one file per window for now; multi-file mosaics in milestone 5
         }
     }
 }

@@ -3,9 +3,11 @@
 Image viewer for FITS, HDF5 and live data from Python/Jupyter, built on Qt 6,
 Qwt and DIPlib. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
-Status: milestone 2. FVoyager opens FITS images (including multi-extension,
-gzip- and tile-compressed files and cubes) and displays them with a
-pyqtgraph-style histogram and colour-map panel. `--version` and `--self-test`
+Status: milestone 3 (mosaics of one file). FVoyager opens FITS images
+(including multi-extension, gzip- and tile-compressed files and cubes),
+shows a file's HDUs side by side as a mosaic, and displays them with a
+pyqtgraph-style histogram and colour-map panel. Next: the ZeroMQ API and
+Python client (milestone 4). `--version` and `--self-test`
 check that every dependency is wired up.
 
 ## Using it
@@ -22,6 +24,15 @@ fvoyager image.fits
   step through the image HDUs. HDUs without pixels (tables, empty
   extensions) show their header instead. Switching between same-sized HDUs
   keeps the zoom and pan; levels are re-computed for each HDU.
+- **Mosaics:** File ▸ Open Mosaic… (Ctrl+Shift+O), or View ▸ Show All HDUs
+  as Mosaic (Ctrl+M) for the open file, places all its image HDUs on one
+  canvas. Placement uses the DETSEC keywords (showing each HDU's DATASEC,
+  flipped as needed); files without them are laid out as a grid. The
+  **Layers** panel (Ctrl+L) shows the layout used and has a checkbox per
+  layer; select a layer, or click it on the image, to see its header, and
+  double-click it to open that HDU on its own. Levels are shared across
+  layers unless *Auto levels per layer* is ticked. The status bar names the
+  layer under the cursor. Ctrl+M again returns to single-HDU view.
 - **Canvas:** left-drag pans, the wheel zooms about the cursor, double-click
   (or Ctrl+0) fits the image. The status bar shows the pixel under the cursor
   as 0-based indices and 1-based FITS coordinates. The **Navigation** radio

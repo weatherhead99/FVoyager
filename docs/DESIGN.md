@@ -6,9 +6,8 @@ opens FITS and HDF5 files, receives images from live coding environments
 multi-detector mosaics on a single canvas, and runs processing defined as
 editable node graphs.
 
-Status: milestone 1 builds and runs on Linux; milestone 2 (FITS loading,
-single-image view, histogram/colour-map panel) written. Open items are listed
-at the end.
+Status: milestones 1 and 2 build and run on Linux; milestone 3 (mosaic of
+one file's HDUs) written; milestone 4 (remote API) is next. Open items are listed at the end.
 
 ## 1. Goals and constraints
 
@@ -80,10 +79,71 @@ API server can run headless (tests, batch processing, a future server mode).
 - Cursor picking: frame coordinates → topmost visible layer → detector pixel
   coordinates → value. Cut lines and ROIs may cross layers.
 
-### Mosaic layouts
-JSON files mapping (file pattern, HDU/dataset) → layer name + transform.
-ZTF (16 CCDs × 4 quadrant HDUs in raw files) is the first shipped layout.
-Plugins may contribute layouts.
+### Mosaics: many files × many HDUs
+Mosaics routinely span several files, each with several HDUs (DEIMOS
+upgrade: 8 detectors × 2 outputs; LSST: 16 amplifier HDUs per CCD file,
+9 CCDs per raft; ZTF raw: 16 files × 4 quadrants). The tool serves many
+instruments, so **nothing instrument-specific lives in fvcore/fvui**.
+
+**Layer sources.** A layer refers to its data by a `SourceRef`
+(`{path, hdu}` for files; later `{channel}` for remote images or a graph
+node), never by an open file. A shared `FitsFileCache` keeps a bounded
+number of files open (LRU). Pixels are loaded on demand (later: background
+threads feeding the tile pyramid), so a mosaic appears progressively.
+
+**Assembling a mosaic** is two generic steps, each behind an interface in
+fvcore with only instrument-neutral implementations there:
+
+1. *Grouping* (`IExposureGrouper`): which (file, HDU) sources form one
+   exposure. Built in: the user's explicit selection; all image HDUs of
+   one file; files sharing a header keyword value (configurable keyword,
+   e.g. EXPID/FRAMENO/OBSID); files matching a filename pattern with a
+   capture group for the exposure id.
+2. *Placement* (`ILayoutProvider`): a transform per source into frame
+   coordinates (offset, flips, 90° rotations, scale; affine underneath).
+   Built in: **DETSEC** (IRAF/NOAO convention: DETSEC vs. the data section
+   gives offset and flips; covers a single LSST CCD, and any instrument whose
+   DETSEC is already in mosaic coordinates) and a **grid** fallback (tiles
+   in selection order, so anything can be viewed side by side).
+
+**Instrument support** plugs in from outside the core, in two tiers:
+- *Layout descriptions* (data, no code): JSON files in a layouts directory
+  (shipped ones under `layouts/`, user ones in the config directory). Each
+  names a grouping rule and placement rules keyed on header keywords, e.g.
+  "CCD from CCDSLOT → offset table; amplifier within CCD from DETSEC".
+  Most instruments should need only this.
+- *Instrument plugins* (code, `ILayoutProvider`/`IExposureGrouper` in a
+  shared library under `plugins/instruments/<name>/`) for anything a
+  description cannot express. Until the plugin loader (milestone 9) exists
+  they are separate static libraries registered by the app at start-up,
+  so moving them to real plugins later changes no code in them.
+
+Providers are tried in order of specificity: matching instrument layout →
+DETSEC → grid. The chosen layout is shown in the Layers dock and can be
+switched by the user.
+
+**Opening.**
+- *Simple mode* (File ▸ Open, today's behaviour): one HDU at a time, HDU
+  list, header panel of that HDU. Stays the default for single images.
+- *Mosaic mode* (File ▸ Open Mosaic…, multi-file selection, or "Show all
+  HDUs as mosaic" from simple mode): grouping + placement as above, one
+  frame with many layers. A mosaic definition (sources + transforms) can be
+  saved as JSON and reopened; the remote API will create the same thing.
+- From mosaic mode, double-clicking a layer opens that HDU in simple mode.
+
+**Mosaic UI.**
+- Layers dock: tree of file → HDU with visibility checkboxes and the layout
+  in use.
+- Header panel: header of the layer under the cursor or selected in the
+  Layers dock.
+- Cursor readout: file, HDU, pixel within that HDU (0-based and FITS) and
+  value, via frame → topmost visible layer → layer pixel.
+- Regions: per-layer header regions (DATASEC, BIASSEC, …) drawn in frame
+  coordinates through the layer transform (`Region` gains a layer id).
+- Levels: shared across the frame by default (computed from a sample of
+  all layers); optional per-layer auto levels.
+- No overscan/bias correction at display time for now — deliberately left
+  for careful treatment later (processing graph).
 
 ## 4. Rendering
 
@@ -141,7 +201,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
   Regions plus handles and statistics), the remote API and region files
   (ds9 .reg). Drawn by `RegionOverlayItem` above the image layer; listed in
   the Regions dock (`RegionList`), which remembers visibility by name across
-  HDUs. In milestone 3 DETSEC also drives mosaic placement.
+  HDUs. DETSEC also drives mosaic placement (milestone 3).
 - **Planned: data-space colour strip.** A thin strip along the value axis
   of the data histogram showing colour(v) = colormap(stretch(norm(v))), so
   the data histogram also shows the effective mapping including the stretch
@@ -215,26 +275,83 @@ package config (the plugin SDK). Plugins are shared libraries loaded with
 
 ## 8. Remote API
 
-- Transport: **ZeroMQ**.
-  - `ROUTER` socket for request/reply commands.
-  - `PUB` socket for events (cursor, ROI changes, frame/layer changes,
-    graph results).
-  - Bind `tcp://127.0.0.1:<port>` by default (ZeroMQ `ipc://` is not reliable
-    on Windows). Remote kernels connect via SSH tunnel.
-- Schema: **Protobuf** (`proto/fvoyager.proto`) defines every message header.
-  This file is the language-neutral contract.
-- Images: multipart message `[header][pixel buffer]`; header carries dtype,
-  shape, strides, byte order, metadata, target frame/layer, transform. Pixel
-  data is never Protobuf-encoded.
-- Named channels: `show(arr, frame=..., layer=...)` replaces data in place and
-  preserves view state, levels and colour map.
-- Discovery & auth: on start the app writes a connection file (port, token)
-  into a per-user runtime directory; clients find it automatically. Every
-  request carries the token.
-- Exposed operations: frames/layers CRUD, data get/set, levels/colormap,
-  view state, run processors, build/run graphs, event subscription.
-- Shared memory for same-host transfers is deferred (localhost TCP ≈ 1–2 s
-  for a full ZTF mosaic is acceptable).
+The language-neutral way for Python (and later other languages) to send
+images to viewers and get results back. Built in milestone 4.
+
+### Sockets and message flow
+Each viewer binds three ZeroMQ sockets:
+
+| Socket | Pattern | Use |
+|---|---|---|
+| command | `ROUTER` (client: `DEALER`) | request/reply: show, set levels, list frames, get regions, get data, run processors, … |
+| data | `PULL` (client: `PUSH`) | one-way image streaming (camera feeds, live processing); **latest wins** per target: if frames arrive faster than they are shown, older ones are dropped |
+| events | `PUB` (client: `SUB`) | notifications: frame/layer added or changed, regions/ROIs changed, cursor (throttled), processor results ready |
+
+- **Schema:** Protobuf (`proto/fvoyager/v1/*.proto`) defines every message
+  header — the language-neutral contract. A `Hello` handshake exchanges
+  protocol versions; unknown fields are ignored (proto3), so minor
+  additions do not break old clients.
+- **Arrays** travel as multipart messages `[header][buffer]…`: the header
+  gives dtype, shape, strides, byte order, metadata and target; buffers are
+  raw bytes, never Protobuf-encoded, and are sent zero-copy on both sides
+  where possible. Several arrays (e.g. a mosaic's layers) go in one message
+  with one buffer each.
+- **Both directions:** the same array encoding is used for replies, so
+  Python can read back layer data, ROI contents and processor outputs.
+  Regions (and later ROIs) come back as structured messages (shape, bounds
+  in frame and layer coordinates, name, source, style).
+- **Threading in the app:** a server thread owns the sockets and decodes
+  messages, building `dip::Image`s off the GUI thread; commands are then
+  applied on the GUI thread via queued calls; replies go back through the
+  server thread. The UI never blocks on the network.
+
+### Targets
+- `show(arr, name="dark")` targets a named frame: it is created on first
+  use and updated in place afterwards, keeping view state, levels and colour
+  map (latest-wins for streams). A named frame with several layers is a
+  mosaic: arrays are placed by an explicit transform per layer or by the
+  grid/DETSEC layouts (FITS-like headers can be sent as metadata).
+- Until multiple frames per window exist, a named target maps to the
+  window's frame (simple mode for one array, mosaic for several);
+  the API already carries frame and layer names so clients do not change.
+
+### Viewers, discovery and remote hosts
+- **One viewer per machine** is the usual case; **several viewers** are
+  supported: each gets a name (default `fvoyager`, then `fvoyager-2`, …,
+  or set with `--name`) and its own ports (ephemeral by default, or fixed
+  with `--port`).
+- **Connection files**, like Jupyter's: on start a viewer writes
+  `<runtime dir>/fvoyager/viewer-<name>.json` (ports, host, protocol
+  version, pid, auth key) readable only by the user, and removes it on exit.
+  Runtime dir: `$XDG_RUNTIME_DIR` on Linux, `%LOCALAPPDATA%` on Windows.
+  `fv.connect()` picks the only viewer, or the named one, or the most
+  recently started; stale files (dead pid) are ignored and cleaned up.
+- **Local** viewers bind `tcp://127.0.0.1` only (ZeroMQ `ipc://` is not
+  reliable on Windows).
+- **Remote hosts** (viewer on a desktop, kernel on a cluster or vice versa)
+  — two supported ways:
+  1. *SSH tunnel* (default, nothing exposed): `fv.connect(ssh="user@host")`
+     reads the remote connection file over SSH and forwards the ports.
+  2. *Direct, encrypted:* the viewer started with `--listen 0.0.0.0` (or a
+     given interface) uses ZeroMQ **CURVE** (encryption + public-key
+     authentication). Its public key goes in the connection file; clients
+     authorise with keys listed in `~/.config/FVoyager/authorized_keys`.
+     Unauthenticated non-local binding is refused.
+- Every request carries the connection's auth key even on localhost, so
+  another user on a shared machine cannot drive your viewer.
+
+### Exposed operations (grouped)
+- Session: hello, list viewers' frames/layers, close.
+- Data: show/update arrays (command or stream), get layer data (current
+  plane or whole cube), set metadata.
+- Display: levels (manual/auto mode), stretch, colour map, view (centre,
+  zoom), navigation.
+- Regions/ROIs: list, get (with statistics later), add/update/remove from
+  Python (e.g. draw a box computed in a notebook), events on change.
+- Processing (later milestones): run a processor on a layer or ROI, run a
+  graph; results returned as arrays or shown as new layers.
+- Shared memory for same-host transfers stays deferred (localhost TCP
+  ≈ 1–2 s for a full ZTF mosaic is acceptable).
 
 ## 9. Python
 
@@ -254,6 +371,19 @@ fv.run("median", layer="ccd07", size=5)
 - **In-process backend** (embedded console): zero-copy numpy views of
   `dip::Image` buffers; `with layer.edit():` auto-refreshes on exit.
 - **ZeroMQ backend** (Jupyter, scripts): same API over the remote protocol.
+
+Connecting and reading back (ZeroMQ backend):
+
+```python
+v = fv.connect()                      # the local viewer (connection file)
+v = fv.connect(name="fvoyager-2")     # one of several viewers
+v = fv.connect(ssh="me@desktop")      # remote viewer via SSH tunnel
+v.show(arr, name="dark")              # create or update in place
+for r in v.frame("dark").regions():   # header sections, later ROIs
+    print(r.name, r.bounds, r.layer)
+cut = v.frame("dark").roi("box1").data   # numpy array of the ROI pixels
+v.on("regions_changed", callback)     # events, on a background thread
+```
 
 ### Embedded interpreter
 - CPython embedded via pybind11; **PyDIP** built from the same DIPlib source
@@ -308,12 +438,25 @@ tests/
 1. Build skeleton: CMake + Conan + FindQwt, empty app, CI on Linux and Windows.
 2. Core model + FITS loading + single-layer canvas with pyqtgraph-style
    histogram/gradient.
-3. Tile pyramid renderer; multi-layer frames; ZTF layout.
-4. HDF5 loader and dataset browser.
-5. ZeroMQ API + Python client (Jupyter workflow).
-6. Embedded Python console + PyDIP.
-7. Plugin SDK; histogram and cut-line plugins.
-8. Processing graph core + executor; node editor UI.
+3. Mosaics of one file: Frame/Layer model and multi-layer canvas;
+   `SourceRef`; DETSEC and grid placement; File ▸ Open Mosaic… and "Show
+   all HDUs as mosaic"; Layers dock, per-layer cursor readout, header and
+   regions; shared/per-layer levels. Target: a single LSST CCD (16 HDUs).
+   *(Written; formerly "3a".)*
+4. **ZeroMQ API + Python client** (Jupyter workflow, §8–9): show/stream
+   arrays to named targets, read back regions, ROIs and layer data, events;
+   several viewers, connection files, SSH tunnels and CURVE for remote
+   hosts. Moved forward: the Python/ZMQ integration is the priority.
+5. Multi-file mosaics: grouping/placement registry; JSON layout
+   descriptions; multi-file Open Mosaic…; instrument plugin directory;
+   save/load mosaic definitions. Target: DEIMOS upgrade (8 detectors × 2
+   outputs). *(Formerly "3b".)*
+6. Tile pyramid, `FitsFileCache` and background loading, so large mosaics
+   (ZTF, DEIMOS at full resolution) stay interactive. *(Formerly "3c".)*
+7. Embedded Python console + PyDIP.
+8. HDF5 loader and dataset browser.
+9. Plugin SDK; histogram and cut-line plugins.
+10. Processing graph core + executor; node editor UI.
 
 ### Milestone 2 implementation notes
 - `fv::io::FitsFile` wraps CFITSIO directly (not CCfits) and reads pixels
@@ -326,22 +469,46 @@ tests/
   panner drags a snapshot of the canvas and only redraws on release. Ours
   updates the axes on every move and coalesces replots to one per event-loop
   pass. Each replot redraws the visible image region; for zoomed-out large
-  images that is a full-image downscale per frame, which milestone 3's tile
+  images that is a full-image downscale per frame, which milestone 6's tile
   pyramid makes cheap. Until then File ▸ Settings… can switch back to the
   snapshot panner (`CanvasView::setLivePanning`).
 - User preferences live in `fv::app::AppSettings` (QSettings, organisation
   and application "FVoyager"), edited in `SettingsDialog`.
 - The main window keeps the `FitsFile` open while it is shown; the HDU list
-  dock (`fv::ui::HduList`) switches HDUs. Milestone 3 replaces this with
-  loading several HDUs as layers of one frame.
+  dock (`fv::ui::HduList`) switches HDUs; milestone 3 added mosaic mode, with
+  several HDUs as layers of one frame.
 - Rendering (`fv::renderPlane`) folds stretch + colour map into a 4096-entry
   table; one full-resolution ARGB image per view. Level dragging re-renders
   the whole plane (coalesced per event-loop pass); on very large detectors
-  this is the main thing milestone 3's tile pyramid fixes.
+  this is the main thing milestone 6's tile pyramid fixes.
 - `fvcore`/`fvui` are built with hidden symbol visibility on Linux too, so a
   missing export macro fails the Linux build instead of only Windows.
 - CFITSIO takes narrow paths: non-ANSI file names on Windows will need
   attention (short path names or a wide-char open) before release.
+
+### Milestone 3 implementation notes
+- Core: `Affine2D`/`PixelRect`/`Bounds` (Geometry.h), `Frame`/`Layer`/
+  `SourceRef` (Frame.h), `ILayoutProvider` with `DetsecLayout` and
+  `GridLayout` plus `autoLayout` (Layout.h), and `io::loadFitsMosaic` /
+  `io::frameSectionRegions` (FitsMosaic.h). Simple mode is
+  `Frame::single(document)`: one code path for both modes.
+- DETSEC placement shows only DATASEC pixels (crop), so overscan/prescan
+  never overlap neighbouring outputs. Binning (DETSEC longer than DATASEC)
+  scales the layer.
+- Each layer is rendered to its own ARGB image (`flipY = false`: image row
+  = data row) and drawn by an `ImageLayerItem` through layer→frame→screen
+  `QTransform`s, visible pixels only. All layers are re-rendered on a level
+  change; fine for a CCD (18 Mpix), milestone 6's pyramid fixes larger
+  frames.
+- Statistics, histograms and auto levels cover the visible layers
+  (multi-plane overloads in Display.h); per-layer auto levels are an option,
+  and dragging the shared levels switches it off.
+- Regions in a mosaic are grouped by name in the Regions dock (one row
+  toggles e.g. every DATASEC). Regions of hidden layers stay visible.
+- All of a file's HDUs are read up front (no `FitsFileCache` yet); lazy and
+  background loading come with milestone 6.
+- Checked against the LSST E2V test file: 16 segments tile 4096 × 4004
+  exactly (no gaps or overlaps).
 
 ## 12. Open items
 
@@ -357,7 +524,7 @@ tests/
 - Downsampling method for the pyramid (mean vs. max vs. decimation; possibly
   selectable, since max preserves point sources).
 - Python node execution model in graphs (GIL contention with the console).
-- PyDIP (milestone 6) adds DIPlib's bundled copy of pybind11 via
+- PyDIP (milestone 7) adds DIPlib's bundled copy of pybind11 via
   `add_subdirectory`, which will clash with the pybind11 that FVoyager fetches.
   Resolve by using DIPlib's copy, or by patching/pre-defining the targets.
 - Conan package versions in `conanfile.py` are pinned from memory; confirm

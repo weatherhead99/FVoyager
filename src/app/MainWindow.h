@@ -6,6 +6,7 @@
 
 #include <memory>
 
+class QAction;
 class QDockWidget;
 class QLabel;
 
@@ -20,6 +21,7 @@ class FitsFile;
 namespace fv::ui {
 class HduList;
 class ImageView;
+class LayerPanel;
 class MetadataTable;
 class RegionList;
 } // namespace fv::ui
@@ -33,10 +35,11 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
-    /// Opens a FITS file and shows its default image HDU; the HDU list
-    /// switches between HDUs afterwards. Errors are reported in a message
-    /// box and leave the current file shown. Returns true on success.
-    bool openFile(const QString& path);
+    /// Opens a FITS file in simple mode: its default image HDU, with the
+    /// HDU list to switch between HDUs. With asMosaic, all its image HDUs
+    /// are shown as one mosaic frame instead. Errors are reported in a
+    /// message box and leave the current file shown. Returns true on success.
+    bool openFile(const QString& path, bool asMosaic = false);
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -45,7 +48,7 @@ protected:
 private:
     void createMenus();
     QWidget* createNavigationSelector();
-    void showOpenDialog();
+    void showOpenDialog(bool asMosaic);
     void showAbout();
     void showSettings();
     void applySettings();
@@ -61,6 +64,14 @@ private:
     /// Regions defined by the displayed image's header (DATASEC, …).
     void showHeaderRegions(const fv::Metadata& header);
 
+    /// Mosaic mode: all image HDUs of the open file as one frame.
+    bool showMosaic();
+    /// Switches between simple mode (displayed HDU) and mosaic mode.
+    void toggleMosaic(bool mosaic);
+    /// Header panel shows the given mosaic layer's header.
+    void showLayerHeader(std::size_t layer);
+    void updateModeActions();
+
     ui::ImageView* imageView_ = nullptr;
     ui::MetadataTable* header_ = nullptr;
     QDockWidget* headerDock_ = nullptr;
@@ -69,9 +80,15 @@ private:
     QDockWidget* hduDock_ = nullptr;
     ui::RegionList* regionList_ = nullptr;
     QDockWidget* regionDock_ = nullptr;
+    ui::LayerPanel* layerPanel_ = nullptr;
+    QDockWidget* layerDock_ = nullptr;
+    QAction* mosaicAction_ = nullptr;
+    QAction* nextHduAction_ = nullptr;
+    QAction* previousHduAction_ = nullptr;
 
     std::unique_ptr<io::FitsFile> file_;   // kept open while shown
-    int displayedHdu_ = -1;
+    int displayedHdu_ = -1;       // simple mode
+    bool mosaicMode_ = false;
     QString lastDirectory_;
     AppSettings settings_;
 };

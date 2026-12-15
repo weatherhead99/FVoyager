@@ -38,10 +38,16 @@ struct PlaneStats {
 };
 
 FV_CORE_EXPORT PlaneStats planeStats(const PlaneView& view);
+/// Combined over several planes (e.g. the layers of a mosaic).
+FV_CORE_EXPORT PlaneStats planeStats(const std::vector<PlaneView>& views);
 
 /// Levels for display. Percentile mode samples at most ~1M pixels, so it
 /// stays fast on large detectors. Always returns low < high.
 FV_CORE_EXPORT Levels autoLevels(const PlaneView& view, AutoLevelMode mode,
+                                 double lowPercent = 0.5, double highPercent = 99.5);
+/// Levels for several planes together; the sample budget is shared in
+/// proportion to their sizes.
+FV_CORE_EXPORT Levels autoLevels(const std::vector<PlaneView>& views, AutoLevelMode mode,
                                  double lowPercent = 0.5, double highPercent = 99.5);
 
 struct Histogram {
@@ -56,6 +62,9 @@ struct Histogram {
 /// Histogram of valid pixels in [low, high] (values outside are ignored;
 /// `high` falls in the last bin).
 FV_CORE_EXPORT Histogram computeHistogram(const PlaneView& view, double low, double high, std::size_t bins);
+/// Sum of the histograms of several planes.
+FV_CORE_EXPORT Histogram computeHistogram(const std::vector<PlaneView>& views, double low, double high,
+                                          std::size_t bins);
 
 /// Distribution of pixels over the colour map: the histogram of
 /// t = stretch((v - low) / (high - low)) for pixels inside the levels, with
@@ -69,6 +78,16 @@ struct StretchedHistogram {
 
     double belowFraction() const { return total ? static_cast<double>(below) / static_cast<double>(total) : 0.0; }
     double aboveFraction() const { return total ? static_cast<double>(above) / static_cast<double>(total) : 0.0; }
+
+    /// Adds another histogram with the same bin count (e.g. another layer,
+    /// possibly with its own levels). An empty histogram takes the other's bins.
+    void add(const StretchedHistogram& other) {
+        if (counts.empty()) counts.assign(other.counts.size(), 0);
+        for (std::size_t i = 0; i < counts.size() && i < other.counts.size(); ++i) counts[i] += other.counts[i];
+        below += other.below;
+        above += other.above;
+        total += other.total;
+    }
 };
 
 /// Samples at most ~maxSamples pixels on a regular grid, like autoLevels,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fv/core/Frame.h"
 #include "fv/core/ImageDocument.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Render.h"
@@ -9,6 +10,7 @@
 #include <QWidget>
 
 #include <memory>
+#include <vector>
 
 class QLabel;
 class QSlider;
@@ -18,20 +20,33 @@ namespace fv::ui {
 class CanvasView;
 class HistogramLUTWidget;
 
-/// One image with its display controls, like pyqtgraph's ImageView: the
+/// One frame with its display controls, like pyqtgraph's ImageView: the
 /// canvas, the histogram/colour-map panel on the right and, for cubes, a
-/// plane slider underneath.
+/// plane slider underneath. A frame holds one layer (simple mode) or many
+/// placed layers (mosaic mode); colour map and stretch are always shared,
+/// levels are shared or per layer.
 class FV_UI_EXPORT ImageView : public QWidget {
     Q_OBJECT
 
 public:
     explicit ImageView(QWidget* parent = nullptr);
 
-    /// Shows a document: first plane, auto levels (percentile). The view is
-    /// fitted to the image unless resetView is false (e.g. when switching
-    /// between same-sized HDUs, to keep the zoom and pan).
+    /// Simple mode: shows one document (first plane, auto levels). The view
+    /// is fitted unless resetView is false (e.g. when switching between
+    /// same-sized HDUs, to keep the zoom and pan). Null clears the view.
     void setDocument(std::shared_ptr<fv::ImageDocument> document, bool resetView = true);
-    const std::shared_ptr<fv::ImageDocument>& document() const { return document_; }
+    /// The document in simple mode (a one-layer frame); null otherwise.
+    std::shared_ptr<fv::ImageDocument> document() const;
+
+    /// Shows a frame (mosaic mode): first plane, auto levels over all layers.
+    void setFrame(fv::Frame frame, bool resetView = true);
+    const fv::Frame& frame() const { return frame_; }
+
+    void setLayerVisible(std::size_t layer, bool visible);
+
+    /// Per-layer auto levels instead of one set of levels for the frame.
+    bool perLayerLevels() const { return perLayerLevels_; }
+    void setPerLayerLevels(bool enabled);
 
     std::size_t plane() const { return plane_; }
     void setPlane(std::size_t plane);
@@ -41,11 +56,17 @@ public:
 
 signals:
     /// Human-readable cursor position and pixel value; empty when the
-    /// cursor leaves the canvas.
+    /// cursor is not over any layer.
     void pixelInfoChanged(const QString& text);
+    /// A layer was clicked on the canvas (index into frame().layers()).
+    void layerClicked(std::size_t layer);
+    /// Per-layer levels were switched off by dragging the shared levels.
+    void perLayerLevelsChanged(bool enabled);
 
 private:
     void showPlane(bool resetView, bool resetLevels);
+    void computeAutoLevels(fv::AutoLevelMode mode);
+    std::vector<fv::PlaneView> visibleViews() const;
     void updateHistogram();
     /// Recomputes the stretched histogram if levels, stretch or plane changed.
     void updateStretchedHistogram();
@@ -59,12 +80,15 @@ private:
     QSlider* planeSlider_ = nullptr;
     QLabel* planeLabel_ = nullptr;
 
-    std::shared_ptr<fv::ImageDocument> document_;
+    fv::Frame frame_;
+    std::vector<fv::PlaneView> views_;   // one per layer, current plane
     std::size_t plane_ = 0;
-    fv::PlaneView view_;
-    fv::DisplaySettings settings_;
+    fv::DisplaySettings settings_;       // shared levels, stretch, colour map
+    bool perLayerLevels_ = false;
+    std::vector<fv::Levels> layerLevels_;   // used when perLayerLevels_
+
     bool renderQueued_ = false;
-    bool stretchedDirty_ = true;   // plane changed since the last stretched histogram
+    bool stretchedDirty_ = true;   // data, visibility or per-layer levels changed
     fv::Levels stretchedLevels_;
     fv::Stretch stretchedStretch_ = fv::Stretch::Linear;
 };

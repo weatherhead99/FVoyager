@@ -10,6 +10,7 @@ add_library(fvui SHARED
   include/fv/ui/HistogramLUTWidget.h
   include/fv/ui/ImageLayerItem.h
   include/fv/ui/ImageView.h
+  include/fv/ui/LayerPanel.h
   include/fv/ui/MetadataTable.h
   include/fv/ui/RegionList.h
   include/fv/ui/RegionOverlayItem.h
@@ -20,6 +21,7 @@ add_library(fvui SHARED
   HistogramLUTWidget.cpp
   ImageLayerItem.cpp
   ImageView.cpp
+  LayerPanel.cpp
   MetadataTable.cpp
   RegionList.cpp
   RegionOverlayItem.cpp)

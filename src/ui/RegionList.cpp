@@ -6,7 +6,9 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QSignalBlocker>
+#include <QStringList>
 
+#include <algorithm>
 #include <utility>
 
 namespace fv::ui {
@@ -26,6 +28,8 @@ QIcon swatch(const fv::Region& region) {
     return QIcon(pixmap);
 }
 
+constexpr int kMaxTooltipLines = 20;
+
 } // namespace
 
 RegionList::RegionList(QWidget* parent) : QTreeWidget(parent) {
@@ -41,13 +45,10 @@ RegionList::RegionList(QWidget* parent) : QTreeWidget(parent) {
 
     connect(this, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
         if (column != Name) return;
-        const auto index = static_cast<std::size_t>(indexOfTopLevelItem(item));
-        if (index >= regions_.size()) return;
-        const bool visible = item->checkState(Name) == Qt::Checked;
-        if (regions_[index].visible == visible) return;
-        regions_[index].visible = visible;
-        chosenVisibility_[regions_[index].name] = visible;
-        emit regionsChanged(regions_);
+        const auto row = static_cast<std::size_t>(indexOfTopLevelItem(item));
+        if (row >= names_.size()) return;
+        // Partially checked (mixed) rows become fully on when clicked.
+        setVisible(names_[row], item->checkState(Name) != Qt::Unchecked);
     });
 }
 
@@ -64,15 +65,47 @@ void RegionList::setRegions(std::vector<fv::Region> regions) {
 void RegionList::rebuild() {
     const QSignalBlocker blocker(this);
     clear();
-    for (const fv::Region& r : regions_) {
+    names_.clear();
+    for (const fv::Region& r : regions_)
+        if (std::find(names_.begin(), names_.end(), r.name) == names_.end()) names_.push_back(r.name);
+
+    for (const std::string& name : names_) {
+        std::size_t count = 0;
+        std::size_t shown = 0;
+        const fv::Region* first = nullptr;
+        QStringList descriptions;
+        for (const fv::Region& r : regions_) {
+            if (r.name != name) continue;
+            if (!first) first = &r;
+            ++count;
+            if (r.visible) ++shown;
+            if (descriptions.size() < kMaxTooltipLines) descriptions << QString::fromStdString(r.description);
+        }
+        if (count > static_cast<std::size_t>(kMaxTooltipLines)) descriptions << tr("… %1 more").arg(count - kMaxTooltipLines);
+
         auto* item = new QTreeWidgetItem(this);
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
-        item->setCheckState(Name, r.visible ? Qt::Checked : Qt::Unchecked);
-        item->setIcon(Name, swatch(r));
-        item->setText(Name, QString::fromStdString(r.name));
-        item->setText(Description, QString::fromStdString(r.description));
-        item->setText(Source, QString::fromStdString(r.source));
+        item->setCheckState(Name, shown == 0 ? Qt::Unchecked : shown == count ? Qt::Checked : Qt::PartiallyChecked);
+        item->setIcon(Name, swatch(*first));
+        item->setText(Name, QString::fromStdString(name));
+        item->setText(Description, count == 1 ? QString::fromStdString(first->description) : tr("%1 regions").arg(count));
+        item->setText(Source, QString::fromStdString(first->source));
+        item->setToolTip(Description, descriptions.join(QLatin1Char('\n')));
     }
+}
+
+void RegionList::setVisible(const std::string& name, bool visible) {
+    for (fv::Region& r : regions_)
+        if (r.name == name) r.visible = visible;
+    chosenVisibility_[name] = visible;
+    // Update the row in place (this runs inside its itemChanged signal, so
+    // it must not be deleted); a partially checked row becomes definite.
+    const auto row = std::find(names_.begin(), names_.end(), name) - names_.begin();
+    if (QTreeWidgetItem* item = topLevelItem(static_cast<int>(row))) {
+        const QSignalBlocker blocker(this);
+        item->setCheckState(Name, visible ? Qt::Checked : Qt::Unchecked);
+    }
+    emit regionsChanged(regions_);
 }
 
 void RegionList::setAllVisible(bool visible) {

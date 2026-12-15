@@ -11,12 +11,14 @@
 
 namespace fv::ui {
 
-/// Lists regions with a visibility checkbox and colour swatch each, plus
-/// their description (e.g. the section value) and source. Right-click for
-/// Show all / Hide all.
+/// Lists regions grouped by name, one row per name with a visibility
+/// checkbox and colour swatch: in a mosaic, "DATASEC" toggles the DATASEC of
+/// every layer at once. Single regions show their description (e.g. the
+/// section value); groups show their count, with the descriptions in the
+/// tooltip. Right-click for Show all / Hide all.
 ///
-/// Visibility the user chooses is remembered by region name, so switching
-/// to another HDU with the same keywords (DATASEC, BIASSEC, …) keeps it.
+/// Visibility the user chooses is remembered by name, so switching to
+/// another HDU or mosaic with the same keywords keeps it.
 class FV_UI_EXPORT RegionList : public QTreeWidget {
     Q_OBJECT
 
@@ -36,9 +38,11 @@ protected:
 
 private:
     void rebuild();
+    void setVisible(const std::string& name, bool visible);
     void setAllVisible(bool visible);
 
     std::vector<fv::Region> regions_;
+    std::vector<std::string> names_;                 // one per row, first-seen order
     std::map<std::string, bool> chosenVisibility_;   // by region name
 };
 

@@ -2,7 +2,7 @@
 //
 // Milestone 1 placeholder: only verifies the protoc toolchain. The real
 // protocol (frames, layers, image transfer headers, events) lands in
-// milestone 5. See docs/DESIGN.md §8.
+// milestone 4. See docs/DESIGN.md §8.
 
 syntax = "proto3";
 

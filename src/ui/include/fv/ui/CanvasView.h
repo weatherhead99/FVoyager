@@ -5,7 +5,10 @@
 
 #include <QImage>
 #include <QPointF>
+#include <QRectF>
+#include <QTransform>
 #include <optional>
+#include <vector>
 #include <qwt_plot.h>
 #include <qwt_scale_map.h>
 
@@ -24,20 +27,30 @@ enum class NavigationMode {
     RightDragZoom,   ///< also: right-drag zooms about the press point (right/up = in)
 };
 
-/// The image canvas of one frame: a QwtPlot with square pixels.
-/// Milestone 3 adds multiple layers (docs/DESIGN.md §4).
+/// One rendered layer for the canvas (see ImageLayerItem for conventions:
+/// image row y = data row y; clip in layer data coordinates, empty = all).
+struct CanvasLayer {
+    QImage image;
+    QTransform toFrame;
+    QRectF clip;
+    bool visible = true;
+};
+
+/// The canvas of one frame: a QwtPlot with square pixels showing any number
+/// of placed layers, plus region overlays (docs/DESIGN.md §3–4).
 class FV_UI_EXPORT CanvasView : public QwtPlot {
     Q_OBJECT
 
 public:
     explicit CanvasView(QWidget* parent = nullptr);
 
-    /// Shows an image (row 0 = top). resetView zooms to fit it; otherwise
-    /// the current view is kept (e.g. after a level change).
-    void setImage(const QImage& image, bool resetView);
+    /// Shows the layers, in drawing order (later ones on top). resetView
+    /// zooms to fit them; otherwise the view is kept (e.g. after a level
+    /// change).
+    void setLayers(const std::vector<CanvasLayer>& layers, bool resetView);
     void clearImage();
 
-    /// Fits the whole image in the canvas, keeping pixels square.
+    /// Fits all visible layers in the canvas, keeping pixels square.
     void zoomToFit();
 
     /// Regions drawn over the image (invisible ones are kept but skipped).
@@ -57,6 +70,8 @@ signals:
     /// Cursor position in data coordinates (pixel centres are integers).
     void cursorMoved(QPointF position);
     void cursorLeft();
+    /// Left click without dragging, in frame coordinates.
+    void clicked(QPointF position);
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -68,7 +83,9 @@ private:
     /// per event-loop pass (used while dragging, where moves come in bursts).
     void setView(double xMin, double xMax, double yMin, double yMax, bool deferred = false);
 
-    ImageLayerItem* layer_ = nullptr;
+    QRectF layersBounds() const;
+
+    std::vector<ImageLayerItem*> layers_;
     RegionOverlayItem* regions_ = nullptr;
     QwtPlotTextLabel* placeholder_ = nullptr;
     bool fitPending_ = false;
@@ -89,6 +106,7 @@ private:
         double xMin = 0, xMax = 0, yMin = 0, yMax = 0;
     };
     std::optional<Pan> pan_;
+    std::optional<QPointF> leftPress_;   // canvas position, for click detection
     bool replotQueued_ = false;
     bool livePanning_ = true;
     QwtPlotPanner* panner_ = nullptr;   // used when livePanning_ is off

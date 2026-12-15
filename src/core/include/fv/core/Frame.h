@@ -1,0 +1,80 @@
+#pragma once
+// A frame is one canvas: layers of images placed in a common coordinate
+// system (docs/DESIGN.md §3). Simple mode is a frame with one layer.
+
+#include "fv/core/Geometry.h"
+#include "fv/core/ImageDocument.h"
+#include "fv/core/export.h"
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace fv {
+
+/// Where a layer's data comes from. Files: path + 0-based HDU. Later also
+/// remote channels and graph nodes.
+struct FV_CORE_EXPORT SourceRef {
+    std::string path;
+    int hdu = -1;
+
+    /// e.g. "file.fits[3]"
+    std::string displayName() const;
+    friend bool operator==(const SourceRef&, const SourceRef&) = default;
+};
+
+struct FV_CORE_EXPORT Layer {
+    std::string name;   ///< e.g. EXTNAME "Segment05"
+    SourceRef source;
+    std::shared_ptr<ImageDocument> document;
+
+    Affine2D toFrame;                 ///< layer data coords -> frame coords
+    std::optional<PixelRect> crop;    ///< pixels shown (e.g. DATASEC); all if unset
+    bool visible = true;
+
+    std::size_t width() const { return document ? document->width() : 0; }
+    std::size_t height() const { return document ? document->height() : 0; }
+    /// The pixels drawn: crop clipped to the image, or the whole image.
+    PixelRect shownPixels() const;
+    /// Frame-coordinate bounding box of the shown pixels.
+    Bounds frameBounds() const;
+};
+
+class FV_CORE_EXPORT Frame {
+public:
+    Frame() = default;
+    /// Simple mode: one layer, identity placement.
+    static Frame single(std::shared_ptr<ImageDocument> document);
+
+    std::vector<Layer>& layers() { return layers_; }
+    const std::vector<Layer>& layers() const { return layers_; }
+    bool empty() const { return layers_.empty(); }
+
+    /// Name of the layout that placed the layers, e.g. "DETSEC", "grid".
+    const std::string& layoutName() const { return layoutName_; }
+    void setLayoutName(std::string name) { layoutName_ = std::move(name); }
+
+    /// Bounding box of all visible layers in frame coordinates.
+    Bounds bounds() const;
+
+    struct Hit {
+        std::size_t layer = 0;
+        double x = 0.0;   ///< layer data coordinates
+        double y = 0.0;
+        long long pixelX = 0;   ///< nearest pixel in the layer
+        long long pixelY = 0;
+    };
+    /// Topmost (last) visible layer whose shown pixels contain the frame
+    /// point, with the point in that layer's coordinates.
+    std::optional<Hit> hitTest(double frameX, double frameY) const;
+
+    /// Planes common to all layers (minimum plane count); 0 if empty.
+    std::size_t planeCount() const;
+
+private:
+    std::vector<Layer> layers_;
+    std::string layoutName_;
+};
+
+} // namespace fv

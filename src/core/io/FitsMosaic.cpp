@@ -1,0 +1,58 @@
+#include "fv/core/io/FitsMosaic.h"
+
+#include "fv/core/io/FitsSections.h"
+
+#include <utility>
+
+namespace fv::io {
+
+std::vector<int> mosaicHdus(const FitsFile& file) {
+    std::vector<int> hdus;
+    for (const FitsHduInfo& info : file.hdus())
+        if (info.hasImageData() && info.axes.size() >= 2) hdus.push_back(info.index);
+    return hdus;
+}
+
+Frame loadFitsMosaic(FitsFile& file, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
+    Frame frame;
+    for (int hdu : mosaicHdus(file)) {
+        Layer layer;
+        layer.document = file.readImage(hdu);
+        const std::string& extName = file.hdus()[static_cast<std::size_t>(hdu)].extName;
+        layer.name = extName.empty() ? "HDU " + std::to_string(hdu) : extName;
+        layer.source = SourceRef{file.path(), hdu};
+        frame.layers().push_back(std::move(layer));
+    }
+
+    std::vector<LayoutInput> inputs;
+    inputs.reserve(frame.layers().size());
+    for (const Layer& layer : frame.layers())
+        inputs.push_back({&layer.document->metadata(), layer.width(), layer.height()});
+    LayoutResult layout = autoLayout(inputs, providers);
+    for (std::size_t i = 0; i < frame.layers().size() && i < layout.placements.size(); ++i) {
+        frame.layers()[i].toFrame = layout.placements[i].toFrame;
+        frame.layers()[i].crop = layout.placements[i].crop;
+    }
+    frame.setLayoutName(std::move(layout.name));
+    return frame;
+}
+
+std::vector<Region> frameSectionRegions(const Frame& frame) {
+    std::vector<Region> out;
+    const bool detsecFrame = frame.layoutName() == "DETSEC";
+    for (const Layer& layer : frame.layers()) {
+        if (!layer.document) continue;
+        for (Region r : headerSectionRegions(layer.document->metadata())) {
+            r.description = layer.name + "  " + r.description;
+            if (isImageFrameSection(r.name)) {
+                out.push_back(transformed(std::move(r), layer.toFrame));
+            } else if (r.name == "DETSEC" && detsecFrame) {
+                r.style.dashed = false;   // this frame *is* the detector frame
+                out.push_back(std::move(r));
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace fv::io

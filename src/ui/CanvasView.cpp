@@ -30,8 +30,6 @@ CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
     setAxisScale(QwtAxis::XBottom, -0.5, 1023.5);
     setAxisScale(QwtAxis::YLeft, -0.5, 1023.5);
 
-    layer_ = new ImageLayerItem;
-    layer_->attach(this);
     regions_ = new RegionOverlayItem;
     regions_->attach(this);
 
@@ -50,9 +48,32 @@ CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
     canvas()->installEventFilter(this);
 }
 
-void CanvasView::setImage(const QImage& image, bool resetView) {
-    layer_->setImage(image);
-    placeholder_->detach();
+void CanvasView::setLayers(const std::vector<CanvasLayer>& layers, bool resetView) {
+    // Reuse items by index; drop surplus ones.
+    while (layers_.size() > layers.size()) {
+        ImageLayerItem* item = layers_.back();
+        layers_.pop_back();
+        item->detach();
+        delete item;
+    }
+    while (layers_.size() < layers.size()) {
+        auto* item = new ImageLayerItem;
+        item->attach(this);
+        layers_.push_back(item);
+    }
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        ImageLayerItem* item = layers_[i];
+        item->setZ(static_cast<double>(i) * 1e-3);   // below the regions (z = 10), in order
+        item->setImage(layers[i].image);
+        item->setPlacement(layers[i].toFrame, layers[i].clip);
+        item->setVisible(layers[i].visible);
+    }
+
+    if (layers.empty()) {
+        placeholder_->attach(this);
+    } else {
+        placeholder_->detach();
+    }
     if (resetView) {
         zoomToFit();
     } else {
@@ -66,14 +87,21 @@ void CanvasView::setRegions(std::vector<fv::Region> regions) {
 }
 
 void CanvasView::clearImage() {
-    layer_->setImage(QImage());
-    placeholder_->attach(this);
-    replot();
+    setLayers({}, /*resetView=*/false);
+}
+
+QRectF CanvasView::layersBounds() const {
+    QRectF bounds;
+    for (const ImageLayerItem* item : layers_) {
+        if (!item->isVisible() || item->image().isNull()) continue;
+        bounds = bounds.isNull() ? item->boundingRect() : bounds.united(item->boundingRect());
+    }
+    return bounds;
 }
 
 void CanvasView::zoomToFit() {
-    const QImage& image = layer_->image();
-    if (image.isNull()) return;
+    const QRectF bounds = layersBounds();
+    if (bounds.isEmpty()) return;
     const QSize size = canvas()->size();
     if (size.width() < 2 || size.height() < 2) {   // not laid out yet: fit on first resize
         fitPending_ = true;
@@ -82,10 +110,10 @@ void CanvasView::zoomToFit() {
     fitPending_ = false;
 
     // Data units per screen pixel: the larger of the two fits.
-    const double perPixel = std::max(image.width() / static_cast<double>(size.width()),
-                                     image.height() / static_cast<double>(size.height()));
-    const double cx = (image.width() - 1) / 2.0;
-    const double cy = (image.height() - 1) / 2.0;
+    const double perPixel = std::max(bounds.width() / static_cast<double>(size.width()),
+                                     bounds.height() / static_cast<double>(size.height()));
+    const double cx = bounds.center().x();
+    const double cy = bounds.center().y();
     const double halfW = size.width() * perPixel / 2.0;
     const double halfH = size.height() * perPixel / 2.0;
     setView(cx - halfW, cx + halfW, cy - halfH, cy + halfH);
@@ -156,6 +184,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) leftPress_ = mouse->position();
         if (livePanning_ && mouse->button() == Qt::LeftButton && !dragZoom_) {
             const QwtScaleDiv& xs = axisScaleDiv(QwtAxis::XBottom);
             const QwtScaleDiv& ys = axisScaleDiv(QwtAxis::YLeft);
@@ -203,18 +232,30 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         if (dragZoom_) return true;
         break;
     }
-    case QEvent::MouseButtonRelease:
-        if (pan_ && static_cast<QMouseEvent*>(event)->button() == Qt::LeftButton) {
+    case QEvent::MouseButtonRelease: {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton && leftPress_) {
+            // A click is a press and release within a few pixels.
+            const QPointF press = *leftPress_;
+            leftPress_.reset();
+            if ((mouse->position() - press).manhattanLength() <= 4.0) {
+                const double fx = pan_ ? pan_->xMap.invTransform(press.x()) : invTransform(QwtAxis::XBottom, press.x());
+                const double fy = pan_ ? pan_->yMap.invTransform(press.y()) : invTransform(QwtAxis::YLeft, press.y());
+                emit clicked(QPointF(fx, fy));
+            }
+        }
+        if (pan_ && mouse->button() == Qt::LeftButton) {
             pan_.reset();
             canvas()->unsetCursor();
             return true;
         }
-        if (dragZoom_ && static_cast<QMouseEvent*>(event)->button() == Qt::RightButton) {
+        if (dragZoom_ && mouse->button() == Qt::RightButton) {
             dragZoom_.reset();
             canvas()->unsetCursor();
             return true;
         }
         break;
+    }
     case QEvent::ContextMenu:
         if (navigationMode_ == NavigationMode::RightDragZoom) return true;   // right button belongs to zoom
         break;
