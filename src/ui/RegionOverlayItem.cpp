@@ -34,6 +34,12 @@ void RegionOverlayItem::setRegions(std::vector<fv::Region> regions) {
     itemChanged();
 }
 
+void RegionOverlayItem::setSelected(std::string name) {
+    if (name == selected_) return;
+    selected_ = std::move(name);
+    itemChanged();
+}
+
 void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
                              const QRectF& canvasRect) const {
     painter->save();
@@ -50,11 +56,23 @@ void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const Q
         if (!screen.intersects(canvasRect.adjusted(-2, -2, 2, 2))) continue;
 
         const QColor colour = toQColor(region.style.color);
-        QPen pen(colour, region.style.lineWidth, region.style.dashed ? Qt::DashLine : Qt::SolidLine);
+        const bool isSelected = !selected_.empty() && region.name == selected_ && region.source == "roi";
+        QPen pen(colour, isSelected ? region.style.lineWidth + 1.0 : region.style.lineWidth,
+                 region.style.dashed ? Qt::DashLine : Qt::SolidLine);
         pen.setCosmetic(true);
         painter->setPen(pen);
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(screen);
+        if (isSelected) {   // handles: corners and edge midpoints
+            constexpr double h = 3.0;
+            const double xs[] = {screen.left(), screen.center().x(), screen.right()};
+            const double ys[] = {screen.top(), screen.center().y(), screen.bottom()};
+            painter->setBrush(colour);
+            for (double x : xs)
+                for (double y : ys)
+                    if (x != xs[1] || y != ys[1]) painter->drawRect(QRectF(x - h, y - h, 2 * h, 2 * h));
+            painter->setBrush(Qt::NoBrush);
+        }
 
         if (!region.style.showLabel || region.name.empty()) continue;
         if (screen.width() < kMinLabelSize || screen.height() < kMinLabelSize) continue;

@@ -176,6 +176,39 @@ void RemoteClient::closeTarget(const std::string& target) {
     impl_->call(req);
 }
 
+Region RemoteClient::setRoi(const std::string& target, const Region& roi) {
+    fvpb::Request req;
+    req.mutable_set_roi()->set_target(target);
+    toPb(roi, req.mutable_set_roi()->mutable_roi());
+    const fvpb::Reply r = impl_->call(req);
+    if (r.regions().regions_size() != 1) throw RemoteError(RemoteError::Code::Internal, "set_roi: no ROI in reply");
+    return fromPb(r.regions().regions(0));
+}
+
+void RemoteClient::removeRoi(const std::string& target, const std::string& name) {
+    fvpb::Request req;
+    req.mutable_remove_roi()->set_target(target);
+    req.mutable_remove_roi()->set_name(name);
+    impl_->call(req);
+}
+
+std::vector<LayerData> RemoteClient::roiData(const std::string& target, const std::string& roi) {
+    fvpb::Request req;
+    req.mutable_get_roi_data()->set_target(target);
+    req.mutable_get_roi_data()->set_roi(roi);
+    std::vector<zmq::message_t> buffers;
+    const fvpb::Reply r = impl_->call(req, {}, &buffers);
+    return decodeLayers(r.data().arrays(), buffers, 0);
+}
+
+RoiStats RemoteClient::roiStats(const std::string& target, const std::string& roi, std::size_t plane) {
+    fvpb::Request req;
+    req.mutable_get_roi_stats()->set_target(target);
+    req.mutable_get_roi_stats()->set_roi(roi);
+    req.mutable_get_roi_stats()->set_plane(static_cast<std::uint32_t>(plane));
+    return fromPb(impl_->call(req).roi_stats());
+}
+
 void RemoteClient::subscribe() {
     Impl& d = *impl_;
     if (d.sub) return;

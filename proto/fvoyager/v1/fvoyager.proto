@@ -137,6 +137,31 @@ message CloseTargetRequest {
   string target = 1;
 }
 
+// ROIs: rectangles the user draws or a client sets (source "roi"); edges are
+// snapped to whole pixels. They are also listed by GetRegions.
+message SetRoiRequest {
+  string target = 1;            // empty = what the window shows
+  Region roi = 2;               // empty name = next free "roiN"; same name = update
+}
+
+message RemoveRoiRequest {
+  string target = 1;
+  string name = 2;              // empty = all ROIs of the target
+}
+
+// Reply: DataReply, one cut-out per layer the ROI covers (all planes),
+// placed in frame coordinates by its transform.
+message GetRoiDataRequest {
+  string target = 1;
+  string roi = 2;
+}
+
+message GetRoiStatsRequest {
+  string target = 1;
+  string roi = 2;
+  uint32 plane = 3;
+}
+
 message Request {
   string key = 1;               // auth key from the connection file
   uint64 id = 2;                // echoed in the reply
@@ -149,6 +174,10 @@ message Request {
     SetDisplayRequest set_display = 15;
     AddRegionsRequest add_regions = 16;
     CloseTargetRequest close_target = 17;
+    SetRoiRequest set_roi = 18;           // reply: regions (the stored ROI)
+    RemoveRoiRequest remove_roi = 19;     // reply: ack
+    GetRoiDataRequest get_roi_data = 20;  // reply: data
+    GetRoiStatsRequest get_roi_stats = 21; // reply: roi_stats
   }
 }
 
@@ -195,6 +224,21 @@ message DataReply {
 
 message Ack {}
 
+// Statistics of the valid pixels (not NaN/Inf/BLANK) inside an ROI on one
+// plane; NaN when count is 0. stddev is the population standard deviation;
+// mad the median absolute deviation from the median (unscaled).
+message RoiStats {
+  uint64 pixels = 1;            // pixel centres inside, valid or not
+  uint64 count = 2;
+  double sum = 3;
+  double mean = 4;
+  double median = 5;
+  double stddev = 6;
+  double min = 7;
+  double max = 8;
+  double mad = 9;
+}
+
 message Reply {
   uint64 id = 1;
   oneof body {
@@ -204,6 +248,7 @@ message Reply {
     TargetList targets = 13;
     RegionList regions = 14;
     DataReply data = 15;
+    RoiStats roi_stats = 16;
   }
 }
 

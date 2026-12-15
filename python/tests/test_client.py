@@ -151,6 +151,71 @@ def test_regions(viewer):
     assert t.regions() == []
 
 
+def test_rois(viewer):
+    img = np.arange(6 * 8, dtype=np.float32).reshape(6, 8)  # rows y, columns x: value 8 y + x
+    t = viewer.show(img, "roi")
+    r = t.add_roi(1, 3, 2, 4)
+    assert r.name == "roi1"
+    assert r.pixels == (1, 3, 2, 4)
+    assert r.bounds == (0.5, 3.5, 1.5, 4.5)
+    assert r.size == (3, 3)
+    reg = r.region()
+    assert reg.source == "roi" and reg.center == (2.0, 3.0)
+    assert reg.color == (255, 200, 0, 255)  # ROI default colour
+    np.testing.assert_array_equal(r.data(), img[2:5, 1:4])
+    np.testing.assert_array_equal(r.data(origin="upper"), img[2:5, 1:4][::-1])
+    cut = r.layers()[0]
+    assert cut.transform is not None
+    s = r.stats()
+    block = img[2:5, 1:4]
+    assert (s.pixels, s.count) == (9, 9)
+    assert s.mean == pytest.approx(block.mean())
+    assert s.median == pytest.approx(np.median(block))
+    assert s.std == pytest.approx(block.std())
+    assert s.mad == pytest.approx(np.median(np.abs(block - np.median(block))))
+    assert (s.min, s.max, s.sum) == (block.min(), block.max(), pytest.approx(block.sum()))
+
+    # Edit: move keeps name and colour; set_roi with a Region; ROIs listed.
+    r.move_to(0, 0, 0, 1)
+    assert r.pixels == (0, 0, 0, 1)
+    t.set_roi(fv.Region("free", 4.2, 6.9, 0.1, 0.4, color=(0, 0, 255, 255)))
+    free = t.roi("free")
+    assert free.pixels == (5, 6, 0, 0)  # edges snapped to the nearest pixel edges
+    assert free.region().color == (0, 0, 255, 255)
+    assert [x.name for x in t.rois()] == ["roi1", "free"]
+    assert t.add_roi(0, 1, 0, 1).name == "roi2"
+
+    # NaNs are excluded from the statistics but counted as pixels.
+    img2 = img.copy()
+    img2[0, 0] = np.nan
+    viewer.show(img2, "roi")  # update in place keeps the ROIs
+    s = r.stats()
+    assert (s.pixels, s.count) == (2, 1)
+    assert s.mean == 8.0
+
+    with pytest.raises(fv.FVoyagerError) as err:
+        r.stats(plane=3)
+    assert err.value.code == "bad_request"
+    with pytest.raises(fv.FVoyagerError):
+        t.roi("nope").data()
+    r.remove()
+    assert [x.name for x in t.rois()] == ["free", "roi2"]
+    with pytest.raises(ValueError):
+        t.remove_roi("")
+    t.clear_rois()
+    assert t.rois() == []
+
+
+def test_roi_across_layers(viewer):
+    a = fv.Layer(np.full((4, 4), 1.0), name="A", transform=fv.translation(0, 0))
+    b = fv.Layer(np.full((4, 4), 2.0), name="B", transform=fv.translation(4, 0))
+    t = viewer.show([a, b], "two", layout="explicit")
+    r = t.add_roi(2, 5, 0, 0)
+    d = r.data()
+    assert set(d) == {"A", "B"} and d["A"].shape == (1, 2) and d["B"].shape == (1, 2)
+    assert r.stats().mean == pytest.approx(1.5)
+
+
 def test_errors(viewer):
     with pytest.raises(fv.FVoyagerError) as err:
         viewer.frame("nope").data()

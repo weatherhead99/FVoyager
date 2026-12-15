@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <mutex>
 #include <random>
 #include <string>
@@ -592,6 +594,30 @@ void testServer() {
         FV_CHECK(regions[0].style.color == (Rgba{255, 0, 0, 255}));
     }
 
+    // ROIs over the wire: create (auto name, snapped), stats, cut-out, remove.
+    Region roi;
+    roi.xMin = -0.4;
+    roi.xMax = 1.4;
+    roi.yMin = -0.5;
+    roi.yMax = 0.5;
+    const Region stored = client.setRoi("", roi);
+    FV_CHECK(stored.name == "roi1" && stored.source == "roi" && stored.xMin == -0.5 && stored.xMax == 1.5);
+    ev = client.nextEvent(std::chrono::milliseconds(2000));
+    FV_CHECK(ev && ev->kind == RemoteEvent::Kind::Regions && ev->target == "mosaic");
+    regions = client.regions("mosaic");
+    FV_CHECK(regions.size() == 2 && regions[1].name == "roi1");
+    const RoiStats rs = client.roiStats("", "roi1");
+    FV_CHECK(rs.pixels == 2 && rs.count == 2);
+    FV_CHECK_NEAR(rs.mean, 0.5, 1e-12);
+    auto cutout = client.roiData("mosaic", "roi1");
+    FV_CHECK(cutout.size() == 1 && cutout[0].name == "A" && cutout[0].image.Sizes() == dip::UnsignedArray({2, 1}));
+    FV_CHECK(errorCode([&] { client.roiStats("", "roi1", 5); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { client.roiData("", "nope"); }) == RemoteError::Code::NotFound);
+    client.removeRoi("", "roi1");
+    ev = client.nextEvent(std::chrono::milliseconds(2000));
+    FV_CHECK(ev && ev->kind == RemoteEvent::Kind::Regions);
+    FV_CHECK(withStore([&] { return store.find("mosaic")->rois.empty(); }));
+
     // Data socket: fire-and-forget.
     ShowCommand live;
     live.target = "live";
@@ -687,6 +713,128 @@ void testServerRefusesNonLocal() {
 
 } // namespace
 
+dip::Image ramp(dip::uint w, dip::uint h) {   // value x + 10 y
+    dip::Image img({w, h}, 1, dip::DT_SFLOAT);
+    for (dip::uint y = 0; y < h; ++y)
+        for (dip::uint x = 0; x < w; ++x) img.At(x, y) = static_cast<double>(x + 10 * y);
+    return img;
+}
+
+void testRois() {
+    // Geometry helpers.
+    Region r = snappedToPixels(Region::pixelRect("", 1, 3, 0, 1));
+    FV_CHECK(r.xMin == 0.5 && r.xMax == 3.5 && r.yMin == -0.5 && r.yMax == 1.5);
+    Region thin;
+    thin.xMin = 1.2;
+    thin.xMax = 1.3;
+    thin.yMin = 2.9;
+    thin.yMax = 0.1;   // reversed
+    thin = snappedToPixels(thin);
+    FV_CHECK(thin.xMin == 0.5 && thin.xMax == 1.5);   // inside pixel 1: that pixel
+    FV_CHECK(thin.yMin == 0.5 && thin.yMax == 2.5);   // nearest edges
+    FV_CHECK(nextRoiName({}) == "roi1");
+    FV_CHECK(nextRoiName({Region::pixelRect("roi1", 0, 0, 0, 0), Region::pixelRect("roi3", 0, 0, 0, 0)}) == "roi2");
+
+    TargetStore store;
+    std::vector<std::string> regionEvents;
+    store.setRegionsListener([&](const std::string& t) { regionEvents.push_back(t); });
+    FV_CHECK_THROWS(store.setRoi("", Region::pixelRect("", 0, 1, 0, 1)), RemoteError);   // nothing shown
+    store.show({"t", {layer("", ramp(6, 4))}, "", false, false});
+
+    // Create: auto name, ROI source and colour, snapped edges, event.
+    Region a = store.setRoi("", Region::pixelRect("", 1, 3, 0, 1));
+    FV_CHECK(a.name == "roi1" && a.source == "roi" && a.style.color == roiStyle().color);
+    FV_CHECK(a.xMin == 0.5 && a.xMax == 3.5);
+    FV_CHECK(regionEvents.size() == 1 && regionEvents[0] == "t");
+    FV_CHECK(store.rois("t").size() == 1);
+    const auto regions = store.regions("t");
+    FV_CHECK(std::any_of(regions.begin(), regions.end(), [](const Region& x) { return x.name == "roi1"; }));
+
+    // Statistics of 1 2 3 / 11 12 13.
+    RoiStats st = store.roiStats("", "roi1", 0);
+    FV_CHECK(st.pixels == 6 && st.count == 6);
+    FV_CHECK_NEAR(st.sum, 42, 1e-12);
+    FV_CHECK_NEAR(st.mean, 7, 1e-12);
+    FV_CHECK_NEAR(st.median, 7, 1e-12);
+    FV_CHECK_NEAR(st.min, 1, 0);
+    FV_CHECK_NEAR(st.max, 13, 0);
+    FV_CHECK_NEAR(st.stddev, std::sqrt(154.0 / 6.0), 1e-12);
+    FV_CHECK_NEAR(st.mad, 5, 1e-12);   // |deviations| 6 5 4 4 5 6
+    FV_CHECK_THROWS(store.roiStats("", "roi1", 1), RemoteError);   // one plane
+    FV_CHECK_THROWS(store.roiStats("", "nope", 0), RemoteError);
+
+    // Cut-out: 3 x 2 pixels starting at (1, 0), placed there in the frame.
+    std::vector<LayerData> cut = store.roiData("", "roi1");
+    FV_CHECK(cut.size() == 1 && cut[0].image.Size(0) == 3 && cut[0].image.Size(1) == 2);
+    FV_CHECK_NEAR(cut[0].image.At(0, 0).As<double>(), 1, 0);
+    FV_CHECK_NEAR(cut[0].image.At(2, 1).As<double>(), 13, 0);
+    FV_CHECK(cut[0].toFrame && cut[0].toFrame->tx == 1.0 && cut[0].toFrame->ty == 0.0);
+
+    // Invalid pixels are counted in `pixels` only; an ROI past the edge is clipped.
+    dip::Image withNan = ramp(6, 4);
+    withNan.At(2, 0) = std::nan("");
+    store.show({"t", {layer("", withNan)}, "", false, false});   // update keeps the ROIs
+    st = store.roiStats("t", "roi1", 0);
+    FV_CHECK(st.pixels == 6 && st.count == 5);
+    store.setRoi("t", Region::pixelRect("edge", 4, 9, 3, 9));
+    st = store.roiStats("t", "edge", 0);
+    FV_CHECK(st.pixels == 2 && st.count == 2);
+    FV_CHECK_NEAR(st.mean, 34.5, 1e-12);
+
+    // Update by name keeps the colour unless one is given; second auto name.
+    Region moved = Region::pixelRect("roi1", 0, 0, 0, 0);
+    FV_CHECK(store.setRoi("", moved).style.color == roiStyle().color);
+    moved.style.color = Rgba{255, 0, 255, 255};
+    FV_CHECK(store.setRoi("", moved).style.color == moved.style.color);
+    FV_CHECK(store.setRoi("", Region::pixelRect("", 0, 0, 0, 0)).name == "roi2");
+    FV_CHECK(store.rois("").size() == 3);
+    Region circle = Region::pixelRect("c", 0, 1, 0, 1);
+    Region inf = circle;
+    inf.xMax = std::numeric_limits<double>::infinity();
+    FV_CHECK_THROWS(store.setRoi("", inf), RemoteError);
+
+    // Remove one, then all.
+    store.removeRoi("", "roi2");
+    FV_CHECK(store.rois("").size() == 2);
+    FV_CHECK_THROWS(store.removeRoi("", "roi2"), RemoteError);
+    store.removeRoi("", "");
+    FV_CHECK(store.rois("").empty());
+
+    // A mosaic: an ROI across two layers gives one cut-out per layer.
+    LayerData left = layer("A", filled(4, 4, 1));
+    left.toFrame = Affine2D{};
+    LayerData right = layer("B", filled(4, 4, 2));
+    right.toFrame = Affine2D::translation(4, 0);
+    store.show({"m", {left, right}, "explicit", false, false});
+    store.setRoi("m", Region::pixelRect("span", 2, 5, 0, 0));
+    st = store.roiStats("m", "span", 0);
+    FV_CHECK(st.count == 4);
+    FV_CHECK_NEAR(st.mean, 1.5, 1e-12);
+    cut = store.roiData("m", "span");
+    FV_CHECK(cut.size() == 2 && cut[0].name == "A" && cut[1].name == "B");
+    FV_CHECK(cut[0].image.Size(0) == 2 && cut[1].image.Size(0) == 2);
+    FV_CHECK(cut[0].toFrame->tx == 2.0 && cut[1].toFrame->tx == 4.0);
+
+    // The window's file has its own ROIs; events name the file ("" unless named).
+    const Frame fileFrame = TargetStore::buildFrame({"f", {layer("", ramp(6, 4))}, "", false, false});
+    TargetStore::WindowFrame window{&fileFrame, true, ""};
+    store.setWindowFrameSource([&]() -> std::optional<TargetStore::WindowFrame> { return window; });
+    store.clearDisplayed();
+    regionEvents.clear();
+    FV_CHECK(store.setRoi("", Region::pixelRect("", 0, 1, 0, 0)).name == "roi1");
+    FV_CHECK(regionEvents.size() == 1 && regionEvents[0].empty());
+    FV_CHECK(store.rois("").size() == 1 && store.rois("m").size() == 1);
+    FV_CHECK_NEAR(store.roiStats("", "roi1", 0).mean, 0.5, 1e-12);
+    window.name = "raw";
+    window.shown = false;
+    store.setDisplayed("m");
+    store.setRoi("raw", Region::pixelRect("roi1", 0, 2, 0, 0));
+    FV_CHECK(regionEvents.back() == "raw");
+    FV_CHECK_NEAR(store.roiStats("raw", "roi1", 0).mean, 1.0, 1e-12);
+    store.clearFileRois();
+    FV_CHECK(store.rois("raw").empty());
+}
+
 void testWindowFrame() {
     // A frame the window has besides targets (an opened file).
     const Frame fileFrame = TargetStore::buildFrame({"f", {layer("", filled(5, 4, 7))}, "", false, false});
@@ -752,6 +900,7 @@ int main() {
     fv::test::run("build frame", testBuildFrame);
     fv::test::run("target store", testTargetStore);
     fv::test::run("window frame", testWindowFrame);
+    fv::test::run("rois", testRois);
     fv::test::run("server", testServer);
     fv::test::run("server latest wins", testServerLatestWins);
     fv::test::run("server refuses non-local bind", testServerRefusesNonLocal);

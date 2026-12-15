@@ -25,6 +25,7 @@ public:
         bool resetView = false;
         bool resetLevels = false;
         bool listChanged = false;
+        bool fileRegions = false;          // the window file's ROIs changed
     };
     Pending pending;
     std::function<void()> changed;   // schedules the flush
@@ -58,6 +59,27 @@ public:
         const std::string name = resolve(command.target).name;
         TargetStore::addRegions(std::move(command));
         pending.regions.insert(name);
+        changed();
+    }
+
+    fv::Region setRoi(const std::string& target, fv::Region roi) override {
+        const bool file = windowFrame(target) != nullptr;
+        const std::string name = file ? std::string() : resolve(target).name;
+        fv::Region stored = TargetStore::setRoi(target, std::move(roi));
+        markRegions(file, name);
+        return stored;
+    }
+
+    void removeRoi(const std::string& target, const std::string& roi) override {
+        const bool file = windowFrame(target) != nullptr;
+        const std::string name = file ? std::string() : resolve(target).name;
+        TargetStore::removeRoi(target, roi);
+        markRegions(file, name);
+    }
+
+    void markRegions(bool file, const std::string& target) {
+        if (file) pending.fileRegions = true;
+        else pending.regions.insert(target);
         changed();
     }
 
@@ -114,11 +136,32 @@ const remote::Target* RemoteController::displayedTarget() const {
 }
 
 std::vector<fv::Region> RemoteController::displayedRegions() const {
-    const remote::Target* t = displayedTarget();
-    if (!t) return {};
-    std::vector<fv::Region> out = io::frameSectionRegions(t->frame);
-    out.insert(out.end(), t->remoteRegions.begin(), t->remoteRegions.end());
-    return out;
+    if (!displayedTarget()) return {};
+    try {
+        return store_->regions(shownTarget_);
+    } catch (const remote::RemoteError&) {
+        return {};
+    }
+}
+
+std::vector<fv::Region> RemoteController::currentRois() const {
+    try {
+        return store_->rois("");
+    } catch (const remote::RemoteError&) {
+        return {};   // nothing shown
+    }
+}
+
+fv::Region RemoteController::setRoi(const fv::Region& roi) {
+    return store_->setRoi("", roi);
+}
+
+void RemoteController::removeRoi(const QString& name) {
+    store_->removeRoi("", name.toStdString());
+}
+
+void RemoteController::clearFileRois() {
+    store_->clearFileRois();
 }
 
 void RemoteController::windowShowsFile() {
@@ -172,6 +215,7 @@ void RemoteController::flush() {
         if (p.regions.count(displayed)) emit displayedRegionsChanged();
     }
     if (p.listChanged || !p.data.empty()) emit targetsChanged();
+    if (p.fileRegions) emit fileRegionsChanged();
 }
 
 } // namespace fv::app

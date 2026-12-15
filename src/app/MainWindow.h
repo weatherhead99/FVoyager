@@ -29,6 +29,7 @@ class ImageView;
 class LayerPanel;
 class MetadataTable;
 class RegionList;
+class RoiPanel;
 } // namespace fv::ui
 
 namespace fv::remote {
@@ -112,6 +113,16 @@ private:
     void clearView();
     /// Asks for the name Python reaches the open file by (fv.frame(name)).
     void nameFileForPython();
+
+    // ROIs (stored in the remote store for the shown target or file).
+    /// Regions of what is shown (header sections, remote regions, ROIs) to
+    /// the Regions dock and canvas; then the ROI statistics.
+    void refreshRegions();
+    void updateRoiStats();
+    void storeRoi(const fv::Region& roi);
+    void removeRois(const QString& name);   ///< empty: all
+    void convertToRois(const std::vector<fv::Region>& regions);
+    void renameRoi(const QString& name, const QString& newName);
     bool multiLayer() const;
 
     ui::ImageView* imageView_ = nullptr;
@@ -124,6 +135,10 @@ private:
     QDockWidget* regionDock_ = nullptr;
     ui::LayerPanel* layerPanel_ = nullptr;
     QDockWidget* layerDock_ = nullptr;
+    ui::RoiPanel* roiPanel_ = nullptr;
+    QDockWidget* roiDock_ = nullptr;
+    QAction* roiToolAction_ = nullptr;
+    std::vector<fv::Region> baseRegions_;   // the file's header/frame sections
     QAction* mosaicAction_ = nullptr;
     QAction* nextHduAction_ = nullptr;
     QAction* previousHduAction_ = nullptr;

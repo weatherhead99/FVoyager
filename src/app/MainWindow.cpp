@@ -7,6 +7,7 @@
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
+#include "fv/core/Roi.h"
 #include "fv/ui/BuildInfo.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/HduList.h"
@@ -14,6 +15,7 @@
 #include "fv/ui/LayerPanel.h"
 #include "fv/ui/MetadataTable.h"
 #include "fv/ui/RegionList.h"
+#include "fv/ui/RoiPanel.h"
 
 #include <QAction>
 #include <QButtonGroup>
@@ -37,9 +39,15 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QScopeGuard>
+#include <QSignalBlocker>
 #include <QStatusBar>
+#include <QToolBar>
 #include <QStyle>
 
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <vector>
 
 namespace fv::app {
 
@@ -77,6 +85,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     addDockWidget(Qt::LeftDockWidgetArea, regionDock_);
     regionDock_->hide();
     connect(regionList_, &ui::RegionList::regionsChanged, imageView_->canvas(), &ui::CanvasView::setRegions);
+    connect(regionList_, &ui::RegionList::convertToRoisRequested, this, &MainWindow::convertToRois);
 
     layerPanel_ = new ui::LayerPanel(this);
     layerDock_ = new QDockWidget(tr("Layers"), this);
@@ -143,6 +152,41 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(remote_, &RemoteController::displayedRegionsChanged, this, &MainWindow::showRemoteRegions);
     connect(remote_, &RemoteController::displayedTargetClosed, this, &MainWindow::closeRemoteTarget);
     connect(remote_, &RemoteController::targetsChanged, this, &MainWindow::updateTargetList);
+    connect(remote_, &RemoteController::fileRegionsChanged, this, [this] {
+        if (fileShown()) refreshRegions();
+    });
+
+    // ROIs: drawn on the canvas, stored with the shown target or file, listed
+    // with statistics in the ROIs dock.
+    roiPanel_ = new ui::RoiPanel(this);
+    roiDock_ = new QDockWidget(tr("ROIs"), this);
+    roiDock_->setObjectName(QStringLiteral("roiDock"));
+    roiDock_->setWidget(roiPanel_);
+    addDockWidget(Qt::BottomDockWidgetArea, roiDock_);
+    roiDock_->hide();
+    ui::CanvasView* canvas = imageView_->canvas();
+    connect(canvas, &ui::CanvasView::roiEdited, this, &MainWindow::storeRoi);
+    connect(canvas, &ui::CanvasView::roiEditing, this, [this](const fv::Region& roi) {
+        const long long w = std::llround(roi.width()), h = std::llround(roi.height());
+        statusBar()->showMessage(tr("ROI %1  x %2–%3, y %4–%5  (%6 × %7)")
+                                     .arg(QString::fromStdString(roi.name.empty() ? std::string("(new)") : roi.name))
+                                     .arg(std::llround(roi.xMin + 0.5))
+                                     .arg(std::llround(roi.xMax - 0.5))
+                                     .arg(std::llround(roi.yMin + 0.5))
+                                     .arg(std::llround(roi.yMax - 0.5))
+                                     .arg(w)
+                                     .arg(h),
+                                 3000);
+        if (!roi.name.empty() && w * h <= 4'000'000)   // live statistics while it is cheap
+            roiPanel_->updateRoi(roi, fv::roiStats(imageView_->frame(), roi, imageView_->plane()));
+    });
+    connect(canvas, &ui::CanvasView::roiSelected, roiPanel_, &ui::RoiPanel::selectRoi);
+    connect(canvas, &ui::CanvasView::roiDeleteRequested, this, &MainWindow::removeRois);
+    connect(roiPanel_, &ui::RoiPanel::roiSelected, canvas, &ui::CanvasView::selectRoi);
+    connect(roiPanel_, &ui::RoiPanel::deleteRequested, this, &MainWindow::removeRois);
+    connect(roiPanel_, &ui::RoiPanel::deleteAllRequested, this, [this] { removeRois(QString()); });
+    connect(roiPanel_, &ui::RoiPanel::renameRequested, this, &MainWindow::renameRoi);
+    connect(imageView_, &ui::ImageView::dataChanged, this, &MainWindow::updateRoiStats);
 
     statusBar()->addPermanentWidget(createNavigationSelector());
     remoteStatus_ = new QLabel(this);
@@ -206,6 +250,21 @@ void MainWindow::createMenus() {
     QAction* quit = file->addAction(tr("&Quit"), this, &QWidget::close);
     quit->setShortcut(QKeySequence::Quit);
 
+    QMenu* tools = menuBar()->addMenu(tr("&Tools"));
+    roiToolAction_ = tools->addAction(tr("Draw &ROI"));
+    roiToolAction_->setCheckable(true);
+    roiToolAction_->setShortcut(QKeySequence(Qt::Key_R));
+    roiToolAction_->setToolTip(tr("Draw a rectangular ROI: drag on the image (R; or Shift+drag at any time). "
+                                  "Drag edges or corners to resize, the selected ROI to move it, Delete to remove it."));
+    connect(roiToolAction_, &QAction::toggled, imageView_->canvas(), &ui::CanvasView::setRoiTool);
+    connect(imageView_->canvas(), &ui::CanvasView::roiToolChanged, this, [this](bool on) {
+        const QSignalBlocker blocker(roiToolAction_);
+        roiToolAction_->setChecked(on);
+    });
+    QToolBar* toolsBar = addToolBar(tr("Tools"));
+    toolsBar->setObjectName(QStringLiteral("toolsToolBar"));
+    toolsBar->addAction(roiToolAction_);
+
     QMenu* view = menuBar()->addMenu(tr("&View"));
     QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
@@ -230,6 +289,10 @@ void MainWindow::createMenus() {
     showRegions->setText(tr("&Regions"));
     showRegions->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
     view->addAction(showRegions);
+    QAction* showRois = roiDock_->toggleViewAction();
+    showRois->setText(tr("R&OIs"));
+    showRois->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
+    view->addAction(showRois);
     QAction* showTargets = targetDock_->toggleViewAction();
     showTargets->setText(tr("Remote &Targets"));
     showTargets->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
@@ -278,6 +341,8 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 if (showMosaic()) {
                     fileView_ = {};
                     filePythonName_.clear();
+                    remote_->clearFileRois();
+                    refreshRegions();
                     remote_->windowShowsFile();
                     hduList_->setHdus(file_->hdus());
                     hduList_->setDisplayedHdu(hdu);
@@ -297,6 +362,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         showingFile_ = true;
         fileView_ = {};
         filePythonName_.clear();
+        remote_->clearFileRois();
         remote_->windowShowsFile();
         hduList_->setHdus(file_->hdus());
         mosaicMode_ = false;
@@ -384,8 +450,8 @@ void MainWindow::selectHdu(int hdu) {
 }
 
 void MainWindow::showHeaderRegions(const fv::Metadata& header) {
-    // Later, user ROIs and remotely added regions join these.
-    regionList_->setRegions(io::headerSectionRegions(header));
+    baseRegions_ = io::headerSectionRegions(header);
+    refreshRegions();   // adds the file's ROIs
 }
 
 bool MainWindow::showMosaic() {
@@ -402,8 +468,9 @@ bool MainWindow::showMosaic() {
         imageView_->setFrame(frame);
         layerPanel_->setFrame(frame);
         layerPanel_->setPerLayerLevels(imageView_->perLayerLevels());
-        regionList_->setRegions(io::frameSectionRegions(frame));
         mosaicMode_ = true;
+        baseRegions_ = io::frameSectionRegions(frame);
+        refreshRegions();
         hduDock_->hide();
         layerDock_->show();
         if (!regionList_->regions().empty()) regionDock_->show();
@@ -592,6 +659,7 @@ void MainWindow::closeFile() {
     showingFile_ = false;
     fileView_ = {};
     filePythonName_.clear();
+    remote_->clearFileRois();
     hduList_->clearHdus();
     hduDock_->hide();
     if (wasShown) {
@@ -633,7 +701,9 @@ void MainWindow::nameFileForPython() {
 void MainWindow::clearView() {
     imageView_->setFrame(fv::Frame{});
     header_->setMetadata(fv::Metadata{});
+    baseRegions_.clear();
     regionList_->setRegions({});
+    roiPanel_->setRois({}, {});
     layerPanel_->clear();
     layerDock_->hide();
     setWindowTitle(QStringLiteral("FVoyager"));
@@ -698,8 +768,117 @@ void MainWindow::applyRemoteDisplay(const remote::TargetDisplay& display) {
 }
 
 void MainWindow::showRemoteRegions() {
-    regionList_->setRegions(remote_->displayedRegions());
+    refreshRegions();
+}
+
+void MainWindow::refreshRegions() {
+    std::vector<fv::Region> regions;
+    if (fileShown()) {
+        regions = baseRegions_;
+        const std::vector<fv::Region> rois = remote_->currentRois();
+        regions.insert(regions.end(), rois.begin(), rois.end());
+    } else if (remote_->displayedTarget()) {
+        regions = remote_->displayedRegions();
+    }
+    regionList_->setRegions(std::move(regions));   // -> canvas
     if (!regionList_->regions().empty()) regionDock_->show();
+    updateRoiStats();
+}
+
+void MainWindow::updateRoiStats() {
+    const std::vector<fv::Region> rois = remote_->currentRois();
+    std::vector<fv::RoiStats> stats;
+    stats.reserve(rois.size());
+    for (const fv::Region& roi : rois) stats.push_back(fv::roiStats(imageView_->frame(), roi, imageView_->plane()));
+    roiPanel_->setRois(rois, stats);
+    // Keep the selection only if that ROI still exists.
+    ui::CanvasView* canvas = imageView_->canvas();
+    const QString selected = canvas->selectedRoi();
+    const bool exists = std::any_of(rois.begin(), rois.end(),
+                                    [&](const fv::Region& r) { return QString::fromStdString(r.name) == selected; });
+    if (!exists) canvas->selectRoi(QString());
+    roiPanel_->selectRoi(exists ? selected : QString());
+}
+
+void MainWindow::storeRoi(const fv::Region& roi) {
+    try {
+        const bool first = remote_->currentRois().empty();
+        const fv::Region stored = remote_->setRoi(roi);
+        imageView_->canvas()->selectRoi(QString::fromStdString(stored.name));
+        refreshRegions();
+        if (first) roiDock_->show();
+    } catch (const remote::RemoteError& e) {
+        statusBar()->showMessage(tr("ROI not stored: %1").arg(QString::fromStdString(e.what())), 8000);
+        refreshRegions();   // drop the canvas's unsaved outline
+    }
+}
+
+void MainWindow::removeRois(const QString& name) {
+    if (name.isEmpty() && !remote_->currentRois().empty() &&
+        QMessageBox::question(this, tr("Delete ROIs"), tr("Delete all ROIs of this image?")) != QMessageBox::Yes)
+        return;
+    try {
+        remote_->removeRoi(name);
+    } catch (const remote::RemoteError& e) {
+        statusBar()->showMessage(QString::fromStdString(e.what()), 5000);
+    }
+    refreshRegions();
+}
+
+void MainWindow::convertToRois(const std::vector<fv::Region>& regions) {
+    if (regions.empty()) return;
+    std::vector<std::string> used;
+    for (const fv::Region& r : remote_->currentRois()) used.push_back(r.name);
+    const auto unique = [&](const std::string& base) {
+        std::string name = base;
+        for (int n = 2; std::find(used.begin(), used.end(), name) != used.end(); ++n) name = base + "_" + std::to_string(n);
+        used.push_back(name);
+        return name;
+    };
+    std::string last;
+    try {
+        for (std::size_t i = 0; i < regions.size(); ++i) {
+            fv::Region roi = regions[i];
+            // One region keeps its name (DATASEC); a mosaic's DATASECs become DATASEC_1, DATASEC_2, …
+            roi.name = unique(regions.size() == 1 ? roi.name : roi.name + "_" + std::to_string(i + 1));
+            roi.source = fv::kRoiSource;
+            roi.style = fv::roiStyle();
+            roi.visible = true;
+            last = remote_->setRoi(roi).name;
+        }
+    } catch (const remote::RemoteError& e) {
+        statusBar()->showMessage(tr("ROI not stored: %1").arg(QString::fromStdString(e.what())), 8000);
+    }
+    if (!last.empty()) {
+        imageView_->canvas()->selectRoi(QString::fromStdString(last));
+        roiDock_->show();
+        statusBar()->showMessage(tr("%n ROI(s) added from %1", nullptr, static_cast<int>(regions.size()))
+                                     .arg(QString::fromStdString(regions.front().name)), 5000);
+    }
+    refreshRegions();
+}
+
+void MainWindow::renameRoi(const QString& name, const QString& newName) {
+    const std::vector<fv::Region> rois = remote_->currentRois();
+    const auto find = [&](const QString& n) {
+        return std::find_if(rois.begin(), rois.end(), [&](const fv::Region& r) { return QString::fromStdString(r.name) == n; });
+    };
+    if (find(newName) != rois.end()) {
+        QMessageBox::warning(this, tr("Name in use"), tr("There is already an ROI called “%1”.").arg(newName));
+        return;
+    }
+    const auto it = find(name);
+    if (it == rois.end()) return;
+    fv::Region renamed = *it;
+    renamed.name = newName.toStdString();
+    try {
+        remote_->setRoi(renamed);
+        remote_->removeRoi(name);
+        imageView_->canvas()->selectRoi(newName);
+    } catch (const remote::RemoteError& e) {
+        statusBar()->showMessage(QString::fromStdString(e.what()), 5000);
+    }
+    refreshRegions();
 }
 
 void MainWindow::closeRemoteTarget() {

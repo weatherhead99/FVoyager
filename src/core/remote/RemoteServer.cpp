@@ -422,6 +422,32 @@ void RemoteServer::Impl::handleCommand() {
                 r.mutable_ack();
             });
             break;
+        case fvpb::Request::kSetRoi:
+            hostCall(env, id, [a, target = req.set_roi().target(), roi = fromPb(req.set_roi().roi())](
+                                  fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                toPb(a->setRoi(target, roi), r.mutable_regions()->add_regions());
+            });
+            break;
+        case fvpb::Request::kRemoveRoi:
+            hostCall(env, id, [a, target = req.remove_roi().target(), name = req.remove_roi().name()](
+                                  fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                a->removeRoi(target, name);
+                r.mutable_ack();
+            });
+            break;
+        case fvpb::Request::kGetRoiData:
+            hostCall(env, id, [a, target = req.get_roi_data().target(), roi = req.get_roi_data().roi()](
+                                  fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
+                encodeLayers(a->roiData(target, roi), r.mutable_data()->mutable_arrays(), buffers);
+            });
+            break;
+        case fvpb::Request::kGetRoiStats:
+            hostCall(env, id,
+                     [a, target = req.get_roi_stats().target(), roi = req.get_roi_stats().roi(),
+                      plane = req.get_roi_stats().plane()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                         toPb(a->roiStats(target, roi, plane), r.mutable_roi_stats());
+                     });
+            break;
         case fvpb::Request::BODY_NOT_SET:
         default:
             sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "unknown request"));

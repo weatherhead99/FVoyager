@@ -119,6 +119,7 @@ void ImageView::setFrame(fv::Frame frame, bool resetView) {
         lut_->clearHistogram();
         canvas_->clearImage();
         planeBar_->hide();
+        emit dataChanged();
         return;
     }
 
@@ -186,6 +187,7 @@ void ImageView::setLayerVisible(std::size_t layer, bool visible) {
     updateHistogram();   // statistics cover the visible layers; levels are kept
     stretchedDirty_ = true;
     render(/*resetView=*/false);
+    emit dataChanged();
 }
 
 void ImageView::setPerLayerLevels(bool enabled) {
@@ -215,6 +217,7 @@ void ImageView::showPlane(bool resetView, bool resetLevels) {
     updateHistogram();
     stretchedDirty_ = true;
     render(resetView);
+    emit dataChanged();
 }
 
 void ImageView::computeAutoLevels(fv::AutoLevelMode mode) {

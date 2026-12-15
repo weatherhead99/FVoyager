@@ -62,6 +62,20 @@ public:
     /// Regions drawn over the image (invisible ones are kept but skipped).
     void setRegions(std::vector<fv::Region> regions);
 
+    // ROIs: regions with source "roi" can be drawn and edited here.
+    //  - ROI tool on (setRoiTool), or Shift held: left-drag draws a new ROI;
+    //    the tool turns itself off after one.
+    //  - Drag an ROI's edge or corner to resize it, the inside of the
+    //    selected ROI to move it; click an ROI to select it.
+    //  - Delete/Backspace asks to delete the selected ROI; Escape cancels.
+    // Edges snap to whole pixels. The canvas only reports edits (roiEdited);
+    // the owner stores them and sends the regions back with setRegions().
+    void setRoiTool(bool on);
+    bool roiTool() const { return roiTool_; }
+    /// Selects an ROI by name (empty: none); emits nothing.
+    void selectRoi(const QString& name);
+    QString selectedRoi() const;
+
     NavigationMode navigationMode() const { return navigationMode_; }
     void setNavigationMode(NavigationMode mode);
 
@@ -79,6 +93,16 @@ signals:
     /// Left click without dragging, in frame coordinates.
     void clicked(QPointF position);
 
+    void roiToolChanged(bool on);
+    /// During a draw, move or resize: the ROI as it is now (empty name while
+    /// drawing a new one).
+    void roiEditing(const fv::Region& roi);
+    /// A draw, move or resize ended: a new ROI (empty name) or the edited one.
+    void roiEdited(const fv::Region& roi);
+    /// The user selected an ROI on the canvas (empty: none).
+    void roiSelected(const QString& name);
+    void roiDeleteRequested(const QString& name);
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -90,6 +114,30 @@ private:
     void setView(double xMin, double xMax, double yMin, double yMax, bool deferred = false);
 
     QRectF layersBounds() const;
+
+    enum class RoiHandle { None, Move, Left, Right, Bottom, Top, BottomLeft, BottomRight, TopLeft, TopRight, New };
+    struct RoiHit {
+        RoiHandle handle = RoiHandle::None;
+        fv::Region roi;
+    };
+    /// The ROI handle under a canvas position: edges/corners of any ROI,
+    /// inside only for the selected one.
+    RoiHit roiHitTest(QPointF pos) const;
+    /// Name of the ROI whose inside contains a frame point (selected first).
+    std::string roiAt(QPointF frame) const;
+    void showEditedRoi(const fv::Region& roi);
+    void setSelectedRoi(const std::string& name, bool notify);
+    QPointF toFrame(QPointF canvasPos) const;
+
+    bool roiTool_ = false;
+    struct RoiDrag {
+        RoiHandle handle = RoiHandle::None;
+        fv::Region original;
+        fv::Region current;
+        QPointF pressFrame;   // data point at press
+        QPointF pressPos;     // canvas pixels
+    };
+    std::optional<RoiDrag> roiDrag_;
 
     std::vector<ImageLayerItem*> layers_;
     RegionOverlayItem* regions_ = nullptr;

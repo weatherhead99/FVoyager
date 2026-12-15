@@ -7,10 +7,12 @@
     for r in v.frame("dark").regions():
         print(r.name, r.bounds)
     arr = v.frame("dark").data()             # numpy array back
+    r = v.frame("dark").add_roi(10, 40, 20, 50)   # an ROI over pixels x 10..40, y 20..50
+    r.stats().mean, r.data(), r.pixels
 """
 
 from .arrays import Layer, translation
-from .client import Event, FVoyagerError, Region, Target, TargetInfo, Viewer, connect
+from .client import Event, FVoyagerError, Region, Roi, RoiStats, Target, TargetInfo, Viewer, connect
 from .connection import ConnectionInfo, list_viewers, runtime_dir
 
 __version__ = "0.1.0"
@@ -21,6 +23,8 @@ __all__ = [
     "FVoyagerError",
     "Layer",
     "Region",
+    "Roi",
+    "RoiStats",
     "Target",
     "TargetInfo",
     "Viewer",

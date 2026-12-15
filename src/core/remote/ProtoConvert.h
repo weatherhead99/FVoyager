@@ -27,6 +27,8 @@ TargetEvent fromPb(fvpb::TargetChanged::Kind kind);
 void toPb(const Region& region, fvpb::Region* out);
 /// Normalises min/max order; an empty source becomes "remote".
 Region fromPb(const fvpb::Region& region);
+void toPb(const RoiStats& stats, fvpb::RoiStats* out);
+RoiStats fromPb(const fvpb::RoiStats& stats);
 
 void toPb(const TargetSummary& summary, fvpb::TargetInfo* out);
 TargetSummary fromPb(const fvpb::TargetInfo& info);

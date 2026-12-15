@@ -15,7 +15,8 @@ namespace fv::ui {
 /// checkbox and colour swatch: in a mosaic, "DATASEC" toggles the DATASEC of
 /// every layer at once. Single regions show their description (e.g. the
 /// section value); groups show their count, with the descriptions in the
-/// tooltip. Right-click for Show all / Hide all.
+/// tooltip. Right-click for Show all / Hide all, or to convert the row's
+/// regions to ROIs (one per region) to measure them.
 ///
 /// Visibility the user chooses is remembered by name, so switching to
 /// another HDU or mosaic with the same keywords keeps it.
@@ -32,6 +33,8 @@ public:
 signals:
     /// The full list (visible and hidden), after any change.
     void regionsChanged(const std::vector<fv::Region>& regions);
+    /// Right-click ▸ Convert to ROI on a row: its regions (not ROIs).
+    void convertToRoisRequested(const std::vector<fv::Region>& regions);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override;

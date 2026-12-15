@@ -8,6 +8,8 @@
 #include <QSignalBlocker>
 #include <QStringList>
 
+#include "fv/core/Roi.h"
+
 #include <algorithm>
 #include <utility>
 
@@ -119,6 +121,25 @@ void RegionList::setAllVisible(bool visible) {
 
 void RegionList::contextMenuEvent(QContextMenuEvent* event) {
     QMenu menu(this);
+    // The row under the pointer (the event comes from the viewport).
+    std::vector<fv::Region> rowRegions;
+    QString rowName;
+    if (QTreeWidgetItem* item = itemAt(event->pos())) {
+        const auto row = static_cast<std::size_t>(indexOfTopLevelItem(item));
+        if (row < names_.size()) {
+            rowName = QString::fromStdString(names_[row]);
+            for (const fv::Region& r : regions_)
+                if (r.name == names_[row] && r.source != fv::kRoiSource) rowRegions.push_back(r);
+        }
+    }
+    if (!rowName.isEmpty()) {
+        const QString text = rowRegions.size() > 1 ? tr("Convert “%1” to %2 ROIs").arg(rowName).arg(rowRegions.size())
+                                                   : tr("Convert “%1” to ROI").arg(rowName);
+        QAction* convert = menu.addAction(text, this, [this, rowRegions] { emit convertToRoisRequested(rowRegions); });
+        convert->setEnabled(!rowRegions.empty());
+        if (rowRegions.empty()) convert->setToolTip(tr("Already an ROI"));
+        menu.addSeparator();
+    }
     menu.addAction(tr("Show all"), this, [this] { setAllVisible(true); })->setEnabled(!regions_.empty());
     menu.addAction(tr("Hide all"), this, [this] { setAllVisible(false); })->setEnabled(!regions_.empty());
     menu.exec(event->globalPos());

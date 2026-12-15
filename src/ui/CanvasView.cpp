@@ -3,6 +3,9 @@
 #include "fv/ui/ImageLayerItem.h"
 #include "fv/ui/RegionOverlayItem.h"
 
+#include "fv/core/Roi.h"
+
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QTimer>
@@ -13,6 +16,7 @@
 #include <qwt_scale_div.h>
 #include <qwt_text.h>
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -21,6 +25,26 @@ namespace fv::ui {
 namespace {
 constexpr double kWheelStep = 0.85;   // view span factor per wheel notch
 constexpr double kDragPixelsPerE = 150.0;   // right-drag distance that zooms by a factor e
+constexpr double kRoiGrabPixels = 6.0;      // how close to an ROI edge a press grabs it
+constexpr double kRoiMinDragPixels = 3.0;   // shorter draws are clicks, not ROIs
+
+Qt::CursorShape roiCursor(int handle) {
+    // Order of CanvasView::RoiHandle: None, Move, Left, Right, Bottom, Top,
+    // BottomLeft, BottomRight, TopLeft, TopRight, New.
+    switch (handle) {
+    case 1: return Qt::SizeAllCursor;
+    case 2:
+    case 3: return Qt::SizeHorCursor;
+    case 4:
+    case 5: return Qt::SizeVerCursor;
+    case 6:
+    case 9: return Qt::SizeBDiagCursor;   // bottom-left / top-right: "/"
+    case 7:
+    case 8: return Qt::SizeFDiagCursor;   // bottom-right / top-left: "\\"
+    case 10: return Qt::CrossCursor;
+    default: return Qt::ArrowCursor;
+    }
+}
 } // namespace
 
 CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
@@ -45,6 +69,7 @@ CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
     panner_->setEnabled(!livePanning_);
 
     canvas()->setMouseTracking(true);
+    canvas()->setFocusPolicy(Qt::ClickFocus);   // for Delete / Escape on ROIs
     canvas()->installEventFilter(this);
 }
 
@@ -84,6 +109,105 @@ void CanvasView::setLayers(const std::vector<CanvasLayer>& layers, bool resetVie
 void CanvasView::setRegions(std::vector<fv::Region> regions) {
     regions_->setRegions(std::move(regions));
     replot();
+}
+
+void CanvasView::setRoiTool(bool on) {
+    if (on == roiTool_) return;
+    roiTool_ = on;
+    canvas()->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+    emit roiToolChanged(on);
+}
+
+void CanvasView::selectRoi(const QString& name) {
+    setSelectedRoi(name.toStdString(), /*notify=*/false);
+}
+
+QString CanvasView::selectedRoi() const {
+    return QString::fromStdString(regions_->selected());
+}
+
+void CanvasView::setSelectedRoi(const std::string& name, bool notify) {
+    if (name == regions_->selected()) return;
+    regions_->setSelected(name);
+    replot();
+    if (notify) emit roiSelected(QString::fromStdString(name));
+}
+
+QPointF CanvasView::toFrame(QPointF canvasPos) const {
+    return {invTransform(QwtAxis::XBottom, canvasPos.x()), invTransform(QwtAxis::YLeft, canvasPos.y())};
+}
+
+CanvasView::RoiHit CanvasView::roiHitTest(QPointF pos) const {
+    const std::vector<fv::Region>& all = regions_->regions();
+    const std::string& selected = regions_->selected();
+    // The selected ROI first, then the others from the top (last drawn).
+    std::vector<const fv::Region*> order;
+    for (const fv::Region& r : all)
+        if (r.name == selected && !selected.empty()) order.push_back(&r);
+    for (auto it = all.rbegin(); it != all.rend(); ++it)
+        if (it->name != selected || selected.empty()) order.push_back(&*it);
+
+    for (const fv::Region* r : order) {
+        if (!r->visible || r->source != fv::kRoiSource) continue;
+        const double left = transform(QwtAxis::XBottom, r->xMin);
+        const double right = transform(QwtAxis::XBottom, r->xMax);
+        const double top = transform(QwtAxis::YLeft, r->yMax);      // screen y grows downwards
+        const double bottom = transform(QwtAxis::YLeft, r->yMin);
+        const double g = kRoiGrabPixels;
+        const bool inX = pos.x() >= left - g && pos.x() <= right + g;
+        const bool inY = pos.y() >= top - g && pos.y() <= bottom + g;
+        if (!inX || !inY) continue;
+        const bool nearL = std::abs(pos.x() - left) <= g;
+        const bool nearR = std::abs(pos.x() - right) <= g && !nearL;
+        const bool nearT = std::abs(pos.y() - top) <= g;
+        const bool nearB = std::abs(pos.y() - bottom) <= g && !nearT;
+        RoiHandle h = RoiHandle::None;
+        if (nearL && nearB) h = RoiHandle::BottomLeft;
+        else if (nearR && nearB) h = RoiHandle::BottomRight;
+        else if (nearL && nearT) h = RoiHandle::TopLeft;
+        else if (nearR && nearT) h = RoiHandle::TopRight;
+        else if (nearL) h = RoiHandle::Left;
+        else if (nearR) h = RoiHandle::Right;
+        else if (nearB) h = RoiHandle::Bottom;
+        else if (nearT) h = RoiHandle::Top;
+        else if (r->name == selected && pos.x() > left && pos.x() < right && pos.y() > top && pos.y() < bottom)
+            h = RoiHandle::Move;
+        if (h != RoiHandle::None) return {h, *r};
+    }
+    return {};
+}
+
+std::string CanvasView::roiAt(QPointF frame) const {
+    const std::string& selected = regions_->selected();
+    std::string hit;
+    for (const fv::Region& r : regions_->regions()) {
+        if (!r.visible || r.source != fv::kRoiSource) continue;
+        if (frame.x() < r.xMin || frame.x() > r.xMax || frame.y() < r.yMin || frame.y() > r.yMax) continue;
+        if (r.name == selected) return r.name;
+        hit = r.name;   // topmost (last) otherwise
+    }
+    return hit;
+}
+
+void CanvasView::showEditedRoi(const fv::Region& roi) {
+    std::vector<fv::Region> regions = regions_->regions();
+    bool replaced = false;
+    if (!roi.name.empty())
+        for (fv::Region& r : regions)
+            if (r.name == roi.name && r.source == fv::kRoiSource) {
+                r = roi;
+                replaced = true;
+            }
+    if (!replaced) {   // a new ROI being drawn: an unnamed placeholder
+        regions.erase(std::remove_if(regions.begin(), regions.end(),
+                                     [](const fv::Region& r) { return r.source == fv::kRoiSource && r.name.empty(); }),
+                      regions.end());
+        regions.push_back(roi);
+    }
+    regions_->setRegions(std::move(regions));
+    setView(axisScaleDiv(QwtAxis::XBottom).lowerBound(), axisScaleDiv(QwtAxis::XBottom).upperBound(),
+            axisScaleDiv(QwtAxis::YLeft).lowerBound(), axisScaleDiv(QwtAxis::YLeft).upperBound(),
+            /*deferred=*/true);   // coalesced replot
 }
 
 void CanvasView::clearImage() {
@@ -196,6 +320,27 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        if (roiDrag_) return true;   // another button during an ROI drag
+        if (mouse->button() == Qt::LeftButton && !pan_ && !dragZoom_) {
+            const QPointF pos = mouse->position();
+            RoiHit hit;
+            if (roiTool_ || (mouse->modifiers() & Qt::ShiftModifier)) {
+                hit.handle = RoiHandle::New;
+                hit.roi.source = fv::kRoiSource;
+                hit.roi.style = fv::roiStyle();
+                const QPointF p = toFrame(pos);
+                hit.roi.xMin = hit.roi.xMax = p.x();
+                hit.roi.yMin = hit.roi.yMax = p.y();
+            } else {
+                hit = roiHitTest(pos);
+            }
+            if (hit.handle != RoiHandle::None) {
+                if (hit.handle != RoiHandle::New) setSelectedRoi(hit.roi.name, /*notify=*/true);
+                roiDrag_ = RoiDrag{hit.handle, hit.roi, hit.roi, toFrame(pos), pos};
+                canvas()->setCursor(roiCursor(static_cast<int>(hit.handle)));
+                return true;
+            }
+        }
         if (mouse->button() == Qt::LeftButton) leftPress_ = mouse->position();
         if (livePanning_ && mouse->button() == Qt::LeftButton && !dragZoom_) {
             const QwtScaleDiv& xs = axisScaleDiv(QwtAxis::XBottom);
@@ -217,7 +362,49 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         return true;
     }
     case QEvent::MouseMove: {
-        const QPointF pos = static_cast<QMouseEvent*>(event)->position();
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        const QPointF pos = mouse->position();
+        if (roiDrag_) {
+            const QPointF p = toFrame(pos);
+            fv::Region r = roiDrag_->original;
+            switch (roiDrag_->handle) {
+            case RoiHandle::New:
+                r.xMin = roiDrag_->pressFrame.x();
+                r.xMax = p.x();
+                r.yMin = roiDrag_->pressFrame.y();
+                r.yMax = p.y();
+                break;
+            case RoiHandle::Move: {   // whole-pixel steps
+                const double dx = std::round(p.x() - roiDrag_->pressFrame.x());
+                const double dy = std::round(p.y() - roiDrag_->pressFrame.y());
+                r.xMin += dx;
+                r.xMax += dx;
+                r.yMin += dy;
+                r.yMax += dy;
+                break;
+            }
+            case RoiHandle::Left: r.xMin = p.x(); break;
+            case RoiHandle::Right: r.xMax = p.x(); break;
+            case RoiHandle::Bottom: r.yMin = p.y(); break;
+            case RoiHandle::Top: r.yMax = p.y(); break;
+            case RoiHandle::BottomLeft: r.xMin = p.x(); r.yMin = p.y(); break;
+            case RoiHandle::BottomRight: r.xMax = p.x(); r.yMin = p.y(); break;
+            case RoiHandle::TopLeft: r.xMin = p.x(); r.yMax = p.y(); break;
+            case RoiHandle::TopRight: r.xMax = p.x(); r.yMax = p.y(); break;
+            case RoiHandle::None: break;
+            }
+            roiDrag_->current = fv::snappedToPixels(r);   // orders the edges if dragged past each other
+            showEditedRoi(roiDrag_->current);
+            emit roiEditing(roiDrag_->current);
+            emit cursorMoved(p);
+            return true;
+        }
+        if (!pan_ && !dragZoom_ && !(mouse->buttons() & Qt::LeftButton)) {   // hover feedback
+            const RoiHandle h = (roiTool_ || (mouse->modifiers() & Qt::ShiftModifier)) ? RoiHandle::New
+                                                                                       : roiHitTest(pos).handle;
+            if (h != RoiHandle::None) canvas()->setCursor(roiCursor(static_cast<int>(h)));
+            else canvas()->unsetCursor();
+        }
         if (pan_) {
             // Data offset between press and now, measured with the press-time
             // mapping so it does not drift as the view moves.
@@ -246,6 +433,31 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
     }
     case QEvent::MouseButtonRelease: {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        if (roiDrag_) {
+            if (mouse->button() != Qt::LeftButton) return true;
+            const RoiDrag drag = *roiDrag_;
+            roiDrag_.reset();
+            canvas()->setCursor(roiTool_ ? Qt::CrossCursor : Qt::ArrowCursor);
+            const bool moved = (mouse->position() - drag.pressPos).manhattanLength() >= kRoiMinDragPixels;
+            if (drag.handle == RoiHandle::New) {
+                if (!moved) {   // a click: no ROI; drop the placeholder
+                    std::vector<fv::Region> regions = regions_->regions();
+                    regions.erase(std::remove_if(regions.begin(), regions.end(),
+                                                 [](const fv::Region& r) {
+                                                     return r.source == fv::kRoiSource && r.name.empty();
+                                                 }),
+                                  regions.end());
+                    regions_->setRegions(std::move(regions));
+                    replot();
+                    return true;
+                }
+                setRoiTool(false);
+            } else if (!moved) {
+                return true;   // a click on an edge: selection only
+            }
+            emit roiEdited(drag.current);
+            return true;
+        }
         if (mouse->button() == Qt::LeftButton && leftPress_) {
             // A click is a press and release within a few pixels.
             const QPointF press = *leftPress_;
@@ -253,6 +465,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
             if ((mouse->position() - press).manhattanLength() <= 4.0) {
                 const double fx = pan_ ? pan_->xMap.invTransform(press.x()) : invTransform(QwtAxis::XBottom, press.x());
                 const double fy = pan_ ? pan_->yMap.invTransform(press.y()) : invTransform(QwtAxis::YLeft, press.y());
+                setSelectedRoi(roiAt(QPointF(fx, fy)), /*notify=*/true);   // a click selects an ROI, or none
                 emit clicked(QPointF(fx, fy));
             }
         }
@@ -274,8 +487,38 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
     case QEvent::Leave:
         emit cursorLeft();
         break;
+    case QEvent::KeyPress: {
+        auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape) {
+            if (roiDrag_) {   // put the ROI back as it was
+                const RoiDrag drag = *roiDrag_;
+                roiDrag_.reset();
+                if (drag.handle == RoiHandle::New) {
+                    std::vector<fv::Region> regions = regions_->regions();
+                    regions.erase(std::remove_if(regions.begin(), regions.end(),
+                                                 [](const fv::Region& r) {
+                                                     return r.source == fv::kRoiSource && r.name.empty();
+                                                 }),
+                                  regions.end());
+                    regions_->setRegions(std::move(regions));
+                    replot();
+                } else {
+                    showEditedRoi(drag.original);
+                }
+            }
+            setRoiTool(false);
+            canvas()->unsetCursor();
+            return true;
+        }
+        if ((key->key() == Qt::Key_Delete || key->key() == Qt::Key_Backspace) && !roiDrag_ &&
+            !regions_->selected().empty()) {
+            emit roiDeleteRequested(QString::fromStdString(regions_->selected()));
+            return true;
+        }
+        break;
+    }
     case QEvent::Wheel: {
-        if (pan_ || dragZoom_) return true;   // a drag owns the view until release
+        if (pan_ || dragZoom_ || roiDrag_) return true;   // a drag owns the view until release
         auto* wheel = static_cast<QWheelEvent*>(event);
         const double notches = wheel->angleDelta().y() / 120.0;
         if (notches != 0.0) zoomAt(wheel->position(), std::pow(kWheelStep, notches));

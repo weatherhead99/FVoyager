@@ -63,6 +63,32 @@ void toPb(const Region& r, fvpb::Region* out) {
     out->set_dashed(r.style.dashed);
 }
 
+void toPb(const RoiStats& s, fvpb::RoiStats* out) {
+    out->set_pixels(s.pixels);
+    out->set_count(s.count);
+    out->set_sum(s.sum);
+    out->set_mean(s.mean);
+    out->set_median(s.median);
+    out->set_stddev(s.stddev);
+    out->set_mad(s.mad);
+    out->set_min(s.min);
+    out->set_max(s.max);
+}
+
+RoiStats fromPb(const fvpb::RoiStats& in) {
+    RoiStats s;
+    s.pixels = static_cast<std::size_t>(in.pixels());
+    s.count = static_cast<std::size_t>(in.count());
+    s.sum = in.sum();
+    s.mean = in.mean();
+    s.median = in.median();
+    s.stddev = in.stddev();
+    s.mad = in.mad();
+    s.min = in.min();
+    s.max = in.max();
+    return s;
+}
+
 Region fromPb(const fvpb::Region& in) {
     Region r;
     r.name = in.name();

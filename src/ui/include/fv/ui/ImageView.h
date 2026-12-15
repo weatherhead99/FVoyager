@@ -73,6 +73,9 @@ signals:
     void layerClicked(std::size_t layer);
     /// Per-layer levels were switched off by dragging the shared levels.
     void perLayerLevelsChanged(bool enabled);
+    /// The pixels on screen changed: new frame or data, plane, or a layer
+    /// shown or hidden (not levels or colours). E.g. to update ROI statistics.
+    void dataChanged();
 
 private:
     void showPlane(bool resetView, bool resetLevels);

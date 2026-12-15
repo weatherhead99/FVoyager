@@ -8,7 +8,8 @@ Status: milestone 4 (Python client). FVoyager opens FITS images
 shows a file's HDUs side by side as a mosaic, and displays them with a
 pyqtgraph-style histogram and colour-map panel. Python scripts and Jupyter
 notebooks can show numpy arrays in a running viewer and read data and
-regions back. Next: multi-file mosaics (milestone 5). `--version` and
+regions back. Rectangular ROIs can be drawn, edited and measured, in the
+viewer or from Python. Next: multi-file mosaics (milestone 5). `--version` and
 `--self-test` check that every dependency is wired up.
 
 ## Using it
@@ -47,7 +48,22 @@ fvoyager --name lab2 --no-remote image.fits   # viewer name; no Python API
   Sections in this image's own pixels are shown by default; DETSEC, CCDSEC
   and AMPSEC refer to other coordinate frames, so they start hidden and are
   drawn dashed. Your choices are kept when switching HDUs; right-click for
-  Show all / Hide all.
+  Show all / Hide all, or right-click a row ▸ *Convert to ROI* to measure
+  that section in the **ROIs** panel (and from Python). In a mosaic a row
+  holds one section per layer and becomes one ROI each (`DATASEC_1`,
+  `DATASEC_2`, …). Dashed sections are converted where they are drawn,
+  i.e. in this image's pixels.
+- **ROIs:** press **R** (Tools ▸ Draw ROI, or the toolbar button) and drag,
+  or Shift+left-drag at any time, to draw a rectangle. Edges snap to whole
+  pixels; a pixel counts when its centre is inside. Click an ROI to select
+  it, then drag inside to move it or drag a handle to resize it; Esc
+  cancels a drag, Delete removes the selected ROI. The **ROIs** panel
+  (View ▸ ROIs, Ctrl+Shift+R) lists each ROI's position, size and
+  statistics of the visible layers on the current plane (N, mean, median,
+  std, MAD, min, max, sum; NaN and BLANK pixels are skipped), updating live
+  while you drag. Right-click a row to rename, delete or copy it (copied as
+  tab-separated text), or to delete all. ROIs belong to the target or file
+  shown and are dropped when another file is opened.
 - **Settings:** File ▸ Settings… (Ctrl+,). *Live panning* (on by default)
   redraws the image while you drag; turn it off if panning very large
   zoomed-out images feels sluggish, and the view is moved as a snapshot and
@@ -100,6 +116,13 @@ v.frame("dark").add_regions(fv.Region.from_pixels("star", 100, 120, 200, 220))
 img = v.frame("dark").data()               # numpy array back
 img = v.frame().data()                     # whatever is on screen, opened files too
 raw = v.frame("raw").data()                # an opened file you named "raw" (see below)
+roi = v.frame().add_roi(100, 149, 200, 239) # pixels x 100–149, y 200–239
+print(roi.pixels, roi.size, roi.bounds)    # (100, 149, 200, 239) (50, 40) edges
+print(roi.stats().mean)                    # also count, median, std, mad, min, max, sum
+cut = roi.data()                           # numpy cut-out ({layer: array} for mosaics)
+for r in v.frame().rois():                 # ROIs drawn in the viewer too
+    print(r.name, r.pixels)
+v.frame().roi("roi1").move_to(0, 9, 0, 9)  # or .remove(); v.frame().clear_rois()
 v.on("updated", lambda e: print(e.target)) # events, on a background thread
 for frame in camera:                       # live data: newer frames replace
     v.stream(frame, "camera")              # older ones the viewer has not shown
@@ -119,6 +142,11 @@ for frame in camera:                       # live data: newer frames replace
   shown: `v.frame("raw").data()`, and `v.targets()` lists it with
   `source="file"`. Files are read-only from Python, and a target shown
   under the same name takes precedence.
+- ROIs use the same 0-based, bottom-up pixel indices; `pixels` is
+  inclusive. `Region.bounds` are pixel edges (`x0 - 0.5` … `x1 + 0.5`). Adding
+  an ROI with an existing name moves it. Drawing, moving or deleting an ROI
+  in the viewer sends a regions event for that target
+  (`v.on("regions_changed", ...)`), as do changes made from Python.
 - Several viewers: each gets a name (`fvoyager`, `fvoyager-2`, … or
   `--name`); `fv.connect("fvoyager-2")` picks one, `fv.list_viewers()` lists
   them. The status bar shows this viewer's name.

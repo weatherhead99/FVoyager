@@ -55,6 +55,10 @@ public:
     void setDisplay(const DisplayCommand& command);
     void addRegions(const RegionsCommand& command);
     void closeTarget(const std::string& target);
+    Region setRoi(const std::string& target, const Region& roi);
+    void removeRoi(const std::string& target, const std::string& name);
+    std::vector<LayerData> roiData(const std::string& target, const std::string& roi);
+    RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane = 0);
 
     /// Starts receiving events (call before the changes of interest; a
     /// fresh subscription needs a moment to connect).

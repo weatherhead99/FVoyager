@@ -15,6 +15,7 @@ add_library(fvcore SHARED
   include/fv/core/Metadata.h
   include/fv/core/Region.h
   include/fv/core/Render.h
+  include/fv/core/Roi.h
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
@@ -35,6 +36,7 @@ add_library(fvcore SHARED
   Metadata.cpp
   Region.cpp
   Render.cpp
+  Roi.cpp
   io/FitsFile.cpp
   io/FitsMosaic.cpp
   io/FitsSections.cpp

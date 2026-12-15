@@ -14,6 +14,7 @@ add_library(fvui SHARED
   include/fv/ui/MetadataTable.h
   include/fv/ui/RegionList.h
   include/fv/ui/RegionOverlayItem.h
+  include/fv/ui/RoiPanel.h
   BuildInfo.cpp
   CanvasView.cpp
   GradientEditor.cpp
@@ -24,7 +25,8 @@ add_library(fvui SHARED
   LayerPanel.cpp
   MetadataTable.cpp
   RegionList.cpp
-  RegionOverlayItem.cpp)
+  RegionOverlayItem.cpp
+  RoiPanel.cpp)
 add_library(fv::ui ALIAS fvui)
 
 set_target_properties(fvui PROPERTIES

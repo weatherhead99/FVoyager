@@ -1,0 +1,190 @@
+#include "fv/ui/RoiPanel.h"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QContextMenuEvent>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QKeyEvent>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPainter>
+#include <QPixmap>
+#include <QSignalBlocker>
+#include <QStringList>
+#include <QTableWidget>
+#include <QVBoxLayout>
+
+#include <cmath>
+
+namespace fv::ui {
+
+namespace {
+
+enum Column { Name, XRange, YRange, Size, Count, Mean, Median, StdDev, Mad, Min, Max, Sum, ColumnCount };
+
+QString number(double v) {
+    return std::isnan(v) ? QStringLiteral("—") : QString::number(v, 'g', 7);
+}
+
+QIcon swatch(const fv::Region& roi) {
+    QPixmap pixmap(12, 12);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setPen(QPen(QColor(roi.style.color.r, roi.style.color.g, roi.style.color.b), 2.0));
+    painter.drawRect(QRectF(1, 1, 10, 10));
+    return QIcon(pixmap);
+}
+
+} // namespace
+
+RoiPanel::RoiPanel(QWidget* parent) : QWidget(parent) {
+    table_ = new QTableWidget(0, ColumnCount, this);
+    table_->setHorizontalHeaderLabels({tr("ROI"), tr("x"), tr("y"), tr("Size"), tr("N"), tr("Mean"), tr("Median"),
+                                       tr("Std"), tr("MAD"), tr("Min"), tr("Max"), tr("Sum")});
+    table_->horizontalHeaderItem(XRange)->setToolTip(tr("First and last pixel column (0-based, inclusive)"));
+    table_->horizontalHeaderItem(YRange)->setToolTip(tr("First and last pixel row (0-based, inclusive; 0 = bottom)"));
+    table_->horizontalHeaderItem(Count)->setToolTip(tr("Valid pixels (not NaN, Inf or BLANK) on the shown plane"));
+    table_->horizontalHeaderItem(StdDev)->setToolTip(tr("Population standard deviation"));
+    table_->horizontalHeaderItem(Mad)->setToolTip(
+        tr("Median absolute deviation from the median (unscaled; ×1.4826 estimates σ for Gaussian noise)"));
+    table_->verticalHeader()->hide();
+    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table_->setSelectionMode(QAbstractItemView::SingleSelection);
+    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table_->setToolTip(tr("Draw ROIs with the ROI tool or Shift+drag on the image; right-click for more"));
+    table_->installEventFilter(this);
+    connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { emit roiSelected(selectedName()); });
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(table_);
+}
+
+int RoiPanel::count() const {
+    return table_->rowCount();
+}
+
+void RoiPanel::setRois(const std::vector<fv::Region>& rois, const std::vector<fv::RoiStats>& stats) {
+    const QString selected = selectedName();
+    const QSignalBlocker blocker(table_);
+    table_->setRowCount(static_cast<int>(rois.size()));
+    for (std::size_t i = 0; i < rois.size(); ++i)
+        fillRow(static_cast<int>(i), rois[i], i < stats.size() ? stats[i] : fv::RoiStats{});
+    const int row = rowOf(selected);
+    if (row >= 0) table_->selectRow(row);
+    else table_->clearSelection();
+}
+
+void RoiPanel::updateRoi(const fv::Region& roi, const fv::RoiStats& stats) {
+    const int row = rowOf(QString::fromStdString(roi.name));
+    if (row < 0) return;
+    const QSignalBlocker blocker(table_);
+    fillRow(row, roi, stats);
+}
+
+void RoiPanel::selectRoi(const QString& name) {
+    const QSignalBlocker blocker(table_);
+    const int row = rowOf(name);
+    if (row >= 0) table_->selectRow(row);
+    else table_->clearSelection();
+}
+
+void RoiPanel::fillRow(int row, const fv::Region& roi, const fv::RoiStats& stats) {
+    // Whole pixels covered (ROI edges are at half integers).
+    const long long x0 = std::llround(roi.xMin + 0.5), x1 = std::llround(roi.xMax - 0.5);
+    const long long y0 = std::llround(roi.yMin + 0.5), y1 = std::llround(roi.yMax - 0.5);
+    const QString cells[ColumnCount] = {
+        QString::fromStdString(roi.name),
+        QStringLiteral("%1–%2").arg(x0).arg(x1),
+        QStringLiteral("%1–%2").arg(y0).arg(y1),
+        QStringLiteral("%1 × %2").arg(x1 - x0 + 1).arg(y1 - y0 + 1),
+        stats.count == stats.pixels ? QString::number(stats.count)
+                                    : QStringLiteral("%1 / %2").arg(stats.count).arg(stats.pixels),
+        number(stats.mean),
+        number(stats.median),
+        number(stats.stddev),
+        number(stats.mad),
+        number(stats.min),
+        number(stats.max),
+        number(stats.sum),
+    };
+    for (int c = 0; c < ColumnCount; ++c) {
+        QTableWidgetItem* item = table_->item(row, c);
+        if (!item) {
+            item = new QTableWidgetItem;
+            table_->setItem(row, c, item);
+        }
+        item->setText(cells[c]);
+        item->setTextAlignment(c == Name ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignRight | Qt::AlignVCenter);
+    }
+    table_->item(row, Name)->setIcon(swatch(roi));
+}
+
+int RoiPanel::rowOf(const QString& name) const {
+    if (name.isEmpty()) return -1;
+    for (int r = 0; r < table_->rowCount(); ++r)
+        if (const QTableWidgetItem* item = table_->item(r, Name); item && item->text() == name) return r;
+    return -1;
+}
+
+QString RoiPanel::selectedName() const {
+    const QList<QTableWidgetItem*> items = table_->selectedItems();
+    if (items.isEmpty()) return {};
+    const QTableWidgetItem* item = table_->item(items.front()->row(), Name);
+    return item ? item->text() : QString();
+}
+
+void RoiPanel::copyRows(bool all) const {
+    // Tab-separated with a header line, for pasting into a spreadsheet.
+    QStringList lines;
+    QStringList header;
+    for (int c = 0; c < ColumnCount; ++c) header << table_->horizontalHeaderItem(c)->text();
+    lines << header.join('\t');
+    const int selected = rowOf(selectedName());
+    for (int r = 0; r < table_->rowCount(); ++r) {
+        if (!all && r != selected) continue;
+        QStringList cells;
+        for (int c = 0; c < ColumnCount; ++c) cells << (table_->item(r, c) ? table_->item(r, c)->text() : QString());
+        lines << cells.join('\t');
+    }
+    QApplication::clipboard()->setText(lines.join('\n') + '\n');
+}
+
+void RoiPanel::contextMenuEvent(QContextMenuEvent* event) {
+    // Act on the row under the pointer.
+    const QPoint inTable = table_->viewport()->mapFrom(this, event->pos());
+    if (const QTableWidgetItem* item = table_->itemAt(inTable)) table_->selectRow(item->row());
+    const QString name = selectedName();
+    QMenu menu(this);
+    QAction* rename = menu.addAction(tr("Rename…"), this, [this, name] {
+        bool ok = false;
+        const QString newName =
+            QInputDialog::getText(this, tr("Rename ROI"), tr("New name for %1:").arg(name), QLineEdit::Normal, name, &ok)
+                .trimmed();
+        if (ok && !newName.isEmpty() && newName != name) emit renameRequested(name, newName);
+    });
+    QAction* remove = menu.addAction(tr("Delete"), this, [this, name] { emit deleteRequested(name); });
+    QAction* copy = menu.addAction(tr("Copy Row"), this, [this] { copyRows(false); });
+    for (QAction* a : {rename, remove, copy}) a->setEnabled(!name.isEmpty());
+    menu.addSeparator();
+    QAction* copyAll = menu.addAction(tr("Copy All Rows"), this, [this] { copyRows(true); });
+    QAction* removeAll = menu.addAction(tr("Delete All ROIs"), this, [this] { emit deleteAllRequested(); });
+    copyAll->setEnabled(table_->rowCount() > 0);
+    removeAll->setEnabled(table_->rowCount() > 0);
+    menu.exec(event->globalPos());
+}
+
+bool RoiPanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == table_ && event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent*>(event)->key();
+        if ((key == Qt::Key_Delete || key == Qt::Key_Backspace) && !selectedName().isEmpty()) {
+            emit deleteRequested(selectedName());
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+} // namespace fv::ui

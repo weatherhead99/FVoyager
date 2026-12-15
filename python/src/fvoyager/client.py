@@ -21,6 +21,8 @@ from .connection import PROTOCOL_VERSION, ConnectionInfo, choose_viewer, list_vi
 __all__ = [
     "FVoyagerError",
     "Region",
+    "Roi",
+    "RoiStats",
     "TargetInfo",
     "Event",
     "Viewer",
@@ -75,6 +77,15 @@ class Region:
         return (self.x_min, self.x_max, self.y_min, self.y_max)
 
     @property
+    def size(self) -> Tuple[float, float]:
+        """(width, height): whole pixels for an ROI, whose edges are snapped."""
+        return (self.x_max - self.x_min, self.y_max - self.y_min)
+
+    @property
+    def center(self) -> Tuple[float, float]:
+        return (0.5 * (self.x_min + self.x_max), 0.5 * (self.y_min + self.y_max))
+
+    @property
     def pixels(self) -> Tuple[int, int, int, int]:
         """Whole pixels covered: (x0, x1, y0, y1), inclusive."""
         return (
@@ -119,6 +130,30 @@ class Region:
             visible=r.visible,
             dashed=r.dashed,
         )
+
+
+@dataclass
+class RoiStats:
+    """Statistics of the valid pixels (not NaN, Inf or BLANK) inside an ROI on
+    one plane, as shown in the viewer's ROI panel. `pixels` counts all pixels
+    inside; the rest are NaN when `count` is 0. `std` is the population
+    standard deviation (numpy's default, ddof=0); `mad` the median absolute
+    deviation from the median, unscaled (multiply by 1.4826 to estimate the
+    standard deviation of Gaussian noise)."""
+
+    pixels: int
+    count: int
+    sum: float
+    mean: float
+    median: float
+    std: float
+    min: float
+    max: float
+    mad: float
+
+    @classmethod
+    def _from_pb(cls, s: "pb.RoiStats") -> "RoiStats":
+        return cls(int(s.pixels), int(s.count), s.sum, s.mean, s.median, s.stddev, s.min, s.max, s.mad)
 
 
 @dataclass
@@ -453,6 +488,131 @@ class Target:
         request = pb.Request()
         request.close_target.target = self.name
         self.viewer._call(request)
+
+    # --- ROIs -------------------------------------------------------------------
+
+    def rois(self) -> List[Region]:
+        """The ROIs: rectangles drawn in the viewer or set from Python."""
+        return [r for r in self.regions() if r.source == "roi"]
+
+    def roi(self, name: str) -> "Roi":
+        """A handle on the ROI `name` (it is looked up on each call)."""
+        return Roi(self, name)
+
+    def set_roi(self, region: Region) -> "Roi":
+        """Creates an ROI, or moves/resizes the one with `region.name`; an
+        empty name gets the next free "roiN". Edges are snapped to whole
+        pixels. A region's default (green) colour means the ROI colour."""
+        request = pb.Request()
+        request.set_roi.target = self.name
+        region._to_pb(request.set_roi.roi)
+        request.set_roi.roi.source = "roi"
+        reply, _ = self.viewer._call(request)
+        return Roi(self, reply.regions.regions[0].name)
+
+    def add_roi(
+        self, x0: int, x1: int, y0: int, y1: int, name: str = "", color: Optional[Tuple[int, int, int, int]] = None
+    ) -> "Roi":
+        """ROI over pixels [x0, x1] x [y0, y1] (0-based, inclusive; y = 0 is the
+        bottom row as shown). Same name as an existing ROI: moves it."""
+        region = Region.from_pixels(name, x0, x1, y0, y1, source="roi")
+        if color is not None:
+            region.color = tuple(color)  # type: ignore[assignment]
+        return self.set_roi(region)
+
+    def remove_roi(self, name: str) -> None:
+        if not name:
+            raise ValueError("an ROI name is required (clear_rois() removes all)")
+        self._remove_rois(name)
+
+    def clear_rois(self) -> None:
+        self._remove_rois("")
+
+    def _remove_rois(self, name: str) -> None:
+        request = pb.Request()
+        request.remove_roi.target = self.name
+        request.remove_roi.name = name
+        self.viewer._call(request)
+
+
+class Roi:
+    """An ROI of a target, by name. Geometry and data are fetched from the
+    viewer on each call, so they follow edits made there.
+
+        r = v.frame().roi("roi1")
+        r.region().pixels          # (x0, x1, y0, y1), inclusive
+        r.region().size            # (width, height) in pixels
+        r.data()                   # numpy cut-out (dict for several layers)
+        r.stats()                  # RoiStats on plane 0
+    """
+
+    def __init__(self, target: Target, name: str):
+        self.target = target
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"<fvoyager.Roi {self.name!r} of {self.target!r}>"
+
+    def region(self) -> Region:
+        for r in self.target.rois():
+            if r.name == self.name:
+                return r
+        raise FVoyagerError("not_found", f"no ROI named {self.name!r}")
+
+    @property
+    def bounds(self) -> Tuple[float, float, float, float]:
+        """(x_min, x_max, y_min, y_max): pixel edges in frame coordinates."""
+        return self.region().bounds
+
+    @property
+    def pixels(self) -> Tuple[int, int, int, int]:
+        """(x0, x1, y0, y1): the pixels covered, inclusive."""
+        return self.region().pixels
+
+    @property
+    def size(self) -> Tuple[int, int]:
+        """(width, height) in pixels."""
+        w, h = self.region().size
+        return (int(round(w)), int(round(h)))
+
+    def layers(self, origin: str = "lower") -> List[Layer]:
+        """Cut-outs with metadata, one per layer the ROI covers (all planes);
+        each Layer's transform places it in frame coordinates."""
+        request = pb.Request()
+        request.get_roi_data.target = self.target.name
+        request.get_roi_data.roi = self.name
+        reply, frames = self.target.viewer._call(request)
+        out = [arrays.decode(h, f.buffer) for h, f in zip(reply.data.arrays, frames)]
+        if origin == "upper":
+            for l in out:
+                if l.data.ndim >= 2:
+                    l.data = l.data[..., ::-1, :]
+                l.origin = "upper"
+        elif origin != "lower":
+            raise ValueError("origin must be 'lower' or 'upper'")
+        return out
+
+    def data(self, origin: str = "lower") -> Union[np.ndarray, Dict[str, np.ndarray]]:
+        """The ROI's pixels: an array, or {layer name: array} if it spans layers."""
+        ls = self.layers(origin)
+        if len(ls) == 1:
+            return ls[0].data
+        return {l.name: l.data for l in ls}
+
+    def stats(self, plane: int = 0) -> RoiStats:
+        request = pb.Request()
+        request.get_roi_stats.target = self.target.name
+        request.get_roi_stats.roi = self.name
+        request.get_roi_stats.plane = plane
+        reply, _ = self.target.viewer._call(request)
+        return RoiStats._from_pb(reply.roi_stats)
+
+    def move_to(self, x0: int, x1: int, y0: int, y1: int) -> "Roi":
+        """New pixel range [x0, x1] x [y0, y1], keeping name and colour."""
+        return self.target.add_roi(x0, x1, y0, y1, name=self.name)
+
+    def remove(self) -> None:
+        self.target.remove_roi(self.name)
 
 
 def connect(

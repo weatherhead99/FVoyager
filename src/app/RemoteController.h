@@ -33,8 +33,17 @@ public:
     const remote::TargetStore& store() const;
     /// The target the window shows, or null.
     const remote::Target* displayedTarget() const;
-    /// Regions of the displayed target: header sections and remote ones.
+    /// Regions of the displayed target: header sections, remote ones, ROIs.
     std::vector<fv::Region> displayedRegions() const;
+
+    // ROIs of what the window shows (the displayed target, else the file),
+    // kept in the store so Python sees and edits the same ones.
+    std::vector<fv::Region> currentRois() const;   ///< empty if nothing is shown
+    /// Creates (empty name) or updates an ROI; throws remote::RemoteError.
+    fv::Region setRoi(const fv::Region& roi);
+    /// Removes the ROI `name`, or all if empty; throws remote::RemoteError.
+    void removeRoi(const QString& name);
+    void clearFileRois();
 
     /// The window now shows a file: remote updates no longer take over the
     /// window until a target is shown again.
@@ -59,6 +68,8 @@ signals:
     void displayedTargetClosed();
     /// Targets were added, removed or renamed (for the targets list).
     void targetsChanged();
+    /// The window file's ROIs were changed (e.g. from Python).
+    void fileRegionsChanged();
 
 private:
     class Store;

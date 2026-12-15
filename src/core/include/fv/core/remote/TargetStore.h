@@ -30,6 +30,7 @@ struct Target {
     Frame frame;
     TargetDisplay display;
     std::vector<Region> remoteRegions;      ///< added through the API
+    std::vector<Region> rois;               ///< ROIs (source "roi"), kept across updates
 };
 
 class FV_CORE_EXPORT TargetStore : public RemoteApi {
@@ -49,6 +50,12 @@ public:
     void setDisplayed(const std::string& name);
     /// The window shows something else now (e.g. a file); no event.
     void clearDisplayed() { displayed_.clear(); }
+
+    /// ROIs of a target or of the window's file (see WindowFrameSource);
+    /// throws RemoteError(NotFound).
+    std::vector<Region> rois(const std::string& target);
+    /// Forgets the window file's ROIs (another file was opened).
+    void clearFileRois() { fileRois_.clear(); }
 
     /// A frame the window has besides targets: a file the user opened.
     struct WindowFrame {
@@ -82,6 +89,10 @@ public:
     void setDisplay(const DisplayCommand& command) override;
     void addRegions(RegionsCommand command) override;
     void closeTarget(const std::string& target) override;
+    Region setRoi(const std::string& target, Region roi) override;
+    void removeRoi(const std::string& target, const std::string& name) override;
+    std::vector<LayerData> roiData(const std::string& target, const std::string& roi) override;
+    RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane) override;
 
 protected:
     /// The target a request names: `name`, or the displayed one if empty.
@@ -92,12 +103,22 @@ protected:
     /// The window's frame if `target` names it (see WindowFrameSource), else null.
     const Frame* windowFrame(const std::string& target) const;
 
+    /// Where a request's ROIs live: a target's, or the window file's.
+    struct RoiOwner {
+        std::vector<Region>* rois = nullptr;
+        const Frame* frame = nullptr;
+        std::string eventName;   ///< target name for regions events ("" or the file's name)
+    };
+    RoiOwner roiOwner(const std::string& target);
+    static const Region& findRoi(const std::vector<Region>& rois, const std::string& name);
+
 private:
     std::vector<Target> targets_;
     std::string displayed_;
     Listener listener_;
     RegionsListener regionsListener_;
     WindowFrameSource windowFrameSource_;
+    std::vector<Region> fileRois_;   ///< ROIs of the window's file
 };
 
 } // namespace fv::remote

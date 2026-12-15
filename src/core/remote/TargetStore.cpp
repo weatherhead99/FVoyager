@@ -5,6 +5,7 @@
 #include "fv/core/io/FitsMosaic.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -174,11 +175,99 @@ const Frame* TargetStore::windowFrame(const std::string& target) const {
 }
 
 std::vector<Region> TargetStore::regions(const std::string& target) {
-    if (const Frame* shown = windowFrame(target)) return io::frameSectionRegions(*shown);
+    if (const Frame* shown = windowFrame(target)) {
+        std::vector<Region> out = io::frameSectionRegions(*shown);
+        out.insert(out.end(), fileRois_.begin(), fileRois_.end());
+        return out;
+    }
     const Target& t = resolve(target);
     std::vector<Region> out = io::frameSectionRegions(t.frame);
     out.insert(out.end(), t.remoteRegions.begin(), t.remoteRegions.end());
+    out.insert(out.end(), t.rois.begin(), t.rois.end());
     return out;
+}
+
+TargetStore::RoiOwner TargetStore::roiOwner(const std::string& target) {
+    if (const Frame* file = windowFrame(target)) {
+        std::string name = target;
+        if (name.empty() && windowFrameSource_)
+            if (const auto w = windowFrameSource_()) name = w->name;
+        return {&fileRois_, file, name};
+    }
+    Target& t = resolve(target);
+    return {&t.rois, &t.frame, t.name};
+}
+
+const Region& TargetStore::findRoi(const std::vector<Region>& rois, const std::string& name) {
+    const auto it = std::find_if(rois.begin(), rois.end(), [&](const Region& r) { return r.name == name; });
+    if (it == rois.end()) throw RemoteError(RemoteError::Code::NotFound, "no ROI named '" + name + "'");
+    return *it;
+}
+
+std::vector<Region> TargetStore::rois(const std::string& target) {
+    return *roiOwner(target).rois;
+}
+
+Region TargetStore::setRoi(const std::string& target, Region roi) {
+    if (roi.shape != RegionShape::Rectangle)
+        throw RemoteError(RemoteError::Code::Unsupported, "only rectangular ROIs are supported");
+    for (double v : {roi.xMin, roi.xMax, roi.yMin, roi.yMax})
+        if (!std::isfinite(v)) throw RemoteError(RemoteError::Code::BadRequest, "ROI edges must be finite");
+    RoiOwner owner = roiOwner(target);
+    std::vector<Region>& list = *owner.rois;
+    if (roi.name.empty()) roi.name = nextRoiName(list);
+    roi = snappedToPixels(std::move(roi));
+    roi.source = kRoiSource;
+    const auto it = std::find_if(list.begin(), list.end(), [&](const Region& r) { return r.name == roi.name; });
+    // The default region colour means "not chosen": keep the ROI's, or use the ROI default.
+    if (roi.style.color == RegionStyle{}.color) roi.style.color = it != list.end() ? it->style.color : roiStyle().color;
+    if (it != list.end()) *it = roi;
+    else list.push_back(roi);
+    emitRegions(owner.eventName);
+    return roi;
+}
+
+void TargetStore::removeRoi(const std::string& target, const std::string& name) {
+    RoiOwner owner = roiOwner(target);
+    std::vector<Region>& list = *owner.rois;
+    if (name.empty()) {
+        list.clear();
+    } else {
+        findRoi(list, name);   // throws if missing
+        list.erase(std::remove_if(list.begin(), list.end(), [&](const Region& r) { return r.name == name; }),
+                   list.end());
+    }
+    emitRegions(owner.eventName);
+}
+
+std::vector<LayerData> TargetStore::roiData(const std::string& target, const std::string& roi) {
+    const RoiOwner owner = roiOwner(target);
+    const Region& r = findRoi(*owner.rois, roi);
+    std::vector<LayerData> out;
+    for (const Layer& layer : owner.frame->layers()) {
+        if (!layer.visible || !layer.document) continue;
+        const PixelRect p = layerPixelsInside(layer, r);
+        if (p.empty()) continue;
+        const dip::Image& image = layer.document->image();
+        dip::RangeArray ranges(image.Dimensionality());
+        ranges[0] = dip::Range(static_cast<dip::sint>(p.x0), static_cast<dip::sint>(p.x1));
+        ranges[1] = dip::Range(static_cast<dip::sint>(p.y0), static_cast<dip::sint>(p.y1));
+        // Cut-out pixel (0, 0) is layer pixel (x0, y0).
+        Affine2D toFrame = layer.toFrame;
+        toFrame.tx += toFrame.a * static_cast<double>(p.x0) + toFrame.b * static_cast<double>(p.y0);
+        toFrame.ty += toFrame.c * static_cast<double>(p.x0) + toFrame.d * static_cast<double>(p.y0);
+        out.push_back(LayerData{layer.name, image.At(ranges).Copy(), layer.document->metadata(), toFrame,
+                                std::nullopt});
+    }
+    return out;
+}
+
+RoiStats TargetStore::roiStats(const std::string& target, const std::string& roi, std::size_t plane) {
+    const RoiOwner owner = roiOwner(target);
+    const Region& r = findRoi(*owner.rois, roi);
+    if (plane >= std::max<std::size_t>(owner.frame->planeCount(), 1))
+        throw RemoteError(RemoteError::Code::BadRequest, "plane " + std::to_string(plane) + " out of range");
+    return fv::roiStats(*owner.frame, r, plane);
 }
 
 std::vector<LayerData> TargetStore::data(const std::string& target, const std::string& layer) {
