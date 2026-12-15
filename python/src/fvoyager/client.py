@@ -210,6 +210,9 @@ class Histogram:
     above: int           # values > high
     total: int           # all values counted, below and above included
     error: str = ""      # why it is empty, e.g. no ROI of that name
+    bin_rule: str = ""   # how the bins were chosen (see Viewer.histogram)
+    bin_width: float = float("nan")
+    widened: bool = False  # integer/width bins merged to stay within 100000 bins
 
     @property
     def centers(self) -> np.ndarray:
@@ -436,7 +439,10 @@ class Viewer:
 
         source      "image" (all pixels shown), "view" (the visible area) or
                     an ROI name
-        bins        a count, or "auto" (Freedman-Diaconis)
+        bins        a count, or a rule: "auto" / "fd" (Freedman-Diaconis),
+                    "scott", "doane", "sturges", "rice", "sqrt", or
+                    "integer" (one bin per integer, centred on it)
+        bin_width   fixed-width bins starting at the low end
         range       "data", "levels" (the display levels) or "manual"
         low, high   the range binned (implies range="manual")
         log         logarithmic count axis in the plot
@@ -460,6 +466,9 @@ class Viewer:
             above=int(result["above"]),
             total=int(result["total"]),
             error=result.get("error", ""),
+            bin_rule=result.get("bin_rule", ""),
+            bin_width=float(result.get("bin_width", float("nan"))),
+            widened=bool(result.get("widened", False)),
         )
 
     # --- events -------------------------------------------------------------------

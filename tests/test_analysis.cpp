@@ -61,6 +61,44 @@ void testHistogram() {
     FV_CHECK(autoBinCount({5, 5, 5}, 0, 10) == 64);
 }
 
+void testBinning() {
+    const std::vector<double> v{0, 1, 1, 2, 2, 2, 3, 5, 9, 10};
+    // One bin per integer, centred on it.
+    Binning b = chooseBinning(v, 0, 10, {BinRule::Integer});
+    FV_CHECK(b.bins == 11 && b.low == -0.5 && b.high == 10.5 && !b.widened);
+    ValueHistogram h = valueHistogram(v, b.low, b.high, b.bins);
+    FV_CHECK(h.counts[0] == 1 && h.counts[1] == 2 && h.counts[2] == 3 && h.counts[4] == 0 && h.counts[10] == 1);
+    FV_CHECK_NEAR(h.edges[3], 2.5, 1e-12);
+    b = chooseBinning(v, 0.3, 2.6, {BinRule::Integer});   // nearest integers 0 and 3
+    FV_CHECK(b.bins == 4 && b.low == -0.5 && b.high == 3.5);
+    // Too many integers: whole multiples.
+    b = chooseBinning(v, 0, 1e6, {BinRule::Integer});
+    FV_CHECK(b.widened && b.bins <= kMaxHistogramBins && b.low == -0.5);
+    FV_CHECK_NEAR((b.high - b.low) / double(b.bins), 11.0, 1e-9);
+    // Fixed width: whole bins from the low end.
+    b = chooseBinning(v, 0, 10, {BinRule::Width, 0, 3.0});
+    FV_CHECK(b.bins == 4 && b.low == 0 && b.high == 12);
+    b = chooseBinning(v, 0, 9, {BinRule::Width, 0, 3.0});
+    FV_CHECK(b.bins == 3 && b.high == 9);
+    FV_CHECK(chooseBinning(v, 0, 10, {BinRule::Width, 0, 0.0}).bins == 64);
+    // Count, Sturges, sqrt.
+    FV_CHECK(chooseBinning(v, 0, 10, {BinRule::Count, 7}).bins == 7);
+    FV_CHECK(chooseBinning(v, 0, 10, {BinRule::Count, 0}).bins == 1);
+    FV_CHECK(chooseBinning(v, 0, 10, {BinRule::Sturges}).bins == 5);      // ceil(log2 10) + 1
+    FV_CHECK(chooseBinning(v, 0, 10, {BinRule::SquareRoot}).bins == 4);   // ceil(sqrt 10)
+    FV_CHECK(chooseBinning(v, 0, 10, {BinRule::Scott}).bins >= 1);
+    FV_CHECK(chooseBinning(v, 0, 10, {BinRule::Rice}).bins == 5);   // ceil(2 · 10^(1/3))
+    // Doane: more bins than Sturges for skewed data, as many for symmetric data.
+    const std::vector<double> sym{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    FV_CHECK(chooseBinning(sym, 0, 10, {BinRule::Doane}).bins == chooseBinning(sym, 0, 10, {BinRule::Sturges}).bins);
+    FV_CHECK(chooseBinning(v, 0, 10, {BinRule::Doane}).bins > chooseBinning(v, 0, 10, {BinRule::Sturges}).bins);
+    FV_CHECK(chooseBinning({5, 5}, 0, 10, {BinRule::Scott}).bins == 64);
+    FV_CHECK(chooseBinning(v, 3, 3, {BinRule::Integer}).bins == 0);
+    // Names.
+    FV_CHECK(binRuleFromName("integer") == BinRule::Integer && binRuleFromName("auto") == BinRule::FreedmanDiaconis);
+    FV_CHECK(!binRuleFromName("nope"));
+}
+
 void testLineProfile() {
     Frame f = Frame::single(grid(6, 5));
     // Along row 2 from x = 1 to 4: 21 22 23 24.
@@ -107,6 +145,7 @@ void testLineProfile() {
 int main() {
     test::run("frame values", testFrameValues);
     test::run("histogram", testHistogram);
+    test::run("binning", testBinning);
     test::run("line profile", testLineProfile);
     return test::report();
 }

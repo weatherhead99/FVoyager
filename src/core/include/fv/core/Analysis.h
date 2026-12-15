@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace fv {
@@ -40,6 +41,50 @@ FV_CORE_EXPORT ValueHistogram valueHistogram(const std::vector<double>& values, 
 /// Bin count by the Freedman–Diaconis rule (width 2·IQR/n^(1/3)) over
 /// [low, high], clamped to [8, 4096]; for an empty or constant input 64.
 FV_CORE_EXPORT std::size_t autoBinCount(const std::vector<double>& values, double low, double high);
+
+/// How a histogram's bins are chosen.
+enum class BinRule {
+    FreedmanDiaconis,   ///< width 2·IQR/n^(1/3) (autoBinCount)
+    Scott,              ///< width 3.49·σ/n^(1/3)
+    Sturges,            ///< log2(n) + 1 bins
+    SquareRoot,         ///< √n bins
+    Rice,               ///< 2·n^(1/3) bins
+    Doane,              ///< Sturges corrected for skewness (better for skewed data)
+    Integer,            ///< one bin per integer, centred on it (k - 0.5, k + 0.5)
+    Count,              ///< a given number of bins
+    Width,              ///< bins of a given width, starting at the low end
+};
+
+struct BinChoice {
+    BinRule rule = BinRule::FreedmanDiaconis;
+    std::size_t count = 64;   ///< for BinRule::Count
+    double width = 1.0;       ///< for BinRule::Width
+};
+
+/// Most bins any rule gives; more would be widened (Binning::widened).
+inline constexpr std::size_t kMaxHistogramBins = 100000;
+
+/// Bins for valueHistogram: the range may grow to whole bins (Integer and
+/// Width move the edges; the others keep [low, high]).
+struct Binning {
+    double low = 0.0;
+    double high = 0.0;
+    std::size_t bins = 0;
+    /// Integer or Width needed more than kMaxHistogramBins bins, so each
+    /// bin covers several integers / widths (still whole multiples).
+    bool widened = false;
+};
+
+/// Bins over [low, high] for `values` (only those inside count for the
+/// statistical rules, which give 1–4096 bins; 64 when the data are too
+/// few or constant to estimate a width).
+FV_CORE_EXPORT Binning chooseBinning(const std::vector<double>& values, double low, double high,
+                                     const BinChoice& choice);
+
+/// Short names: "fd", "scott", "sturges", "sqrt", "rice", "doane", "integer",
+/// "count", "width".
+FV_CORE_EXPORT const char* binRuleName(BinRule rule);
+FV_CORE_EXPORT std::optional<BinRule> binRuleFromName(const std::string& name);
 
 enum class ProfileReduce { Mean, Median };
 

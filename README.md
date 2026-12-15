@@ -84,11 +84,14 @@ fvoyager --list-plugins                        # which plugins load (and why not
   plot marks the matching point on the image. Lines stay when another
   image is shown and are re-measured on it.
 - **Histogram** (plugin): press **H** (Tools ▸ Histogram). Count the
-  *Whole image*, the *Visible area* or an ROI; bins *Auto*
-  (Freedman–Diaconis) or a number; range *Data range*, the *Display levels*
-  (marked by dashed lines) or *Manual*; *Log* count axis; *Cumulative*.
-  *Export…*
-  saves CSV, *Copy* puts tab-separated text on the clipboard. It follows
+  *Whole image*, the *Visible area* or an ROI. Bins: *Auto* by the
+  Freedman–Diaconis (default), Scott, Doane, Sturges, Rice or √N rule
+  (hover over each for when it suits), *One per integer* (a bin centred on
+  each integer, to inspect individual pixel values), a *Fixed count* or a
+  *Fixed width*. Integer and width bins are merged into whole multiples
+  if they would need more than 100,000 bins (the status line says so).
+  Range: *Data range*, the *Display levels* (marked by dashed lines) or
+  *Manual*; *Log* count axis; *Cumulative*. *Export…* saves CSV, *Copy* puts tab-separated text on the clipboard. It follows
   the image, plane, levels, view and ROIs as they change.
 - **Plot navigation** (cut-line and histogram plots): right-drag zooms
   about the point you pressed (drag right / up to zoom in on the x / y
@@ -205,9 +208,11 @@ for frame in camera:                       # live data: newer frames replace
   drive your viewer.
 - `histogram(**settings)` returns what the Histogram panel plots for the
   window's current image and plane; settings given (`source` = "image",
-  "view" or an ROI name, `bins` = a number or "auto", `range` = "data",
-  "levels" or "manual", `low`/`high`, `log`, `cumulative`) change the
-  panel first. `v.plugins()` lists the plugins and the methods
+  "view" or an ROI name, `bins` = a count or a rule: "auto"/"fd", "scott",
+  "doane", "sturges", "rice", "sqrt" or "integer"; `bin_width` = fixed-width
+  bins; `range` = "data", "levels" or "manual", `low`/`high`, `log`,
+  `cumulative`) change the panel first; `h.bin_rule`, `h.bin_width` and
+  `h.widened` report the bins used. `v.plugins()` lists the plugins and the methods
   `call_plugin()` reaches; `cutline.get` returns the drawn lines and their
   profiles (`<name>.distance`, `.value`, `.x`, `.y`).
 - File ▸ Settings… can turn the API off.

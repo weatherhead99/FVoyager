@@ -78,11 +78,44 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
 
     source_ = new QComboBox;
     source_->setToolTip(tr("Pixels counted: the whole image, the visible area, or an ROI"));
+    binRule_ = new QComboBox;
+    struct RuleItem {
+        fv::BinRule rule;
+        QString text;
+        QString tip;
+    };
+    const RuleItem rules[] = {
+        {fv::BinRule::FreedmanDiaconis, tr("Auto (Freedman–Diaconis)"),
+         tr("Bin width 2·IQR/n^⅓: robust to outliers; a good default")},
+        {fv::BinRule::Scott, tr("Auto (Scott)"), tr("Bin width 3.49·σ/n^⅓: best for roughly Gaussian data")},
+        {fv::BinRule::Doane, tr("Auto (Doane)"), tr("Sturges corrected for skewness: suits skewed data (e.g. a bright tail)")},
+        {fv::BinRule::Sturges, tr("Auto (Sturges)"), tr("log₂n + 1 bins: few bins, for small samples")},
+        {fv::BinRule::Rice, tr("Auto (Rice)"), tr("2·n^⅓ bins")},
+        {fv::BinRule::SquareRoot, tr("Auto (√N)"), tr("√n bins")},
+        {fv::BinRule::Integer, tr("One per integer"),
+         tr("A bin per integer value, centred on it: for inspecting individual pixel values")},
+        {fv::BinRule::Count, tr("Fixed count"), tr("A given number of bins")},
+        {fv::BinRule::Width, tr("Fixed width"), tr("Bins of a given width, starting at the low end of the range")},
+    };
+    for (const RuleItem& item : rules) {
+        binRule_->addItem(item.text, static_cast<int>(item.rule));
+        binRule_->setItemData(binRule_->count() - 1, item.tip, Qt::ToolTipRole);
+    }
+    binRule_->setToolTip(tr("How the bins are chosen (n: values in the range). Integer and width bins are "
+                            "merged into whole multiples if they would exceed %L1 bins.")
+                             .arg(fv::kMaxHistogramBins));
     bins_ = new QSpinBox;
-    bins_->setRange(0, 100000);
-    bins_->setSpecialValueText(tr("Auto"));
-    bins_->setPrefix(tr("bins: "));
-    bins_->setToolTip(tr("Number of bins; Auto uses the Freedman–Diaconis rule"));
+    bins_->setRange(1, static_cast<int>(fv::kMaxHistogramBins));
+    bins_->setSuffix(tr(" bins"));
+    binWidth_ = new QLineEdit;
+    {
+        auto* validator = new QDoubleValidator(binWidth_);
+        validator->setLocale(QLocale::c());
+        validator->setBottom(0.0);
+        binWidth_->setValidator(validator);
+        binWidth_->setMaximumWidth(90);
+        binWidth_->setToolTip(tr("Bin width"));
+    }
     range_ = new QComboBox;
     range_->addItems({tr("Data range"), tr("Display levels"), tr("Manual")});
     range_->setToolTip(tr("Value range binned; values outside it are counted as below/above"));
@@ -131,7 +164,9 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
 
     auto* controls = new QHBoxLayout;
     controls->addWidget(source_);
+    controls->addWidget(binRule_);
     controls->addWidget(bins_);
+    controls->addWidget(binWidth_);
     controls->addWidget(range_);
     controls->addWidget(low_);
     controls->addWidget(new QLabel(QStringLiteral("–")));
@@ -151,7 +186,9 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     syncControls();
 
     connect(source_, &QComboBox::activated, this, &Panel::readControls);
+    connect(binRule_, &QComboBox::activated, this, &Panel::readControls);
     connect(bins_, &QSpinBox::editingFinished, this, &Panel::readControls);
+    connect(binWidth_, &QLineEdit::editingFinished, this, &Panel::readControls);
     connect(range_, &QComboBox::activated, this, &Panel::readControls);
     connect(low_, &QLineEdit::editingFinished, this, &Panel::readControls);
     connect(high_, &QLineEdit::editingFinished, this, &Panel::readControls);
@@ -197,9 +234,14 @@ void Panel::refreshSources() {
 }
 
 void Panel::syncControls() {
-    const QSignalBlocker b1(source_), b2(bins_), b3(range_), b4(low_), b5(high_), b6(log_), b7(cumulative_);
+    const QSignalBlocker b1(source_), b2(bins_), b3(range_), b4(low_), b5(high_), b6(log_), b7(cumulative_),
+        b8(binRule_), b9(binWidth_);
     refreshSources();
+    binRule_->setCurrentIndex(binRule_->findData(static_cast<int>(settings_.binRule)));
     bins_->setValue(settings_.bins);
+    bins_->setVisible(settings_.binRule == fv::BinRule::Count);
+    binWidth_->setText(QString::number(settings_.binWidth, 'g', 8));
+    binWidth_->setVisible(settings_.binRule == fv::BinRule::Width);
     range_->setCurrentIndex(static_cast<int>(settings_.range));
     const bool manual = settings_.range == RangeMode::Manual;
     low_->setEnabled(manual);
@@ -216,7 +258,19 @@ void Panel::syncControls() {
 void Panel::readControls() {
     Settings s = settings_;
     s.source = source_->currentData().toString();
-    s.bins = bins_->value();
+    const auto rule = static_cast<fv::BinRule>(binRule_->currentData().toInt());
+    if (rule == fv::BinRule::Count && settings_.binRule != fv::BinRule::Count && !result_.histogram.counts.empty())
+        s.bins = static_cast<int>(result_.histogram.counts.size());   // start from the bins shown
+    else
+        s.bins = bins_->value();
+    bool okWidth = false;
+    const double width = QLocale::c().toDouble(binWidth_->text(), &okWidth);
+    if (rule == fv::BinRule::Width && settings_.binRule != fv::BinRule::Width && !result_.histogram.counts.empty())
+        s.binWidth = (result_.histogram.edges.back() - result_.histogram.edges.front()) /
+                     static_cast<double>(result_.histogram.counts.size());
+    else if (okWidth && width > 0.0)
+        s.binWidth = width;
+    s.binRule = rule;
     s.range = static_cast<RangeMode>(range_->currentIndex());
     if (s.range == RangeMode::Manual) {
         bool okLow = false, okHigh = false;
@@ -236,7 +290,9 @@ void Panel::readControls() {
 
 void Panel::setSettings(const Settings& settings) {
     const bool display = settings.log != settings_.log;
-    const bool compute = settings.source != settings_.source || settings.bins != settings_.bins ||
+    const bool compute = settings.source != settings_.source || settings.binRule != settings_.binRule ||
+                         (settings.binRule == fv::BinRule::Count && settings.bins != settings_.bins) ||
+                         (settings.binRule == fv::BinRule::Width && settings.binWidth != settings_.binWidth) ||
                          settings.range != settings_.range || settings.cumulative != settings_.cumulative ||
                          (settings.range == RangeMode::Manual &&
                           (settings.low != settings_.low || settings.high != settings_.high));
@@ -300,9 +356,15 @@ void Panel::recompute() {
             r.high += 0.5;
         }
         if (values.empty()) r.error = tr("no valid pixels");
-        const std::size_t bins = settings_.bins > 0 ? static_cast<std::size_t>(settings_.bins)
-                                                    : fv::autoBinCount(values, r.low, r.high);
-        r.histogram = fv::valueHistogram(values, r.low, r.high, bins, settings_.cumulative);
+        fv::BinChoice choice;
+        choice.rule = settings_.binRule;
+        choice.count = static_cast<std::size_t>(std::max(settings_.bins, 1));
+        choice.width = settings_.binWidth;
+        const fv::Binning b = fv::chooseBinning(values, r.low, r.high, choice);
+        r.low = b.low;   // integer and width bins may extend the range to whole bins
+        r.high = b.high;
+        r.widened = b.widened;
+        r.histogram = fv::valueHistogram(values, r.low, r.high, b.bins, settings_.cumulative);
     }
     result_ = std::move(r);
     syncControls();
@@ -330,14 +392,17 @@ void Panel::updatePlot() {
         return;
     }
     const double width = h.counts.empty() ? 0.0 : (h.edges.back() - h.edges.front()) / double(h.counts.size());
-    info_->setText(tr("%1 values, %2 below and %3 above [%4, %5]; %6 bins of %7")
+    QString text = tr("%1 values, %2 below and %3 above [%4, %5]; %6 bins of %7")
                        .arg(h.total)
                        .arg(h.below)
                        .arg(h.above)
                        .arg(result_.low, 0, 'g', 6)
                        .arg(result_.high, 0, 'g', 6)
                        .arg(h.counts.size())
-                       .arg(width, 0, 'g', 4));
+                       .arg(width, 0, 'g', 4);
+    if (result_.widened)
+        text += tr(" (merged: one bin each would need more than %L1)").arg(fv::kMaxHistogramBins);
+    info_->setText(text);
 }
 
 void Panel::updateLevelMarkers() {
@@ -384,10 +449,27 @@ void Panel::applyJson(const QJsonObject& p) {
             const QString src = v.toString();
             s.source = src == "image" || src == "view" || src.startsWith("roi:") ? src : "roi:" + src;
         } else if (key == "bins") {
-            if (v.isString() && v.toString() == "auto") s.bins = 0;
-            else if (const double b = number(v, "bins"); b >= 0 && b <= 100000 && b == std::floor(b))
+            if (v.isString()) {
+                const std::optional<fv::BinRule> rule = fv::binRuleFromName(v.toString().toStdString());
+                if (!rule || *rule == fv::BinRule::Count || *rule == fv::BinRule::Width)
+                    throw RemoteError(RemoteError::Code::BadRequest,
+                                      "histogram: 'bins' must be a count or one of auto, fd, scott, doane, "
+                                      "sturges, rice, sqrt, integer (use bin_width= for fixed widths)");
+                s.binRule = *rule;
+            } else if (const double b = number(v, "bins"); b == 0) {   // 0: automatic, as before
+                s.binRule = fv::BinRule::FreedmanDiaconis;
+            } else if (b >= 1 && b <= double(fv::kMaxHistogramBins) && b == std::floor(b)) {
+                s.binRule = fv::BinRule::Count;
                 s.bins = static_cast<int>(b);
-            else throw RemoteError(RemoteError::Code::BadRequest, "histogram: 'bins' must be 'auto' or 0..100000");
+            } else {
+                throw RemoteError(RemoteError::Code::BadRequest, "histogram: 'bins' must be 1.." +
+                                                                     std::to_string(fv::kMaxHistogramBins) + " or a rule name");
+            }
+        } else if (key == "bin_width") {
+            const double w = number(v, "bin_width");
+            if (!(w > 0.0)) throw RemoteError(RemoteError::Code::BadRequest, "histogram: 'bin_width' must be > 0");
+            s.binRule = fv::BinRule::Width;
+            s.binWidth = w;
         } else if (key == "range") {
             const QString r = v.toString();
             if (r == "data") s.range = RangeMode::Data;
@@ -422,6 +504,10 @@ QJsonObject Panel::resultJson() {
                        {"target", r.target},
                        {"plane", static_cast<qint64>(r.plane)},
                        {"bins", static_cast<qint64>(h.counts.size())},
+                       {"bin_rule", fv::binRuleName(settings_.binRule)},
+                       {"bin_width", h.counts.empty() ? 0.0
+                                                      : (h.edges.back() - h.edges.front()) / double(h.counts.size())},
+                       {"widened", r.widened},
                        {"low", r.low},
                        {"high", r.high},
                        {"range", rangeName(settings_.range)},

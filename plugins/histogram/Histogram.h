@@ -33,7 +33,9 @@ enum class RangeMode { Data, Levels, Manual };
 
 struct Settings {
     QString source = QStringLiteral("image");   ///< "image", "view" or "roi:<name>"
-    int bins = 0;                                ///< 0: automatic (Freedman–Diaconis)
+    fv::BinRule binRule = fv::BinRule::FreedmanDiaconis;
+    int bins = 64;                               ///< for BinRule::Count
+    double binWidth = 1.0;                       ///< for BinRule::Width
     RangeMode range = RangeMode::Data;
     double low = 0.0;                            ///< for RangeMode::Manual
     double high = 1.0;
@@ -49,6 +51,7 @@ struct Result {
     double low = 0.0;
     double high = 0.0;
     fv::ValueHistogram histogram;
+    bool widened = false;   ///< integer/width bins merged to stay within kMaxHistogramBins
     QString error;   ///< why it is empty, e.g. "no ROI named ..."
 };
 
@@ -88,7 +91,9 @@ private:
     QTimer* timer_ = nullptr;
 
     QComboBox* source_ = nullptr;
+    QComboBox* binRule_ = nullptr;
     QSpinBox* bins_ = nullptr;
+    QLineEdit* binWidth_ = nullptr;
     QComboBox* range_ = nullptr;
     QLineEdit* low_ = nullptr;
     QLineEdit* high_ = nullptr;
