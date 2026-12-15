@@ -1,7 +1,9 @@
 add_executable(fvoyager
   main.cpp
   MainWindow.h
-  MainWindow.cpp)
+  MainWindow.cpp
+  SettingsDialog.h
+  SettingsDialog.cpp)
 
 # Console subsystem on Windows for now so --version / --self-test print and
 # debug output is visible. Switch to WIN32_EXECUTABLE when packaging.

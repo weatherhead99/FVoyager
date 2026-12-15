@@ -1,0 +1,100 @@
+#include "fv/ui/HduList.h"
+
+#include <QHeaderView>
+#include <QSignalBlocker>
+#include <QStringList>
+
+namespace fv::ui {
+
+namespace {
+
+enum Column { Index, Name, Kind, Size, Type, ColumnCount };
+
+QString kindText(const io::FitsHduInfo& info) {
+    switch (info.kind) {
+    case io::FitsHduKind::AsciiTable: return HduList::tr("ASCII table");
+    case io::FitsHduKind::BinaryTable: return HduList::tr("binary table");
+    case io::FitsHduKind::Image: break;
+    }
+    if (info.index == 0) return info.compressed ? HduList::tr("primary (compressed)") : HduList::tr("primary");
+    return info.compressed ? HduList::tr("image (compressed)") : HduList::tr("image");
+}
+
+QString sizeText(const io::FitsHduInfo& info) {
+    if (!info.hasImageData()) return info.kind == io::FitsHduKind::Image ? HduList::tr("no data") : QString();
+    QStringList parts;
+    for (long long n : info.axes) parts << QString::number(n);
+    return parts.join(QStringLiteral(" × "));
+}
+
+} // namespace
+
+HduList::HduList(QWidget* parent) : QTreeWidget(parent) {
+    setColumnCount(ColumnCount);
+    setHeaderLabels({tr("#"), tr("Name"), tr("Kind"), tr("Size"), tr("Type")});
+    setRootIsDecorated(false);
+    setUniformRowHeights(true);
+    setAllColumnsShowFocus(true);
+    setSelectionMode(QAbstractItemView::SingleSelection);
+    header()->setStretchLastSection(false);
+    header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+
+    connect(this, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
+        if (current) emit hduSelected(current->data(Index, Qt::UserRole).toInt());
+    });
+}
+
+void HduList::setHdus(const std::vector<io::FitsHduInfo>& hdus) {
+    const QSignalBlocker blocker(this);
+    clear();
+    hdus_ = hdus;
+    for (const io::FitsHduInfo& info : hdus_) {
+        auto* item = new QTreeWidgetItem(this);
+        item->setData(Index, Qt::UserRole, info.index);
+        item->setText(Index, QString::number(info.index));
+        item->setTextAlignment(Index, Qt::AlignRight | Qt::AlignVCenter);
+        item->setText(Name, QString::fromStdString(info.extName));
+        item->setText(Kind, kindText(info));
+        item->setText(Size, sizeText(info));
+        item->setText(Type, QString::fromStdString(info.pixelTypeName()));
+        item->setToolTip(Name, QString::fromStdString(info.describe()));
+        if (!info.hasImageData()) {
+            for (int c = 0; c < ColumnCount; ++c) item->setForeground(c, palette().brush(QPalette::Disabled, QPalette::Text));
+        }
+    }
+}
+
+void HduList::clearHdus() {
+    const QSignalBlocker blocker(this);
+    clear();
+    hdus_.clear();
+}
+
+void HduList::setDisplayedHdu(int hdu) {
+    const QSignalBlocker blocker(this);
+    for (int i = 0; i < topLevelItemCount(); ++i) {
+        QTreeWidgetItem* item = topLevelItem(i);
+        const bool displayed = item->data(Index, Qt::UserRole).toInt() == hdu;
+        for (int c = 0; c < ColumnCount; ++c) {
+            QFont font = item->font(c);
+            font.setBold(displayed);
+            item->setFont(c, font);
+        }
+        if (displayed) {
+            setCurrentItem(item);
+            scrollToItem(item);
+        }
+    }
+}
+
+int HduList::nextImageHdu(int from, int step) const {
+    const int n = static_cast<int>(hdus_.size());
+    if (n == 0 || step == 0) return -1;
+    for (int k = 1; k <= n; ++k) {
+        const int i = ((from + k * step) % n + n) % n;
+        if (hdus_[static_cast<std::size_t>(i)].hasImageData()) return hdus_[static_cast<std::size_t>(i)].index;
+    }
+    return -1;
+}
+
+} // namespace fv::ui

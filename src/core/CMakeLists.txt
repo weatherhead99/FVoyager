@@ -5,7 +5,22 @@ configure_file(version.h.in "${FV_CORE_GENERATED_INCLUDE}/fv/core/version.h" @ON
 
 add_library(fvcore SHARED
   include/fv/core/BuildInfo.h
-  BuildInfo.cpp)
+  include/fv/core/ColorMap.h
+  include/fv/core/Display.h
+  include/fv/core/ImageDocument.h
+  include/fv/core/ImagePlane.h
+  include/fv/core/Metadata.h
+  include/fv/core/Render.h
+  include/fv/core/io/FitsFile.h
+  PlaneAccess.h
+  BuildInfo.cpp
+  ColorMap.cpp
+  Display.cpp
+  ImageDocument.cpp
+  ImagePlane.cpp
+  Metadata.cpp
+  Render.cpp
+  io/FitsFile.cpp)
 add_library(fv::core ALIAS fvcore)
 
 generate_export_header(fvcore
@@ -30,9 +45,13 @@ target_link_libraries(fvcore
     fv::cppzmq
     fv::python_embed)
 
+# Hidden by default, as on Windows: a missing FV_CORE_EXPORT then fails the
+# Linux build too, instead of only surfacing on Windows.
 set_target_properties(fvcore PROPERTIES
   VERSION ${PROJECT_VERSION}
-  SOVERSION ${PROJECT_VERSION_MAJOR})
+  SOVERSION ${PROJECT_VERSION_MAJOR}
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON)
 
 install(TARGETS fvcore
   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}

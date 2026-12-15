@@ -3,8 +3,52 @@
 Image viewer for FITS, HDF5 and live data from Python/Jupyter, built on Qt 6,
 Qwt and DIPlib. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
-Status: milestone 1 (build skeleton). The app opens an empty canvas; `--version`
-and `--self-test` check that every dependency is wired up.
+Status: milestone 2. FVoyager opens FITS images (including multi-extension,
+gzip- and tile-compressed files and cubes) and displays them with a
+pyqtgraph-style histogram and colour-map panel. `--version` and `--self-test`
+check that every dependency is wired up.
+
+## Using it
+
+```bash
+fvoyager image.fits
+```
+
+- **Open:** File ▸ Open, drag a file onto the window, or pass it on the
+  command line. The first image HDU with 2-D data is shown.
+- **HDUs:** files with several HDUs open the **HDUs** panel (View ▸ HDU List,
+  Ctrl+E) listing every HDU with its EXTNAME, kind, size and pixel type.
+  Click a row (or use the arrow keys) to display it; Ctrl+PgDown/Ctrl+PgUp
+  step through the image HDUs. HDUs without pixels (tables, empty
+  extensions) show their header instead. Switching between same-sized HDUs
+  keeps the zoom and pan; levels are re-computed for each HDU.
+- **Canvas:** left-drag pans, the wheel zooms about the cursor, double-click
+  (or Ctrl+0) fits the image. The status bar shows the pixel under the cursor
+  as 0-based indices and 1-based FITS coordinates. The **Navigation** radio
+  buttons in the status bar add a *Right-drag zoom* mode: hold the right
+  button and drag right/up to zoom in or left/down to zoom out about the
+  point where you pressed.
+- **Settings:** File ▸ Settings… (Ctrl+,). *Live panning* (on by default)
+  redraws the image while you drag; turn it off if panning very large
+  zoomed-out images feels sluggish, and the view is moved as a snapshot and
+  redrawn on release instead. Settings are saved between runs.
+- **Levels:** drag the yellow lines on the histogram to set the low/high
+  levels, or the band between them to move both. *Auto* uses the
+  0.5–99.5 percentiles, *Min/Max* the data range. The stretch (linear,
+  sqrt, log, asinh) is chosen below the histogram.
+- **Colour map:** drag the markers beside the gradient to move colour stops,
+  click the bar to add one, double-click a marker to change its colour,
+  right-click a marker to remove it, right-click elsewhere for presets
+  (grey, viridis, inferno, magma, plasma, thermal, flame, bipolar).
+- **Stretched histogram:** right of the gradient bar is a histogram of the
+  pixel values *after* the levels and stretch, on the same axis as the bar,
+  so each bin sits beside the colour those pixels get. Changing the stretch
+  or levels updates it. ▲/▼ give the percentage of pixels clipped above the
+  high level or below the low level. The *Stretched histogram* checkbox
+  under the stretch selector shows or hides it.
+- **Cubes:** a plane slider appears under the canvas; levels are kept when
+  changing plane.
+- **Header:** View ▸ Header (Ctrl+H).
 
 ## Building on Linux (distro packages)
 

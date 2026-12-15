@@ -5,7 +5,9 @@ add_library(fv_warnings INTERFACE)
 add_library(fv::warnings ALIAS fv_warnings)
 
 if(MSVC)
-  target_compile_options(fv_warnings INTERFACE /W4 /permissive- /utf-8)
+  # C4251/C4275: STL members/bases in exported classes. Harmless here, since
+  # the app, plugins and libraries must all use the same compiler and runtime.
+  target_compile_options(fv_warnings INTERFACE /W4 /permissive- /utf-8 /wd4251 /wd4275)
   if(FV_WARNINGS_AS_ERRORS)
     target_compile_options(fv_warnings INTERFACE /WX)
   endif()

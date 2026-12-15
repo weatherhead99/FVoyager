@@ -44,9 +44,16 @@ int main(int argc, char* argv[]) {
 
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("FVoyager"));
+    QApplication::setOrganizationName(QStringLiteral("FVoyager"));   // QSettings location
     QApplication::setApplicationVersion(QString::fromStdString(fv::version()));
 
     fv::app::MainWindow window;
     window.show();
+
+    // fvoyager [file.fits]: open the first file argument (Qt options are
+    // already removed from arguments()).
+    const QStringList args = QApplication::arguments();
+    if (args.size() > 1) window.openFile(args.at(1));
+
     return QApplication::exec();
 }

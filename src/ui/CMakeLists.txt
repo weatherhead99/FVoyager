@@ -5,14 +5,28 @@ set(FV_UI_GENERATED_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/include")
 add_library(fvui SHARED
   include/fv/ui/BuildInfo.h
   include/fv/ui/CanvasView.h
+  include/fv/ui/GradientEditor.h
+  include/fv/ui/HduList.h
+  include/fv/ui/HistogramLUTWidget.h
+  include/fv/ui/ImageLayerItem.h
+  include/fv/ui/ImageView.h
+  include/fv/ui/MetadataTable.h
   BuildInfo.cpp
-  CanvasView.cpp)
+  CanvasView.cpp
+  GradientEditor.cpp
+  HduList.cpp
+  HistogramLUTWidget.cpp
+  ImageLayerItem.cpp
+  ImageView.cpp
+  MetadataTable.cpp)
 add_library(fv::ui ALIAS fvui)
 
 set_target_properties(fvui PROPERTIES
   AUTOMOC ON
   VERSION ${PROJECT_VERSION}
-  SOVERSION ${PROJECT_VERSION_MAJOR})
+  SOVERSION ${PROJECT_VERSION_MAJOR}
+  CXX_VISIBILITY_PRESET hidden
+  VISIBILITY_INLINES_HIDDEN ON)
 
 generate_export_header(fvui
   BASE_NAME FV_UI

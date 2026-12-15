@@ -6,8 +6,9 @@ opens FITS and HDF5 files, receives images from live coding environments
 multi-detector mosaics on a single canvas, and runs processing defined as
 editable node graphs.
 
-Status: milestone 1 (build skeleton) written; not yet built on Linux or
-Windows. Open items are listed at the end.
+Status: milestone 1 builds and runs on Linux; milestone 2 (FITS loading,
+single-image view, histogram/colour-map panel) written. Open items are listed
+at the end.
 
 ## 1. Goals and constraints
 
@@ -54,8 +55,11 @@ API server can run headless (tests, batch processing, a future server mode).
 ### ImageDocument
 - `dip::Image` holding the native pixel type (uint16, int16, int32, float32,
   float64, complex). No conversion to float on load.
-- Validity mask for BLANK / NaN / HDF5 fill values; display and statistics
-  ignore masked pixels.
+- Validity: NaN/Inf (float images) and an optional blank value (FITS BLANK
+  after BSCALE/BZERO; later HDF5 fill values) mark "no data"; display and
+  statistics ignore them. A separate mask image can be added if per-pixel
+  masks (e.g. bad-pixel maps) are needed.
+- Complex images are displayed as their modulus (`displayImage()`).
 - Metadata store: ordered key/value/comment records (FITS cards, HDF5
   attributes, API-supplied metadata), typed accessors.
 - Provenance: file path + HDU/dataset path, or remote channel name, or
@@ -118,6 +122,21 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **GradientEditor** next to it: vertical gradient bar with draggable colour
   stops; click to add, double-click to edit colour, right-click for presets
   (viridis, inferno, magma, plasma, thermal, grey, …). Custom `QWidget`.
+  Its vertical axis is the colour-map coordinate t ∈ [0, 1], i.e. *after*
+  the stretch, so the bar itself does not change with the stretch.
+- **Stretched histogram** (beyond pyqtgraph, which has no stretch): drawn
+  right of the gradient stops on the same t axis — the histogram of
+  t = stretch((v − low)/(high − low)) for pixels inside the levels, from a
+  ≤250k-pixel sample (`fv::computeStretchedHistogram`), with the fractions
+  clipped below/above the levels shown as ▼/▲ percentages rather than as
+  end-bin spikes. Shows where pixels land on the colour map and what the
+  stretch does.
+- **Planned: data-space colour strip.** A thin strip along the value axis
+  of the data histogram showing colour(v) = colormap(stretch(norm(v))), so
+  the data histogram also shows the effective mapping including the stretch
+  (with a non-linear stretch the gradient bar and the data histogram's level
+  range no longer correspond linearly). Complements the stretched histogram;
+  not yet implemented.
 - **Timeline** at the bottom for N-D data: plot of the slice axis with a
   draggable position marker.
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
@@ -285,7 +304,38 @@ tests/
 7. Plugin SDK; histogram and cut-line plugins.
 8. Processing graph core + executor; node editor UI.
 
+### Milestone 2 implementation notes
+- `fv::io::FitsFile` wraps CFITSIO directly (not CCfits) and reads pixels
+  straight into the `dip::Image` buffer, in the native type. Headers are
+  read raw (`fits_hdr2str`); for tile-compressed HDUs we translate the table
+  header into the uncompressed image header ourselves
+  (`uncompressedImageHeader`), because CFITSIO's `fits_convert_hdr2str`
+  fails when BSCALE/BZERO precede ZIMAGE (as in LSST test-stand files).
+- Panning is our own (CanvasView event filter), not `QwtPlotPanner`: the
+  panner drags a snapshot of the canvas and only redraws on release. Ours
+  updates the axes on every move and coalesces replots to one per event-loop
+  pass. Each replot redraws the visible image region; for zoomed-out large
+  images that is a full-image downscale per frame, which milestone 3's tile
+  pyramid makes cheap. Until then File ▸ Settings… can switch back to the
+  snapshot panner (`CanvasView::setLivePanning`).
+- User preferences live in `fv::app::AppSettings` (QSettings, organisation
+  and application "FVoyager"), edited in `SettingsDialog`.
+- The main window keeps the `FitsFile` open while it is shown; the HDU list
+  dock (`fv::ui::HduList`) switches HDUs. Milestone 3 replaces this with
+  loading several HDUs as layers of one frame.
+- Rendering (`fv::renderPlane`) folds stretch + colour map into a 4096-entry
+  table; one full-resolution ARGB image per view. Level dragging re-renders
+  the whole plane (coalesced per event-loop pass); on very large detectors
+  this is the main thing milestone 3's tile pyramid fixes.
+- `fvcore`/`fvui` are built with hidden symbol visibility on Linux too, so a
+  missing export macro fails the Linux build instead of only Windows.
+- CFITSIO takes narrow paths: non-ANSI file names on Windows will need
+  attention (short path names or a wide-char open) before release.
+
 ## 12. Open items
+
+- Data-space colour strip beside the data histogram (see §5, pyqtgraph-style
+  image view): requested follow-up to the stretched histogram.
 
 - Verify the ConanCenter Qwt recipe builds against the Conan Qt; otherwise
   build Qwt via FetchContent.
