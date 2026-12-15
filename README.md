@@ -11,7 +11,8 @@ and `--self-test` check that every dependency is wired up.
 Requirements: CMake ≥ 3.25, Ninja, a C++20 compiler, and development packages
 for Qt 6 (Widgets), Qwt for Qt 6, CFITSIO, HDF5 (C and C++), ZeroMQ, Protobuf
 and Python 3 (≥ 3.10). DIPlib, pybind11 and cppzmq are downloaded and built
-automatically if they are not installed.
+automatically if they are not installed (see below for choosing DIPlib's
+source explicitly).
 
 openSUSE Tumbleweed:
 
@@ -40,6 +41,27 @@ Run:
 ```
 
 If Qwt is installed somewhere unusual, pass `-DQWT_ROOT=/path/to/qwt`.
+
+### DIPlib: distro package or built from source
+
+`FV_DIPLIB_PROVIDER` controls where DIPlib comes from:
+
+| Value | Behaviour |
+|---|---|
+| `AUTO` (default) | Use an installed DIPlib ≥ `FV_DIPLIB_MIN_VERSION` (3.5) if found, otherwise build `FV_DIPLIB_GIT_TAG` (3.6.1) from source |
+| `SYSTEM` | Installed DIPlib only; configure fails if it is missing |
+| `FETCH` | Always build from source, even if DIPlib is installed |
+
+The configure log states which one was used. To use the openSUSE package,
+install its development package (`zypper search diplib` shows the exact name)
+and, to make sure it is never silently rebuilt:
+
+```bash
+cmake --fresh --preset linux-release -DFV_DIPLIB_PROVIDER=SYSTEM
+```
+
+DIPlib installed outside the standard prefixes is found with
+`-DCMAKE_PREFIX_PATH=<prefix>` or `-DDIPlib_DIR=<prefix>/lib64/cmake/DIPlib`.
 
 ## Building on Windows (Conan)
 

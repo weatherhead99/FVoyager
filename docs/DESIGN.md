@@ -250,8 +250,12 @@ fv.run("median", layer="ccd07", size=5)
 - **Linux:** distro packages where possible (Qt 6, Qwt for Qt 6, cfitsio,
   hdf5, zeromq, cppzmq, protobuf, pybind11). `cmake/FindQwt.cmake` is needed
   because Qwt ships no CMake config.
-- **DIPlib:** `FetchContent` with PyDIP enabled on both platforms. A Conan
-  recipe for DIPlib is a planned follow-up.
+- **DIPlib:** selected by `FV_DIPLIB_PROVIDER` — `AUTO` (installed package,
+  e.g. openSUSE's, if ≥ `FV_DIPLIB_MIN_VERSION`, else `FetchContent`),
+  `SYSTEM` (installed only) or `FETCH` (always from source). Windows uses
+  `FetchContent` until a Conan recipe for DIPlib exists (planned follow-up).
+  PyDIP must be built against the same DIPlib as the app: with a distro
+  DIPlib that means the distro's PyDIP package, if it has one.
 - **QtNodes:** `FetchContent` unless packaged.
 
 ### Proposed repository layout

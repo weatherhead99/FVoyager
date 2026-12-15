@@ -7,6 +7,9 @@
 
 include(FetchContent)
 find_package(PkgConfig QUIET)
+if(NOT PkgConfig_FOUND AND NOT WIN32)
+  message(STATUS "FVoyager: pkg-config not found; falling back to plain header/library search")
+endif()
 
 # fv_dependency_target(<name> CANDIDATES <target>...)
 # Creates fv::<name> linking the first candidate target that exists.
@@ -26,6 +29,47 @@ function(fv_dependency_target name)
     "Install the development package, or on Windows run 'conan install' first (see README.md).")
 endfunction()
 
+# fv_any_target(<out-var> <target>...): TRUE if any of the targets exists.
+function(fv_any_target out)
+  foreach(candidate IN LISTS ARGN)
+    if(TARGET ${candidate})
+      set(${out} TRUE PARENT_SCOPE)
+      return()
+    endif()
+  endforeach()
+  set(${out} FALSE PARENT_SCOPE)
+endfunction()
+
+# A package's CMake config was found but defines none of the target names we
+# know: list what it did define so the candidate list can be extended.
+function(fv_report_unknown_targets package config_dir)
+  get_directory_property(imported IMPORTED_TARGETS)
+  message(STATUS "FVoyager: ${package} config in '${config_dir}' defines none of the "
+                 "expected targets; imported targets so far: ${imported}. Trying other lookups.")
+endfunction()
+
+# fv_find_plain_library(<target> HEADER <h> NAMES <lib>... [PATH_SUFFIXES <dir>...])
+# Last-resort lookup by header + library file, for packages without a CMake
+# config and when pkg-config is unavailable. Creates IMPORTED target <target>.
+function(fv_find_plain_library target)
+  cmake_parse_arguments(ARG "" "HEADER" "NAMES;PATH_SUFFIXES" ${ARGN})
+  if(TARGET ${target})
+    return()
+  endif()
+  string(MAKE_C_IDENTIFIER "${target}" var)
+  find_path(${var}_INCLUDE_DIR NAMES ${ARG_HEADER} PATH_SUFFIXES ${ARG_PATH_SUFFIXES})
+  find_library(${var}_LIBRARY NAMES ${ARG_NAMES})
+  if(${var}_INCLUDE_DIR AND ${var}_LIBRARY)
+    add_library(${target} UNKNOWN IMPORTED)
+    set_target_properties(${target} PROPERTIES
+      IMPORTED_LOCATION "${${var}_LIBRARY}"
+      INTERFACE_INCLUDE_DIRECTORIES "${${var}_INCLUDE_DIR}")
+    message(STATUS "FVoyager: found ${ARG_HEADER} in ${${var}_INCLUDE_DIR}, library ${${var}_LIBRARY}")
+  else()
+    message(STATUS "FVoyager: plain lookup failed: ${ARG_HEADER} -> '${${var}_INCLUDE_DIR}', ${ARG_NAMES} -> '${${var}_LIBRARY}'")
+  endif()
+endfunction()
+
 # --- Qt + Qwt ----------------------------------------------------------------
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
@@ -35,11 +79,22 @@ fv_dependency_target(qwt CANDIDATES Qwt::Qwt qwt::qwt)
 
 # --- CFITSIO -----------------------------------------------------------------
 
+# Upstream CFITSIO's CMake build exports CFITSIO::cfitsio; Conan generates
+# cfitsio::cfitsio.
+set(_fv_cfitsio_config_targets CFITSIO::cfitsio cfitsio::cfitsio CFITSIO::CFITSIO cfitsio)
 find_package(cfitsio CONFIG QUIET)
-if(NOT cfitsio_FOUND AND PkgConfig_FOUND)
+fv_any_target(_fv_have_cfitsio ${_fv_cfitsio_config_targets})
+if(cfitsio_FOUND AND NOT _fv_have_cfitsio)
+  fv_report_unknown_targets(cfitsio "${cfitsio_DIR}")
+endif()
+if(NOT _fv_have_cfitsio AND PkgConfig_FOUND)
   pkg_check_modules(CFITSIO_PC QUIET IMPORTED_TARGET cfitsio)
 endif()
-fv_dependency_target(cfitsio CANDIDATES cfitsio::cfitsio CFITSIO::CFITSIO cfitsio PkgConfig::CFITSIO_PC)
+if(NOT _fv_have_cfitsio AND NOT TARGET PkgConfig::CFITSIO_PC)
+  fv_find_plain_library(fv_cfitsio_plain HEADER fitsio.h NAMES cfitsio PATH_SUFFIXES cfitsio)
+endif()
+fv_dependency_target(cfitsio CANDIDATES
+  ${_fv_cfitsio_config_targets} PkgConfig::CFITSIO_PC fv_cfitsio_plain)
 
 # --- HDF5 (C and C++ APIs) ---------------------------------------------------
 
@@ -52,11 +107,20 @@ add_library(fv::hdf5 ALIAS fv_dep_hdf5)
 
 # --- ZeroMQ + cppzmq ---------------------------------------------------------
 
+set(_fv_zmq_config_targets libzmq libzmq-static ZeroMQ::libzmq)
 find_package(ZeroMQ CONFIG QUIET)
-if(NOT ZeroMQ_FOUND AND PkgConfig_FOUND)
+fv_any_target(_fv_have_zmq ${_fv_zmq_config_targets})
+if(ZeroMQ_FOUND AND NOT _fv_have_zmq)
+  fv_report_unknown_targets(ZeroMQ "${ZeroMQ_DIR}")
+endif()
+if(NOT _fv_have_zmq AND PkgConfig_FOUND)
   pkg_check_modules(LIBZMQ_PC QUIET IMPORTED_TARGET libzmq)
 endif()
-fv_dependency_target(zmq CANDIDATES libzmq libzmq-static ZeroMQ::libzmq PkgConfig::LIBZMQ_PC)
+if(NOT _fv_have_zmq AND NOT TARGET PkgConfig::LIBZMQ_PC)
+  fv_find_plain_library(fv_zmq_plain HEADER zmq.h NAMES zmq libzmq)
+endif()
+fv_dependency_target(zmq CANDIDATES
+  ${_fv_zmq_config_targets} PkgConfig::LIBZMQ_PC fv_zmq_plain)
 
 # cppzmq is header-only. Its CMake config needs libzmq's CMake config, which
 # several distros omit, so fall back to the bare header, then to fetching it.
@@ -109,27 +173,58 @@ FetchContent_MakeAvailable(pybind11)
 fv_dependency_target(python_embed CANDIDATES pybind11::embed)
 
 # --- DIPlib ------------------------------------------------------------------
-# Uses an installed DIPlib (DIPlibConfig.cmake) if present, otherwise builds it
-# from source. A Conan recipe for DIPlib is a planned follow-up.
+# FV_DIPLIB_PROVIDER selects where DIPlib comes from:
+#   AUTO   - installed DIPlib (e.g. distro package) if found, else build from source
+#   SYSTEM - installed DIPlib only; fail if not found
+#   FETCH  - always build the pinned version from source, ignoring any install
+# An installed DIPlib is located through its DIPlibConfig.cmake (target
+# DIPlib::DIP); use CMAKE_PREFIX_PATH or DIPlib_DIR for non-standard prefixes.
+# A Conan recipe for DIPlib is a planned follow-up.
 
-set(FV_DIPLIB_GIT_TAG "3.6.1" CACHE STRING "DIPlib git tag to fetch when no installed DIPlib is found")
+set(FV_DIPLIB_PROVIDER "AUTO" CACHE STRING "Where DIPlib comes from: AUTO, SYSTEM or FETCH")
+set_property(CACHE FV_DIPLIB_PROVIDER PROPERTY STRINGS AUTO SYSTEM FETCH)
+set(FV_DIPLIB_MIN_VERSION "3.5" CACHE STRING "Minimum installed DIPlib version accepted (AUTO/SYSTEM)")
+set(FV_DIPLIB_GIT_TAG "3.6.1" CACHE STRING "DIPlib git tag built from source (AUTO fallback/FETCH)")
 
-set(DIP_SHARED_LIBRARY  ON  CACHE BOOL "Build DIPlib as a shared library")
-set(DIP_BUILD_PYDIP     OFF CACHE BOOL "PyDIP (enabled in milestone 6)")
-set(DIP_BUILD_DIPVIEWER OFF CACHE BOOL "DIPviewer (not used)")
-set(DIP_BUILD_JAVAIO    OFF CACHE BOOL "DIPjavaio (not used)")
-set(DIP_BUILD_DIPIMAGE  OFF CACHE BOOL "DIPimage MATLAB toolbox (not used)")
-set(DIP_ENABLE_DOCTEST  OFF CACHE BOOL "DIPlib unit tests")
+string(TOUPPER "${FV_DIPLIB_PROVIDER}" _fv_diplib_provider)
+if(NOT _fv_diplib_provider MATCHES "^(AUTO|SYSTEM|FETCH)$")
+  message(FATAL_ERROR "FV_DIPLIB_PROVIDER must be AUTO, SYSTEM or FETCH (got '${FV_DIPLIB_PROVIDER}')")
+endif()
 
-# Older third-party CMakeLists may declare cmake_minimum_required < 3.5,
-# which CMake 4 rejects outright.
-set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+if(_fv_diplib_provider STREQUAL "SYSTEM")
+  find_package(DIPlib ${FV_DIPLIB_MIN_VERSION} CONFIG REQUIRED)
+elseif(_fv_diplib_provider STREQUAL "AUTO")
+  find_package(DIPlib ${FV_DIPLIB_MIN_VERSION} CONFIG QUIET)
+endif()
 
-FetchContent_Declare(DIPlib
-  GIT_REPOSITORY https://github.com/DIPlib/diplib.git
-  GIT_TAG ${FV_DIPLIB_GIT_TAG}
-  GIT_SHALLOW TRUE
-  SYSTEM
-  FIND_PACKAGE_ARGS CONFIG)
-FetchContent_MakeAvailable(DIPlib)
+if(TARGET DIPlib::DIP)
+  message(STATUS "FVoyager: using installed DIPlib ${DIPlib_VERSION} from ${DIPlib_DIR}")
+else()
+  if(_fv_diplib_provider STREQUAL "AUTO")
+    message(STATUS "FVoyager: no installed DIPlib >= ${FV_DIPLIB_MIN_VERSION} found; "
+                   "building DIPlib ${FV_DIPLIB_GIT_TAG} from source")
+  else()
+    message(STATUS "FVoyager: building DIPlib ${FV_DIPLIB_GIT_TAG} from source (FV_DIPLIB_PROVIDER=FETCH)")
+  endif()
+
+  set(DIP_SHARED_LIBRARY  ON  CACHE BOOL "Build DIPlib as a shared library")
+  set(DIP_BUILD_PYDIP     OFF CACHE BOOL "PyDIP (enabled in milestone 6)")
+  set(DIP_BUILD_DIPVIEWER OFF CACHE BOOL "DIPviewer (not used)")
+  set(DIP_BUILD_JAVAIO    OFF CACHE BOOL "DIPjavaio (not used)")
+  set(DIP_BUILD_DIPIMAGE  OFF CACHE BOOL "DIPimage MATLAB toolbox (not used)")
+  set(DIP_ENABLE_DOCTEST  OFF CACHE BOOL "DIPlib unit tests")
+
+  # Older third-party CMakeLists may declare cmake_minimum_required < 3.5,
+  # which CMake 4 rejects outright.
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
+  # No FIND_PACKAGE_ARGS: the installed-package decision was made above.
+  FetchContent_Declare(DIPlib
+    GIT_REPOSITORY https://github.com/DIPlib/diplib.git
+    GIT_TAG ${FV_DIPLIB_GIT_TAG}
+    GIT_SHALLOW TRUE
+    SYSTEM)
+  FetchContent_MakeAvailable(DIPlib)
+endif()
+
 fv_dependency_target(diplib CANDIDATES DIPlib::DIP DIP)
