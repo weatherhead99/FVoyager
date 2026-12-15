@@ -1,0 +1,132 @@
+#pragma once
+// FFT plugin: the Fourier transform of the image, the visible area or an
+// ROI (2-D), or of a data series other plugins offer (cut-line profiles,
+// the histogram; 1-D). Shown as magnitude and phase (default) or real and
+// imaginary parts, in the panel and, for 2-D, as targets in the main
+// viewer ("fft.magnitude" and "fft.phase", or "fft.real" and "fft.imag").
+
+#include "fv/core/Fourier.h"
+#include "fv/ui/plugin/Plugin.h"
+
+#include <QJsonObject>
+#include <QObject>
+#include <QString>
+#include <QWidget>
+
+#include <array>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QPushButton;
+class QStackedWidget;
+class QTimer;
+class QwtPlot;
+class QwtPlotCurve;
+
+namespace fv::ui {
+class ImageView;
+class PlotNavigator;
+class PluginHost;
+}
+
+namespace fv::plugins::fft {
+
+enum class Form { Polar, Cartesian };
+
+struct Settings {
+    QString source = QStringLiteral("image");   ///< "image", "view", "roi:<name>" or a series id
+    Form form = Form::Polar;
+    fv::FftWindow window = fv::FftWindow::None;
+    bool subtractMean = true;
+    bool logMagnitude = true;   ///< log axis for the 1-D magnitude plot
+    bool autoUpdate = true;
+};
+
+struct Result {
+    QString source;
+    QString title;      ///< e.g. "ROI roi1", "Cut line cut1"
+    QString error;
+    bool twoD = false;
+    // 2-D
+    dip::Image spectrum;   ///< DCOMPLEX, zero frequency at (w/2, h/2)
+    long long x0 = 0;      ///< frame pixel of the input's (0, 0)
+    long long y0 = 0;
+    std::size_t valid = 0;
+    // 1-D
+    fv::Spectrum1D series;
+    QString xLabel;
+    double spacing = 1.0;
+};
+
+class Panel : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit Panel(fv::ui::PluginHost& host, QWidget* parent = nullptr);
+
+    /// Applies settings given as JSON (remote API); throws RemoteError.
+    void applyJson(const QJsonObject& params);
+    /// The transform for the current settings, recomputed if out of date.
+    const Result& result();
+    QJsonObject resultJson();
+    /// Shows the series `id` (another plugin's FFT request).
+    void showSeries(const QString& id);
+    /// Names of the targets for the current form.
+    std::array<QString, 2> targetNames() const;
+
+protected:
+    void showEvent(QShowEvent* event) override;
+
+private:
+    void setSettings(const Settings& settings);
+    void readControls();
+    void syncControls();
+    void refreshSources();
+    bool sourceIsImage() const;
+    /// The window shows one of this plugin's targets (an image source would
+    /// then be the FFT itself).
+    bool windowShowsOwnTarget() const;
+    void invalidate(int delayMs = 0);
+    void recompute();
+    void updateDisplay();
+    void updateTargets(bool formChanged);
+
+    fv::ui::PluginHost& host_;
+    Settings settings_;
+    Result result_;
+    bool dirty_ = true;
+    bool targetsShown_ = false;   // targets exist for the current result's form
+    QTimer* timer_ = nullptr;
+
+    QComboBox* source_ = nullptr;
+    QComboBox* form_ = nullptr;
+    QComboBox* window_ = nullptr;
+    QCheckBox* subtractMean_ = nullptr;
+    QCheckBox* logMagnitude_ = nullptr;
+    QCheckBox* autoUpdate_ = nullptr;
+    QPushButton* update_ = nullptr;
+    std::array<QPushButton*, 2> showButtons_{};
+    QStackedWidget* stack_ = nullptr;
+    std::array<QLabel*, 2> imageTitles_{};
+    std::array<fv::ui::ImageView*, 2> images_{};
+    std::array<QwtPlot*, 2> plots_{};
+    std::array<QwtPlotCurve*, 2> curves_{};
+    std::array<fv::ui::PlotNavigator*, 2> navigators_{};
+    QLabel* info_ = nullptr;
+    dip::UnsignedArray shownSizes_;   // of the 2-D images shown, to keep their view
+};
+
+class Plugin : public QObject, public fv::ui::Plugin {
+    Q_OBJECT
+    Q_PLUGIN_METADATA(IID FV_PLUGIN_IID FILE "fft.json")
+    Q_INTERFACES(fv::ui::Plugin)
+
+public:
+    void initialize(fv::ui::PluginHost& host) override;
+
+private:
+    Panel* panel_ = nullptr;
+};
+
+} // namespace fv::plugins::fft

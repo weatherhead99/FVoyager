@@ -19,6 +19,8 @@
 #include <string>
 #include <vector>
 
+#include <optional>
+
 class QAction;
 class QDockWidget;
 class QWidget;
@@ -28,6 +30,16 @@ namespace fv::ui {
 class CanvasTool;
 class CanvasView;
 class ImageView;
+
+/// A 1-D data series a plugin offers to others (a line profile, histogram
+/// counts), e.g. for the FFT plugin. Samples are equally spaced in x.
+struct DataSeries {
+    QString title;        ///< e.g. "Cut line cut1"
+    QString xLabel;       ///< e.g. "distance along line [px]"
+    QString yLabel;       ///< e.g. "value"
+    std::vector<double> x;
+    std::vector<double> y;
+};
 
 class FV_UI_EXPORT PluginHost : public QObject {
     Q_OBJECT
@@ -43,6 +55,12 @@ public:
         std::function<void(QAction*)> addToolAction;                      ///< Tools menu + toolbar
         std::function<std::vector<fv::Region>()> rois;                    ///< ROIs of what is shown
         std::function<QString()> displayName;                             ///< e.g. "ccd.fits[2]", target name
+        // Remote targets (fv.frame(name) in Python); unset: not available.
+        std::function<void(remote::ShowCommand)> showTarget;
+        std::function<void(const remote::DisplayCommand&)> setTargetDisplay;
+        std::function<void(const QString&)> displayTarget;   ///< show it in the window
+        std::function<void(const QString&)> closeTarget;
+        std::function<bool(const QString&)> hasTarget;
     };
 
     PluginHost(ImageView* view, Backend backend, QObject* parent = nullptr);
@@ -69,6 +87,31 @@ public:
     /// Python: viewer.call_plugin(plugin, method, **params).
     void addRemoteMethod(const QString& plugin, const QString& method, RemoteMethod function);
 
+    // --- targets: images shown in the main window and reachable from Python ---
+    /// Creates or updates a target. With display false (the usual for
+    /// plugin results) the window keeps showing what it shows. Throws
+    /// remote::RemoteError for bad data.
+    void showTarget(remote::ShowCommand command);
+    void setTargetDisplay(const remote::DisplayCommand& command);
+    void displayTarget(const QString& name);
+    void closeTarget(const QString& name);
+    bool hasTarget(const QString& name) const;
+
+    // --- data series shared between plugins ---------------------------------
+    using SeriesSource = std::function<DataSeries()>;
+    /// Offers a series under `id` (e.g. "cutline:cut1"); `fetch` returns it
+    /// up to date when asked. Re-adding an id replaces it.
+    void addSeries(const QString& id, const QString& title, SeriesSource fetch);
+    void removeSeries(const QString& id);
+    /// The data of `id` changed (consumers fetch it again).
+    void notifySeriesChanged(const QString& id) { emit seriesChanged(id); }
+    /// (id, title) of the series offered, in the order added.
+    std::vector<std::pair<QString, QString>> seriesList() const;
+    std::optional<DataSeries> series(const QString& id) const;
+    /// Asks a plugin that shows series (e.g. FFT) to show `id`; false if
+    /// none is loaded.
+    bool requestSeries(const QString& id);
+
     // --- for the application ---------------------------------------------
     /// Runs a remote method; plugin "" + "list" lists them. Throws
     /// remote::RemoteError (NotFound, BadRequest).
@@ -88,12 +131,22 @@ signals:
     void roisChanged();
     void cursorMoved(QPointF frame);
     void cursorLeft();
+    void seriesListChanged();
+    void seriesChanged(const QString& id);
+    /// requestSeries(): connected to by plugins that show series.
+    void seriesRequested(const QString& id);
 
 private:
     ImageView* view_;
     Backend backend_;
     std::map<std::pair<std::string, std::string>, RemoteMethod> methods_;
     std::vector<std::pair<QString, QString>> pluginList_;
+    struct SeriesEntry {
+        QString id;
+        QString title;
+        SeriesSource fetch;
+    };
+    std::vector<SeriesEntry> series_;
 };
 
 } // namespace fv::ui

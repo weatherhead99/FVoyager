@@ -173,6 +173,12 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     }
     // Right-drag zooms, left-drag scrolls (as on the levels histogram).
     navigator_ = new fv::ui::PlotNavigator(plot_);
+    auto* fft = new QAction(tr("FFT of Histogram"), this);
+    connect(fft, &QAction::triggered, this, [this] {
+        if (!host_.requestSeries(QStringLiteral("histogram")))
+            QMessageBox::information(this, tr("FFT"), tr("The FFT plugin is not loaded."));
+    });
+    navigator_->addMenuActions({fft});
 
     auto* controls = new QHBoxLayout;
     controls->addWidget(source_);
@@ -325,6 +331,7 @@ void Panel::setSettings(const Settings& settings) {
 void Panel::invalidate(int delayMs) {
     dirty_ = true;
     if (isVisible()) timer_->start(delayMs);
+    else host_.notifySeriesChanged(QStringLiteral("histogram"));   // a consumer (FFT) recomputes it when it asks
 }
 
 void Panel::recompute() {
@@ -389,6 +396,7 @@ void Panel::recompute() {
     result_ = std::move(r);
     syncControls();
     updatePlot();
+    host_.notifySeriesChanged(QStringLiteral("histogram"));
 }
 
 const Result& Panel::result() {
@@ -555,6 +563,19 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     action->setShortcut(QKeySequence(Qt::Key_H));
     action->setToolTip(tr("Show the value histogram (H)"));
     host.addToolAction(action);
+
+    // The counts for other plugins (FFT), against bin centres.
+    host.addSeries(QStringLiteral("histogram"), tr("Histogram"), [this] {
+        const Result& r = panel_->result();
+        const fv::ValueHistogram& h = r.histogram;
+        fv::ui::DataSeries s;
+        s.title = tr("Histogram (%1)").arg(r.source);
+        s.xLabel = tr("value");
+        s.yLabel = h.cumulative ? tr("cumulative count") : tr("count");
+        for (std::size_t i = 0; i < h.counts.size(); ++i) s.x.push_back(0.5 * (h.edges[i] + h.edges[i + 1]));
+        s.y = h.counts;
+        return s;
+    });
 
     // Python: viewer.histogram(**settings) -> the plotted data. Settings, if
     // given, change the panel first.

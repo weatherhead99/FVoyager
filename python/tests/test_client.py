@@ -306,7 +306,7 @@ def test_view(viewer):
 def test_plugins(viewer):
     # The test server stands in for the application's plugins.
     ids = {p.id: p for p in viewer.plugins()}
-    assert set(ids) == {"test", "histogram"} and ids["histogram"].methods == ["get"]
+    assert set(ids) == {"test", "histogram", "fft"} and ids["histogram"].methods == ["get"]
     result, data = viewer.call_plugin("test", "echo", a=1, b=[1, 2], c="x")
     assert result == {"a": 1, "b": [1, 2], "c": "x"}
     np.testing.assert_array_equal(data["ramp"], [0.0, 1.0, 2.0])
@@ -324,3 +324,14 @@ def test_histogram(viewer):
     assert (h.source, h.plane, h.low, h.high, h.below, h.above, h.total) == ("image", 0, 0.0, 2.0, 1, 0, 6)
     assert h.log and not h.cumulative and h.error == ""
     assert h.bin_rule == "" and not h.widened and np.isnan(h.entropy_m)  # fields a viewer may leave out
+
+
+def test_fft(viewer):
+    s = viewer.fft(source="histogram")
+    assert isinstance(s, fv.Spectrum)
+    assert (s.kind, s.form, s.window, s.subtract_mean, s.spacing, s.x_label) == ("1d", "polar", "none", True, 0.5, "value")
+    np.testing.assert_array_equal(s.values, [0, 2, 0, 2])
+    np.testing.assert_array_equal(s.frequency, [-1.0, -0.5, 0.0, 0.5])
+    np.testing.assert_array_equal(s.magnitude, [0, 2, 0, 2])
+    np.testing.assert_array_equal(s.phase, [0, 0, 0, 0])
+    assert s.fx.size == 0 and s.targets == []

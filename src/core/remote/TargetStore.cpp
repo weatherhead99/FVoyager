@@ -160,7 +160,7 @@ void TargetStore::show(ShowCommand command) {
         targets_.push_back(std::move(t));
         notifyEvent(command.target, TargetEvent::Added);
     }
-    setDisplayed(command.target);
+    if (command.display) setDisplayed(command.target);
 }
 
 std::vector<TargetSummary> TargetStore::targets() {

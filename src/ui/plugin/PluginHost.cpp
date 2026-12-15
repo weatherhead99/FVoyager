@@ -7,6 +7,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
+#include <QMetaMethod>
+
+#include <algorithm>
 
 #include <utility>
 
@@ -47,6 +50,68 @@ void PluginHost::addCanvasTool(CanvasTool* tool) { view_->canvas()->addTool(tool
 
 void PluginHost::addRemoteMethod(const QString& plugin, const QString& method, RemoteMethod function) {
     methods_[{plugin.toStdString(), method.toStdString()}] = std::move(function);
+}
+
+void PluginHost::showTarget(remote::ShowCommand command) {
+    if (!backend_.showTarget) throw remote::RemoteError(remote::RemoteError::Code::Unsupported, "targets are not available");
+    backend_.showTarget(std::move(command));
+}
+
+void PluginHost::setTargetDisplay(const remote::DisplayCommand& command) {
+    if (backend_.setTargetDisplay) backend_.setTargetDisplay(command);
+}
+
+void PluginHost::displayTarget(const QString& name) {
+    if (backend_.displayTarget) backend_.displayTarget(name);
+}
+
+void PluginHost::closeTarget(const QString& name) {
+    if (backend_.closeTarget) backend_.closeTarget(name);
+}
+
+bool PluginHost::hasTarget(const QString& name) const { return backend_.hasTarget && backend_.hasTarget(name); }
+
+void PluginHost::addSeries(const QString& id, const QString& title, SeriesSource fetch) {
+    const auto it = std::find_if(series_.begin(), series_.end(), [&](const SeriesEntry& e) { return e.id == id; });
+    if (it != series_.end()) {
+        const bool retitled = it->title != title;
+        it->title = title;
+        it->fetch = std::move(fetch);
+        if (retitled) emit seriesListChanged();
+        emit seriesChanged(id);
+        return;
+    }
+    series_.push_back({id, title, std::move(fetch)});
+    emit seriesListChanged();
+}
+
+void PluginHost::removeSeries(const QString& id) {
+    const auto it = std::find_if(series_.begin(), series_.end(), [&](const SeriesEntry& e) { return e.id == id; });
+    if (it == series_.end()) return;
+    series_.erase(it);
+    emit seriesListChanged();
+}
+
+std::vector<std::pair<QString, QString>> PluginHost::seriesList() const {
+    std::vector<std::pair<QString, QString>> out;
+    for (const SeriesEntry& e : series_) out.emplace_back(e.id, e.title);
+    return out;
+}
+
+std::optional<DataSeries> PluginHost::series(const QString& id) const {
+    for (const SeriesEntry& e : series_)
+        if (e.id == id && e.fetch) {
+            DataSeries s = e.fetch();
+            if (s.title.isEmpty()) s.title = e.title;
+            return s;
+        }
+    return std::nullopt;
+}
+
+bool PluginHost::requestSeries(const QString& id) {
+    if (!isSignalConnected(QMetaMethod::fromSignal(&PluginHost::seriesRequested))) return false;
+    emit seriesRequested(id);
+    return true;
 }
 
 remote::PluginResult PluginHost::callRemote(const std::string& plugin, const std::string& method,

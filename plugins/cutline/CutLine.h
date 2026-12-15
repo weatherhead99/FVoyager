@@ -120,6 +120,10 @@ class Panel : public QWidget {
 public:
     Panel(Model* model, Tool* tool, QWidget* parent = nullptr);
 
+signals:
+    /// Right-click ▸ FFT of a line: show its profile's spectrum.
+    void fftRequested(const QString& lineName);
+
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -155,12 +159,15 @@ public:
 private:
     void scheduleProfiles();
     void computeProfiles();
+    /// Offers each line's profile as a data series ("cutline:<name>").
+    void publishSeries();
 
     fv::ui::PluginHost* host_ = nullptr;
     Model model_;
     Tool* tool_ = nullptr;
     QAction* action_ = nullptr;
     bool profilesQueued_ = false;
+    std::vector<QString> seriesIds_;   // offered to other plugins
 };
 
 } // namespace fv::plugins::cutline

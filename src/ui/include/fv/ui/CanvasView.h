@@ -74,6 +74,9 @@ public:
     // Edges snap to whole pixels. The canvas only reports edits (roiEdited);
     // the owner stores them and sends the regions back with setRegions().
     void setRoiTool(bool on);
+    /// Off: no new ROIs (Shift+drag pans like a plain drag), e.g. for views
+    /// whose ROIs nobody stores (plugin panels). On by default.
+    void setRoiDrawingEnabled(bool enabled) { roiDrawing_ = enabled; }
     bool roiTool() const { return roiTool_; }
     /// Selects an ROI by name (empty: none); emits nothing.
     void selectRoi(const QString& name);
@@ -106,6 +109,9 @@ signals:
     void clicked(QPointF position);
 
     void roiToolChanged(bool on);
+    /// setNavigationMode() changed the mode (plugins' image views follow the
+    /// main canvas through this).
+    void navigationModeChanged(fv::ui::NavigationMode mode);
     void activeToolChanged(CanvasTool* tool);
     /// The visible area changed (pan, zoom, resize).
     void viewChanged();
@@ -154,6 +160,7 @@ private:
     ToolOverlayItem* toolOverlay_ = nullptr;
 
     bool roiTool_ = false;
+    bool roiDrawing_ = true;
     struct RoiDrag {
         RoiHandle handle = RoiHandle::None;
         fv::Region original;

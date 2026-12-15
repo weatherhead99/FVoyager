@@ -170,6 +170,14 @@ void RemoteController::windowShowsFile() {
     emit targetsChanged();   // the "displayed" mark moves
 }
 
+void RemoteController::showTarget(remote::ShowCommand command) {
+    store_->show(std::move(command));   // schedules the flush
+}
+
+void RemoteController::setTargetDisplay(const remote::DisplayCommand& command) {
+    store_->setDisplay(command);
+}
+
 void RemoteController::displayTarget(const QString& name) {
     const std::string n = name.toStdString();
     if (!store_->find(n)) return;

@@ -1,0 +1,7 @@
+{
+  "id": "fft",
+  "name": "FFT",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Fourier transform of the image, the visible area or an ROI (2-D), or of a cut-line profile or the histogram (1-D), as magnitude and phase or real and imaginary parts; 2-D results also appear as viewer targets."
+}

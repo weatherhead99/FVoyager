@@ -97,7 +97,21 @@ fvoyager --list-plugins                        # which plugins load (and why not
   Range: *Data range*, the *Display levels* (marked by dashed lines) or
   *Manual*; *Log* count axis; *Cumulative*. *Export…* saves CSV, *Copy* puts tab-separated text on the clipboard. It follows
   the image, plane, levels, view and ROIs as they change.
-- **Plot navigation** (cut-line and histogram plots): right-drag zooms
+- **FFT** (plugin): press **F** (Tools ▸ FFT). Transforms the *Whole
+  image*, the *Visible area* or an ROI (2-D, on the frame's pixel grid;
+  gaps and NaN are filled with the mean), or a cut line's profile or the
+  histogram (1-D) — also from *FFT of …* in the Cut Lines list, the cut-line
+  and histogram plots' right-click menus. Shown as *Magnitude & phase*
+  (default; magnitude on a log stretch) or *Real & imaginary*, with zero
+  frequency in the centre of the 2-D images. *Subtract mean* (default on)
+  and a Hann or Hamming *Window* reduce the zero-frequency spike and edge
+  leakage. 2-D results are also targets `fft.magnitude` / `fft.phase` (or
+  `fft.real` / `fft.imag`), listed in Remote Targets; *Show … in Viewer*
+  puts one in the main window with the usual levels, stretch and colour-map
+  tools. Their headers give the frequency axes (CRPIX/CDELT in cycles per
+  pixel). The panel's images pan and zoom like the main view and follow
+  its *Navigation* choice in the status bar. It follows the data, ROI or line as they change (*Auto update*).
+- **Plot navigation** (cut-line, histogram and FFT plots): right-drag zooms
   about the point you pressed (drag right / up to zoom in on the x / y
   axis, left / down to zoom out), left-drag scrolls; double-click, or
   right-click without dragging ▸ *Reset Zoom*, shows everything again. A
@@ -173,6 +187,8 @@ cube.set_view(plane=10)                    # show plane 10 of a cube
 img = cube.data(plane=cube.view().plane)   # just the plane on screen (2-D)
 h = v.histogram(source="roi1", bins=100)   # the Histogram panel's data (and settings)
 # plt.stairs(h.counts, h.edges) plots it; also h.below, h.above, h.total, ...
+s = v.fft(source="roi1", window="hann")    # complex spectrum: s.values, s.fx, s.fy
+# s.magnitude, s.phase; source="cutline:cut1" or "histogram" gives s.frequency
 info, arrays = v.call_plugin("cutline", "get")   # any plugin method: JSON + arrays
 v.on("updated", lambda e: print(e.target)) # events, on a background thread
 for frame in camera:                       # live data: newer frames replace
@@ -219,6 +235,14 @@ for frame in camera:                       # live data: newer frames replace
   `h.widened` report the bins used. `v.plugins()` lists the plugins and the methods
   `call_plugin()` reaches; `cutline.get` returns the drawn lines and their
   profiles (`<name>.distance`, `.value`, `.x`, `.y`).
+- `fft(**settings)` returns the FFT panel's transform as a `Spectrum`:
+  complex `values` (unnormalised, zero frequency at index `n // 2`), with
+  `fx`/`fy` (2-D, cycles per image pixel) or `frequency` (1-D, cycles per
+  unit of the series' x axis). Settings: `source` ("image", "view", an ROI
+  name, "cutline:<name>" or "histogram"), `form` ("polar" / "cartesian",
+  the panel display and target names), `window` ("none", "hann",
+  "hamming"), `subtract_mean`. The 2-D result is also readable as
+  `v.frame("fft.magnitude").data()` etc.
 - File ▸ Settings… can turn the API off.
 
 ## Building on Linux (distro packages)
@@ -361,7 +385,7 @@ proto/        Remote API schema (Protobuf)
 src/core/     fvcore — data model, I/O, processing, API (no Qt Widgets)
 src/ui/       fvui — Qwt canvas and widgets
 src/app/      fvoyager executable
-plugins/      bundled plugins (cut lines, histogram), loaded at run time
+plugins/      bundled plugins (cut lines, histogram, FFT), loaded at run time
 python/       fvoyager Python client package (+ its tests)
 tests/        ctest tests
 docs/         Design document

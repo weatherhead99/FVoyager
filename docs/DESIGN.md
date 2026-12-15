@@ -281,6 +281,21 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `cursorMoved`), and places to add things: `addDock` (listed in View,
   tabbed with the ROIs dock at the bottom), `addToolAction` (Tools menu and
   toolbar), `addCanvasTool`, `addRemoteMethod`.
+- **Targets from plugins:** `showTarget(ShowCommand)`, `setTargetDisplay`,
+  `displayTarget`, `closeTarget`, `hasTarget` go through the same target
+  store as the remote API, so a plugin's output gets the viewer's levels,
+  stretch, colour-map and ROI tools and is readable from Python.
+  `ShowCommand::display = false` adds or updates a target without putting
+  it on screen (the FFT plugin keeps `fft.*` current this way and only
+  shows one when asked).
+- **Data series:** a plugin publishes 1-D data (`DataSeries`: title, axis
+  labels, equally spaced x, y) with `addSeries(id, title, fetch)` — fetched
+  lazily — and `notifySeriesChanged(id)`; others list them (`seriesList`,
+  `seriesListChanged`), read them (`series(id)`) and follow them
+  (`seriesChanged`). `requestSeries(id)` asks whichever plugin handles
+  `seriesRequested` (the FFT plugin) to act on one, returning false if none
+  does. The cut-line plugin publishes `cutline:<name>`, the histogram
+  plugin `histogram`.
 - **Canvas tools** (`fv::ui::CanvasTool`): mouse/key handlers and an overlay
   `draw` in frame coordinates. At most one tool is *active* (it gets
   presses on empty canvas; activating it ends the ROI tool and vice versa).
@@ -299,10 +314,13 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   is chosen from the same menu; the mode is global and saved
   (`plots/navigation` in QSettings).
 - **Bundled plugins** (`plugins/`, `fv_add_plugin()` in
-  `cmake/FVPlugins.cmake`, `FV_BUILD_PLUGINS`): *cutline* and *histogram*,
-  written against the SDK only. Measurements live in fvcore
+  `cmake/FVPlugins.cmake`, `FV_BUILD_PLUGINS`): *cutline*, *histogram* and
+  *fft*, written against the SDK only. Measurements live in fvcore
   (`fv/core/Analysis.h`: `frameValues`, `valueHistogram`, `autoBinCount`,
-  `lineProfile`) so the remote API and later processors can share them.
+  `lineProfile`; `fv/core/Fourier.h`: `frameRaster` resamples a frame or an
+  area of it onto the frame pixel grid, `fft2D`/`fft1D` wrap DIPlib's FFT
+  with mean subtraction, windows and a centred zero frequency) so the
+  remote API and later processors can share them.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).

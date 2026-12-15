@@ -323,7 +323,9 @@ void CanvasView::setLivePanning(bool live) {
 }
 
 void CanvasView::setNavigationMode(NavigationMode mode) {
+    const bool changed = mode != navigationMode_;
     navigationMode_ = mode;
+    if (changed) emit navigationModeChanged(mode);
     if (mode != NavigationMode::RightDragZoom && dragZoom_) {
         dragZoom_.reset();
         canvas()->unsetCursor();
@@ -412,7 +414,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         if (mouse->button() == Qt::LeftButton && !pan_ && !dragZoom_) {
             const QPointF pos = mouse->position();
             RoiHit hit;
-            if (roiTool_ || (mouse->modifiers() & Qt::ShiftModifier)) {
+            if (roiDrawing_ && (roiTool_ || (mouse->modifiers() & Qt::ShiftModifier))) {
                 hit.handle = RoiHandle::New;
                 hit.roi.source = fv::kRoiSource;
                 hit.roi.style = fv::roiStyle();
@@ -502,7 +504,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
                 for (auto it = tools_.rbegin(); it != tools_.rend() && !toolCursor; ++it)
                     if (*it && *it != activeTool_) toolCursor = (*it)->hoverCursor(e);
             }
-            const RoiHandle h = (roiTool_ || shift) ? RoiHandle::New : roiHitTest(pos).handle;
+            const RoiHandle h = roiDrawing_ && (roiTool_ || shift) ? RoiHandle::New : roiHitTest(pos).handle;
             if (toolCursor) canvas()->setCursor(*toolCursor);
             else if (h != RoiHandle::None) canvas()->setCursor(roiCursor(static_cast<int>(h)));
             else canvas()->unsetCursor();

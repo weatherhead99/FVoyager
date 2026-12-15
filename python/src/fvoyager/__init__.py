@@ -15,7 +15,7 @@
 """
 
 from .arrays import Layer, translation
-from .client import Event, FVoyagerError, Histogram, PluginInfo, Region, Roi, RoiStats, Target, TargetInfo, View, Viewer, connect
+from .client import Event, FVoyagerError, Histogram, PluginInfo, Region, Roi, RoiStats, Spectrum, Target, TargetInfo, View, Viewer, connect
 from .connection import ConnectionInfo, list_viewers, runtime_dir
 
 __version__ = "0.1.0"
@@ -30,6 +30,7 @@ __all__ = [
     "Region",
     "Roi",
     "RoiStats",
+    "Spectrum",
     "Target",
     "TargetInfo",
     "View",

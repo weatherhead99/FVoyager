@@ -221,6 +221,57 @@ class Histogram:
 
 
 @dataclass
+class Spectrum:
+    """A Fourier transform from the viewer's FFT panel (plugin "fft"):
+    unnormalised, with zero frequency at index n // 2 of each axis.
+
+    2-D (`kind == "2d"`, the image, the visible area or an ROI): `values`
+    has shape (rows, columns) and `fx`, `fy` are the frequencies of its
+    columns and rows in cycles per image pixel. The transformed area starts
+    at frame pixel (x0, y0); `valid` of its pixels had data (the rest were
+    filled with the mean). The panel's results are also viewer targets
+    (`targets`).
+
+    1-D (`kind == "1d"`, a cut line or the histogram): `frequency` is in
+    cycles per unit of the series' x axis (`x_label`), whose samples are
+    `spacing` apart."""
+
+    values: np.ndarray   # complex
+    source: str
+    title: str
+    kind: str            # "2d" or "1d"
+    form: str            # the panel's display: "polar" or "cartesian"
+    window: str          # "none", "hann" or "hamming"
+    subtract_mean: bool
+    error: str = ""
+    fx: np.ndarray = field(default_factory=lambda: np.empty(0))
+    fy: np.ndarray = field(default_factory=lambda: np.empty(0))
+    x0: int = 0
+    y0: int = 0
+    valid: int = 0
+    targets: List[str] = field(default_factory=list)
+    frequency: np.ndarray = field(default_factory=lambda: np.empty(0))
+    spacing: float = float("nan")
+    x_label: str = ""
+
+    @property
+    def real(self) -> np.ndarray:
+        return self.values.real
+
+    @property
+    def imag(self) -> np.ndarray:
+        return self.values.imag
+
+    @property
+    def magnitude(self) -> np.ndarray:
+        return np.abs(self.values)
+
+    @property
+    def phase(self) -> np.ndarray:
+        return np.angle(self.values)
+
+
+@dataclass
 class PluginInfo:
     id: str
     name: str
@@ -476,6 +527,44 @@ class Viewer:
             bin_width=float(result.get("bin_width", float("nan"))),
             widened=bool(result.get("widened", False)),
             entropy_m=float(result.get("entropy_m", float("nan"))),
+        )
+
+    def fft(self, **settings: Any) -> Spectrum:
+        """The Fourier transform the viewer's FFT panel shows. Settings, if
+        given, change the panel first:
+
+        source         "image" (the image shown), "view" (the visible
+                       area), an ROI name (or "roi:<name>"), a cut line's
+                       profile "cutline:<name>", or "histogram"
+        form           "polar" (magnitude and phase, the default) or
+                       "cartesian" (real and imaginary) - only the panel's
+                       display and target names; `values` is complex either way
+        window         "none", "hann" or "hamming"
+        subtract_mean  remove the mean before transforming (default True)
+
+        Images are transformed on the frame's pixel grid; pixels without
+        data (gaps, NaN) are filled with the mean."""
+        result, data = self.call_plugin("fft", "get", **settings)
+        empty = np.empty(0)
+        values = np.asarray(data.get("real", empty)) + 1j * np.asarray(data.get("imag", empty))
+        return Spectrum(
+            values=values,
+            source=result.get("source", ""),
+            title=result.get("title", ""),
+            kind=result.get("kind", ""),
+            form=result.get("form", ""),
+            window=result.get("window", ""),
+            subtract_mean=bool(result.get("subtract_mean", True)),
+            error=result.get("error", ""),
+            fx=data.get("fx", empty),
+            fy=data.get("fy", empty),
+            x0=int(result.get("x0", 0)),
+            y0=int(result.get("y0", 0)),
+            valid=int(result.get("valid", 0)),
+            targets=list(result.get("targets", [])),
+            frequency=data.get("frequency", empty),
+            spacing=float(result.get("spacing", float("nan"))),
+            x_label=result.get("x_label", ""),
         )
 
     # --- events -------------------------------------------------------------------

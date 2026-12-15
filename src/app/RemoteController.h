@@ -52,6 +52,10 @@ public:
     void windowShowsFile();
     /// Shows an existing target (e.g. picked from the targets list).
     void displayTarget(const QString& name);
+    /// Creates or updates a target from inside the application (plugins);
+    /// see ShowCommand::display. Throws remote::RemoteError.
+    void showTarget(remote::ShowCommand command);
+    void setTargetDisplay(const remote::DisplayCommand& command);
     /// Closes a target as if a client had (clients get a Removed event).
     void closeTarget(const QString& name);
     /// What the window shows when it is not a target (an opened file), so

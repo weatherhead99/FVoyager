@@ -48,6 +48,10 @@ struct FV_CORE_EXPORT ShowCommand {
     std::string layout;          ///< "", "auto", "grid", "detsec", "explicit"
     bool resetView = false;
     bool resetLevels = false;
+    /// Show it in the window (clients' show() always does). False: create
+    /// or update it quietly (e.g. a plugin's result); the window still
+    /// follows if it is already showing this target.
+    bool display = true;
 };
 
 struct TargetSummary {

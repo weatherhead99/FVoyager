@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QHeaderView>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPixmap>
 #include <QSplitter>
 #include <QTreeWidget>
@@ -332,6 +333,11 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     plot_->canvas()->installEventFilter(this);
     plot_->setMinimumHeight(120);
     navigator_ = new fv::ui::PlotNavigator(plot_);   // right-drag zooms, left-drag scrolls
+    auto* fftSelected = new QAction(tr("FFT of Selected Line"), this);
+    connect(fftSelected, &QAction::triggered, this, [this] {
+        if (const CutLine* l = model_->line(model_->selected())) emit fftRequested(l->name);
+    });
+    navigator_->addMenuActions({fftSelected});
 
     auto* controls = new QHBoxLayout;
     controls->addWidget(new QLabel(tr("Width:")));
@@ -363,8 +369,12 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
         QMenu menu(this);
         QAction* colour = menu.addAction(tr("Colour…"), this, [this, index] { chooseColor(index); });
         QAction* remove = menu.addAction(tr("Delete"), this, [this, index] { model_->remove(index); });
+        const QString name = index >= 0 ? model_->line(index)->name : QString();
+        QAction* fft = menu.addAction(name.isEmpty() ? tr("FFT of Line") : tr("FFT of %1").arg(name), this,
+                                      [this, name] { emit fftRequested(name); });
         colour->setEnabled(index >= 0);
         remove->setEnabled(index >= 0);
+        fft->setEnabled(index >= 0);
         menu.addSeparator();
         const auto setAll = [this](bool image, bool on) {
             for (int i = 0; i < static_cast<int>(model_->lines().size()); ++i) {
@@ -553,6 +563,10 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     host.addToolAction(action_);
 
     auto* panel = new Panel(&model_, tool_);
+    connect(panel, &Panel::fftRequested, this, [this](const QString& name) {
+        if (!host_->requestSeries(QStringLiteral("cutline:") + name))
+            QMessageBox::information(host_->window(), tr("FFT"), tr("The FFT plugin is not loaded."));
+    });
     QDockWidget* dock = host.addDock(panel, tr("Cut Lines"), QStringLiteral("cutLineDock"));
     // Show the plot when the first line is drawn.
     connect(&model_, &Model::changed, this, [this, dock, count = std::size_t{0}]() mutable {
@@ -613,6 +627,32 @@ void Plugin::computeProfiles() {
                                                              l.p1.y(), l.width, l.reduce));
     }
     emit model_.profilesChanged();
+    publishSeries();
+}
+
+void Plugin::publishSeries() {
+    std::vector<QString> ids;
+    for (const CutLine& l : model_.lines()) {
+        const QString id = QStringLiteral("cutline:") + l.name;
+        ids.push_back(id);
+        const QString name = l.name;
+        host_->addSeries(id, tr("Cut line %1").arg(name), [this, name] {
+            if (profilesQueued_) computeProfiles();
+            fv::ui::DataSeries s;
+            for (const CutLine& line : model_.lines())
+                if (line.name == name) {
+                    s.title = tr("Cut line %1").arg(name);
+                    s.xLabel = tr("distance along line [px]");
+                    s.yLabel = tr("value");
+                    s.x = line.profile.distance;
+                    s.y = line.profile.value;
+                }
+            return s;
+        });
+    }
+    for (const QString& old : seriesIds_)
+        if (std::find(ids.begin(), ids.end(), old) == ids.end()) host_->removeSeries(old);
+    seriesIds_ = std::move(ids);
 }
 
 } // namespace fv::plugins::cutline

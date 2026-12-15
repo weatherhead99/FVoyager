@@ -12,6 +12,11 @@ add_executable(test_analysis test_analysis.cpp testing.h)
 target_link_libraries(test_analysis PRIVATE fv::core fv::warnings)
 add_test(NAME core.analysis COMMAND test_analysis)
 
+# Fourier transforms of frames and series.
+add_executable(test_fourier test_fourier.cpp testing.h)
+target_link_libraries(test_fourier PRIVATE fv::core fv::warnings)
+add_test(NAME core.fourier COMMAND test_fourier)
+
 # FITS reading; links CFITSIO directly to write its own test files.
 add_executable(test_fits test_fits.cpp testing.h)
 target_link_libraries(test_fits PRIVATE fv::core fv::cfitsio fv::warnings)

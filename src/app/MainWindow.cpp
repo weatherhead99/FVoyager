@@ -234,6 +234,11 @@ void MainWindow::loadPlugins() {
     };
     backend.rois = [this] { return remote_->currentRois(); };
     backend.displayName = [this] { return shownName(); };
+    backend.showTarget = [this](remote::ShowCommand command) { remote_->showTarget(std::move(command)); };
+    backend.setTargetDisplay = [this](const remote::DisplayCommand& command) { remote_->setTargetDisplay(command); };
+    backend.displayTarget = [this](const QString& name) { remote_->displayTarget(name); };
+    backend.closeTarget = [this](const QString& name) { remote_->closeTarget(name); };
+    backend.hasTarget = [this](const QString& name) { return remote_->store().find(name.toStdString()) != nullptr; };
     pluginHost_ = new ui::PluginHost(imageView_, std::move(backend), this);
     pluginManager_ = std::make_unique<ui::PluginManager>(*pluginHost_);
     pluginManager_->loadAll(ui::PluginManager::defaultSearchPaths());

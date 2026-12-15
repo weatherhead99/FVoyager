@@ -415,6 +415,13 @@ void testTargetStore() {
     FV_CHECK(store.displayed() == "dark");
     FV_CHECK(events.size() == 2 && events[0].second == TargetEvent::Removed && events[1].second == TargetEvent::Displayed);
     FV_CHECK_THROWS(store.closeTarget("flat"), RemoteError);
+
+    // display = false adds a target without putting it on screen.
+    remote::ShowCommand quiet{"quiet", {layer("", filled(2, 2, 1))}, "", false, false};
+    quiet.display = false;
+    store.show(quiet);
+    FV_CHECK(store.find("quiet") != nullptr);
+    FV_CHECK(store.displayed() == "dark");
 }
 
 // --- server end to end -------------------------------------------------------------------
