@@ -50,6 +50,7 @@ enum class BinRule {
     SquareRoot,         ///< √n bins
     Rice,               ///< 2·n^(1/3) bins
     Doane,              ///< Sturges corrected for skewness (better for skewed data)
+    Entropy,            ///< width e^h/√n from the differential entropy h (Watts & Crow 2022, M = 2)
     Integer,            ///< one bin per integer, centred on it (k - 0.5, k + 0.5)
     Count,              ///< a given number of bins
     Width,              ///< bins of a given width, starting at the low end
@@ -81,8 +82,21 @@ struct Binning {
 FV_CORE_EXPORT Binning chooseBinning(const std::vector<double>& values, double low, double high,
                                      const BinChoice& choice);
 
-/// Short names: "fd", "scott", "sturges", "sqrt", "rice", "doane", "integer",
-/// "count", "width".
+/// Differential entropy in nats of the distribution `values` were drawn
+/// from (NaN for fewer than 3 values or a constant input).
+///
+/// Values on a regular grid with many repeats (e.g. integer pixel data)
+/// use the entropy of the discrete values plus ln(grid step), which is
+/// exact for data spread evenly within each step. Otherwise it is the
+/// Kozachenko–Leonenko k-nearest-neighbour estimate
+///   h = ψ(n) − ψ(k) + ln 2 + mean ln ρᵢ
+/// over the values with a non-zero distance ρᵢ to their k-th neighbour,
+/// with k doubled from 1 (up to 32) until 90% of them have one (values
+/// repeated more than 32 times are not counted in that 90%).
+FV_CORE_EXPORT double differentialEntropy(std::vector<double> values);
+
+/// Short names: "fd", "scott", "sturges", "sqrt", "rice", "doane", "entropy",
+/// "integer", "count", "width".
 FV_CORE_EXPORT const char* binRuleName(BinRule rule);
 FV_CORE_EXPORT std::optional<BinRule> binRuleFromName(const std::string& name);
 

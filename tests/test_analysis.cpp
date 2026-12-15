@@ -6,9 +6,12 @@
 #include "fv/core/Frame.h"
 #include "fv/core/ImageDocument.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <random>
+#include <string>
 #include <vector>
 
 using namespace fv;
@@ -99,6 +102,57 @@ void testBinning() {
     FV_CHECK(!binRuleFromName("nope"));
 }
 
+// Deterministic samples on every platform (std::*_distribution are not).
+struct Samples {
+    std::mt19937 gen{12345};
+    double uniform() { return (static_cast<double>(gen()) + 0.5) / 4294967296.0; }
+    double normal(double sigma) {   // Box–Muller
+        return sigma * std::sqrt(-2.0 * std::log(uniform())) * std::cos(2.0 * 3.14159265358979323846 * uniform());
+    }
+};
+
+void testEntropy() {
+    Samples s;
+    const double halfLog2PiE = 0.5 * std::log(2.0 * 3.14159265358979323846 * std::exp(1.0));
+    std::vector<double> u(20000), g(20000), z(20000), half(20000);
+    for (double& v : u) v = s.uniform();
+    for (double& v : g) v = s.normal(2.0);
+    for (std::size_t i = 0; i < z.size(); ++i) {
+        z[i] = std::round(s.normal(10.0));   // integer data: many repeats
+        half[i] = 0.5 * z[i];                // the same on a grid of 0.5
+    }
+    // Nearest-neighbour estimate for continuous data.
+    FV_CHECK_NEAR(differentialEntropy(u), 0.0, 0.05);
+    FV_CHECK_NEAR(differentialEntropy(g), halfLog2PiE + std::log(2.0), 0.05);
+    // Grid estimate for quantised data: ≈ that of the normal it came from.
+    FV_CHECK_NEAR(differentialEntropy(z), halfLog2PiE + std::log(10.0), 0.05);
+    FV_CHECK_NEAR(differentialEntropy(half), differentialEntropy(z) + std::log(0.5), 1e-9);
+    // Repeats off a grid (a block of zeros plus continuous values): k grows.
+    std::vector<double> mixed(u);
+    for (std::size_t i = 0; i < mixed.size() / 4; ++i) mixed[i] = 0.0;
+    FV_CHECK(std::isfinite(differentialEntropy(mixed)));
+    FV_CHECK(std::isnan(differentialEntropy({1, 2})) && std::isnan(differentialEntropy({4, 4, 4, 4})));
+
+    // Bins: width e^h/√n, i.e. √n bins for uniform data.
+    const Binning bu = chooseBinning(u, 0, 1, {BinRule::Entropy});
+    FV_CHECK(bu.bins >= 135 && bu.bins <= 148 && bu.low == 0 && bu.high == 1 && !bu.widened);   // √20000 ≈ 141
+    // Gaussian: e^h/√n ≈ 0.058·σ, against Scott's 3.49·σ/n^(1/3) ≈ 0.13·σ.
+    const auto [gmin, gmax] = std::minmax_element(g.begin(), g.end());
+    const Binning bg = chooseBinning(g, *gmin, *gmax, {BinRule::Entropy});
+    FV_CHECK_NEAR((bg.high - bg.low) / double(bg.bins), 2.0 * std::sqrt(2.0 * 3.14159265358979323846 *
+                                                                          std::exp(1.0)) / std::sqrt(20000.0), 0.01);
+    // Integer data: whole integers per bin, each centred.
+    const auto [zmin, zmax] = std::minmax_element(z.begin(), z.end());
+    Binning bz = chooseBinning(z, *zmin, *zmax, {BinRule::Entropy});   // e^3.72/√20000 ≈ 0.29: 1 per bin
+    FV_CHECK(bz.low == *zmin - 0.5 && bz.high == *zmax + 0.5 && bz.bins == std::size_t(*zmax - *zmin + 1));
+    const std::vector<double> few(z.begin(), z.begin() + 400);
+    const auto [fmin, fmax] = std::minmax_element(few.begin(), few.end());
+    bz = chooseBinning(few, *fmin, *fmax, {BinRule::Entropy});   // e^3.72/√400 ≈ 2.1: 2 per bin
+    FV_CHECK(bz.low == *fmin - 0.5 && (bz.high - bz.low) == 2.0 * double(bz.bins) && bz.high >= *fmax + 0.5);
+    FV_CHECK(chooseBinning({5, 5, 5}, 0, 10, {BinRule::Entropy}).bins == 64);
+    FV_CHECK(binRuleFromName("entropy") == BinRule::Entropy && std::string(binRuleName(BinRule::Entropy)) == "entropy");
+}
+
 void testLineProfile() {
     Frame f = Frame::single(grid(6, 5));
     // Along row 2 from x = 1 to 4: 21 22 23 24.
@@ -146,6 +200,7 @@ int main() {
     test::run("frame values", testFrameValues);
     test::run("histogram", testHistogram);
     test::run("binning", testBinning);
+    test::run("entropy binning", testEntropy);
     test::run("line profile", testLineProfile);
     return test::report();
 }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <random>
 
 namespace fv {
 
@@ -107,7 +108,119 @@ Binning steppedBins(double start, double span, double step) {
     return b;
 }
 
+/// Spacing of sorted values: whether every distinct value lies on a grid
+/// origin + m·step, step being the smallest gap between distinct values.
+struct Grid {
+    double origin = 0.0;
+    double step = 0.0;
+    std::size_t distinct = 0;
+    bool regular = false;
+};
+
+Grid gridOf(const std::vector<double>& sorted) {
+    Grid g;
+    if (sorted.empty()) return g;
+    g.origin = sorted.front();
+    g.distinct = 1;
+    double step = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 1; i < sorted.size(); ++i)
+        if (sorted[i] != sorted[i - 1]) {
+            ++g.distinct;
+            step = std::min(step, sorted[i] - sorted[i - 1]);
+        }
+    if (g.distinct < 2 || !std::isfinite(step) || !(step > 0.0)) return g;
+    if ((sorted.back() - sorted.front()) / step > 1e9) return g;
+    g.step = step;
+    for (std::size_t i = 1; i < sorted.size(); ++i) {
+        if (sorted[i] == sorted[i - 1]) continue;
+        const double m = (sorted[i] - g.origin) / step;
+        if (std::abs(m - std::round(m)) > 1e-3) return g;
+    }
+    g.regular = true;
+    return g;
+}
+
+/// ψ(k) for a positive integer k.
+double digammaInt(std::size_t k) {
+    constexpr double kEulerGamma = 0.57721566490153286;
+    if (k < 64) {
+        double s = -kEulerGamma;
+        for (std::size_t j = 1; j < k; ++j) s += 1.0 / static_cast<double>(j);
+        return s;
+    }
+    const double x = static_cast<double>(k);
+    return std::log(x) - 1.0 / (2.0 * x) - 1.0 / (12.0 * x * x);
+}
+
+/// differentialEntropy for sorted values with their grid.
+double entropyOfSorted(const std::vector<double>& s, const Grid& g) {
+    const std::size_t n = s.size();
+    if (n < 3 || g.distinct < 2) return std::numeric_limits<double>::quiet_NaN();
+    if (g.regular && 2 * g.distinct <= n) {
+        // Quantised data: entropy of the discrete values plus ln(step).
+        double h = 0.0;
+        std::size_t run = 1;
+        for (std::size_t i = 1; i <= n; ++i) {
+            if (i < n && s[i] == s[i - 1]) {
+                ++run;
+                continue;
+            }
+            const double p = static_cast<double>(run) / static_cast<double>(n);
+            h -= p * std::log(p);
+            run = 1;
+        }
+        return h + std::log(g.step);
+    }
+    // Kozachenko–Leonenko: distance to the k-th nearest neighbour, k doubled
+    // until 90% of the values have a non-zero one (repeats give zero).
+    // Values repeated more than kMaxK times (e.g. a block of masked zeros)
+    // never do, so they are left out of that 90%.
+    constexpr std::size_t kMaxK = 32;
+    std::size_t eligible = n;
+    for (std::size_t i = 0, run = 1; i < n; ++i, ++run)
+        if (i + 1 == n || s[i + 1] != s[i]) {
+            if (run > kMaxK) eligible -= run;
+            run = 0;
+        }
+    for (std::size_t k = 1;; k *= 2) {
+        const std::size_t kk = std::min(k, n - 1);
+        double sumLog = 0.0;
+        std::size_t used = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            std::ptrdiff_t l = static_cast<std::ptrdiff_t>(i) - 1;
+            std::size_t r = i + 1;
+            double d = 0.0;
+            for (std::size_t t = 0; t < kk; ++t) {
+                const double dl = l >= 0 ? s[i] - s[static_cast<std::size_t>(l)] : std::numeric_limits<double>::infinity();
+                const double dr = r < n ? s[r] - s[i] : std::numeric_limits<double>::infinity();
+                if (dl <= dr) {
+                    d = dl;
+                    --l;
+                } else {
+                    d = dr;
+                    ++r;
+                }
+            }
+            if (d > 0.0) {
+                sumLog += std::log(d);
+                ++used;
+            }
+        }
+        if (10 * used >= 9 * eligible || kk >= kMaxK || kk == n - 1) {
+            if (used == 0) return std::numeric_limits<double>::quiet_NaN();
+            return digammaInt(n) - digammaInt(kk) + std::log(2.0) + sumLog / static_cast<double>(used);
+        }
+    }
+}
+
 } // namespace
+
+double differentialEntropy(std::vector<double> values) {
+    values.erase(std::remove_if(values.begin(), values.end(), [](double v) { return !std::isfinite(v); }),
+                 values.end());
+    std::sort(values.begin(), values.end());
+    return entropyOfSorted(values, gridOf(values));
+}
 
 Binning chooseBinning(const std::vector<double>& values, double low, double high, const BinChoice& choice) {
     constexpr std::size_t kDefault = 64;
@@ -175,6 +288,46 @@ Binning chooseBinning(const std::vector<double>& values, double low, double high
         b.bins = static_cast<std::size_t>(std::clamp(bins, 1.0, kMaxRuleBins));
         break;
     }
+    case BinRule::Entropy: {
+        // Watts & Crow, "The Shannon Entropy of a Histogram" (arXiv:2210.02848):
+        // a histogram of n values should hold (1/M)·log n of entropy, so its
+        // width is e^h / n^(1/M); M = 2 is the least that avoids Poisson
+        // noise (M = 3 is Scott's rule).
+        constexpr double kM = 2.0;
+        constexpr std::size_t kMaxSamples = 1'000'000;   // enough to estimate h; bounds the sort
+        std::vector<double> inside = valuesInside(values, low, high);
+        const double n = static_cast<double>(inside.size());
+        if (inside.size() > kMaxSamples) {
+            // A fixed-seed random sample without replacement (a stride could
+            // alias with periodic image structure; repeats would fake ties).
+            std::mt19937_64 gen(0x5eed);
+            for (std::size_t j = 0; j < kMaxSamples; ++j)
+                std::swap(inside[j], inside[j + gen() % (inside.size() - j)]);
+            inside.resize(kMaxSamples);
+        }
+        std::sort(inside.begin(), inside.end());
+        const Grid g = gridOf(inside);
+        const double h = entropyOfSorted(inside, g);
+        if (!std::isfinite(h)) {
+            b.bins = kDefault;
+            break;
+        }
+        const double width = std::exp(h) / std::pow(n, 1.0 / kM);
+        if (!g.regular) {
+            b.bins = fromWidth(width);
+            break;
+        }
+        // Values on a grid: whole steps per bin, each grid value mid-bin, so
+        // no bins fall between the values (as BinRule::Integer).
+        const double q = g.step;
+        const double first = g.origin - q * std::round((g.origin - low) / q);
+        const double last = g.origin + q * std::round((high - g.origin) / q);
+        const double span = last - first + q;
+        double steps = std::max(1.0, std::round(width / q));
+        if (span / (steps * q) > kMaxRuleBins) steps = std::ceil(span / q / kMaxRuleBins);
+        b = steppedBins(first - 0.5 * q, span, steps * q);
+        break;
+    }
     case BinRule::Integer: {
         // Integers nearest the ends, each in the middle of its bin.
         const double first = std::round(low), last = std::round(high);
@@ -200,6 +353,7 @@ const char* binRuleName(BinRule rule) {
     case BinRule::SquareRoot: return "sqrt";
     case BinRule::Rice: return "rice";
     case BinRule::Doane: return "doane";
+    case BinRule::Entropy: return "entropy";
     case BinRule::Integer: return "integer";
     case BinRule::Count: return "count";
     case BinRule::Width: return "width";
@@ -209,7 +363,7 @@ const char* binRuleName(BinRule rule) {
 
 std::optional<BinRule> binRuleFromName(const std::string& name) {
     for (BinRule r : {BinRule::FreedmanDiaconis, BinRule::Scott, BinRule::Sturges, BinRule::SquareRoot,
-                      BinRule::Rice, BinRule::Doane, BinRule::Integer, BinRule::Count, BinRule::Width})
+                      BinRule::Rice, BinRule::Doane, BinRule::Entropy, BinRule::Integer, BinRule::Count, BinRule::Width})
         if (name == binRuleName(r)) return r;
     if (name == "auto" || name == "freedman-diaconis") return BinRule::FreedmanDiaconis;
     return std::nullopt;

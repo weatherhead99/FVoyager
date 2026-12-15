@@ -85,8 +85,11 @@ fvoyager --list-plugins                        # which plugins load (and why not
   image is shown and are re-measured on it.
 - **Histogram** (plugin): press **H** (Tools ▸ Histogram). Count the
   *Whole image*, the *Visible area* or an ROI. Bins: *Auto* by the
-  Freedman–Diaconis (default), Scott, Doane, Sturges, Rice or √N rule
-  (hover over each for when it suits), *One per integer* (a bin centred on
+  Freedman–Diaconis (default), Scott, Doane, Entropy, Sturges, Rice or √N
+  rule (hover over each for when it suits; *Entropy* follows Watts & Crow,
+  [arXiv:2210.02848](https://arxiv.org/abs/2210.02848), with bin width
+  e^h/√n from the data's differential entropy h, in whole steps for
+  integer data), *One per integer* (a bin centred on
   each integer, to inspect individual pixel values), a *Fixed count* or a
   *Fixed width*. Integer and width bins are merged into whole multiples
   if they would need more than 100,000 bins (the status line says so).
@@ -209,7 +212,7 @@ for frame in camera:                       # live data: newer frames replace
 - `histogram(**settings)` returns what the Histogram panel plots for the
   window's current image and plane; settings given (`source` = "image",
   "view" or an ROI name, `bins` = a count or a rule: "auto"/"fd", "scott",
-  "doane", "sturges", "rice", "sqrt" or "integer"; `bin_width` = fixed-width
+  "doane", "entropy", "sturges", "rice", "sqrt" or "integer"; `bin_width` = fixed-width
   bins; `range` = "data", "levels" or "manual", `low`/`high`, `log`,
   `cumulative`) change the panel first; `h.bin_rule`, `h.bin_width` and
   `h.widened` report the bins used. `v.plugins()` lists the plugins and the methods

@@ -89,6 +89,9 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
          tr("Bin width 2·IQR/n^⅓: robust to outliers; a good default")},
         {fv::BinRule::Scott, tr("Auto (Scott)"), tr("Bin width 3.49·σ/n^⅓: best for roughly Gaussian data")},
         {fv::BinRule::Doane, tr("Auto (Doane)"), tr("Sturges corrected for skewness: suits skewed data (e.g. a bright tail)")},
+        {fv::BinRule::Entropy, tr("Auto (Entropy)"),
+         tr("Bin width e^h/√n from the data's entropy h (Watts & Crow 2022): keeps fine structure without "
+            "Poisson noise; whole-step bins for integer data")},
         {fv::BinRule::Sturges, tr("Auto (Sturges)"), tr("log₂n + 1 bins: few bins, for small samples")},
         {fv::BinRule::Rice, tr("Auto (Rice)"), tr("2·n^⅓ bins")},
         {fv::BinRule::SquareRoot, tr("Auto (√N)"), tr("√n bins")},
@@ -454,7 +457,7 @@ void Panel::applyJson(const QJsonObject& p) {
                 if (!rule || *rule == fv::BinRule::Count || *rule == fv::BinRule::Width)
                     throw RemoteError(RemoteError::Code::BadRequest,
                                       "histogram: 'bins' must be a count or one of auto, fd, scott, doane, "
-                                      "sturges, rice, sqrt, integer (use bin_width= for fixed widths)");
+                                      "entropy, sturges, rice, sqrt, integer (use bin_width= for fixed widths)");
                 s.binRule = *rule;
             } else if (const double b = number(v, "bins"); b == 0) {   // 0: automatic, as before
                 s.binRule = fv::BinRule::FreedmanDiaconis;

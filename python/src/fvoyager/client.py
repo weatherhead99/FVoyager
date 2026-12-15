@@ -440,8 +440,10 @@ class Viewer:
         source      "image" (all pixels shown), "view" (the visible area) or
                     an ROI name
         bins        a count, or a rule: "auto" / "fd" (Freedman-Diaconis),
-                    "scott", "doane", "sturges", "rice", "sqrt", or
-                    "integer" (one bin per integer, centred on it)
+                    "scott", "doane", "entropy" (width e^h/sqrt(n) from
+                    the differential entropy h), "sturges", "rice",
+                    "sqrt", or "integer" (one bin per integer, centred
+                    on it)
         bin_width   fixed-width bins starting at the low end
         range       "data", "levels" (the display levels) or "manual"
         low, high   the range binned (implies range="manual")
