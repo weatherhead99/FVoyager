@@ -17,6 +17,17 @@ add_executable(test_mosaic test_mosaic.cpp testing.h)
 target_link_libraries(test_mosaic PRIVATE fv::core fv::cfitsio fv::warnings)
 add_test(NAME core.mosaic COMMAND test_mosaic)
 
+# Remote API: array codec, connection files, targets, server <-> client.
+# Uses ZeroMQ directly for raw-protocol checks, but never the generated
+# Protobuf code (fvcore already contains it; see src/core/remote/ProtoConvert.h).
+add_executable(test_remote test_remote.cpp testing.h)
+target_link_libraries(test_remote PRIVATE fv::core fv::cppzmq fv::warnings)
+add_test(NAME core.remote COMMAND test_remote)
+
+# Headless server the Python client tests run against.
+add_executable(fvoyager-test-server remote_test_server.cpp)
+target_link_libraries(fvoyager-test-server PRIVATE fv::core fv::warnings)
+
 # Smoke tests of the application binary; neither needs a display.
 add_test(NAME app.version COMMAND fvoyager --version)
 add_test(NAME app.selftest COMMAND fvoyager --self-test)

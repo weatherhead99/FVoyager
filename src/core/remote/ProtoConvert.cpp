@@ -1,0 +1,201 @@
+#include "ProtoConvert.h"
+
+#include <algorithm>
+#include <limits>
+#include <memory>
+#include <utility>
+
+namespace fv::remote::detail {
+
+fvpb::Error::Code toPb(RemoteError::Code code) {
+    switch (code) {
+    case RemoteError::Code::Unauthorized: return fvpb::Error::UNAUTHORIZED;
+    case RemoteError::Code::BadRequest: return fvpb::Error::BAD_REQUEST;
+    case RemoteError::Code::NotFound: return fvpb::Error::NOT_FOUND;
+    case RemoteError::Code::Unsupported: return fvpb::Error::UNSUPPORTED;
+    case RemoteError::Code::Internal: break;
+    }
+    return fvpb::Error::INTERNAL;
+}
+
+RemoteError::Code fromPb(fvpb::Error::Code code) {
+    switch (code) {
+    case fvpb::Error::UNAUTHORIZED: return RemoteError::Code::Unauthorized;
+    case fvpb::Error::BAD_REQUEST: return RemoteError::Code::BadRequest;
+    case fvpb::Error::NOT_FOUND: return RemoteError::Code::NotFound;
+    case fvpb::Error::UNSUPPORTED: return RemoteError::Code::Unsupported;
+    default: break;
+    }
+    return RemoteError::Code::Internal;
+}
+
+fvpb::TargetChanged::Kind toPb(TargetEvent event) {
+    switch (event) {
+    case TargetEvent::Added: return fvpb::TargetChanged::ADDED;
+    case TargetEvent::Removed: return fvpb::TargetChanged::REMOVED;
+    case TargetEvent::Displayed: return fvpb::TargetChanged::DISPLAYED;
+    case TargetEvent::Updated: break;
+    }
+    return fvpb::TargetChanged::UPDATED;
+}
+
+TargetEvent fromPb(fvpb::TargetChanged::Kind kind) {
+    switch (kind) {
+    case fvpb::TargetChanged::ADDED: return TargetEvent::Added;
+    case fvpb::TargetChanged::REMOVED: return TargetEvent::Removed;
+    case fvpb::TargetChanged::DISPLAYED: return TargetEvent::Displayed;
+    default: break;
+    }
+    return TargetEvent::Updated;
+}
+
+void toPb(const Region& r, fvpb::Region* out) {
+    out->set_name(r.name);
+    out->set_source(r.source);
+    out->set_description(r.description);
+    out->set_x_min(r.xMin);
+    out->set_x_max(r.xMax);
+    out->set_y_min(r.yMin);
+    out->set_y_max(r.yMax);
+    const Rgba c = r.style.color;
+    out->set_rgba((std::uint32_t{c.r} << 24) | (std::uint32_t{c.g} << 16) | (std::uint32_t{c.b} << 8) | c.a);
+    out->set_visible(r.visible);
+    out->set_dashed(r.style.dashed);
+}
+
+Region fromPb(const fvpb::Region& in) {
+    Region r;
+    r.name = in.name();
+    r.source = in.source().empty() ? "remote" : in.source();
+    r.description = in.description();
+    r.xMin = std::min(in.x_min(), in.x_max());
+    r.xMax = std::max(in.x_min(), in.x_max());
+    r.yMin = std::min(in.y_min(), in.y_max());
+    r.yMax = std::max(in.y_min(), in.y_max());
+    if (in.rgba() != 0) {
+        const std::uint32_t v = in.rgba();
+        r.style.color = Rgba{static_cast<std::uint8_t>(v >> 24), static_cast<std::uint8_t>(v >> 16),
+                             static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v)};
+    }
+    r.visible = in.visible();
+    r.style.dashed = in.dashed();
+    return r;
+}
+
+void toPb(const TargetSummary& t, fvpb::TargetInfo* out) {
+    out->set_name(t.name);
+    for (const std::string& l : t.layers) out->add_layers(l);
+    out->set_layout(t.layout);
+    out->set_displayed(t.displayed);
+    out->set_source(t.source);
+}
+
+TargetSummary fromPb(const fvpb::TargetInfo& in) {
+    TargetSummary t;
+    t.name = in.name();
+    t.layers.assign(in.layers().begin(), in.layers().end());
+    t.layout = in.layout();
+    t.displayed = in.displayed();
+    t.source = in.source();
+    return t;
+}
+
+namespace {
+
+// Zero-copy message that keeps the encoded image alive until ZeroMQ is done.
+zmq::message_t arrayMessage(const EncodedArray& array) {
+    auto* keep = new dip::Image(array.image);
+    return zmq::message_t(
+        const_cast<void*>(array.data()), array.byteSize(),
+        [](void*, void* hint) { delete static_cast<dip::Image*>(hint); }, keep);
+}
+
+} // namespace
+
+void encodeLayers(const std::vector<LayerData>& layers,
+                  google::protobuf::RepeatedPtrField<fvpb::ArrayHeader>* headers,
+                  std::vector<zmq::message_t>& buffers) {
+    for (const LayerData& layer : layers) {
+        EncodedArray array = encodeArray(layer.image);
+        fvpb::ArrayHeader* h = headers->Add();
+        h->set_dtype(array.spec.dtype);
+        for (std::uint64_t n : array.spec.shape) h->add_shape(n);
+        h->set_name(layer.name);
+        for (const MetadataRecord& rec : layer.metadata.records()) {
+            fvpb::MetadataRecord* m = h->add_metadata();
+            m->set_key(rec.key);
+            m->set_value(rec.value);
+            m->set_comment(rec.comment);
+        }
+        h->set_origin(fvpb::ORIGIN_LOWER);
+        if (layer.toFrame) {
+            fvpb::Transform* t = h->mutable_transform();
+            t->set_a(layer.toFrame->a);
+            t->set_b(layer.toFrame->b);
+            t->set_c(layer.toFrame->c);
+            t->set_d(layer.toFrame->d);
+            t->set_tx(layer.toFrame->tx);
+            t->set_ty(layer.toFrame->ty);
+        }
+        if (layer.crop) {
+            fvpb::PixelRect* c = h->mutable_crop();
+            c->set_x0(layer.crop->x0);
+            c->set_x1(layer.crop->x1);
+            c->set_y0(layer.crop->y0);
+            c->set_y1(layer.crop->y1);
+        }
+        buffers.push_back(arrayMessage(array));
+    }
+}
+
+std::vector<LayerData> decodeLayers(const google::protobuf::RepeatedPtrField<fvpb::ArrayHeader>& headers,
+                                    std::vector<zmq::message_t>& frames, std::size_t first) {
+    const std::size_t buffers = frames.size() >= first ? frames.size() - first : 0;
+    if (buffers != static_cast<std::size_t>(headers.size()))
+        throw RemoteError(RemoteError::Code::BadRequest, std::to_string(headers.size()) + " array headers but " +
+                                                             std::to_string(buffers) + " buffers");
+    std::vector<LayerData> layers;
+    for (int i = 0; i < headers.size(); ++i) {
+        const fvpb::ArrayHeader& h = headers.Get(i);
+        ArraySpec spec;
+        spec.dtype = h.dtype();
+        spec.shape.assign(h.shape().begin(), h.shape().end());
+        spec.strides.assign(h.strides().begin(), h.strides().end());
+        spec.origin = h.origin() == fvpb::ORIGIN_UPPER ? Origin::Upper : Origin::Lower;
+
+        // The shared_ptr owns the message, so its data pointer stays put.
+        auto owner = std::make_shared<zmq::message_t>(std::move(frames[first + static_cast<std::size_t>(i)]));
+        LayerData layer;
+        layer.name = h.name();
+        try {
+            layer.image = decodeArray(spec, owner, owner->data(), owner->size());
+        } catch (const ArrayError& e) {
+            throw RemoteError(RemoteError::Code::BadRequest, "array " + std::to_string(i) + ": " + e.what());
+        }
+        for (const fvpb::MetadataRecord& m : h.metadata()) layer.metadata.append({m.key(), m.value(), m.comment()});
+        if (h.has_transform()) {
+            const fvpb::Transform& t = h.transform();
+            layer.toFrame = Affine2D{t.a(), t.b(), t.c(), t.d(), t.tx(), t.ty()};
+        }
+        if (h.has_crop()) {
+            const fvpb::PixelRect& c = h.crop();
+            layer.crop = PixelRect{c.x0(), c.x1(), c.y0(), c.y1()};
+        }
+        layers.push_back(std::move(layer));
+    }
+    return layers;
+}
+
+zmq::message_t serialize(const google::protobuf::MessageLite& message) {
+    // Pixels travel in their own frames, so messages are small; protobuf
+    // cannot serialize anything over 2 GB.
+    const std::size_t size = message.ByteSizeLong();
+    if (size > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw RemoteError(RemoteError::Code::Internal, "message too large to serialize");
+    zmq::message_t out(size);
+    if (!message.SerializeToArray(out.data(), static_cast<int>(size)))
+        throw RemoteError(RemoteError::Code::Internal, "could not serialize message");
+    return out;
+}
+
+} // namespace fv::remote::detail

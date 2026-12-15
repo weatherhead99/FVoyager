@@ -21,7 +21,7 @@ namespace {
 
 constexpr std::size_t kHistogramBins = 256;
 constexpr std::size_t kStretchedBins = 128;
-constexpr std::size_t kStretchedSamples = 250'000;   // recomputed while levels are dragged
+constexpr std::size_t kStretchedSamples = 250'000;   // while levels are dragged; 0 = every pixel
 
 QTransform toQTransform(const fv::Affine2D& t) {
     // QTransform: x' = m11 x + m21 y + dx,  y' = m12 x + m22 y + dy.
@@ -69,6 +69,8 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
         }
         scheduleRender();
     });
+    // Replace the sampled histogram shown during the drag with an exact one.
+    connect(lut_, &HistogramLUTWidget::levelsDragFinished, this, [this] { updateStretchedHistogram(); });
     connect(lut_, &HistogramLUTWidget::colorMapChanged, this, [this](const fv::ColorMap& map) {
         settings_.colorMap = map;
         scheduleRender();
@@ -82,6 +84,7 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
         computeAutoLevels(mode);
         scheduleRender();
     });
+    connect(lut_, &HistogramLUTWidget::viewRangeChanged, this, &ImageView::updateDetailHistogram);
     connect(lut_, &HistogramLUTWidget::stretchedHistogramToggled, this, [this](bool visible) {
         if (visible) updateStretchedHistogram();   // skipped while hidden, so may be stale
     });
@@ -127,6 +130,54 @@ void ImageView::setFrame(fv::Frame frame, bool resetView) {
     }
     planeBar_->setVisible(planes > 1);
     showPlane(resetView, /*resetLevels=*/true);
+}
+
+void ImageView::updateFrame(fv::Frame frame, bool resetLevels) {
+    if (frame_.empty() || frame.empty()) {
+        setFrame(std::move(frame), /*resetView=*/true);
+        return;
+    }
+    frame_ = std::move(frame);
+    const std::size_t planes = frame_.planeCount();
+    if (plane_ >= planes) plane_ = 0;
+    {
+        const QSignalBlocker blocker(planeSlider_);
+        planeSlider_->setRange(0, static_cast<int>(planes) - 1);
+        planeSlider_->setValue(static_cast<int>(plane_));
+    }
+    planeBar_->setVisible(planes > 1);
+    stretchedDirty_ = true;
+    showPlane(/*resetView=*/false, resetLevels);
+}
+
+void ImageView::setLevels(fv::Levels levels) {
+    settings_.levels = levels;
+    lut_->setLevels(levels);
+    layerLevels_.assign(views_.size(), levels);
+    if (perLayerLevels_) {
+        perLayerLevels_ = false;
+        emit perLayerLevelsChanged(false);
+    }
+    stretchedDirty_ = true;
+    scheduleRender();
+}
+
+void ImageView::applyAutoLevels(fv::AutoLevelMode mode) {
+    if (frame_.empty()) return;
+    computeAutoLevels(mode);
+    scheduleRender();
+}
+
+void ImageView::setStretch(fv::Stretch stretch) {
+    settings_.stretch = stretch;
+    lut_->setStretch(stretch);
+    scheduleRender();
+}
+
+void ImageView::setColorMap(const fv::ColorMap& map) {
+    settings_.colorMap = map;
+    lut_->setColorMap(map);
+    scheduleRender();
 }
 
 void ImageView::setLayerVisible(std::size_t layer, bool visible) {
@@ -193,14 +244,29 @@ void ImageView::updateHistogram() {
         return;
     }
     lut_->setHistogram(fv::computeHistogram(views, stats.min, stats.max, kHistogramBins));
+    updateDetailHistogram();
 }
 
-void ImageView::updateStretchedHistogram() {
+void ImageView::updateDetailHistogram() {
+    const auto range = lut_->zoomRange();
+    if (!range) return;
+    const std::vector<fv::PlaneView> views = visibleViews();
+    const fv::PlaneStats stats = fv::planeStats(views);
+    const double low = std::max(range->first, stats.min);
+    const double high = std::min(range->second, stats.max);
+    if (stats.validCount == 0 || !(high > low)) return;
+    lut_->setDetailHistogram(fv::computeHistogram(views, low, high, kHistogramBins));
+}
+
+void ImageView::updateStretchedHistogram(bool sampled) {
     if (frame_.empty() || !lut_->stretchedHistogramVisible()) return;   // dirty state is kept for later
-    if (!stretchedDirty_ && settings_.levels == stretchedLevels_ && settings_.stretch == stretchedStretch_) return;
+    if (!stretchedDirty_ && settings_.levels == stretchedLevels_ && settings_.stretch == stretchedStretch_ &&
+        (sampled || !stretchedSampled_))
+        return;
     stretchedDirty_ = false;
     stretchedLevels_ = settings_.levels;
     stretchedStretch_ = settings_.stretch;
+    stretchedSampled_ = sampled;
 
     // Sum over visible layers, each with the levels it is rendered with and
     // a share of the sample budget proportional to its size.
@@ -211,7 +277,8 @@ void ImageView::updateStretchedHistogram() {
     for (std::size_t i = 0; i < views_.size(); ++i) {
         if (!frame_.layers()[i].visible || !views_[i].valid() || totalPixels == 0) continue;
         const double share = static_cast<double>(views_[i].pixelCount()) / static_cast<double>(totalPixels);
-        const auto budget = std::max<std::size_t>(1, static_cast<std::size_t>(share * kStretchedSamples));
+        const std::size_t budget =
+            sampled ? std::max<std::size_t>(1, static_cast<std::size_t>(share * kStretchedSamples)) : 0;
         const fv::Levels levels = perLayerLevels_ ? layerLevels_[i] : settings_.levels;
         sum.add(fv::computeStretchedHistogram(views_[i], levels, settings_.stretch, kStretchedBins, budget));
     }
@@ -250,7 +317,7 @@ void ImageView::render(bool resetView) {
         layers.push_back(std::move(out));
     }
     canvas_->setLayers(layers, resetView);
-    updateStretchedHistogram();   // no-op for colour-map-only changes
+    updateStretchedHistogram(lut_->levelsDragging());   // no-op for colour-map-only changes
 }
 
 void ImageView::describePixel(QPointF position) {

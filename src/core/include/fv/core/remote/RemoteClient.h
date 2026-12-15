@@ -1,0 +1,73 @@
+#pragma once
+// C++ client of the remote API: the counterpart of python/fvoyager, used by
+// tests and tools (e.g. sending a file to an already running viewer).
+// Not thread-safe: use one client per thread.
+
+#include "fv/core/export.h"
+#include "fv/core/remote/ConnectionFile.h"
+#include "fv/core/remote/RemoteApi.h"
+
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace fv::remote {
+
+struct HelloInfo {
+    unsigned protocolVersion = 0;
+    std::string server;
+    std::string viewerName;
+};
+
+struct RemoteEvent {
+    enum class Kind { Target, Regions } kind = Kind::Target;
+    std::string target;
+    TargetEvent targetEvent = TargetEvent::Updated;   ///< Kind::Target only
+};
+
+class FV_CORE_EXPORT RemoteClient {
+public:
+    /// Connects (lazily, as ZeroMQ does) to the viewer described by `info`.
+    explicit RemoteClient(const ConnectionInfo& info,
+                          std::chrono::milliseconds timeout = std::chrono::milliseconds(10000));
+    ~RemoteClient();
+    RemoteClient(RemoteClient&&) noexcept;
+    RemoteClient& operator=(RemoteClient&&) noexcept;
+
+    /// The viewer named `name`, or the most recently started one; nullopt
+    /// if none is running.
+    static std::optional<ConnectionInfo> findViewer(const std::filesystem::path& runtimeDir = {},
+                                                    const std::string& name = {});
+
+    const ConnectionInfo& connection() const;
+
+    // Requests; failures throw RemoteError (timeouts: Code::Internal).
+    HelloInfo hello();
+    void show(const ShowCommand& command);
+    /// Fire-and-forget over the data socket (latest wins per target).
+    void stream(const ShowCommand& command);
+    std::vector<TargetSummary> targets();
+    std::vector<Region> regions(const std::string& target = {});
+    std::vector<LayerData> data(const std::string& target = {}, const std::string& layer = {});
+    void setDisplay(const DisplayCommand& command);
+    void addRegions(const RegionsCommand& command);
+    void closeTarget(const std::string& target);
+
+    /// Starts receiving events (call before the changes of interest; a
+    /// fresh subscription needs a moment to connect).
+    void subscribe();
+    std::optional<RemoteEvent> nextEvent(std::chrono::milliseconds timeout);
+
+    /// Sends one raw frame on the command socket and returns the raw reply
+    /// frame (for protocol tests).
+    std::string rawRequest(const std::string& frame);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace fv::remote

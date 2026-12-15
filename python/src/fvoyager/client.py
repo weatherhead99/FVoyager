@@ -1,0 +1,495 @@
+"""ZeroMQ client of a running FVoyager viewer (docs/DESIGN.md §8, §9)."""
+
+from __future__ import annotations
+
+import itertools
+import threading
+import time
+import traceback
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
+
+import numpy as np
+import zmq
+
+from . import arrays
+from ._proto import fvoyager_pb2 as pb
+from .arrays import Layer, MetadataLike, PixelRect, Transform
+from .connection import PROTOCOL_VERSION, ConnectionInfo, choose_viewer, list_viewers
+
+__all__ = [
+    "FVoyagerError",
+    "Region",
+    "TargetInfo",
+    "Event",
+    "Viewer",
+    "Target",
+    "connect",
+]
+
+_ERROR_NAMES = {
+    pb.Error.INTERNAL: "internal",
+    pb.Error.UNAUTHORIZED: "unauthorized",
+    pb.Error.BAD_REQUEST: "bad_request",
+    pb.Error.NOT_FOUND: "not_found",
+    pb.Error.UNSUPPORTED: "unsupported",
+}
+
+_EVENT_KINDS = {
+    pb.TargetChanged.UPDATED: "updated",
+    pb.TargetChanged.ADDED: "added",
+    pb.TargetChanged.REMOVED: "removed",
+    pb.TargetChanged.DISPLAYED: "displayed",
+}
+
+
+class FVoyagerError(Exception):
+    """An error reported by the viewer. `code` is e.g. "not_found"."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(f"{message} ({code})")
+        self.code = code
+        self.message = message
+
+
+@dataclass
+class Region:
+    """A rectangle in frame coordinates (pixel centres at integers, so pixel
+    (i, j) covers [i - 0.5, i + 0.5] x [j - 0.5, j + 0.5])."""
+
+    name: str
+    x_min: float
+    x_max: float
+    y_min: float
+    y_max: float
+    source: str = "remote"
+    description: str = ""
+    layer: str = ""
+    color: Tuple[int, int, int, int] = (0, 255, 0, 255)
+    visible: bool = True
+    dashed: bool = False
+
+    @property
+    def bounds(self) -> Tuple[float, float, float, float]:
+        return (self.x_min, self.x_max, self.y_min, self.y_max)
+
+    @property
+    def pixels(self) -> Tuple[int, int, int, int]:
+        """Whole pixels covered: (x0, x1, y0, y1), inclusive."""
+        return (
+            int(np.ceil(self.x_min + 0.5 - 1e-9)),
+            int(np.floor(self.x_max - 0.5 + 1e-9)),
+            int(np.ceil(self.y_min + 0.5 - 1e-9)),
+            int(np.floor(self.y_max - 0.5 + 1e-9)),
+        )
+
+    @classmethod
+    def from_pixels(cls, name: str, x0: int, x1: int, y0: int, y1: int, **kwargs: Any) -> "Region":
+        """Rectangle covering pixels [x0, x1] x [y0, y1] (inclusive)."""
+        xa, xb = sorted((x0, x1))
+        ya, yb = sorted((y0, y1))
+        return cls(name, xa - 0.5, xb + 0.5, ya - 0.5, yb + 0.5, **kwargs)
+
+    def _to_pb(self, out: "pb.Region") -> None:
+        r, g, b, a = (int(v) & 0xFF for v in self.color)
+        out.name = self.name
+        out.source = self.source
+        out.description = self.description
+        out.layer = self.layer
+        out.x_min, out.x_max, out.y_min, out.y_max = self.x_min, self.x_max, self.y_min, self.y_max
+        out.rgba = (r << 24) | (g << 16) | (b << 8) | a
+        out.visible = self.visible
+        out.dashed = self.dashed
+
+    @classmethod
+    def _from_pb(cls, r: "pb.Region") -> "Region":
+        v = r.rgba
+        color = ((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
+        return cls(
+            name=r.name,
+            x_min=r.x_min,
+            x_max=r.x_max,
+            y_min=r.y_min,
+            y_max=r.y_max,
+            source=r.source,
+            description=r.description,
+            layer=r.layer,
+            color=color,
+            visible=r.visible,
+            dashed=r.dashed,
+        )
+
+
+@dataclass
+class TargetInfo:
+    name: str
+    layers: List[str] = field(default_factory=list)
+    layout: str = ""
+    displayed: bool = False
+    source: str = ""
+
+
+@dataclass
+class Event:
+    """`kind` is "added", "updated", "removed", "displayed" (target events)
+    or "regions" (regions changed)."""
+
+    kind: str
+    target: str
+
+
+ArrayLike = Any
+ShowData = Union[ArrayLike, Mapping[str, ArrayLike], Sequence[Layer]]
+EventCallback = Callable[[Event], None]
+
+
+def _layers_from(data: ShowData, origin: str, metadata: MetadataLike) -> List[Layer]:
+    if isinstance(data, Layer):
+        return [data]
+    if isinstance(data, Mapping):
+        return [Layer(data=v, name=str(k), origin=origin) for k, v in data.items()]
+    if isinstance(data, (list, tuple)) and data and all(isinstance(x, Layer) for x in data):
+        return list(data)
+    return [Layer(data=data, origin=origin, metadata=arrays.normalize_metadata(metadata))]
+
+
+class Viewer:
+    """A connection to one viewer. Thread-safe for requests; event callbacks
+    run on a background thread."""
+
+    def __init__(self, info: ConnectionInfo, timeout: float = 10.0, _tunnel: Any = None):
+        self.info = info
+        self.timeout = timeout
+        self._tunnel = _tunnel
+        self._context = zmq.Context()
+        self._lock = threading.Lock()
+        self._ids = itertools.count(1)
+        self._dealer = self._context.socket(zmq.DEALER)
+        self._dealer.setsockopt(zmq.LINGER, 0)
+        self._dealer.connect(info.endpoint(info.command_port))
+        self._push: Optional[zmq.Socket] = None
+        self._listeners: Dict[str, List[EventCallback]] = {}
+        self._event_thread: Optional[threading.Thread] = None
+        self._stop_events = threading.Event()
+        self._closed = False
+
+    # --- lifecycle ------------------------------------------------------------
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._stop_events.set()
+        if self._event_thread is not None:
+            self._event_thread.join(timeout=2.0)
+        with self._lock:
+            self._dealer.close(0)
+            if self._push is not None:
+                self._push.close(1000)
+        self._context.term()
+        if self._tunnel is not None:
+            self._tunnel.close()
+
+    def __enter__(self) -> "Viewer":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    def __repr__(self) -> str:
+        return f"<fvoyager.Viewer {self.info.name!r} at {self.info.host}:{self.info.command_port}>"
+
+    # --- transport ------------------------------------------------------------
+
+    def _call(self, request: "pb.Request", buffers: Sequence[Any] = ()) -> Tuple["pb.Reply", List[zmq.Frame]]:
+        if self._closed:
+            raise RuntimeError("viewer connection is closed")
+        with self._lock:
+            request.key = self.info.key
+            request.id = next(self._ids)
+            self._dealer.send_multipart([request.SerializeToString(), *buffers], copy=False)
+            poller = zmq.Poller()
+            poller.register(self._dealer, zmq.POLLIN)
+            deadline = time.monotonic() + self.timeout
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or not poller.poll(int(left * 1000)):
+                    raise TimeoutError(f"no reply from viewer {self.info.name!r} within {self.timeout} s")
+                frames = self._dealer.recv_multipart(copy=False)
+                reply = pb.Reply()
+                reply.ParseFromString(frames[0].bytes)
+                if reply.id != request.id:
+                    continue  # late reply to an earlier, timed-out request
+                if reply.HasField("error"):
+                    raise FVoyagerError(_ERROR_NAMES.get(reply.error.code, "internal"), reply.error.message)
+                return reply, list(frames[1:])
+
+    @staticmethod
+    def _show_request(
+        target: str, layers: List[Layer], layout: Optional[str], reset_view: bool, reset_levels: bool
+    ) -> Tuple["pb.Request", List[np.ndarray]]:
+        if not target:
+            raise ValueError("a target name is required")
+        request = pb.Request()
+        show = request.show
+        show.target = target
+        show.layout = layout or ""
+        show.reset_view = reset_view
+        show.reset_levels = reset_levels
+        buffers = [arrays.encode(layer, show.arrays.add()) for layer in layers]
+        return request, buffers
+
+    # --- requests ---------------------------------------------------------------
+
+    def hello(self) -> Dict[str, Any]:
+        request = pb.Request()
+        request.hello.protocol_version = PROTOCOL_VERSION
+        request.hello.client = "fvoyager-python"
+        reply, _ = self._call(request)
+        return {
+            "protocol_version": reply.hello.protocol_version,
+            "server": reply.hello.server,
+            "viewer_name": reply.hello.viewer_name,
+        }
+
+    def show(
+        self,
+        data: ShowData,
+        name: str = "image",
+        *,
+        origin: str = "lower",
+        metadata: MetadataLike = None,
+        layout: Optional[str] = None,
+        reset_view: bool = False,
+        reset_levels: bool = False,
+    ) -> "Target":
+        """Shows an array, or several as a mosaic, as target `name`.
+
+        `data` is an array, a {layer name: array} mapping, or a list of
+        `Layer` objects (with transforms/crops). An existing target is
+        updated in place, keeping view and levels unless reset.
+        `layout`: None/"auto", "grid", "detsec" or "explicit".
+        """
+        layers = _layers_from(data, origin, metadata)
+        request, buffers = self._show_request(name, layers, layout, reset_view, reset_levels)
+        self._call(request, buffers)
+        return Target(self, name)
+
+    def stream(self, data: ShowData, name: str = "stream", *, origin: str = "lower", metadata: MetadataLike = None,
+               layout: Optional[str] = None) -> None:
+        """Like show(), but fire-and-forget over the data socket: if frames
+        come faster than the viewer shows them, older ones are dropped."""
+        layers = _layers_from(data, origin, metadata)
+        request, buffers = self._show_request(name, layers, layout, False, False)
+        with self._lock:
+            if self._push is None:
+                self._push = self._context.socket(zmq.PUSH)
+                self._push.setsockopt(zmq.LINGER, 1000)
+                self._push.connect(self.info.endpoint(self.info.data_port))
+            request.key = self.info.key
+            request.id = next(self._ids)
+            self._push.send_multipart([request.SerializeToString(), *buffers], copy=False)
+
+    def targets(self) -> List[TargetInfo]:
+        request = pb.Request()
+        request.list_targets.SetInParent()
+        reply, _ = self._call(request)
+        return [
+            TargetInfo(t.name, list(t.layers), t.layout, t.displayed, t.source) for t in reply.targets.targets
+        ]
+
+    def frame(self, name: str = "") -> "Target":
+        """A handle on target `name` (empty: whichever is displayed)."""
+        return Target(self, name)
+
+    # --- events -------------------------------------------------------------------
+
+    def on(self, kind: str, callback: EventCallback) -> None:
+        """Calls `callback(event)` on a background thread for events of `kind`:
+        "target_changed" (any target event), "added", "updated", "removed",
+        "displayed", "regions_changed", or "*" for all."""
+        valid = {"*", "target_changed", "regions_changed", *(_EVENT_KINDS.values())}
+        if kind not in valid:
+            raise ValueError(f"unknown event kind {kind!r}; one of {sorted(valid)}")
+        self._listeners.setdefault(kind, []).append(callback)
+        if self._event_thread is None:
+            ready = threading.Event()
+            self._event_thread = threading.Thread(
+                target=self._event_loop, args=(ready,), name="fvoyager-events", daemon=True
+            )
+            self._event_thread.start()
+            ready.wait(2.0)
+
+    def _event_loop(self, ready: threading.Event) -> None:
+        sub = self._context.socket(zmq.SUB)
+        sub.setsockopt(zmq.LINGER, 0)
+        sub.setsockopt(zmq.SUBSCRIBE, b"")
+        sub.connect(self.info.endpoint(self.info.event_port))
+        ready.set()
+        try:
+            while not self._stop_events.is_set():
+                if not sub.poll(100):
+                    continue
+                message = pb.Event()
+                message.ParseFromString(sub.recv())
+                if message.HasField("target_changed"):
+                    event = Event(_EVENT_KINDS.get(message.target_changed.kind, "updated"),
+                                  message.target_changed.target)
+                    keys = ("*", "target_changed", event.kind)
+                elif message.HasField("regions_changed"):
+                    event = Event("regions", message.regions_changed.target)
+                    keys = ("*", "regions_changed")
+                else:
+                    continue
+                for key in keys:
+                    for callback in list(self._listeners.get(key, ())):
+                        try:
+                            callback(event)
+                        except Exception:  # noqa: BLE001 - a callback must not kill the thread
+                            traceback.print_exc()
+        finally:
+            sub.close(0)
+
+
+class Target:
+    """A named target (frame) in a viewer."""
+
+    def __init__(self, viewer: Viewer, name: str):
+        self.viewer = viewer
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"<fvoyager.Target {self.name!r} in {self.viewer.info.name!r}>"
+
+    def show(self, data: ShowData, **kwargs: Any) -> "Target":
+        if not self.name:
+            raise ValueError("this handle has no target name")
+        return self.viewer.show(data, self.name, **kwargs)
+
+    def info(self) -> TargetInfo:
+        for t in self.viewer.targets():
+            if t.name == self.name or (not self.name and t.displayed):
+                return t
+        raise FVoyagerError("not_found", f"no target named {self.name!r}")
+
+    def regions(self) -> List[Region]:
+        request = pb.Request()
+        request.get_regions.target = self.name
+        reply, _ = self.viewer._call(request)
+        return [Region._from_pb(r) for r in reply.regions.regions]
+
+    def layers(self, layer: str = "", origin: str = "lower") -> List[Layer]:
+        """Pixel data with metadata and placement, one Layer per layer."""
+        request = pb.Request()
+        request.get_data.target = self.name
+        request.get_data.layer = layer
+        reply, frames = self.viewer._call(request)
+        if len(frames) != len(reply.data.arrays):
+            raise FVoyagerError("internal", "reply has a different number of headers and buffers")
+        out = [arrays.decode(h, f.buffer) for h, f in zip(reply.data.arrays, frames)]
+        if origin == "upper":
+            for l in out:
+                if l.data.ndim >= 2:
+                    l.data = l.data[..., ::-1, :]
+                l.origin = "upper"
+        elif origin != "lower":
+            raise ValueError("origin must be 'lower' or 'upper'")
+        return out
+
+    def data(self, layer: str = "", origin: str = "lower") -> Union[np.ndarray, Dict[str, np.ndarray]]:
+        """The array of a one-layer target (or of `layer`); otherwise a
+        {layer name: array} dict."""
+        ls = self.layers(layer, origin)
+        if len(ls) == 1:
+            return ls[0].data
+        return {l.name: l.data for l in ls}
+
+    def set_display(
+        self,
+        *,
+        levels: Optional[Tuple[float, float]] = None,
+        auto_levels: Optional[str] = None,
+        stretch: Optional[str] = None,
+        colormap: Optional[str] = None,
+    ) -> None:
+        """levels=(low, high) or auto_levels="percentile"/"minmax";
+        stretch: linear, sqrt, log, asinh; colormap: a preset name."""
+        request = pb.Request()
+        s = request.set_display
+        s.target = self.name
+        if levels is not None:
+            s.level_low, s.level_high = (float(v) for v in levels)
+        s.auto_levels = auto_levels or ""
+        s.stretch = stretch or ""
+        s.colormap = colormap or ""
+        self.viewer._call(request)
+
+    def set_levels(self, low: float, high: float) -> None:
+        self.set_display(levels=(low, high))
+
+    def set_stretch(self, stretch: str) -> None:
+        self.set_display(stretch=stretch)
+
+    def set_colormap(self, colormap: str) -> None:
+        self.set_display(colormap=colormap)
+
+    def add_regions(self, regions: Union[Region, Sequence[Region]], replace: bool = False) -> None:
+        """Draws regions over the target; replace=True removes earlier ones
+        added through the API."""
+        if isinstance(regions, Region):
+            regions = [regions]
+        request = pb.Request()
+        request.add_regions.target = self.name
+        request.add_regions.replace = replace
+        for r in regions:
+            r._to_pb(request.add_regions.regions.add())
+        self.viewer._call(request)
+
+    def close(self) -> None:
+        request = pb.Request()
+        request.close_target.target = self.name
+        self.viewer._call(request)
+
+
+def connect(
+    name: Optional[str] = None,
+    *,
+    ssh: Optional[str] = None,
+    runtime_dir: Optional[Union[str, Path]] = None,
+    timeout: float = 10.0,
+) -> Viewer:
+    """Connects to a running viewer.
+
+    name: a viewer name ("fvoyager", "fvoyager-2", ...); default: the most
+        recently started viewer.
+    ssh: "user@host" to reach a viewer on another machine through an SSH
+        tunnel (needs the `ssh` command and key-based login).
+    runtime_dir: where to look for connection files (default: this machine's
+        runtime directory, or the remote one with ssh).
+    """
+    if ssh:
+        from .ssh import SshTunnel, remote_viewers
+
+        info = choose_viewer(remote_viewers(ssh, runtime_dir), name)
+        tunnel = SshTunnel(ssh, info)
+        try:
+            viewer = Viewer(tunnel.local_info, timeout=timeout, _tunnel=tunnel)
+            viewer.hello()
+        except BaseException:
+            tunnel.close()
+            raise
+        return viewer
+    info = choose_viewer(list_viewers(Path(runtime_dir) if runtime_dir else None), name)
+    viewer = Viewer(info, timeout=timeout)
+    try:
+        hello = viewer.hello()
+    except BaseException:
+        viewer.close()
+        raise
+    if hello["protocol_version"] != PROTOCOL_VERSION:
+        viewer.close()
+        raise ConnectionError(
+            f"viewer speaks protocol {hello['protocol_version']}, this client {PROTOCOL_VERSION}"
+        )
+    return viewer

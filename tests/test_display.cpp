@@ -193,6 +193,8 @@ void testStretchedHistogram() {
     const ImageDocument big(dip::Image({2000, 2000}, 1, dip::DT_UINT16));
     const StretchedHistogram sampled = computeStretchedHistogram(planeView(big), {0, 1}, Stretch::Linear, 8, 10'000);
     FV_CHECK(sampled.total >= 10'000 / 4 && sampled.total <= 10'000);
+    // maxSamples = 0: every pixel.
+    FV_CHECK(computeStretchedHistogram(planeView(big), {0, 1}, Stretch::Linear, 8, 0).total == 2000u * 2000u);
 }
 
 void testLevelsAndHistogram() {

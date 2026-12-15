@@ -1,0 +1,167 @@
+#include "RemoteController.h"
+
+#include "fv/core/BuildInfo.h"
+#include "fv/core/io/FitsMosaic.h"
+
+#include <QMetaObject>
+#include <QPointer>
+#include <QTimer>
+
+#include <exception>
+#include <functional>
+#include <optional>
+#include <utility>
+
+namespace fv::app {
+
+/// TargetStore that records what changed, for the window to catch up on
+/// after the request (coalesced: a burst of updates causes one redraw).
+class RemoteController::Store : public remote::TargetStore {
+public:
+    struct Pending {
+        std::set<std::string> data;        // targets whose frame was replaced
+        std::set<std::string> settings;    // targets whose display settings were set
+        std::set<std::string> regions;     // targets whose remote regions changed
+        bool resetView = false;
+        bool resetLevels = false;
+        bool listChanged = false;
+    };
+    Pending pending;
+    std::function<void()> changed;   // schedules the flush
+
+    void show(remote::ShowCommand command) override {
+        const std::string name = command.target;
+        const bool resetView = command.resetView;
+        const bool resetLevels = command.resetLevels;
+        std::optional<Frame> before;
+        if (const remote::Target* t = find(name)) before = t->frame;
+        else pending.listChanged = true;
+
+        TargetStore::show(std::move(command));
+
+        const remote::Target* t = find(name);
+        const bool newGeometry = !before || !t || !sameGeometry(*before, t->frame);
+        pending.data.insert(name);
+        pending.resetView = pending.resetView || resetView || newGeometry;
+        pending.resetLevels = pending.resetLevels || resetLevels;
+        if (newGeometry) pending.listChanged = true;   // layer names may differ
+        changed();
+    }
+
+    void setDisplay(const remote::DisplayCommand& command) override {
+        TargetStore::setDisplay(command);
+        pending.settings.insert(resolve(command.target).name);
+        changed();
+    }
+
+    void addRegions(remote::RegionsCommand command) override {
+        const std::string name = resolve(command.target).name;
+        TargetStore::addRegions(std::move(command));
+        pending.regions.insert(name);
+        changed();
+    }
+
+    void closeTarget(const std::string& target) override {
+        TargetStore::closeTarget(target);
+        pending.listChanged = true;
+        changed();
+    }
+};
+
+RemoteController::RemoteController(QObject* parent) : QObject(parent), store_(std::make_unique<Store>()) {
+    store_->changed = [this] { scheduleFlush(); };
+}
+
+RemoteController::~RemoteController() {
+    stop();   // before the store: queued requests are then skipped
+}
+
+QString RemoteController::start(const remote::ServerOptions& options) {
+    stop();
+    // Requests run on the GUI thread: queue each onto this object's thread.
+    QPointer<RemoteController> self(this);
+    remote::Dispatcher toGuiThread = [self](std::function<void()> task) {
+        if (!self) return;
+        QMetaObject::invokeMethod(self.data(), std::move(task), Qt::QueuedConnection);
+    };
+    remote::ServerOptions o = options;
+    if (o.serverName.empty()) o.serverName = "FVoyager " + fv::version();
+    try {
+        server_ = std::make_unique<remote::RemoteServer>(*store_, std::move(toGuiThread), std::move(o));
+    } catch (const std::exception& e) {
+        server_.reset();
+        return QString::fromLocal8Bit(e.what());
+    }
+    remote::RemoteServer* server = server_.get();
+    store_->setListener([server](const std::string& t, remote::TargetEvent e) { server->notifyTarget(t, e); });
+    store_->setRegionsListener([server](const std::string& t) { server->notifyRegions(t); });
+    return {};
+}
+
+void RemoteController::stop() {
+    if (!server_) return;
+    store_->setListener({});
+    store_->setRegionsListener({});
+    server_.reset();
+}
+
+const remote::ConnectionInfo& RemoteController::connection() const { return server_->connection(); }
+
+const remote::TargetStore& RemoteController::store() const { return *store_; }
+
+const remote::Target* RemoteController::displayedTarget() const {
+    return shownTarget_.empty() ? nullptr : store_->find(shownTarget_);
+}
+
+std::vector<fv::Region> RemoteController::displayedRegions() const {
+    const remote::Target* t = displayedTarget();
+    if (!t) return {};
+    std::vector<fv::Region> out = io::frameSectionRegions(t->frame);
+    out.insert(out.end(), t->remoteRegions.begin(), t->remoteRegions.end());
+    return out;
+}
+
+void RemoteController::windowShowsFile() {
+    shownTarget_.clear();
+    store_->clearDisplayed();
+    emit targetsChanged();   // the "displayed" mark moves
+}
+
+void RemoteController::displayTarget(const QString& name) {
+    const std::string n = name.toStdString();
+    if (!store_->find(n)) return;
+    store_->clearDisplayed();   // so setDisplayed() notifies clients even if unchanged
+    store_->setDisplayed(n);
+    flush();
+}
+
+void RemoteController::scheduleFlush() {
+    if (flushQueued_) return;
+    flushQueued_ = true;
+    QTimer::singleShot(0, this, [this] {
+        flushQueued_ = false;
+        flush();
+    });
+}
+
+void RemoteController::flush() {
+    Store::Pending p = std::exchange(store_->pending, {});
+    const std::string& displayed = store_->displayed();
+
+    if (displayed.empty()) {
+        if (!shownTarget_.empty()) {   // the shown target was closed
+            shownTarget_.clear();
+            emit displayedTargetClosed();
+        }
+    } else if (displayed != shownTarget_) {
+        shownTarget_ = displayed;
+        emit displayedTargetChanged(/*newTarget=*/true, /*resetView=*/true, /*resetLevels=*/true);
+    } else {
+        if (p.data.count(displayed)) emit displayedTargetChanged(false, p.resetView, p.resetLevels);
+        if (p.settings.count(displayed)) emit displayedSettingsChanged();
+        if (p.regions.count(displayed)) emit displayedRegionsChanged();
+    }
+    if (p.listChanged || !p.data.empty()) emit targetsChanged();
+}
+
+} // namespace fv::app

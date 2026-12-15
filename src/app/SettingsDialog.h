@@ -10,6 +10,7 @@ namespace fv::app {
 /// ~/.config/FVoyager/FVoyager.conf on Linux, the registry on Windows).
 struct AppSettings {
     bool livePanning = true;   ///< redraw while left-dragging (CanvasView::setLivePanning)
+    bool remoteApi = true;     ///< accept connections from Python (remote API, local only)
 
     static AppSettings load();
     void save() const;
@@ -28,6 +29,7 @@ public:
 private:
     AppSettings settings_;
     QCheckBox* livePanning_ = nullptr;
+    QCheckBox* remoteApi_ = nullptr;
 };
 
 } // namespace fv::app

@@ -1,0 +1,206 @@
+"""End-to-end tests of the Python client against the C++ test server."""
+
+import dataclasses
+import threading
+import time
+
+import numpy as np
+import pytest
+
+import fvoyager as fv
+from fvoyager.connection import ConnectionInfo, choose_viewer, parse_viewers
+
+
+@pytest.fixture
+def viewer(server):
+    v = fv.connect(runtime_dir=server, timeout=5)
+    yield v
+    v.close()
+
+
+def test_discovery(server):
+    viewers = fv.list_viewers(server)
+    assert [v.name for v in viewers] == ["fvoyager"]
+    assert viewers[0].key and viewers[0].command_port > 0
+    with pytest.raises(ConnectionError, match="no viewer named"):
+        fv.connect("nope", runtime_dir=server)
+    with fv.connect("fvoyager", runtime_dir=server) as v:
+        hello = v.hello()
+    assert hello["viewer_name"] == "fvoyager"
+    assert hello["protocol_version"] == 1
+
+
+def test_no_viewer(tmp_path):
+    with pytest.raises(ConnectionError, match="no FVoyager viewer"):
+        fv.connect(runtime_dir=tmp_path)
+
+
+def test_choose_newest():
+    a = ConnectionInfo("a", "127.0.0.1", 1, 2, 3, "k", started=1.0)
+    b = ConnectionInfo("b", "127.0.0.1", 1, 2, 3, "k", started=2.0)
+    assert choose_viewer([b, a], None).name == "b"
+    assert parse_viewers({"x": "not json"}, check_pid=False) == []
+
+
+def test_wrong_key(server, viewer):
+    bad = dataclasses.replace(viewer.info, key="wrong")
+    with fv.Viewer(bad, timeout=5) as intruder:
+        with pytest.raises(fv.FVoyagerError) as err:
+            intruder.targets()
+    assert err.value.code == "unauthorized"
+
+
+@pytest.mark.parametrize("dtype", ["<u2", ">u2", "<f4", ">f8", "<i4", "|u1", "<c8"])
+def test_round_trip_dtypes(viewer, dtype):
+    a = (np.arange(12 * 7).reshape(12, 7) % 251).astype(dtype)
+    t = viewer.show(a, "img")
+    back = t.data()
+    assert back.shape == (12, 7)
+    assert back.dtype == np.dtype(dtype).newbyteorder("=")
+    np.testing.assert_array_equal(back, a)
+    back += 1   # writable
+
+
+def test_bool_and_noncontiguous(viewer):
+    a = np.zeros((6, 10), dtype=bool)
+    a[2, 3] = True
+    np.testing.assert_array_equal(viewer.show(a, "mask").data(), a)
+    big = np.arange(200, dtype=np.float32).reshape(10, 20)
+    view = big[::2, 1::3]
+    np.testing.assert_array_equal(viewer.show(view, "view").data(), view)
+
+
+def test_origin(viewer):
+    a = np.arange(20, dtype=np.int16).reshape(4, 5)
+    t = viewer.show(a, "up", origin="upper")
+    np.testing.assert_array_equal(t.data(), a[::-1])            # lower-origin view
+    np.testing.assert_array_equal(t.data(origin="upper"), a)
+
+
+def test_mosaic_and_targets(viewer):
+    a = np.ones((4, 6), np.float32)
+    viewer.show({"A": a, "B": 2 * a, "C": 3 * a}, "mosaic")
+    infos = {t.name: t for t in viewer.targets()}
+    assert infos["mosaic"].layers == ["A", "B", "C"]
+    assert infos["mosaic"].layout == "grid"
+    assert infos["mosaic"].displayed
+    data = viewer.frame("mosaic").data()
+    assert sorted(data) == ["A", "B", "C"]
+    assert data["C"][0, 0] == 3
+    assert viewer.frame("mosaic").data(layer="B")[0, 0] == 2
+    assert viewer.frame().info().name == "mosaic"   # displayed target
+
+
+def test_explicit_layers(viewer):
+    a = np.zeros((4, 4), np.uint8)
+    layers = [
+        fv.Layer(a, "left"),
+        fv.Layer(a + 1, "right", transform=fv.translation(10, 0), crop=(0, 1, 0, 3)),
+    ]
+    t = viewer.show(layers, "placed")
+    assert t.info().layout == "explicit"
+    back = {l.name: l for l in t.layers()}
+    assert back["right"].transform == (1, 0, 0, 1, 10, 0)
+    assert back["right"].crop == (0, 1, 0, 3)
+    assert back["left"].transform == (1, 0, 0, 1, 0, 0)
+
+
+def test_detsec_from_metadata(viewer):
+    a = np.zeros((6, 10), np.uint16)
+    layers = [
+        fv.Layer(a, "amp0", metadata=[("DETSEC", "[1:8,1:6]"), ("DATASEC", "[2:9,1:6]")]),
+        fv.Layer(a, "amp1", metadata={"DETSEC": "[16:9,1:6]", "DATASEC": "[2:9,1:6]"}),
+    ]
+    t = viewer.show(layers, "ccd")
+    assert t.info().layout == "DETSEC"
+    names = {r.name for r in t.regions()}
+    assert {"DATASEC", "DETSEC"} <= names
+    md = {l.name: dict((k, v) for k, v, _ in l.metadata) for l in t.layers()}
+    assert md["amp1"]["DETSEC"] == "[16:9,1:6]"
+
+
+def test_update_in_place(viewer):
+    t = viewer.show(np.zeros((5, 5)), "dark")
+    t.set_levels(0, 10)
+    t.show(np.ones((5, 5)))
+    assert t.data()[0, 0] == 1
+    assert len([x for x in viewer.targets() if x.name == "dark"]) == 1
+
+
+def test_display_errors(viewer):
+    t = viewer.show(np.zeros((5, 5)), "d")
+    t.set_display(levels=(1, 2), stretch="asinh", colormap="viridis")
+    t.set_display(auto_levels="minmax")
+    for kwargs in ({"stretch": "cubic"}, {"colormap": "rainbow"}, {"levels": (5, 1)}, {"auto_levels": "zz"}):
+        with pytest.raises(fv.FVoyagerError) as err:
+            t.set_display(**kwargs)
+        assert err.value.code == "bad_request"
+
+
+def test_regions(viewer):
+    t = viewer.show(np.zeros((20, 20)), "r")
+    t.add_regions(fv.Region.from_pixels("star", 3, 5, 7, 9, color=(255, 0, 0, 255)))
+    t.add_regions([fv.Region("box", 0.5, 2.5, 0.5, 2.5, dashed=True)])
+    regions = {r.name: r for r in t.regions()}
+    assert regions["star"].bounds == (2.5, 5.5, 6.5, 9.5)
+    assert regions["star"].pixels == (3, 5, 7, 9)
+    assert regions["star"].color == (255, 0, 0, 255)
+    assert regions["star"].source == "remote"
+    assert regions["box"].dashed
+    t.add_regions([], replace=True)
+    assert t.regions() == []
+
+
+def test_errors(viewer):
+    with pytest.raises(fv.FVoyagerError) as err:
+        viewer.frame("nope").data()
+    assert err.value.code == "not_found"
+    with pytest.raises(fv.FVoyagerError) as err:
+        viewer.show(np.zeros(5), "line")
+    assert err.value.code == "bad_request"
+    with pytest.raises(TypeError):
+        viewer.show(np.array(["a", "b"]), "text")
+    with pytest.raises(ValueError):
+        viewer.show(np.zeros((2, 2)), "")
+
+
+def test_close_target(viewer):
+    viewer.show(np.zeros((3, 3)), "tmp").close()
+    assert "tmp" not in [t.name for t in viewer.targets()]
+
+
+def test_events(viewer):
+    seen = []
+    got = threading.Event()
+
+    def on_event(e):
+        seen.append((e.kind, e.target))
+        if e.kind == "regions":
+            got.set()
+
+    viewer.on("*", on_event)
+    time.sleep(0.3)   # let the subscription connect
+    t = viewer.show(np.zeros((3, 3)), "ev")
+    t.add_regions(fv.Region("x", 0, 1, 0, 1))
+    assert got.wait(5)
+    assert ("added", "ev") in seen
+    assert ("displayed", "ev") in seen
+    with pytest.raises(ValueError):
+        viewer.on("bogus", on_event)
+
+
+def test_stream(viewer):
+    for i in range(20):
+        viewer.stream(np.full((16, 16), i, np.float32), "cam")
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        names = [t.name for t in viewer.targets()]
+        if "cam" in names and viewer.frame("cam").data()[0, 0] == 19:
+            break
+        time.sleep(0.05)
+    assert viewer.frame("cam").data()[0, 0] == 19   # the newest frame wins
+
+
+def test_large_array(viewer):
+    a = np.random.default_rng(1).normal(size=(2048, 2048)).astype(np.float32)
+    np.testing.assert_array_equal(viewer.show(a, "big").data(), a)

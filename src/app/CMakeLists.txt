@@ -2,6 +2,8 @@ add_executable(fvoyager
   main.cpp
   MainWindow.h
   MainWindow.cpp
+  RemoteController.h
+  RemoteController.cpp
   SettingsDialog.h
   SettingsDialog.cpp)
 

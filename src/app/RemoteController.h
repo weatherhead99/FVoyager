@@ -1,0 +1,69 @@
+#pragma once
+// The application's side of the remote API (docs/DESIGN.md §8): runs the
+// ZeroMQ server, executes requests on the GUI thread and tells the window
+// what to show. Remote targets live in a TargetStore; the most recently
+// shown one is displayed in the window until a file is opened.
+
+#include "fv/core/remote/RemoteServer.h"
+#include "fv/core/remote/TargetStore.h"
+
+#include <QObject>
+#include <QString>
+
+#include <memory>
+#include <set>
+#include <string>
+
+namespace fv::app {
+
+class RemoteController : public QObject {
+    Q_OBJECT
+
+public:
+    explicit RemoteController(QObject* parent = nullptr);
+    ~RemoteController() override;
+
+    /// Starts listening; returns an error message, or an empty string.
+    QString start(const remote::ServerOptions& options);
+    void stop();
+    bool running() const { return server_ != nullptr; }
+    /// Valid while running().
+    const remote::ConnectionInfo& connection() const;
+
+    const remote::TargetStore& store() const;
+    /// The target the window shows, or null.
+    const remote::Target* displayedTarget() const;
+    /// Regions of the displayed target: header sections and remote ones.
+    std::vector<fv::Region> displayedRegions() const;
+
+    /// The window now shows a file: remote updates no longer take over the
+    /// window until a target is shown again.
+    void windowShowsFile();
+    /// Shows an existing target (e.g. picked from the targets list).
+    void displayTarget(const QString& name);
+
+signals:
+    /// The displayed target is new to the window, or its data changed.
+    /// newTarget: a different target than before (apply its display
+    /// settings); resetView: fit the view (new target or new geometry).
+    void displayedTargetChanged(bool newTarget, bool resetView, bool resetLevels);
+    /// Levels, stretch or colour map of the displayed target were set.
+    void displayedSettingsChanged();
+    void displayedRegionsChanged();
+    /// The displayed target was closed and no other remains.
+    void displayedTargetClosed();
+    /// Targets were added, removed or renamed (for the targets list).
+    void targetsChanged();
+
+private:
+    class Store;
+    void scheduleFlush();
+    void flush();
+
+    std::unique_ptr<Store> store_;
+    std::unique_ptr<remote::RemoteServer> server_;
+    std::string shownTarget_;     // what the window shows ("" = a file or nothing)
+    bool flushQueued_ = false;
+};
+
+} // namespace fv::app

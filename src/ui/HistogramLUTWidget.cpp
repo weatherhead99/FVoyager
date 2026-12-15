@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPen>
 #include <QToolButton>
@@ -13,17 +14,86 @@
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_curve.h>
 #include <qwt_plot_marker.h>
+#include <qwt_interval.h>
 #include <qwt_plot_zoneitem.h>
+#include <qwt_scale_div.h>
+#include <qwt_scale_draw.h>
+#include <qwt_scale_map.h>
+#include <qwt_scale_widget.h>
 #include <qwt_scale_engine.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+#include <utility>
 
 namespace fv::ui {
 
 namespace {
 constexpr int kGrabPixels = 5;
+constexpr int kClickSlopPixels = 3;      // right-press moves less than this → context menu
+constexpr double kZoomPerPixel = 0.01;   // exp(pixels × this) = zoom factor
 const QColor kLevelColour(255, 200, 0);
+
+/// `value` with `digits` significant digits as short as possible:
+/// 12500 → "1.25e4", 0.00031 → "3.1e-4", 2 → "2", 0 → "0".
+std::string compactScientific(double value, int digits) {
+    if (value == 0.0 || !std::isfinite(value)) return value == 0.0 ? "0" : std::to_string(value);
+    char buffer[64];
+    std::snprintf(buffer, sizeof buffer, "%.*e", std::max(0, digits - 1), value);
+    std::string text(buffer);
+    const std::size_t e = text.find('e');
+    std::string mantissa = text.substr(0, e);
+    const int exponent = std::stoi(text.substr(e + 1));
+    if (mantissa.find('.') != std::string::npos) {
+        mantissa.erase(mantissa.find_last_not_of('0') + 1);
+        if (mantissa.back() == '.') mantissa.pop_back();
+    }
+    return exponent == 0 ? mantissa : mantissa + "e" + std::to_string(exponent);
+}
+
+/// Fewest significant digits (1–15) that give every tick a distinct label
+/// that reads back within 0.1% of the tick spacing.
+int digitsForTicks(const QList<double>& ticks) {
+    if (ticks.size() < 2) return 3;
+    double step = std::abs(ticks[1] - ticks[0]);
+    for (qsizetype i = 2; i < ticks.size(); ++i) step = std::min(step, std::abs(ticks[i] - ticks[i - 1]));
+    for (int digits = 1; digits < 15; ++digits) {
+        std::vector<std::string> labels;
+        bool ok = true;
+        for (double t : ticks) {
+            const std::string label = compactScientific(t, digits);
+            if (std::abs(std::stod(label) - t) > step * 1e-3 ||
+                std::find(labels.begin(), labels.end(), label) != labels.end()) {
+                ok = false;
+                break;
+            }
+            labels.push_back(label);
+        }
+        if (ok) return digits;
+    }
+    return 15;
+}
+
+/// Value-axis labels: Qwt's default, or compact scientific notation.
+class ValueScaleDraw : public QwtScaleDraw {
+public:
+    explicit ValueScaleDraw(bool scientific) : scientific_(scientific) {}
+
+    QwtText label(double value) const override {
+        if (!scientific_) return QwtScaleDraw::label(value);
+        const QList<double> ticks = scaleDiv().ticks(QwtScaleDiv::MajorTick);
+        // Ticks at (rounding-error) zero print as "0", not "1e-17".
+        const double step = ticks.size() > 1 ? std::abs(ticks[1] - ticks[0]) : 0.0;
+        if (std::abs(value) < step * 1e-9) value = 0.0;
+        return QwtText(QString::fromStdString(compactScientific(value, digitsForTicks(ticks))));
+    }
+
+private:
+    bool scientific_;
+};
 } // namespace
 
 HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
@@ -33,6 +103,17 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
     plot_->setAxisScaleEngine(QwtAxis::XBottom, new QwtLogScaleEngine);
     plot_->setAxisScale(QwtAxis::XBottom, 10.0, 1.0);   // reversed: counts grow leftwards
     plot_->setAxisScale(QwtAxis::YLeft, 0.0, 1.0);
+    plot_->setAxisScaleDraw(QwtAxis::YLeft, new ValueScaleDraw(scientific_));
+    QwtScaleWidget* valueAxis = plot_->axisWidget(QwtAxis::YLeft);
+    valueAxis->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(valueAxis, &QWidget::customContextMenuRequested, this, [this, valueAxis](const QPoint& pos) {
+        QMenu menu(this);
+        QAction* scientific = menu.addAction(tr("Scientific notation"));
+        scientific->setCheckable(true);
+        scientific->setChecked(scientific_);
+        connect(scientific, &QAction::toggled, this, &HistogramLUTWidget::setScientificLabels);
+        menu.exec(valueAxis->mapToGlobal(pos));
+    });
     plot_->setCanvasBackground(palette().color(QPalette::Base));
 
     curve_ = new QwtPlotCurve(tr("histogram"));
@@ -57,6 +138,8 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
     }
 
     plot_->canvas()->setMouseTracking(true);
+    // Right button events go to the event filter: a click opens the menu, a drag zooms.
+    plot_->canvas()->setContextMenuPolicy(Qt::PreventContextMenu);
     plot_->canvas()->installEventFilter(this);
 
     gradient_ = new GradientEditor(this);
@@ -96,10 +179,19 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
     top->addWidget(plot_, 1);
     top->addWidget(gradient_);
 
+    logButton_ = new QToolButton(this);
+    logButton_->setText(tr("Log"));
+    logButton_->setCheckable(true);
+    logButton_->setChecked(logCounts_);
+    logButton_->setToolTip(tr("Log histogram counts (unchecked: linear)"));
+    connect(logButton_, &QToolButton::toggled, this, &HistogramLUTWidget::setLogCounts);
+
     auto* buttons = new QHBoxLayout;
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->addWidget(autoButton);
     buttons->addWidget(minMaxButton);
+    buttons->addStretch(1);
+    buttons->addWidget(logButton_);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(2, 2, 2, 2);
@@ -114,29 +206,119 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
 }
 
 void HistogramLUTWidget::setHistogram(const fv::Histogram& histogram) {
-    QVector<QPointF> samples;
-    samples.reserve(static_cast<qsizetype>(histogram.counts.size()) + 2);
-    double maxCount = 1.0;
-    // Close the outline at both ends so the fill looks like a histogram.
-    samples.append({1.0, histogram.low});
-    for (std::size_t i = 0; i < histogram.counts.size(); ++i) {
-        const double count = static_cast<double>(histogram.counts[i]) + 1.0;
-        maxCount = std::max(maxCount, count);
-        samples.append({count, histogram.binCenter(i)});
-    }
-    samples.append({1.0, histogram.high});
-    curve_->setSamples(samples);
-
+    histogram_ = histogram;
     dataLow_ = histogram.low;
     dataHigh_ = histogram.high > histogram.low ? histogram.high : histogram.low + 1.0;
     hasData_ = true;
-    plot_->setAxisScale(QwtAxis::XBottom, std::max(10.0, maxCount * 1.3), 1.0);
+    hasDetail_ = false;   // the owner sends a new one for the zoomed range
+    if (zoomed_ && (viewHigh_ <= dataLow_ || viewLow_ >= dataHigh_)) zoomed_ = false;   // new data elsewhere
+    updateCurve();
     updateValueAxis();
 }
 
+void HistogramLUTWidget::updateCurve() {
+    // Log axis: counts are plotted as count + 1 so empty bins sit on the
+    // baseline at 1. Linear axis: plain counts from 0.
+    const double offset = logCounts_ ? 1.0 : 0.0;
+    // Zoomed: use the detail histogram while it covers the visible part of the data.
+    bool useDetail = false;
+    if (zoomed_ && hasDetail_) {
+        const double tol = (detail_.high - detail_.low) * 1e-9;
+        useDetail = detail_.low <= std::max(viewLow_, dataLow_) + tol &&
+                    detail_.high >= std::min(viewHigh_, dataHigh_) - tol;
+    }
+    const fv::Histogram& h = useDetail ? detail_ : histogram_;
+    QVector<QPointF> samples;
+    if (hasData_) {
+        samples.reserve(static_cast<qsizetype>(h.counts.size()) + 2);
+        // Close the outline at both ends so the fill looks like a histogram.
+        samples.append({offset, h.low});
+        for (std::size_t i = 0; i < h.counts.size(); ++i)
+            samples.append({static_cast<double>(h.counts[i]) + offset, h.binCenter(i)});
+        samples.append({offset, h.high});
+    }
+    double maxCount = offset;
+    for (const QPointF& p : samples) maxCount = std::max(maxCount, p.x());
+
+    curve_->setBaseline(offset);
+    curve_->setSamples(samples);
+    // Reversed axes: counts grow leftwards.
+    if (logCounts_) {
+        plot_->setAxisScaleEngine(QwtAxis::XBottom, new QwtLogScaleEngine);
+        plot_->setAxisScale(QwtAxis::XBottom, std::max(10.0, maxCount * 1.3), 1.0);
+    } else {
+        plot_->setAxisScaleEngine(QwtAxis::XBottom, new QwtLinearScaleEngine);
+        plot_->setAxisScale(QwtAxis::XBottom, std::max(1.0, maxCount * 1.05), 0.0);
+    }
+    plot_->replot();
+}
+
+void HistogramLUTWidget::setScientificLabels(bool scientific) {
+    if (scientific == scientific_) return;
+    scientific_ = scientific;
+    // A new scale draw drops the cached labels; the axis re-measures its width.
+    plot_->setAxisScaleDraw(QwtAxis::YLeft, new ValueScaleDraw(scientific_));
+    plot_->replot();
+}
+
+void HistogramLUTWidget::setLogCounts(bool log) {
+    {
+        const QSignalBlocker blocker(logButton_);
+        logButton_->setChecked(log);
+    }
+    gradient_->setLogCounts(log);
+    if (log == logCounts_) return;
+    logCounts_ = log;
+    updateCurve();
+}
+
+std::optional<std::pair<double, double>> HistogramLUTWidget::zoomRange() const {
+    if (!zoomed_) return std::nullopt;
+    return std::make_pair(viewLow_, viewHigh_);
+}
+
+void HistogramLUTWidget::setDetailHistogram(const fv::Histogram& histogram) {
+    if (!zoomed_) return;
+    detail_ = histogram;
+    hasDetail_ = !histogram.counts.empty() && histogram.high > histogram.low;
+    updateCurve();
+}
+
+void HistogramLUTWidget::resetZoom() {
+    if (!zoomed_) return;
+    zoomed_ = false;
+    hasDetail_ = false;
+    updateCurve();
+    updateValueAxis();
+    emit viewRangeChanged();
+}
+
+void HistogramLUTWidget::setView(double low, double high) {
+    const double minSpan = std::max(1e-12, (dataHigh_ - dataLow_) * 1e-6);
+    if (high - low < minSpan) {
+        const double mid = 0.5 * (low + high);
+        low = mid - 0.5 * minSpan;
+        high = mid + 0.5 * minSpan;
+    }
+    zoomed_ = true;
+    viewLow_ = low;
+    viewHigh_ = high;
+    updateCurve();   // falls back to the coarse histogram outside the detail range
+    updateValueAxis();
+}
+
+void HistogramLUTWidget::showMenu(const QPoint& globalPos) {
+    QMenu menu(this);
+    QAction* reset = menu.addAction(tr("Reset zoom"), this, [this] { resetZoom(); });
+    reset->setEnabled(zoomed_);
+    menu.exec(globalPos);
+}
+
 void HistogramLUTWidget::clearHistogram() {
-    curve_->setSamples(QVector<QPointF>{});
     hasData_ = false;
+    zoomed_ = false;
+    hasDetail_ = false;
+    updateCurve();
     updateValueAxis();
     gradient_->clearStretchedHistogram();
 }
@@ -174,6 +356,11 @@ void HistogramLUTWidget::updateLevelItems() {
 }
 
 void HistogramLUTWidget::updateValueAxis() {
+    if (zoomed_) {
+        plot_->setAxisScale(QwtAxis::YLeft, viewLow_, viewHigh_);
+        plot_->replot();
+        return;
+    }
     double lo = hasData_ ? std::min(dataLow_, levels_.low) : levels_.low;
     double hi = hasData_ ? std::max(dataHigh_, levels_.high) : levels_.high;
     if (!(hi > lo)) hi = lo + 1.0;
@@ -197,14 +384,50 @@ bool HistogramLUTWidget::eventFilter(QObject* watched, QEvent* event) {
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        if (drag_ != Drag::None) return true;   // a second button during a drag
+        const double y = mouse->position().y();
+        auto startViewDrag = [&](Drag kind) {
+            drag_ = kind;
+            const QwtScaleMap map = plot_->canvasMap(QwtAxis::YLeft);
+            valuePerPixel_ = map.pDist() > 0.0 ? map.sDist() / map.pDist() : 0.0;
+            pressY_ = y;
+            pressValue_ = map.invTransform(y);
+            const QwtInterval shown = plot_->axisInterval(QwtAxis::YLeft);
+            pressLow_ = shown.minValue();
+            pressHigh_ = shown.maxValue();
+            zoomMoved_ = false;
+        };
+        if (mouse->button() == Qt::RightButton) {
+            startViewDrag(Drag::Zoom);
+            return true;
+        }
         if (mouse->button() != Qt::LeftButton) break;
-        drag_ = hitTest(mouse->position().y());
-        dragOffset_ = plot_->invTransform(QwtAxis::YLeft, mouse->position().y()) - levels_.low;
+        drag_ = hitTest(y);
+        dragOffset_ = plot_->invTransform(QwtAxis::YLeft, y) - levels_.low;
+        if (drag_ == Drag::None && zoomed_) {
+            startViewDrag(Drag::Pan);
+            plot_->canvas()->setCursor(Qt::ClosedHandCursor);
+        }
         return drag_ != Drag::None;
     }
     case QEvent::MouseMove: {
         auto* mouse = static_cast<QMouseEvent*>(event);
-        const double value = plot_->invTransform(QwtAxis::YLeft, mouse->position().y());
+        const double y = mouse->position().y();
+        if (drag_ == Drag::Zoom) {
+            if (!zoomMoved_ && std::abs(y - pressY_) < kClickSlopPixels) return true;
+            zoomMoved_ = true;
+            const double factor = std::exp((y - pressY_) * kZoomPerPixel);   // drag up → zoom in
+            setView(pressValue_ - (pressValue_ - pressLow_) * factor,
+                    pressValue_ + (pressHigh_ - pressValue_) * factor);
+            return true;
+        }
+        if (drag_ == Drag::Pan) {
+            zoomMoved_ = true;
+            const double shift = (y - pressY_) * valuePerPixel_;   // drag down → show higher values
+            setView(pressLow_ + shift, pressHigh_ + shift);
+            return true;
+        }
+        const double value = plot_->invTransform(QwtAxis::YLeft, y);
         if (drag_ == Drag::None) {
             const Drag hover = hitTest(mouse->position().y());
             plot_->canvas()->setCursor(hover == Drag::Low || hover == Drag::High ? Qt::SizeVerCursor
@@ -222,19 +445,33 @@ bool HistogramLUTWidget::eventFilter(QObject* watched, QEvent* event) {
             levels_.high = levels_.low + width;
             break;
         }
-        case Drag::None: break;
+        case Drag::None:
+        case Drag::Zoom:
+        case Drag::Pan: break;
         }
         updateLevelItems();
         emit levelsChanged(levels_);
         return true;
     }
-    case QEvent::MouseButtonRelease:
+    case QEvent::MouseButtonRelease: {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (drag_ == Drag::Zoom || drag_ == Drag::Pan) {
+            const bool zoomDrag = drag_ == Drag::Zoom;
+            if ((mouse->button() == Qt::RightButton) != zoomDrag) return true;   // not the drag's button
+            drag_ = Drag::None;
+            plot_->canvas()->setCursor(Qt::ArrowCursor);
+            if (zoomMoved_) emit viewRangeChanged();
+            else if (zoomDrag) showMenu(mouse->globalPosition().toPoint());
+            return true;
+        }
         if (drag_ != Drag::None) {
             drag_ = Drag::None;
             updateValueAxis();   // the band may have been dragged past the data range
+            emit levelsDragFinished();
             return true;
         }
         break;
+    }
     default:
         break;
     }

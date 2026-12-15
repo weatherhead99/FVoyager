@@ -1,6 +1,9 @@
 #include "MainWindow.h"
 
+#include "RemoteController.h"
+
 #include "fv/core/BuildInfo.h"
+#include "fv/core/ColorMap.h"
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
@@ -23,8 +26,10 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QKeySequence>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMimeData>
@@ -75,7 +80,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(imageView_, &ui::ImageView::perLayerLevelsChanged, layerPanel_, &ui::LayerPanel::setPerLayerLevels);
     connect(layerPanel_, &ui::LayerPanel::layerSelected, this, &MainWindow::showLayerHeader);
     connect(imageView_, &ui::ImageView::layerClicked, this, [this](std::size_t layer) {
-        if (!mosaicMode_) return;
+        if (!multiLayer()) return;
         layerPanel_->selectLayer(layer);
         showLayerHeader(layer);
     });
@@ -85,7 +90,28 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         if (layer < layers.size()) showHdu(layers[layer].source.hdu);
     });
 
+    // Remote targets: arrays shown from Python (docs/DESIGN.md §8).
+    targetList_ = new QListWidget(this);
+    targetList_->setToolTip(tr("Images sent from Python or other programs; click one to show it"));
+    targetDock_ = new QDockWidget(tr("Remote Targets"), this);
+    targetDock_->setObjectName(QStringLiteral("targetDock"));
+    targetDock_->setWidget(targetList_);
+    addDockWidget(Qt::LeftDockWidgetArea, targetDock_);
+    targetDock_->hide();
+    remote_ = new RemoteController(this);
+    connect(targetList_, &QListWidget::itemClicked, this,
+            [this](QListWidgetItem* item) { remote_->displayTarget(item->data(Qt::UserRole).toString()); });
+    connect(remote_, &RemoteController::displayedTargetChanged, this, &MainWindow::showRemoteTarget);
+    connect(remote_, &RemoteController::displayedSettingsChanged, this, [this] {
+        if (const remote::Target* t = remote_->displayedTarget()) applyRemoteDisplay(t->display);
+    });
+    connect(remote_, &RemoteController::displayedRegionsChanged, this, &MainWindow::showRemoteRegions);
+    connect(remote_, &RemoteController::displayedTargetClosed, this, &MainWindow::closeRemoteTarget);
+    connect(remote_, &RemoteController::targetsChanged, this, &MainWindow::updateTargetList);
+
     statusBar()->addPermanentWidget(createNavigationSelector());
+    remoteStatus_ = new QLabel(this);
+    statusBar()->addPermanentWidget(remoteStatus_);
     pixelInfo_ = new QLabel(this);
     statusBar()->addPermanentWidget(pixelInfo_);
     connect(imageView_, &ui::ImageView::pixelInfoChanged, pixelInfo_, &QLabel::setText);
@@ -169,6 +195,10 @@ void MainWindow::createMenus() {
     showRegions->setText(tr("&Regions"));
     showRegions->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
     view->addAction(showRegions);
+    QAction* showTargets = targetDock_->toggleViewAction();
+    showTargets->setText(tr("Remote &Targets"));
+    showTargets->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
+    view->addAction(showTargets);
     QAction* showHeader = headerDock_->toggleViewAction();
     showHeader->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
     view->addAction(showHeader);
@@ -209,6 +239,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 file_ = std::move(file);
                 displayedHdu_ = hdu;
                 if (showMosaic()) {
+                    remote_->windowShowsFile();
                     hduList_->setHdus(file_->hdus());
                     hduList_->setDisplayedHdu(hdu);
                     lastDirectory_ = QFileInfo(path).absolutePath();
@@ -223,6 +254,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         auto document = file->readImage(hdu);   // read before replacing the current file
 
         file_ = std::move(file);
+        remote_->windowShowsFile();
         hduList_->setHdus(file_->hdus());
         mosaicMode_ = false;
         layerDock_->hide();
@@ -373,7 +405,7 @@ void MainWindow::toggleMosaic(bool mosaic) {
 
 void MainWindow::showLayerHeader(std::size_t layer) {
     const auto& layers = imageView_->frame().layers();
-    if (!mosaicMode_ || layer >= layers.size() || !layers[layer].document) return;
+    if (!multiLayer() || layer >= layers.size() || !layers[layer].document) return;
     header_->setMetadata(layers[layer].document->metadata());
     statusBar()->showMessage(tr("Header of %1 (%2)")
                                  .arg(QString::fromStdString(layers[layer].name),
@@ -419,6 +451,146 @@ void MainWindow::showSettings() {
 
 void MainWindow::applySettings() {
     imageView_->canvas()->setLivePanning(settings_.livePanning);
+    applyRemoteEnabled();
+}
+
+bool MainWindow::multiLayer() const {
+    return imageView_->frame().layers().size() > 1;
+}
+
+// --- remote API ---------------------------------------------------------------
+
+void MainWindow::startRemote(const QString& name, bool disabled) {
+    viewerName_ = name;
+    remoteDisabled_ = disabled;
+    remoteConfigured_ = true;
+    applyRemoteEnabled();
+}
+
+void MainWindow::applyRemoteEnabled() {
+    if (!remoteConfigured_) return;
+    const bool wanted = settings_.remoteApi && !remoteDisabled_;
+    if (wanted && !remote_->running()) {
+        remote::ServerOptions options;
+        options.name = viewerName_.toStdString();
+        const QString error = remote_->start(options);
+        if (!error.isEmpty()) statusBar()->showMessage(tr("Remote API not started: %1").arg(error), 15000);
+    } else if (!wanted && remote_->running()) {
+        remote_->stop();
+    }
+    updateRemoteStatus();
+}
+
+void MainWindow::updateRemoteStatus() {
+    if (!remote_->running()) {
+        remoteStatus_->setText(tr("Python: off"));
+        remoteStatus_->setToolTip(tr("The remote API is off (File ▸ Settings, or started with --no-remote)"));
+        return;
+    }
+    const remote::ConnectionInfo& c = remote_->connection();
+    const QString name = QString::fromStdString(c.name);
+    remoteStatus_->setText(tr("Python: %1").arg(name));
+    remoteStatus_->setToolTip(
+        tr("Remote API listening on %1 (ports %2, %3, %4).\nIn Python: import fvoyager; v = fvoyager.connect(%5)")
+            .arg(QString::fromStdString(c.host))
+            .arg(c.commandPort)
+            .arg(c.dataPort)
+            .arg(c.eventPort)
+            .arg(name == QLatin1String("fvoyager") ? QString() : QStringLiteral("\"%1\"").arg(name)));
+}
+
+void MainWindow::closeFile() {
+    file_.reset();
+    displayedHdu_ = -1;
+    mosaicMode_ = false;
+    hduList_->clearHdus();
+    hduDock_->hide();
+}
+
+void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLevels) {
+    const remote::Target* t = remote_->displayedTarget();
+    if (!t || t->frame.empty()) return;
+    closeFile();
+
+    fv::Frame frame = t->frame;
+    if (newTarget || resetView) {
+        imageView_->setFrame(frame, /*resetView=*/true);
+    } else {
+        // Keep the user's layer visibility across updates.
+        for (fv::Layer& layer : frame.layers())
+            for (const fv::Layer& old : imageView_->frame().layers())
+                if (old.name == layer.name) layer.visible = old.visible;
+        imageView_->updateFrame(frame, resetLevels);
+    }
+    if (newTarget) applyRemoteDisplay(t->display);
+
+    if (newTarget || resetView) {
+        if (frame.layers().size() > 1) {
+            layerPanel_->setFrame(frame);
+            layerPanel_->setPerLayerLevels(imageView_->perLayerLevels());
+            layerPanel_->selectLayer(0);
+            layerDock_->show();
+        } else {
+            layerPanel_->clear();
+            layerDock_->hide();
+        }
+    }
+    if (frame.layers().front().document) header_->setMetadata(frame.layers().front().document->metadata());
+    showRemoteRegions();
+    updateModeActions();
+
+    const QString name = QString::fromStdString(t->name);
+    setWindowTitle(tr("%1 (remote) — FVoyager").arg(name));
+    if (newTarget) {
+        const fv::Bounds b = frame.bounds();
+        statusBar()->showMessage(tr("Remote target %1: %2 layer(s), %3 x %4 pixels")
+                                     .arg(name)
+                                     .arg(frame.layers().size())
+                                     .arg(b.xMax - b.xMin)
+                                     .arg(b.yMax - b.yMin),
+                                 8000);
+    }
+}
+
+void MainWindow::applyRemoteDisplay(const remote::TargetDisplay& display) {
+    if (display.stretch) imageView_->setStretch(*display.stretch);
+    if (!display.colormap.empty()) imageView_->setColorMap(fv::ColorMap::preset(display.colormap));
+    if (display.levels) imageView_->setLevels(*display.levels);
+    else if (display.autoMode != fv::AutoLevelMode::Percentile) imageView_->applyAutoLevels(display.autoMode);
+}
+
+void MainWindow::showRemoteRegions() {
+    regionList_->setRegions(remote_->displayedRegions());
+    if (!regionList_->regions().empty()) regionDock_->show();
+}
+
+void MainWindow::closeRemoteTarget() {
+    imageView_->setFrame(fv::Frame{});
+    header_->setMetadata(fv::Metadata{});
+    regionList_->setRegions({});
+    layerPanel_->clear();
+    layerDock_->hide();
+    setWindowTitle(QStringLiteral("FVoyager"));
+    statusBar()->showMessage(tr("Remote target closed"), 5000);
+}
+
+void MainWindow::updateTargetList() {
+    const bool wasEmpty = targetList_->count() == 0;
+    targetList_->clear();
+    const remote::Target* shown = remote_->displayedTarget();
+    for (const remote::Target& t : remote_->store().all()) {
+        const QString name = QString::fromStdString(t.name);
+        auto* item = new QListWidgetItem(
+            t.frame.layers().size() > 1 ? tr("%1  (%2 layers)").arg(name).arg(t.frame.layers().size()) : name,
+            targetList_);
+        item->setData(Qt::UserRole, name);
+        if (shown && shown->name == t.name) {
+            QFont font = item->font();
+            font.setBold(true);
+            item->setFont(font);
+        }
+    }
+    if (wasEmpty && targetList_->count() > 0) targetDock_->show();   // first target arrived
 }
 
 void MainWindow::showAbout() {

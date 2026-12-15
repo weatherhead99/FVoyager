@@ -1,12 +1,24 @@
-// FVoyager remote API — language-neutral contract.
+// FVoyager remote API — the language-neutral contract (docs/DESIGN.md §8).
 //
-// Milestone 1 placeholder: only verifies the protoc toolchain. The real
-// protocol (frames, layers, image transfer headers, events) lands in
-// milestone 4. See docs/DESIGN.md §8.
+// Transport: ZeroMQ multipart messages. The first frame is a Protobuf
+// message defined here; any arrays follow as one raw frame each, in the
+// order of the ArrayHeaders in that message. Pixel data is never
+// Protobuf-encoded.
+//
+//   command socket (client DEALER -> viewer ROUTER):
+//       [Request][buffer]*   ->   [Reply][buffer]*
+//   data socket    (client PUSH   -> viewer PULL):    [Request(show)][buffer]*
+//       no reply; per target only the newest pending show is applied
+//   event socket   (viewer PUB    -> client SUB):     [Event]
+//
+// Compatibility: fields are only ever added. Hello.protocol_version is
+// bumped for incompatible changes.
 
 syntax = "proto3";
 
 package fvoyager.v1;
+
+// --- toolchain check (fvoyager --self-test) ---------------------------------
 
 message Ping {
   uint64 nonce = 1;
@@ -16,4 +28,205 @@ message Ping {
 message Pong {
   uint64 nonce = 1;
   string server_version = 2;
+}
+
+// --- common types -------------------------------------------------------------
+
+// One FITS card / attribute.
+message MetadataRecord {
+  string key = 1;
+  string value = 2;
+  string comment = 3;
+}
+
+// Layer -> frame placement: x' = a x + b y + tx, y' = c x + d y + ty.
+message Transform {
+  double a = 1;
+  double b = 2;
+  double c = 3;
+  double d = 4;
+  double tx = 5;
+  double ty = 6;
+}
+
+// Whole pixels [x0, x1] x [y0, y1], 0-based inclusive.
+message PixelRect {
+  int64 x0 = 1;
+  int64 x1 = 2;
+  int64 y0 = 3;
+  int64 y1 = 4;
+}
+
+enum Origin {
+  ORIGIN_LOWER = 0;  // array row 0 is the bottom of the image (FITS, origin='lower')
+  ORIGIN_UPPER = 1;  // array row 0 is the top (most image libraries)
+}
+
+// Describes one raw array frame. Shape and strides follow numpy: a 2-D
+// array is (rows, columns); a 3-D array is (planes, rows, columns).
+message ArrayHeader {
+  string dtype = 1;             // numpy typestr: "<u2", ">f4", "|u1", "<i4", ...
+  repeated uint64 shape = 2;
+  repeated int64 strides = 3;   // bytes; empty = C-contiguous
+  string name = 4;              // layer name (e.g. "Amp0"); may be empty
+  repeated MetadataRecord metadata = 5;
+  Origin origin = 6;
+  Transform transform = 7;      // layer -> frame placement; unset = automatic
+  PixelRect crop = 9;           // pixels shown; unset = all
+  reserved 8, 10;
+}
+
+message Region {
+  string name = 1;
+  string source = 2;            // "header", "user", "remote", ...
+  string description = 3;
+  string layer = 4;             // layer the region belongs to, if any
+  double x_min = 5;             // frame coordinates of the edges
+  double x_max = 6;             // (pixel centres are at integers)
+  double y_min = 7;
+  double y_max = 8;
+  uint32 rgba = 9;              // 0xRRGGBBAA; 0 = default colour
+  bool visible = 10;
+  bool dashed = 11;
+}
+
+// --- requests -----------------------------------------------------------------
+
+message Hello {
+  uint32 protocol_version = 1;
+  string client = 2;            // e.g. "fvoyager-python 0.1"
+}
+
+// Creates or updates a named target with one array (simple image) or several
+// (mosaic layers). Buffers follow, one per array.
+message ShowRequest {
+  string target = 1;
+  repeated ArrayHeader arrays = 2;
+  string layout = 3;            // "", "auto", "grid", "explicit"
+  bool reset_view = 4;          // otherwise kept when the target already exists
+  bool reset_levels = 5;        // otherwise kept when the target already exists
+}
+
+message ListTargetsRequest {}
+
+message GetRegionsRequest {
+  string target = 1;            // empty = the displayed target
+}
+
+message GetDataRequest {
+  string target = 1;            // empty = the displayed target
+  string layer = 2;             // empty = all layers
+}
+
+message SetDisplayRequest {
+  string target = 1;            // empty = the displayed target
+  optional double level_low = 2;
+  optional double level_high = 3;
+  string auto_levels = 4;       // "", "percentile", "minmax", "zscale"
+  string stretch = 5;           // "", "linear", "sqrt", "log", "asinh", ...
+  string colormap = 6;          // "" or a preset name
+}
+
+message AddRegionsRequest {
+  string target = 1;            // empty = the displayed target
+  repeated Region regions = 2;
+  bool replace = 3;             // remove earlier remote regions of the target first
+}
+
+message CloseTargetRequest {
+  string target = 1;
+}
+
+message Request {
+  string key = 1;               // auth key from the connection file
+  uint64 id = 2;                // echoed in the reply
+  oneof body {
+    Hello hello = 10;
+    ShowRequest show = 11;
+    ListTargetsRequest list_targets = 12;
+    GetRegionsRequest get_regions = 13;
+    GetDataRequest get_data = 14;
+    SetDisplayRequest set_display = 15;
+    AddRegionsRequest add_regions = 16;
+    CloseTargetRequest close_target = 17;
+  }
+}
+
+// --- replies ------------------------------------------------------------------
+
+message Error {
+  enum Code {
+    INTERNAL = 0;
+    UNAUTHORIZED = 1;
+    BAD_REQUEST = 2;
+    NOT_FOUND = 3;
+    UNSUPPORTED = 4;
+  }
+  Code code = 1;
+  string message = 2;
+}
+
+message HelloReply {
+  uint32 protocol_version = 1;
+  string server = 2;            // e.g. "FVoyager 0.1.0"
+  string viewer_name = 3;
+}
+
+message TargetInfo {
+  string name = 1;
+  repeated string layers = 2;
+  string layout = 3;
+  bool displayed = 4;
+  string source = 5;            // "remote", "file"
+}
+
+message TargetList {
+  repeated TargetInfo targets = 1;
+}
+
+message RegionList {
+  repeated Region regions = 1;
+}
+
+// Buffers follow, one per header.
+message DataReply {
+  repeated ArrayHeader arrays = 1;
+}
+
+message Ack {}
+
+message Reply {
+  uint64 id = 1;
+  oneof body {
+    Error error = 10;
+    HelloReply hello = 11;
+    Ack ack = 12;
+    TargetList targets = 13;
+    RegionList regions = 14;
+    DataReply data = 15;
+  }
+}
+
+// --- events -------------------------------------------------------------------
+
+message TargetChanged {
+  enum Kind {
+    UPDATED = 0;
+    ADDED = 1;
+    REMOVED = 2;
+    DISPLAYED = 3;
+  }
+  string target = 1;
+  Kind kind = 2;
+}
+
+message RegionsChanged {
+  string target = 1;
+}
+
+message Event {
+  oneof body {
+    TargetChanged target_changed = 1;
+    RegionsChanged regions_changed = 2;
+  }
 }

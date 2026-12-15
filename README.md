@@ -3,17 +3,19 @@
 Image viewer for FITS, HDF5 and live data from Python/Jupyter, built on Qt 6,
 Qwt and DIPlib. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
-Status: milestone 3 (mosaics of one file). FVoyager opens FITS images
+Status: milestone 4 (Python client). FVoyager opens FITS images
 (including multi-extension, gzip- and tile-compressed files and cubes),
 shows a file's HDUs side by side as a mosaic, and displays them with a
-pyqtgraph-style histogram and colour-map panel. Next: the ZeroMQ API and
-Python client (milestone 4). `--version` and `--self-test`
-check that every dependency is wired up.
+pyqtgraph-style histogram and colour-map panel. Python scripts and Jupyter
+notebooks can show numpy arrays in a running viewer and read data and
+regions back. Next: multi-file mosaics (milestone 5). `--version` and
+`--self-test` check that every dependency is wired up.
 
 ## Using it
 
 ```bash
 fvoyager image.fits
+fvoyager --name lab2 --no-remote image.fits   # viewer name; no Python API
 ```
 
 - **Open:** File ▸ Open, drag a file onto the window, or pass it on the
@@ -53,7 +55,15 @@ fvoyager image.fits
 - **Levels:** drag the yellow lines on the histogram to set the low/high
   levels, or the band between them to move both. *Auto* uses the
   0.5–99.5 percentiles, *Min/Max* the data range. The stretch (linear,
-  sqrt, log, asinh) is chosen below the histogram.
+  sqrt, log, asinh) is chosen below the histogram. The *Log* button next
+  to *Auto* / *Min/Max* switches both histograms between log counts (the
+  default) and linear counts. Right-click the histogram's value axis for
+  *Scientific notation* (labels like `1.25e4`), which keeps the axis narrow.
+- **Zooming the levels histogram:** right-drag on it to zoom the value axis
+  about the pointer (drag up to zoom in, down to zoom out) for finer level
+  placement; when you let go it is recomputed with full resolution over the
+  zoomed range. While zoomed, left-drag outside the level band to pan.
+  Right-click (without dragging) → *Reset zoom* returns to the full range.
 - **Colour map:** drag the markers beside the gradient to move colour stops,
   click the bar to add one, double-click a marker to change its colour,
   right-click a marker to remove it, right-click elsewhere for presets
@@ -61,12 +71,53 @@ fvoyager image.fits
 - **Stretched histogram:** right of the gradient bar is a histogram of the
   pixel values *after* the levels and stretch, on the same axis as the bar,
   so each bin sits beside the colour those pixels get. Changing the stretch
-  or levels updates it. ▲/▼ give the percentage of pixels clipped above the
+  or levels updates it (from a pixel sample while dragging the levels, then
+  from every pixel when you let go). ▲/▼ give the percentage of pixels clipped above the
   high level or below the low level. The *Stretched histogram* checkbox
   under the stretch selector shows or hides it.
 - **Cubes:** a plane slider appears under the canvas; levels are kept when
   changing plane.
 - **Header:** View ▸ Header (Ctrl+H).
+
+## From Python
+
+```bash
+pip install ./python          # numpy, pyzmq, protobuf
+```
+
+```python
+import numpy as np
+import fvoyager as fv
+
+v = fv.connect()                           # the viewer running on this machine
+dark = v.show(np.random.normal(size=(512, 512)), "dark")
+dark.set_display(stretch="asinh", colormap="viridis")
+v.show({"amp0": a0, "amp1": a1}, "ccd")    # several arrays: a mosaic (grid, or
+                                           # DETSEC from metadata=...)
+for r in v.frame("ccd").regions():         # header sections and added regions
+    print(r.name, r.bounds)
+v.frame("dark").add_regions(fv.Region.from_pixels("star", 100, 120, 200, 220))
+img = v.frame("dark").data()               # numpy array back
+v.on("updated", lambda e: print(e.target)) # events, on a background thread
+for frame in camera:                       # live data: newer frames replace
+    v.stream(frame, "camera")              # older ones the viewer has not shown
+```
+
+- Arrays are `(rows, columns)` with row 0 at the **bottom** (FITS convention,
+  like matplotlib's `origin="lower"`); pass `origin="upper"` for top-down
+  images. Any integer, float32/64, complex or bool dtype, either byte order.
+- `show()` to an existing name updates it in place, keeping zoom, pan and
+  levels. The window shows the most recently shown target; the **Remote
+  Targets** panel (Ctrl+T) lists them all, click one to show it. Opening a
+  file takes the window back until the next `show()`.
+- Several viewers: each gets a name (`fvoyager`, `fvoyager-2`, … or
+  `--name`); `fv.connect("fvoyager-2")` picks one, `fv.list_viewers()` lists
+  them. The status bar shows this viewer's name.
+- Another machine: `fv.connect(ssh="me@desktop")` tunnels through SSH (needs
+  key-based login). Viewers only listen on 127.0.0.1, and every request
+  carries a per-viewer key from a user-only file, so other users cannot
+  drive your viewer.
+- File ▸ Settings… can turn the API off.
 
 ## Building on Linux (distro packages)
 
@@ -94,6 +145,17 @@ cmake --build --preset linux-release
 
 ```bash
 ctest --preset linux-release
+```
+
+Python client tests (start the built `fvoyager-test-server` themselves; they
+find it under `build/`):
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e "./python[test]"
+```
+
+```bash
+.venv/bin/python -m pytest python/tests
 ```
 
 Run:
@@ -163,6 +225,7 @@ proto/        Remote API schema (Protobuf)
 src/core/     fvcore — data model, I/O, processing, API (no Qt Widgets)
 src/ui/       fvui — Qwt canvas and widgets
 src/app/      fvoyager executable
+python/       fvoyager Python client package (+ its tests)
 tests/        ctest tests
 docs/         Design document
 ```

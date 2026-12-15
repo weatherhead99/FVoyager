@@ -47,13 +47,27 @@ int main(int argc, char* argv[]) {
     QApplication::setOrganizationName(QStringLiteral("FVoyager"));   // QSettings location
     QApplication::setApplicationVersion(QString::fromStdString(fv::version()));
 
-    fv::app::MainWindow window;
-    window.show();
-
-    // fvoyager [file.fits]: open the first file argument (Qt options are
+    // fvoyager [--name NAME] [--no-remote] [file.fits]  (Qt options are
     // already removed from arguments()).
     const QStringList args = QApplication::arguments();
-    if (args.size() > 1) window.openFile(args.at(1));
+    QString viewerName;
+    bool noRemote = false;
+    QString file;
+    for (int i = 1; i < args.size(); ++i) {
+        const QString& arg = args.at(i);
+        if (arg == QLatin1String("--name") && i + 1 < args.size()) {
+            viewerName = args.at(++i);
+        } else if (arg == QLatin1String("--no-remote")) {
+            noRemote = true;
+        } else if (file.isEmpty() && !arg.startsWith(QLatin1String("--"))) {
+            file = arg;
+        }
+    }
+
+    fv::app::MainWindow window;
+    window.startRemote(viewerName, noRemote);
+    window.show();
+    if (!file.isEmpty()) window.openFile(file);
 
     return QApplication::exec();
 }

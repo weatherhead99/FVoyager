@@ -18,6 +18,12 @@ add_library(fvcore SHARED
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
+  include/fv/core/remote/ArrayCodec.h
+  include/fv/core/remote/ConnectionFile.h
+  include/fv/core/remote/RemoteApi.h
+  include/fv/core/remote/RemoteClient.h
+  include/fv/core/remote/RemoteServer.h
+  include/fv/core/remote/TargetStore.h
   PlaneAccess.h
   BuildInfo.cpp
   ColorMap.cpp
@@ -31,7 +37,14 @@ add_library(fvcore SHARED
   Render.cpp
   io/FitsFile.cpp
   io/FitsMosaic.cpp
-  io/FitsSections.cpp)
+  io/FitsSections.cpp
+  remote/ArrayCodec.cpp
+  remote/ConnectionFile.cpp
+  remote/ProtoConvert.cpp
+  remote/ProtoConvert.h
+  remote/RemoteClient.cpp
+  remote/RemoteServer.cpp
+  remote/TargetStore.cpp)
 add_library(fv::core ALIAS fvcore)
 
 generate_export_header(fvcore

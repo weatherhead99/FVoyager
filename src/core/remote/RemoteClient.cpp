@@ -1,0 +1,220 @@
+#include "fv/core/remote/RemoteClient.h"
+
+#include "ProtoConvert.h"
+
+#include <zmq_addon.hpp>
+
+#include <iterator>
+#include <utility>
+
+namespace fv::remote {
+
+using namespace detail;
+
+struct RemoteClient::Impl {
+    ConnectionInfo info;
+    std::chrono::milliseconds timeout;
+    zmq::context_t context;
+    zmq::socket_t dealer;
+    zmq::socket_t push;     // created on first stream()
+    zmq::socket_t sub;      // created on subscribe()
+    std::uint64_t nextId = 1;
+
+    std::string endpoint(int port) const { return "tcp://" + info.host + ":" + std::to_string(port); }
+
+    // Sends a request and waits for the reply with the same id; skips late
+    // replies to earlier, timed-out requests.
+    fvpb::Reply call(fvpb::Request& request, std::vector<zmq::message_t> buffers = {},
+                     std::vector<zmq::message_t>* replyBuffers = nullptr) {
+        const std::uint64_t id = nextId++;
+        request.set_key(info.key);
+        request.set_id(id);
+        std::vector<zmq::message_t> frames;
+        frames.push_back(serialize(request));
+        for (zmq::message_t& b : buffers) frames.push_back(std::move(b));
+        if (!zmq::send_multipart(dealer, frames))
+            throw RemoteError(RemoteError::Code::Internal, "could not send to viewer '" + info.name + "'");
+
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        for (;;) {
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline -
+                                                                                     std::chrono::steady_clock::now());
+            if (left.count() <= 0)
+                throw RemoteError(RemoteError::Code::Internal,
+                                  "no reply from viewer '" + info.name + "' within " +
+                                      std::to_string(timeout.count()) + " ms");
+            dealer.set(zmq::sockopt::rcvtimeo, static_cast<int>(left.count()));
+            std::vector<zmq::message_t> in;
+            if (!zmq::recv_multipart(dealer, std::back_inserter(in)) || in.empty()) continue;
+            fvpb::Reply reply;
+            if (!reply.ParseFromArray(in[0].data(), static_cast<int>(in[0].size())))
+                throw RemoteError(RemoteError::Code::Internal, "malformed reply");
+            if (reply.id() != id) continue;
+            if (reply.has_error()) throw RemoteError(fromPb(reply.error().code()), reply.error().message());
+            if (replyBuffers)
+                for (std::size_t i = 1; i < in.size(); ++i) replyBuffers->push_back(std::move(in[i]));
+            return reply;
+        }
+    }
+
+    static void fillShow(const ShowCommand& c, fvpb::ShowRequest* s, std::vector<zmq::message_t>& buffers) {
+        s->set_target(c.target);
+        s->set_layout(c.layout);
+        s->set_reset_view(c.resetView);
+        s->set_reset_levels(c.resetLevels);
+        encodeLayers(c.layers, s->mutable_arrays(), buffers);
+    }
+};
+
+RemoteClient::RemoteClient(const ConnectionInfo& info, std::chrono::milliseconds timeout)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->info = info;
+    impl_->timeout = timeout;
+    impl_->dealer = zmq::socket_t(impl_->context, zmq::socket_type::dealer);
+    impl_->dealer.set(zmq::sockopt::linger, 0);
+    impl_->dealer.connect(impl_->endpoint(info.commandPort));
+}
+
+RemoteClient::~RemoteClient() = default;
+RemoteClient::RemoteClient(RemoteClient&&) noexcept = default;
+RemoteClient& RemoteClient::operator=(RemoteClient&&) noexcept = default;
+
+std::optional<ConnectionInfo> RemoteClient::findViewer(const std::filesystem::path& runtimeDir,
+                                                       const std::string& name) {
+    const auto viewers = listViewers(runtimeDir.empty() ? defaultRuntimeDirectory() : runtimeDir);
+    for (const ConnectionInfo& v : viewers)
+        if (name.empty() || v.name == name) return v;   // newest first
+    return std::nullopt;
+}
+
+const ConnectionInfo& RemoteClient::connection() const { return impl_->info; }
+
+HelloInfo RemoteClient::hello() {
+    fvpb::Request req;
+    req.mutable_hello()->set_protocol_version(kProtocolVersion);
+    req.mutable_hello()->set_client("fvoyager-cpp");
+    const fvpb::Reply r = impl_->call(req);
+    return {r.hello().protocol_version(), r.hello().server(), r.hello().viewer_name()};
+}
+
+void RemoteClient::show(const ShowCommand& command) {
+    fvpb::Request req;
+    std::vector<zmq::message_t> buffers;
+    Impl::fillShow(command, req.mutable_show(), buffers);
+    impl_->call(req, std::move(buffers));
+}
+
+void RemoteClient::stream(const ShowCommand& command) {
+    Impl& d = *impl_;
+    if (!d.push) {
+        d.push = zmq::socket_t(d.context, zmq::socket_type::push);
+        d.push.set(zmq::sockopt::linger, 1000);
+        d.push.connect(d.endpoint(d.info.dataPort));
+    }
+    fvpb::Request req;
+    req.set_key(d.info.key);
+    req.set_id(d.nextId++);
+    std::vector<zmq::message_t> frames;
+    std::vector<zmq::message_t> buffers;
+    Impl::fillShow(command, req.mutable_show(), buffers);
+    frames.push_back(serialize(req));
+    for (zmq::message_t& b : buffers) frames.push_back(std::move(b));
+    zmq::send_multipart(d.push, frames);
+}
+
+std::vector<TargetSummary> RemoteClient::targets() {
+    fvpb::Request req;
+    req.mutable_list_targets();
+    const fvpb::Reply r = impl_->call(req);
+    std::vector<TargetSummary> out;
+    for (const fvpb::TargetInfo& t : r.targets().targets()) out.push_back(fromPb(t));
+    return out;
+}
+
+std::vector<Region> RemoteClient::regions(const std::string& target) {
+    fvpb::Request req;
+    req.mutable_get_regions()->set_target(target);
+    const fvpb::Reply r = impl_->call(req);
+    std::vector<Region> out;
+    for (const fvpb::Region& region : r.regions().regions()) out.push_back(fromPb(region));
+    return out;
+}
+
+std::vector<LayerData> RemoteClient::data(const std::string& target, const std::string& layer) {
+    fvpb::Request req;
+    req.mutable_get_data()->set_target(target);
+    req.mutable_get_data()->set_layer(layer);
+    std::vector<zmq::message_t> buffers;
+    const fvpb::Reply r = impl_->call(req, {}, &buffers);
+    return decodeLayers(r.data().arrays(), buffers, 0);
+}
+
+void RemoteClient::setDisplay(const DisplayCommand& c) {
+    fvpb::Request req;
+    fvpb::SetDisplayRequest* s = req.mutable_set_display();
+    s->set_target(c.target);
+    if (c.low) s->set_level_low(*c.low);
+    if (c.high) s->set_level_high(*c.high);
+    s->set_auto_levels(c.autoLevels);
+    s->set_stretch(c.stretch);
+    s->set_colormap(c.colormap);
+    impl_->call(req);
+}
+
+void RemoteClient::addRegions(const RegionsCommand& c) {
+    fvpb::Request req;
+    fvpb::AddRegionsRequest* a = req.mutable_add_regions();
+    a->set_target(c.target);
+    a->set_replace(c.replace);
+    for (const Region& r : c.regions) toPb(r, a->add_regions());
+    impl_->call(req);
+}
+
+void RemoteClient::closeTarget(const std::string& target) {
+    fvpb::Request req;
+    req.mutable_close_target()->set_target(target);
+    impl_->call(req);
+}
+
+void RemoteClient::subscribe() {
+    Impl& d = *impl_;
+    if (d.sub) return;
+    d.sub = zmq::socket_t(d.context, zmq::socket_type::sub);
+    d.sub.set(zmq::sockopt::linger, 0);
+    d.sub.set(zmq::sockopt::subscribe, "");
+    d.sub.connect(d.endpoint(d.info.eventPort));
+}
+
+std::optional<RemoteEvent> RemoteClient::nextEvent(std::chrono::milliseconds timeout) {
+    Impl& d = *impl_;
+    if (!d.sub) subscribe();
+    d.sub.set(zmq::sockopt::rcvtimeo, static_cast<int>(timeout.count()));
+    zmq::message_t m;
+    if (!d.sub.recv(m)) return std::nullopt;
+    fvpb::Event e;
+    if (!e.ParseFromArray(m.data(), static_cast<int>(m.size()))) return std::nullopt;
+    RemoteEvent out;
+    if (e.has_target_changed()) {
+        out.kind = RemoteEvent::Kind::Target;
+        out.target = e.target_changed().target();
+        out.targetEvent = fromPb(e.target_changed().kind());
+    } else if (e.has_regions_changed()) {
+        out.kind = RemoteEvent::Kind::Regions;
+        out.target = e.regions_changed().target();
+    } else {
+        return std::nullopt;
+    }
+    return out;
+}
+
+std::string RemoteClient::rawRequest(const std::string& frame) {
+    Impl& d = *impl_;
+    d.dealer.send(zmq::buffer(frame), zmq::send_flags::none);
+    d.dealer.set(zmq::sockopt::rcvtimeo, static_cast<int>(d.timeout.count()));
+    std::vector<zmq::message_t> in;
+    if (!zmq::recv_multipart(d.dealer, std::back_inserter(in)) || in.empty())
+        throw RemoteError(RemoteError::Code::Internal, "no reply");
+    return in[0].to_string();
+}
+
+} // namespace fv::remote

@@ -6,7 +6,11 @@
 
 #include <QWidget>
 
+#include <optional>
+#include <utility>
+
 class QComboBox;
+class QToolButton;
 class QwtPlot;
 class QwtPlotCurve;
 class QwtPlotMarker;
@@ -16,12 +20,21 @@ namespace fv::ui {
 
 class GradientEditor;
 
-/// pyqtgraph-style histogram + colour-map panel: a vertical histogram (log
-/// counts) with a draggable level band, the gradient editor beside it, and
-/// stretch / auto-level controls underneath.
+/// pyqtgraph-style histogram + colour-map panel: a vertical histogram with a
+/// draggable level band, the gradient editor beside it, and stretch /
+/// auto-level controls underneath.
 ///
 /// Drag either edge of the band to move that level, or the inside to move
-/// both together.
+/// both together. The "Log" button under the histogram switches both
+/// histograms between log (default) and linear counts. Right-click the value
+/// axis to switch its labels to compact scientific notation (1.25e4), which
+/// keeps the axis narrow for large or very precise values.
+///
+/// Right-drag on the data histogram zooms its value axis about the press
+/// point (up zooms in, down out); while zoomed, left-drag outside the band
+/// pans. When a zoom or pan ends, viewRangeChanged() asks the owner for a
+/// finer histogram of the visible range (setDetailHistogram()). The right-click
+/// menu has "Reset zoom".
 class FV_UI_EXPORT HistogramLUTWidget : public QWidget {
     Q_OBJECT
 
@@ -41,23 +54,49 @@ public:
     void setColorMap(const fv::ColorMap& map);
     void setStretch(fv::Stretch stretch);
 
+    /// Count scale of both histograms: log (default) or linear.
+    void setLogCounts(bool log);
+    bool logCounts() const { return logCounts_; }
+
+    /// Value range shown on the zoomed data histogram, or nothing when not zoomed.
+    std::optional<std::pair<double, double>> zoomRange() const;
+    /// Histogram of the zoomed range, drawn instead of the full one while it
+    /// covers the view. Ignored when not zoomed.
+    void setDetailHistogram(const fv::Histogram& histogram);
+    void resetZoom();
+
+    /// Value-axis labels in compact scientific notation (default: plain).
+    void setScientificLabels(bool scientific);
+    /// True while a level line or the band is being dragged.
+    bool levelsDragging() const { return drag_ == Drag::Low || drag_ == Drag::High || drag_ == Drag::Both; }
+    bool scientificLabels() const { return scientific_; }
+
 signals:
     void levelsChanged(fv::Levels levels);
+    /// A level drag ended (levelsChanged() was emitted during it).
+    void levelsDragFinished();
     void colorMapChanged(const fv::ColorMap& map);
     void stretchChanged(fv::Stretch stretch);
     void autoLevelsRequested(fv::AutoLevelMode mode);
     /// The stretched-histogram checkbox was toggled.
     void stretchedHistogramToggled(bool visible);
+    /// The zoom or pan of the data histogram changed (see zoomRange()).
+    void viewRangeChanged();
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    enum class Drag { None, Low, High, Both };
+    enum class Drag { None, Low, High, Both, Zoom, Pan };
 
     Drag hitTest(double canvasY) const;
     void updateLevelItems();
     void updateValueAxis();
+    /// Rebuilds the data-histogram curve and count axis from histogram_.
+    void updateCurve();
+    void showMenu(const QPoint& globalPos);
+    /// Sets the zoomed view, keeping a minimum span.
+    void setView(double low, double high);
 
     QwtPlot* plot_ = nullptr;
     QwtPlotCurve* curve_ = nullptr;
@@ -66,13 +105,30 @@ private:
     QwtPlotMarker* highLine_ = nullptr;
     GradientEditor* gradient_ = nullptr;
     QComboBox* stretchBox_ = nullptr;
+    QToolButton* logButton_ = nullptr;
 
     fv::Levels levels_;
+    fv::Histogram histogram_;
+    bool logCounts_ = true;
+    bool scientific_ = false;
     double dataLow_ = 0.0;
     double dataHigh_ = 1.0;
     bool hasData_ = false;
     Drag drag_ = Drag::None;
     double dragOffset_ = 0.0;
+
+    bool zoomed_ = false;
+    double viewLow_ = 0.0;
+    double viewHigh_ = 1.0;
+    fv::Histogram detail_;
+    bool hasDetail_ = false;
+    // Right-drag zoom / left-drag pan state.
+    double valuePerPixel_ = 0.0;   // at press; the value axis grows upwards
+    double pressY_ = 0.0;
+    double pressValue_ = 0.0;
+    double pressLow_ = 0.0;
+    double pressHigh_ = 1.0;
+    bool zoomMoved_ = false;
 };
 
 } // namespace fv::ui

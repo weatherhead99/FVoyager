@@ -189,13 +189,14 @@ void GradientEditor::paintStretchedHistogram(QPainter& painter) {
     std::uint64_t peak = 0;
     for (auto c : counts) peak = std::max(peak, c);
     if (peak > 0) {
-        // Log count scale, like the data histogram on the left.
-        const double norm = std::log1p(static_cast<double>(peak));
+        // Same count scale as the data histogram on the left.
+        auto scale = [this](double c) { return logCounts_ ? std::log1p(c) : c; };
+        const double norm = scale(static_cast<double>(peak));
         const double binHeight = static_cast<double>(area.height()) / static_cast<double>(counts.size());
         QPolygonF outline;
         outline << QPointF(area.left(), area.bottom() + 1);
         for (std::size_t i = 0; i < counts.size(); ++i) {
-            const double x = area.left() + (area.width() - 1) * std::log1p(static_cast<double>(counts[i])) / norm;
+            const double x = area.left() + (area.width() - 1) * scale(static_cast<double>(counts[i])) / norm;
             const double yBottom = area.bottom() + 1 - binHeight * static_cast<double>(i);
             outline << QPointF(x, yBottom) << QPointF(x, yBottom - binHeight);
         }
@@ -276,6 +277,12 @@ void GradientEditor::removeStop(int index) {
     stops.erase(stops.begin() + index);
     dragIndex_ = -1;
     applyStops(std::move(stops), nullptr);
+}
+
+void GradientEditor::setLogCounts(bool log) {
+    if (log == logCounts_) return;
+    logCounts_ = log;
+    update();
 }
 
 void GradientEditor::contextMenuEvent(QContextMenuEvent* event) {

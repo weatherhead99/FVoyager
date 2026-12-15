@@ -9,6 +9,7 @@
 class QAction;
 class QDockWidget;
 class QLabel;
+class QListWidget;
 
 namespace fv {
 class Metadata;
@@ -26,7 +27,13 @@ class MetadataTable;
 class RegionList;
 } // namespace fv::ui
 
+namespace fv::remote {
+struct TargetDisplay;
+} // namespace fv::remote
+
 namespace fv::app {
+
+class RemoteController;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -40,6 +47,11 @@ public:
     /// are shown as one mosaic frame instead. Errors are reported in a
     /// message box and leave the current file shown. Returns true on success.
     bool openFile(const QString& path, bool asMosaic = false);
+
+    /// Starts the remote API (Python client) unless disabled in the
+    /// settings or by `disabled`. `name` picks the viewer name (empty: the
+    /// first free default, "fvoyager", "fvoyager-2", ...).
+    void startRemote(const QString& name, bool disabled);
 
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -72,6 +84,18 @@ private:
     void showLayerHeader(std::size_t layer);
     void updateModeActions();
 
+    // Remote API targets (docs/DESIGN.md §8).
+    void applyRemoteEnabled();
+    void showRemoteTarget(bool newTarget, bool resetView, bool resetLevels);
+    void applyRemoteDisplay(const remote::TargetDisplay& display);
+    void showRemoteRegions();
+    void closeRemoteTarget();
+    void updateTargetList();
+    void updateRemoteStatus();
+    /// Leaves file mode (simple or mosaic): forgets the open file.
+    void closeFile();
+    bool multiLayer() const;
+
     ui::ImageView* imageView_ = nullptr;
     ui::MetadataTable* header_ = nullptr;
     QDockWidget* headerDock_ = nullptr;
@@ -85,6 +109,13 @@ private:
     QAction* mosaicAction_ = nullptr;
     QAction* nextHduAction_ = nullptr;
     QAction* previousHduAction_ = nullptr;
+    QListWidget* targetList_ = nullptr;
+    QDockWidget* targetDock_ = nullptr;
+    QLabel* remoteStatus_ = nullptr;
+    RemoteController* remote_ = nullptr;
+    QString viewerName_;          // requested with --name
+    bool remoteDisabled_ = false;   // --no-remote
+    bool remoteConfigured_ = false; // startRemote() was called
 
     std::unique_ptr<io::FitsFile> file_;   // kept open while shown
     int displayedHdu_ = -1;       // simple mode

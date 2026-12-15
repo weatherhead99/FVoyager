@@ -42,7 +42,18 @@ public:
     void setFrame(fv::Frame frame, bool resetView = true);
     const fv::Frame& frame() const { return frame_; }
 
+    /// Replaces the frame's data (e.g. a new remote frame) keeping the view,
+    /// the plane if it still exists, and the levels unless resetLevels.
+    void updateFrame(fv::Frame frame, bool resetLevels = false);
+
     void setLayerVisible(std::size_t layer, bool visible);
+
+    // Display settings set from outside the panel (remote API); the panel
+    // follows. Manual levels end per-layer levels.
+    void setLevels(fv::Levels levels);
+    void applyAutoLevels(fv::AutoLevelMode mode);
+    void setStretch(fv::Stretch stretch);
+    void setColorMap(const fv::ColorMap& map);
 
     /// Per-layer auto levels instead of one set of levels for the frame.
     bool perLayerLevels() const { return perLayerLevels_; }
@@ -68,8 +79,13 @@ private:
     void computeAutoLevels(fv::AutoLevelMode mode);
     std::vector<fv::PlaneView> visibleViews() const;
     void updateHistogram();
-    /// Recomputes the stretched histogram if levels, stretch or plane changed.
-    void updateStretchedHistogram();
+    /// Finer histogram of the range the LUT histogram is zoomed into.
+    void updateDetailHistogram();
+    /// Recomputes the stretched histogram if levels, stretch or plane changed,
+    /// or if the shown one was sampled and `sampled` is false. Sampled is
+    /// cheap enough to redo on every move while levels are dragged; the rest
+    /// use every pixel so narrow levels do not leave the bins sparse.
+    void updateStretchedHistogram(bool sampled = false);
     void scheduleRender();
     void render(bool resetView);
     void describePixel(QPointF position);
@@ -91,6 +107,7 @@ private:
     bool stretchedDirty_ = true;   // data, visibility or per-layer levels changed
     fv::Levels stretchedLevels_;
     fv::Stretch stretchedStretch_ = fv::Stretch::Linear;
+    bool stretchedSampled_ = false;   // the shown stretched histogram was sampled
 };
 
 } // namespace fv::ui

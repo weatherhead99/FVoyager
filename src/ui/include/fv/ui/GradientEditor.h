@@ -6,6 +6,7 @@
 
 #include <QWidget>
 
+
 class QPainter;
 
 namespace fv::ui {
@@ -38,6 +39,10 @@ public:
     /// Shows or hides the stretched histogram; hiding narrows the widget.
     void setStretchedHistogramVisible(bool visible);
     bool stretchedHistogramVisible() const { return showStretched_; }
+
+    /// Count axis of the stretched histogram: log (default) or linear.
+    void setLogCounts(bool log);
+    bool logCounts() const { return logCounts_; }
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -72,6 +77,7 @@ private:
     int dragIndex_ = -1;
     fv::StretchedHistogram stretched_;
     bool showStretched_ = true;
+    bool logCounts_ = true;
 };
 
 } // namespace fv::ui
