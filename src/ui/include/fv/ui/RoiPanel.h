@@ -4,6 +4,7 @@
 #include "fv/core/Roi.h"
 #include "fv/ui/export.h"
 
+#include <QColor>
 #include <QWidget>
 
 #include <vector>
@@ -15,7 +16,7 @@ namespace fv::ui {
 /// Table of ROIs with their geometry and statistics (one row each): name,
 /// pixel ranges, size, valid-pixel count, mean, median, standard deviation, median absolute deviation,
 /// minimum, maximum and sum. Selecting a row selects the ROI; right-click to
-/// rename, delete or copy; Delete removes the selected ROI.
+/// rename, recolour, delete or copy (double-click the name for the colour); Delete removes the selected ROI.
 class FV_UI_EXPORT RoiPanel : public QWidget {
     Q_OBJECT
 
@@ -35,6 +36,7 @@ signals:
     void deleteRequested(const QString& name);
     void deleteAllRequested();
     void renameRequested(const QString& name, const QString& newName);
+    void colorRequested(const QString& name, const QColor& color);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
@@ -45,6 +47,7 @@ private:
     int rowOf(const QString& name) const;
     QString selectedName() const;
     void copyRows(bool all) const;
+    void chooseColor(int row);
 
     QTableWidget* table_ = nullptr;
 };

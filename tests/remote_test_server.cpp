@@ -11,6 +11,7 @@
 #include "fv/core/remote/TargetStore.h"
 
 #include <cstring>
+#include <initializer_list>
 #include <exception>
 #include <iostream>
 #include <string>
@@ -38,6 +39,28 @@ int main(int argc, char** argv) {
         RemoteServer server(store, {}, options);
         store.setListener([&](const std::string& t, TargetEvent e) { server.notifyTarget(t, e); });
         store.setRegionsListener([&](const std::string& t) { server.notifyRegions(t); });
+        // A stand-in for the application's plugins: "test.echo" returns its
+        // parameters and an array; "histogram.get" a fixed histogram in the
+        // histogram plugin's format.
+        store.setPluginHandler([](const std::string& plugin, const std::string& method,
+                                  const std::string& params) -> PluginResult {
+            const auto vector = [](const char* name, std::initializer_list<double> values) {
+                dip::Image image({values.size()}, 1, dip::DT_DFLOAT);
+                auto* p = static_cast<double*>(image.Origin());
+                for (double v : values) *p++ = v;
+                return LayerData{name, image, {}, {}, {}};
+            };
+            if (plugin.empty() && method == "list")
+                return {R"({"plugins":[{"id":"test","name":"Test","methods":["echo"]},)"
+                        R"({"id":"histogram","name":"Histogram","methods":["get"]}]})",
+                        {}};
+            if (plugin == "test" && method == "echo") return {params, {vector("ramp", {0, 1, 2})}};
+            if (plugin == "histogram" && method == "get")
+                return {R"({"source":"image","target":"t","plane":0,"bins":2,"low":0,"high":2,"log":true,)"
+                        R"("cumulative":false,"below":1,"above":0,"total":6})",
+                        {vector("edges", {0, 1, 2}), vector("counts", {3, 2})}};
+            throw RemoteError(RemoteError::Code::NotFound, "no plugin method " + plugin + "." + method);
+        });
 
         std::cout << server.connectionFilePath().string() << std::endl;
         std::string line;

@@ -1,0 +1,7 @@
+{
+  "id": "cutline",
+  "name": "Cut lines",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Draw lines on the image and plot the pixel values along them, optionally averaged over a width."
+}

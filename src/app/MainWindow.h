@@ -11,11 +11,15 @@
 #include <QRectF>
 
 #include <memory>
+#include <vector>
 
 class QAction;
+class QColor;
 class QDockWidget;
 class QLabel;
 class QListWidget;
+class QMenu;
+class QToolBar;
 
 namespace fv {
 class Metadata;
@@ -30,6 +34,9 @@ class HduList;
 class ImageView;
 class LayerPanel;
 class MetadataTable;
+class PluginHost;
+class PluginManager;
+struct PluginInfo;
 class RegionList;
 class RoiPanel;
 } // namespace fv::ui
@@ -60,12 +67,21 @@ public:
     /// first free default, "fvoyager", "fvoyager-2", ...).
     void startRemote(const QString& name, bool disabled);
 
+    /// Plugins found at start-up, loaded or not (docs/DESIGN.md §7).
+    const std::vector<ui::PluginInfo>& plugins() const;
+
 protected:
     void dragEnterEvent(QDragEnterEvent* event) override;
     void dropEvent(QDropEvent* event) override;
 
 private:
     void createMenus();
+    /// Loads the plugins and connects them to the window and the remote API.
+    void loadPlugins();
+    void showPlugins();
+    /// What the window shows, as plugins name it: the target or the file's
+    /// Python name, else the file name.
+    QString shownName() const;
     QWidget* createNavigationSelector();
     void showOpenDialog(bool asMosaic);
     void showAbout();
@@ -128,6 +144,7 @@ private:
     void removeRois(const QString& name);   ///< empty: all
     void convertToRois(const std::vector<fv::Region>& regions);
     void renameRoi(const QString& name, const QString& newName);
+    void setRoiColor(const QString& name, const QColor& color);
     bool multiLayer() const;
 
     ui::ImageView* imageView_ = nullptr;
@@ -143,6 +160,11 @@ private:
     ui::RoiPanel* roiPanel_ = nullptr;
     QDockWidget* roiDock_ = nullptr;
     QAction* roiToolAction_ = nullptr;
+    QMenu* toolsMenu_ = nullptr;
+    QToolBar* toolsBar_ = nullptr;
+    QMenu* viewMenu_ = nullptr;
+    ui::PluginHost* pluginHost_ = nullptr;
+    std::unique_ptr<ui::PluginManager> pluginManager_;
     std::vector<fv::Region> baseRegions_;   // the file's header/frame sections
     std::vector<io::UnreadableSection> baseUnreadable_;   // its *SEC keywords that cannot be drawn
     QAction* mosaicAction_ = nullptr;

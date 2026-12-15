@@ -15,6 +15,11 @@ add_library(fvui SHARED
   include/fv/ui/RegionList.h
   include/fv/ui/RegionOverlayItem.h
   include/fv/ui/RoiPanel.h
+  include/fv/ui/PlotNavigator.h
+  include/fv/ui/plugin/CanvasTool.h
+  include/fv/ui/plugin/Plugin.h
+  include/fv/ui/plugin/PluginHost.h
+  include/fv/ui/plugin/PluginManager.h
   BuildInfo.cpp
   CanvasView.cpp
   GradientEditor.cpp
@@ -26,7 +31,11 @@ add_library(fvui SHARED
   MetadataTable.cpp
   RegionList.cpp
   RegionOverlayItem.cpp
-  RoiPanel.cpp)
+  RoiPanel.cpp
+  PlotNavigator.cpp
+  plugin/CanvasTool.cpp
+  plugin/PluginHost.cpp
+  plugin/PluginManager.cpp)
 add_library(fv::ui ALIAS fvui)
 
 set_target_properties(fvui PROPERTIES
@@ -44,6 +53,8 @@ target_include_directories(fvui PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<BUILD_INTERFACE:${FV_UI_GENERATED_INCLUDE}>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+
+target_compile_definitions(fvui PRIVATE FV_PLUGIN_RELATIVE_DIRS="${FV_PLUGIN_RELATIVE_DIRS}")
 
 target_link_libraries(fvui
   PUBLIC

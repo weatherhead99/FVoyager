@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -20,6 +21,8 @@
 namespace fv::ui {
 
 namespace {
+
+constexpr int kColorRole = Qt::UserRole + 1;   // the ROI's colour, on the name cell
 
 enum Column { Name, XRange, YRange, Size, Count, Mean, Median, StdDev, Mad, Min, Max, Sum, ColumnCount };
 
@@ -55,6 +58,9 @@ RoiPanel::RoiPanel(QWidget* parent) : QWidget(parent) {
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     table_->setToolTip(tr("Draw ROIs with the ROI tool or Shift+drag on the image; right-click for more"));
     table_->installEventFilter(this);
+    connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int column) {
+        if (column == Name) chooseColor(row);
+    });
     connect(table_, &QTableWidget::itemSelectionChanged, this, [this] { emit roiSelected(selectedName()); });
 
     auto* layout = new QVBoxLayout(this);
@@ -120,6 +126,15 @@ void RoiPanel::fillRow(int row, const fv::Region& roi, const fv::RoiStats& stats
         item->setTextAlignment(c == Name ? Qt::AlignLeft | Qt::AlignVCenter : Qt::AlignRight | Qt::AlignVCenter);
     }
     table_->item(row, Name)->setIcon(swatch(roi));
+    table_->item(row, Name)->setData(kColorRole, QColor(roi.style.color.r, roi.style.color.g, roi.style.color.b));
+}
+
+void RoiPanel::chooseColor(int row) {
+    const QTableWidgetItem* item = table_->item(row, Name);
+    if (!item) return;
+    const QString name = item->text();
+    const QColor color = QColorDialog::getColor(item->data(kColorRole).value<QColor>(), this, tr("Colour of %1").arg(name));
+    if (color.isValid()) emit colorRequested(name, color);
 }
 
 int RoiPanel::rowOf(const QString& name) const {
@@ -165,9 +180,10 @@ void RoiPanel::contextMenuEvent(QContextMenuEvent* event) {
                 .trimmed();
         if (ok && !newName.isEmpty() && newName != name) emit renameRequested(name, newName);
     });
+    QAction* colour = menu.addAction(tr("Colour…"), this, [this, name] { chooseColor(rowOf(name)); });
     QAction* remove = menu.addAction(tr("Delete"), this, [this, name] { emit deleteRequested(name); });
     QAction* copy = menu.addAction(tr("Copy Row"), this, [this] { copyRows(false); });
-    for (QAction* a : {rename, remove, copy}) a->setEnabled(!name.isEmpty());
+    for (QAction* a : {rename, colour, remove, copy}) a->setEnabled(!name.isEmpty());
     menu.addSeparator();
     QAction* copyAll = menu.addAction(tr("Copy All Rows"), this, [this] { copyRows(true); });
     QAction* removeAll = menu.addAction(tr("Delete All ROIs"), this, [this] { emit deleteAllRequested(); });

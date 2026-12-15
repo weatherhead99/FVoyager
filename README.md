@@ -17,6 +17,7 @@ viewer or from Python. Next: multi-file mosaics (milestone 5). `--version` and
 ```bash
 fvoyager image.fits
 fvoyager --name lab2 --no-remote image.fits   # viewer name; no Python API
+fvoyager --list-plugins                        # which plugins load (and why not)
 ```
 
 - **Open:** File ▸ Open, drag a file onto the window, or pass it on the
@@ -50,7 +51,9 @@ fvoyager --name lab2 --no-remote image.fits   # viewer name; no Python API
   drawn dashed. `*SEC` keywords written in a non-standard form (e.g.
   numpy-style `[2:4105:1,51:1074:1]`) are listed greyed out; hover over
   them for the reason they are not drawn. Your choices are kept when
-  switching HDUs; right-click for Show all / Hide all, or right-click a
+  switching HDUs; right-click for Show all / Hide all. Double-click a row
+  (or right-click ▸ *Colour…*) to change its colour; the choice is kept by
+  name across HDUs (*Default Colour* undoes it). Right-click a
   row ▸ *Convert to ROI* to measure that section in the **ROIs** panel (and
   from Python). In a mosaic a row
   holds one section per layer and becomes one ROI each (`DATASEC_1`,
@@ -64,9 +67,39 @@ fvoyager --name lab2 --no-remote image.fits   # viewer name; no Python API
   (View ▸ ROIs, Ctrl+Shift+R) lists each ROI's position, size and
   statistics of the visible layers on the current plane (N, mean, median,
   std, MAD, min, max, sum; NaN and BLANK pixels are skipped), updating live
-  while you drag. Right-click a row to rename, delete or copy it (copied as
-  tab-separated text), or to delete all. ROIs belong to the target or file
+  while you drag. Right-click a row to rename, recolour, delete or copy it
+  (copied as tab-separated text), or to delete all; double-click its name
+  to change its colour (also from the Regions panel). Python sees the colour. ROIs belong to the target or file
   shown and are dropped when another file is opened.
+- **Cut lines** (plugin): press **L** (Tools ▸ Draw Cut Line) and drag to
+  draw a line; hold **Ctrl** to keep it horizontal or vertical. Ends snap to
+  pixel centres. The **Cut Lines** panel plots the values along every line
+  against the distance from its start; *Width* averages an odd number of
+  pixels across the line (shown as a dashed band) using the *Mean* or
+  *Median*. The list beside the plot has an *Image* and a *Plot* checkbox
+  per line to hide it on the image or drop its profile from the plot
+  (right-click for all at once); double-click a name or right-click ▸
+  *Colour…* to recolour it on both. Click a line to select it, drag an end to move it or the line
+  to shift it (Ctrl constrains these too), Delete removes it. Hovering the
+  plot marks the matching point on the image. Lines stay when another
+  image is shown and are re-measured on it.
+- **Histogram** (plugin): press **H** (Tools ▸ Histogram). Count the
+  *Whole image*, the *Visible area* or an ROI; bins *Auto*
+  (Freedman–Diaconis) or a number; range *Data range*, the *Display levels*
+  (marked by dashed lines) or *Manual*; *Log* count axis; *Cumulative*.
+  *Export…*
+  saves CSV, *Copy* puts tab-separated text on the clipboard. It follows
+  the image, plane, levels, view and ROIs as they change.
+- **Plot navigation** (cut-line and histogram plots): right-drag zooms
+  about the point you pressed (drag right / up to zoom in on the x / y
+  axis, left / down to zoom out), left-drag scrolls; double-click, or
+  right-click without dragging ▸ *Reset Zoom*, shows everything again. A
+  zoomed plot keeps its range as the data update. Prefer drawing a box?
+  Right-click ▸ *Rubber-Band Zoom*: then left-drag a box to zoom into it (a
+  thin box zooms one axis), right-drag scrolls, and right-click ▸ *Zoom
+  Back* undoes a box. The choice applies to all these plots and is saved.
+- **Plugins:** Help ▸ Plugins… lists the plugins found, their versions and
+  any loading errors. Extra plugin directories go in `FV_PLUGIN_PATH`.
 - **Settings:** File ▸ Settings… (Ctrl+,). *Live panning* (on by default)
   redraws the image while you drag; turn it off if panning very large
   zoomed-out images feels sluggish, and the view is moved as a snapshot and
@@ -131,6 +164,9 @@ print(v.frame().view())                    # centre, zoom, visible bounds, plane
 cube = v.frame("cube")
 cube.set_view(plane=10)                    # show plane 10 of a cube
 img = cube.data(plane=cube.view().plane)   # just the plane on screen (2-D)
+h = v.histogram(source="roi1", bins=100)   # the Histogram panel's data (and settings)
+# plt.stairs(h.counts, h.edges) plots it; also h.below, h.above, h.total, ...
+info, arrays = v.call_plugin("cutline", "get")   # any plugin method: JSON + arrays
 v.on("updated", lambda e: print(e.target)) # events, on a background thread
 for frame in camera:                       # live data: newer frames replace
     v.stream(frame, "camera")              # older ones the viewer has not shown
@@ -167,6 +203,13 @@ for frame in camera:                       # live data: newer frames replace
   key-based login). Viewers only listen on 127.0.0.1, and every request
   carries a per-viewer key from a user-only file, so other users cannot
   drive your viewer.
+- `histogram(**settings)` returns what the Histogram panel plots for the
+  window's current image and plane; settings given (`source` = "image",
+  "view" or an ROI name, `bins` = a number or "auto", `range` = "data",
+  "levels" or "manual", `low`/`high`, `log`, `cumulative`) change the
+  panel first. `v.plugins()` lists the plugins and the methods
+  `call_plugin()` reaches; `cutline.get` returns the drawn lines and their
+  profiles (`<name>.distance`, `.value`, `.x`, `.y`).
 - File ▸ Settings… can turn the API off.
 
 ## Building on Linux (distro packages)
@@ -309,6 +352,7 @@ proto/        Remote API schema (Protobuf)
 src/core/     fvcore — data model, I/O, processing, API (no Qt Widgets)
 src/ui/       fvui — Qwt canvas and widgets
 src/app/      fvoyager executable
+plugins/      bundled plugins (cut lines, histogram), loaded at run time
 python/       fvoyager Python client package (+ its tests)
 tests/        ctest tests
 docs/         Design document

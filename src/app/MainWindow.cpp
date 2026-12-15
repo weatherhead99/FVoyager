@@ -16,6 +16,8 @@
 #include "fv/ui/MetadataTable.h"
 #include "fv/ui/RegionList.h"
 #include "fv/ui/RoiPanel.h"
+#include "fv/ui/plugin/PluginHost.h"
+#include "fv/ui/plugin/PluginManager.h"
 
 #include <QAction>
 #include <QButtonGroup>
@@ -24,6 +26,7 @@
 #include <QLineEdit>
 #include <QRadioButton>
 #include <QApplication>
+#include <QDir>
 #include <QDockWidget>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -87,6 +90,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     regionDock_->hide();
     connect(regionList_, &ui::RegionList::regionsChanged, imageView_->canvas(), &ui::CanvasView::setRegions);
     connect(regionList_, &ui::RegionList::convertToRoisRequested, this, &MainWindow::convertToRois);
+    connect(regionList_, &ui::RegionList::roiColorRequested, this, &MainWindow::setRoiColor);
 
     layerPanel_ = new ui::LayerPanel(this);
     layerDock_ = new QDockWidget(tr("Layers"), this);
@@ -189,6 +193,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(roiPanel_, &ui::RoiPanel::deleteRequested, this, &MainWindow::removeRois);
     connect(roiPanel_, &ui::RoiPanel::deleteAllRequested, this, [this] { removeRois(QString()); });
     connect(roiPanel_, &ui::RoiPanel::renameRequested, this, &MainWindow::renameRoi);
+    connect(roiPanel_, &ui::RoiPanel::colorRequested, this, &MainWindow::setRoiColor);
     connect(imageView_, &ui::ImageView::dataChanged, this, &MainWindow::updateRoiStats);
 
     statusBar()->addPermanentWidget(createNavigationSelector());
@@ -201,11 +206,68 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     settings_ = AppSettings::load();
     applySettings();
     createMenus();
+    loadPlugins();
     statusBar()->showMessage(tr("Ready"));
     resize(1280, 860);
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow() {
+    // Before the widgets plugins added go away.
+    if (pluginManager_) pluginManager_->shutdown();
+}
+
+const std::vector<ui::PluginInfo>& MainWindow::plugins() const {
+    static const std::vector<ui::PluginInfo> none;
+    return pluginManager_ ? pluginManager_->plugins() : none;
+}
+
+void MainWindow::loadPlugins() {
+    ui::PluginHost::Backend backend;
+    backend.addDock = [this](QDockWidget* dock, Qt::DockWidgetArea area) {
+        addDockWidget(area, dock);
+        if (area == Qt::BottomDockWidgetArea) tabifyDockWidget(roiDock_, dock);
+        viewMenu_->addAction(dock->toggleViewAction());
+    };
+    backend.addToolAction = [this](QAction* action) {
+        toolsMenu_->addAction(action);
+        toolsBar_->addAction(action);
+    };
+    backend.rois = [this] { return remote_->currentRois(); };
+    backend.displayName = [this] { return shownName(); };
+    pluginHost_ = new ui::PluginHost(imageView_, std::move(backend), this);
+    pluginManager_ = std::make_unique<ui::PluginManager>(*pluginHost_);
+    pluginManager_->loadAll(ui::PluginManager::defaultSearchPaths());
+    // Python: viewer.call_plugin(...), viewer.histogram(...).
+    remote_->setPluginHandler([this](const std::string& plugin, const std::string& method, const std::string& params) {
+        return pluginHost_->callRemote(plugin, method, params);
+    });
+}
+
+void MainWindow::showPlugins() {
+    QString text;
+    if (plugins().empty()) text = tr("<p>No plugins were found.</p>");
+    for (const ui::PluginInfo& p : plugins()) {
+        text += QStringLiteral("<p><b>%1</b> %2<br>%3<br><small>%4</small>")
+                    .arg(p.name.toHtmlEscaped(), p.version.toHtmlEscaped(), p.description.toHtmlEscaped(),
+                         QDir::toNativeSeparators(p.path).toHtmlEscaped());
+        if (!p.loaded) text += tr("<br><font color=\"#c00\">Not loaded: %1</font>").arg(p.error.toHtmlEscaped());
+        text += QStringLiteral("</p>");
+    }
+    QStringList dirs;
+    for (const QString& d : ui::PluginManager::defaultSearchPaths()) dirs << QDir::toNativeSeparators(d).toHtmlEscaped();
+    text += tr("<p><small>Searched: %1. Set FV_PLUGIN_PATH to add directories.</small></p>")
+                .arg(dirs.isEmpty() ? tr("(no plugin directory found)") : dirs.join(QStringLiteral(", ")));
+    QMessageBox box(QMessageBox::Information, tr("Plugins"), text, QMessageBox::Ok, this);
+    box.setTextFormat(Qt::RichText);
+    box.exec();
+}
+
+QString MainWindow::shownName() const {
+    if (fileShown())
+        return filePythonName_.isEmpty() ? QFileInfo(QString::fromStdString(file_->path())).fileName() : filePythonName_;
+    if (const remote::Target* t = remote_->displayedTarget()) return QString::fromStdString(t->name);
+    return {};
+}
 
 QWidget* MainWindow::createNavigationSelector() {
     auto* box = new QWidget(this);
@@ -253,7 +315,7 @@ void MainWindow::createMenus() {
     QAction* quit = file->addAction(tr("&Quit"), this, &QWidget::close);
     quit->setShortcut(QKeySequence::Quit);
 
-    QMenu* tools = menuBar()->addMenu(tr("&Tools"));
+    QMenu* tools = toolsMenu_ = menuBar()->addMenu(tr("&Tools"));
     roiToolAction_ = tools->addAction(tr("Draw &ROI"));
     roiToolAction_->setCheckable(true);
     roiToolAction_->setShortcut(QKeySequence(Qt::Key_R));
@@ -264,11 +326,11 @@ void MainWindow::createMenus() {
         const QSignalBlocker blocker(roiToolAction_);
         roiToolAction_->setChecked(on);
     });
-    QToolBar* toolsBar = addToolBar(tr("Tools"));
+    QToolBar* toolsBar = toolsBar_ = addToolBar(tr("Tools"));
     toolsBar->setObjectName(QStringLiteral("toolsToolBar"));
     toolsBar->addAction(roiToolAction_);
 
-    QMenu* view = menuBar()->addMenu(tr("&View"));
+    QMenu* view = viewMenu_ = menuBar()->addMenu(tr("&View"));
     QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
     view->addSeparator();
@@ -303,8 +365,10 @@ void MainWindow::createMenus() {
     QAction* showHeader = headerDock_->toggleViewAction();
     showHeader->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
     view->addAction(showHeader);
+    view->addSeparator();   // plugin docks follow
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
+    help->addAction(tr("&Plugins…"), this, &MainWindow::showPlugins);
     help->addAction(tr("&About FVoyager"), this, &MainWindow::showAbout);
     help->addAction(tr("About &Qt"), qApp, &QApplication::aboutQt);
     updateModeActions();
@@ -828,6 +892,7 @@ void MainWindow::refreshRegions() {
     regionList_->setRegions(std::move(regions));   // -> canvas
     if (!regionList_->regions().empty()) regionDock_->show();
     updateRoiStats();
+    if (pluginHost_) pluginHost_->notifyRoisChanged();
 }
 
 void MainWindow::updateRoiStats() {
@@ -901,6 +966,24 @@ void MainWindow::convertToRois(const std::vector<fv::Region>& regions) {
                                      .arg(QString::fromStdString(regions.front().name)), 5000);
     }
     refreshRegions();
+}
+
+void MainWindow::setRoiColor(const QString& name, const QColor& color) {
+    for (fv::Region roi : remote_->currentRois()) {
+        if (QString::fromStdString(roi.name) != name) continue;
+        roi.style.color = fv::Rgba{static_cast<std::uint8_t>(color.red()), static_cast<std::uint8_t>(color.green()),
+                                   static_cast<std::uint8_t>(color.blue()), 255};
+        // The store reads the default region colour (pure green) as "keep the
+        // current one"; one step off is indistinguishable on screen.
+        if (roi.style.color == fv::RegionStyle{}.color) roi.style.color.r = 1;
+        try {
+            remote_->setRoi(roi);   // Python sees the colour too
+        } catch (const remote::RemoteError& e) {
+            statusBar()->showMessage(QString::fromStdString(e.what()), 5000);
+        }
+        refreshRegions();
+        return;
+    }
 }
 
 void MainWindow::renameRoi(const QString& name, const QString& newName) {

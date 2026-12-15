@@ -205,6 +205,20 @@ std::vector<LayerData> RemoteClient::roiData(const std::string& target, const st
     return decodeLayers(r.data().arrays(), buffers, 0);
 }
 
+PluginResult RemoteClient::callPlugin(const std::string& plugin, const std::string& method,
+                                      const std::string& paramsJson) {
+    fvpb::Request req;
+    req.mutable_call_plugin()->set_plugin(plugin);
+    req.mutable_call_plugin()->set_method(method);
+    req.mutable_call_plugin()->set_params_json(paramsJson);
+    std::vector<zmq::message_t> buffers;
+    const fvpb::Reply r = impl_->call(req, {}, &buffers);
+    PluginResult result;
+    result.json = r.plugin().result_json();
+    result.arrays = decodeLayers(r.plugin().arrays(), buffers, 0);
+    return result;
+}
+
 ViewState RemoteClient::view(const std::string& target) {
     fvpb::Request req;
     req.mutable_get_view()->set_target(target);

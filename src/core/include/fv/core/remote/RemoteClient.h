@@ -61,6 +61,7 @@ public:
     std::vector<LayerData> roiData(const std::string& target, const std::string& roi,
                                    std::optional<std::size_t> plane = std::nullopt);
     ViewState view(const std::string& target = {});
+    PluginResult callPlugin(const std::string& plugin, const std::string& method, const std::string& paramsJson = "{}");
     /// Returns the view after the change.
     ViewState setView(const ViewCommand& command);
     RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane = 0);

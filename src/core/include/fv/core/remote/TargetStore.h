@@ -81,6 +81,11 @@ public:
     };
     void setWindowView(WindowView view) { windowView_ = std::move(view); }
 
+    /// Handles callPlugin (the application's plugins); unset: Unsupported.
+    using PluginHandler = std::function<PluginResult(const std::string& plugin, const std::string& method,
+                                                     const std::string& paramsJson)>;
+    void setPluginHandler(PluginHandler handler) { pluginHandler_ = std::move(handler); }
+
     /// Places the layers of a show command: explicit transforms if any
     /// layer has one (or layout "explicit"), else "grid", "detsec" or
     /// automatic (identity for one layer, DETSEC if the metadata allows,
@@ -107,6 +112,8 @@ public:
     std::vector<LayerData> roiData(const std::string& target, const std::string& roi,
                                    std::optional<std::size_t> plane = std::nullopt) override;
     RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane) override;
+    PluginResult callPlugin(const std::string& plugin, const std::string& method,
+                            const std::string& paramsJson) override;
 
 protected:
     /// The target a request names: `name`, or the displayed one if empty.
@@ -133,6 +140,7 @@ private:
     RegionsListener regionsListener_;
     WindowFrameSource windowFrameSource_;
     WindowView windowView_;
+    PluginHandler pluginHandler_;
     std::vector<Region> fileRois_;   ///< ROIs of the window's file
 };
 

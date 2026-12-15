@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import threading
 import time
 import traceback
@@ -26,6 +27,8 @@ __all__ = [
     "TargetInfo",
     "View",
     "Event",
+    "Histogram",
+    "PluginInfo",
     "Viewer",
     "Target",
     "connect",
@@ -184,6 +187,40 @@ class View:
             int(v.plane),
             int(v.planes),
         )
+
+
+@dataclass
+class Histogram:
+    """The histogram plotted in the viewer's Histogram panel (plugin
+    "histogram"). `counts[i]` is the number of values in
+    [edges[i], edges[i+1]) (the last bin includes its upper edge); with
+    `cumulative`, the running total including `below`."""
+
+    edges: np.ndarray
+    counts: np.ndarray
+    source: str          # "image", "view" or "roi:<name>"
+    target: str          # what the window shows
+    plane: int
+    low: float
+    high: float
+    range: str           # "data", "levels" or "manual"
+    log: bool            # the plot's count axis (the counts are not logged)
+    cumulative: bool
+    below: int           # values < low
+    above: int           # values > high
+    total: int           # all values counted, below and above included
+    error: str = ""      # why it is empty, e.g. no ROI of that name
+
+    @property
+    def centers(self) -> np.ndarray:
+        return 0.5 * (self.edges[:-1] + self.edges[1:])
+
+
+@dataclass
+class PluginInfo:
+    id: str
+    name: str
+    methods: List[str]
 
 
 @dataclass
@@ -370,6 +407,60 @@ class Viewer:
         viewer (Remote Targets ▸ Set Python Name…) is reachable by that name.
         Files are read-only: data(), layers() and regions()."""
         return Target(self, name)
+
+    # --- plugins ------------------------------------------------------------------
+
+    def call_plugin(self, plugin: str, method: str, **params: Any) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
+        """Calls a method a viewer plugin offers (see plugins()). Parameters
+        go as JSON; returns the reply's JSON object and its named arrays
+        (empty arrays may be left out)."""
+        request = pb.Request()
+        request.call_plugin.plugin = plugin
+        request.call_plugin.method = method
+        request.call_plugin.params_json = json.dumps(params)
+        reply, frames = self._call(request)
+        headers = reply.plugin.arrays
+        if len(frames) != len(headers):
+            raise FVoyagerError("internal", "reply has a different number of headers and buffers")
+        result = json.loads(reply.plugin.result_json or "{}")
+        return result, {h.name: arrays.decode(h, f.buffer).data for h, f in zip(headers, frames)}
+
+    def plugins(self) -> List[PluginInfo]:
+        """Plugins loaded in the viewer and the methods call_plugin() reaches."""
+        result, _ = self.call_plugin("", "list")
+        return [PluginInfo(p["id"], p.get("name", p["id"]), list(p.get("methods", []))) for p in result["plugins"]]
+
+    def histogram(self, **settings: Any) -> Histogram:
+        """The histogram the viewer's Histogram panel plots. Settings, if
+        given, change the panel first:
+
+        source      "image" (all pixels shown), "view" (the visible area) or
+                    an ROI name
+        bins        a count, or "auto" (Freedman-Diaconis)
+        range       "data", "levels" (the display levels) or "manual"
+        low, high   the range binned (implies range="manual")
+        log         logarithmic count axis in the plot
+        cumulative  running totals
+
+        Values are those of the plane on screen; NaN and blank pixels are
+        left out."""
+        result, data = self.call_plugin("histogram", "get", **settings)
+        return Histogram(
+            edges=data.get("edges", np.empty(0)),
+            counts=data.get("counts", np.empty(0)),
+            source=result["source"],
+            target=result["target"],
+            plane=int(result["plane"]),
+            low=float(result["low"]),
+            high=float(result["high"]),
+            range=result.get("range", ""),
+            log=bool(result.get("log", False)),
+            cumulative=bool(result["cumulative"]),
+            below=int(result["below"]),
+            above=int(result["above"]),
+            total=int(result["total"]),
+            error=result.get("error", ""),
+        )
 
     # --- events -------------------------------------------------------------------
 

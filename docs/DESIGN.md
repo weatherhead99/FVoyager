@@ -256,22 +256,56 @@ console, node editor, plugin panels.
 
 ## 7. Plugins
 
-`fvcore` + `fvui` are shared libraries shipped with headers and a CMake
-package config (the plugin SDK). Plugins are shared libraries loaded with
-`QPluginLoader` implementing versioned interfaces:
+`fvcore` + `fvui` are shared libraries shipped with headers (the plugin
+SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
+`QPluginLoader`.
 
-| Interface | Purpose |
-|---|---|
-| `IPanelPlugin` | Dock widget; receives a context (current frame, cursor, selection signals) |
-| `ICanvasTool` | Interactive canvas tools: cut lines, ROIs, markers; draws overlays, receives mouse events |
-| `IProcessor` | `dip::Image`(s) in → out, with a parameter schema; becomes a graph node and API/Python callable |
-| `ILayoutProvider` | Mosaic layout definitions |
-| `IImageSource` | Additional file formats / data sources |
-
-- The histogram and cut-line tools are implemented as plugins to dogfood the
-  API.
-- An API version is checked at load time. On Windows plugins must be built
-  with the same compiler, Qt and DIPlib as the application (SDK requirement).
+- **One interface**, `fv::ui::Plugin` (`fv/ui/plugin/Plugin.h`, IID
+  `org.fvoyager.Plugin/1`): `initialize(PluginHost&)` and `shutdown()`. A
+  plugin registers whatever it provides through the host instead of
+  implementing one interface per kind; processors, layout providers and
+  image sources will become further `PluginHost::add…` calls.
+- **Metadata** (the JSON file named in `Q_PLUGIN_METADATA`): `id`, `name`,
+  `version`, `description`, `apiVersion`. The loader reads it without
+  loading the code and refuses a wrong IID, an `apiVersion` other than
+  `fv::ui::kPluginApiVersion` (1), a missing or duplicate id. Failures are
+  logged and listed in Help ▸ Plugins…; `fvoyager --list-plugins` prints
+  them (exit 1 if any failed).
+- **Search path:** `$FV_PLUGIN_PATH` (':'-separated; ';' on Windows), then
+  relative to the executable: `../lib/fvoyager/plugins` (build tree and
+  installs; `../lib64/…` too), `plugins` on Windows. The first plugin with
+  a given id wins. Libraries are never unloaded.
+- **PluginHost** (`fv/ui/plugin/PluginHost.h`): what is shown (frame,
+  plane, visible rectangle, ROIs, a display name) with signals
+  (`dataChanged`, `displayChanged`, `viewChanged`, `roisChanged`,
+  `cursorMoved`), and places to add things: `addDock` (listed in View,
+  tabbed with the ROIs dock at the bottom), `addToolAction` (Tools menu and
+  toolbar), `addCanvasTool`, `addRemoteMethod`.
+- **Canvas tools** (`fv::ui::CanvasTool`): mouse/key handlers and an overlay
+  `draw` in frame coordinates. At most one tool is *active* (it gets
+  presses on empty canvas; activating it ends the ROI tool and vice versa).
+  Press order: the active tool, then Shift+drag ROI drawing, then the other
+  tools (so existing cut lines stay editable), then ROI editing and panning.
+  Esc cancels a tool's drag; the wheel is blocked during one.
+- **Remote methods:** `call_plugin {plugin, method, params_json}` →
+  `PluginReply {result_json, arrays}` (named arrays, as `get_data`);
+  plugin `""` method `list` lists plugins and their methods. Without a
+  handler (test server, headless) the request is `UNSUPPORTED`.
+- **Plot navigation:** `fv::ui::PlotNavigator` gives any QwtPlot the
+  levels histogram's mouse handling (right-drag zoom about the press point,
+  per axis; left-drag scroll; right-click menu with Reset Zoom; double-click
+  reset), working through the scale maps so log axes zoom evenly. A
+  rubber-band mode (box zoom with a Zoom Back history, right-drag scroll)
+  is chosen from the same menu; the mode is global and saved
+  (`plots/navigation` in QSettings).
+- **Bundled plugins** (`plugins/`, `fv_add_plugin()` in
+  `cmake/FVPlugins.cmake`, `FV_BUILD_PLUGINS`): *cutline* and *histogram*,
+  written against the SDK only. Measurements live in fvcore
+  (`fv/core/Analysis.h`: `frameValues`, `valueHistogram`, `autoBinCount`,
+  `lineProfile`) so the remote API and later processors can share them.
+- On Windows plugins must be built with the same compiler, Qt and DIPlib as
+  the application. The SDK is not yet exported as a CMake package for
+  out-of-tree plugins (see §12).
 
 ## 8. Remote API
 
@@ -463,7 +497,10 @@ tests/
    (ZTF, DEIMOS at full resolution) stay interactive. *(Formerly "3c".)*
 7. Embedded Python console + PyDIP.
 8. HDF5 loader and dataset browser.
-9. Plugin SDK; histogram and cut-line plugins.
+9. Plugin SDK; histogram and cut-line plugins. *(Started early, after
+   milestone 4: SDK, loader, cut lines and histogram written; see §7.
+   Instrument, layout and processor plugin kinds follow with milestones 5
+   and 10.)*
 10. Processing graph core + executor; node editor UI.
 
 ### Milestone 2 implementation notes
@@ -587,6 +624,10 @@ tests/
   polygon, line cuts).
 
 ## 12. Open items
+
+- Plugins: export the SDK as a CMake package (`find_package(FVoyager)`) for
+  out-of-tree plugins; cut-line drawing/editing from Python; plugin
+  settings saved between runs.
 
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; non-rectangular ROIs; ship the Python client on PyPI.

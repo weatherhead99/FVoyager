@@ -61,6 +61,9 @@ public:
     /// Pending updates are shown first, so a view set right after show()
     /// applies to that target.
     void setWindowView(std::function<remote::ViewState()> get, std::function<void(const remote::ViewCommand&)> set);
+    /// Runs clients' plugin calls (PluginHost::callRemote); pending updates
+    /// are shown first, so a call right after show() sees that target.
+    void setPluginHandler(remote::TargetStore::PluginHandler handler);
     /// A view a client set while the target was not on screen; cleared.
     std::optional<remote::ViewCommand> takePendingView(const std::string& target);
 

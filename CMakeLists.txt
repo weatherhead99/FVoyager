@@ -29,10 +29,12 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 option(FV_BUILD_TESTS "Build FVoyager tests" ON)
 option(FV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(FV_BUILD_PLUGINS "Build the bundled plugins (cut lines, histogram)" ON)
 
 include(FVCompilerOptions)
 include(FVDependencies)
 include(FVProtobuf)
+include(FVPlugins)
 
 # --- Targets -----------------------------------------------------------------
 
@@ -40,6 +42,9 @@ add_subdirectory(proto)
 add_subdirectory(src/core)
 add_subdirectory(src/ui)
 add_subdirectory(src/app)
+if(FV_BUILD_PLUGINS)
+  add_subdirectory(plugins)
+endif()
 
 if(FV_BUILD_TESTS)
   enable_testing()

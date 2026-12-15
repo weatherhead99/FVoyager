@@ -1,0 +1,7 @@
+{
+  "id": "histogram",
+  "name": "Histogram",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Value histogram of the image, the visible area or an ROI, with bin and range control, CSV export and Python access."
+}

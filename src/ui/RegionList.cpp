@@ -1,6 +1,7 @@
 #include "fv/ui/RegionList.h"
 
 #include <QBrush>
+#include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QFont>
 #include <QPalette>
@@ -48,6 +49,10 @@ RegionList::RegionList(QWidget* parent) : QTreeWidget(parent) {
                   "Dashed: sections in another coordinate frame (e.g. DETSEC, the detector),\n"
                   "drawn in this image's pixels for reference."));
 
+    connect(this, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int) {
+        const auto row = static_cast<std::size_t>(indexOfTopLevelItem(item));
+        if (row < names_.size()) chooseColor(row);
+    });
     connect(this, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
         if (column != Name) return;
         const auto row = static_cast<std::size_t>(indexOfTopLevelItem(item));
@@ -59,10 +64,13 @@ RegionList::RegionList(QWidget* parent) : QTreeWidget(parent) {
 
 void RegionList::setRegions(std::vector<fv::Region> regions) {
     regions_ = std::move(regions);
+    originalColors_.clear();
     for (fv::Region& r : regions_) {
         const auto chosen = chosenVisibility_.find(r.name);
         if (chosen != chosenVisibility_.end()) r.visible = chosen->second;
+        originalColors_.push_back(r.style.color);
     }
+    applyColors();
     rebuild();
     emit regionsChanged(regions_);
 }
@@ -168,13 +176,50 @@ void RegionList::setAllVisible(bool visible) {
     emit regionsChanged(regions_);
 }
 
+void RegionList::applyColors() {
+    for (std::size_t i = 0; i < regions_.size(); ++i) {
+        fv::Region& r = regions_[i];
+        if (r.source == fv::kRoiSource) continue;
+        const auto chosen = chosenColor_.find(r.name);
+        r.style.color = chosen != chosenColor_.end() ? chosen->second : originalColors_[i];
+    }
+}
+
+void RegionList::chooseColor(std::size_t row) {
+    if (row >= names_.size()) return;
+    const std::string name = names_[row];
+    const auto first = std::find_if(regions_.begin(), regions_.end(), [&](const fv::Region& r) { return r.name == name; });
+    if (first == regions_.end()) return;
+    const fv::Rgba c = first->style.color;
+    const QColor color = QColorDialog::getColor(QColor(c.r, c.g, c.b), this,
+                                                tr("Colour of %1").arg(QString::fromStdString(name)));
+    if (!color.isValid()) return;
+    if (first->source == fv::kRoiSource) {
+        emit roiColorRequested(QString::fromStdString(name), color);
+        return;
+    }
+    chosenColor_[name] = fv::Rgba{static_cast<std::uint8_t>(color.red()), static_cast<std::uint8_t>(color.green()),
+                                  static_cast<std::uint8_t>(color.blue()), 255};
+    applyColors();
+    rebuild();
+    emit regionsChanged(regions_);
+}
+
+void RegionList::resetColor(const std::string& name) {
+    chosenColor_.erase(name);
+    applyColors();
+    rebuild();
+    emit regionsChanged(regions_);
+}
+
 void RegionList::contextMenuEvent(QContextMenuEvent* event) {
     QMenu menu(this);
     // The row under the pointer (the event comes from the viewport).
     std::vector<fv::Region> rowRegions;
     QString rowName;
+    std::size_t row = names_.size();
     if (QTreeWidgetItem* item = itemAt(event->pos())) {
-        const auto row = static_cast<std::size_t>(indexOfTopLevelItem(item));
+        row = static_cast<std::size_t>(indexOfTopLevelItem(item));
         if (row < names_.size()) {
             rowName = QString::fromStdString(names_[row]);
             for (const fv::Region& r : regions_)
@@ -187,6 +232,10 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
         QAction* convert = menu.addAction(text, this, [this, rowRegions] { emit convertToRoisRequested(rowRegions); });
         convert->setEnabled(!rowRegions.empty());
         if (rowRegions.empty()) convert->setToolTip(tr("Already an ROI"));
+        menu.addAction(tr("Colour…"), this, [this, row] { chooseColor(row); });
+        const std::string name = rowName.toStdString();
+        if (chosenColor_.count(name))
+            menu.addAction(tr("Default Colour"), this, [this, name] { resetColor(name); });
         menu.addSeparator();
     }
     menu.addAction(tr("Show all"), this, [this] { setAllVisible(true); })->setEnabled(!regions_.empty());

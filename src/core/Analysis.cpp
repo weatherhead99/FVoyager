@@ -1,0 +1,151 @@
+#include "fv/core/Analysis.h"
+
+#include "fv/core/ImagePlane.h"
+#include "fv/core/Roi.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace fv {
+
+std::vector<double> frameValues(const Frame& frame, std::size_t plane, const std::optional<Region>& area) {
+    std::vector<double> values;
+    for (const Layer& layer : frame.layers()) {
+        if (!layer.visible || !layer.document || plane >= layer.document->planeCount()) continue;
+        const PixelRect p = area ? layerPixelsInside(layer, *area) : layer.shownPixels();
+        if (p.empty()) continue;
+        const PlaneView view = planeView(*layer.document, plane);
+        values.reserve(values.size() + static_cast<std::size_t>(p.width() * p.height()));
+        for (long long y = p.y0; y <= p.y1; ++y)
+            for (long long x = p.x0; x <= p.x1; ++x)
+                if (const auto v = sampleAt(view, static_cast<std::size_t>(x), static_cast<std::size_t>(y));
+                    v && std::isfinite(*v))
+                    values.push_back(*v);
+    }
+    return values;
+}
+
+ValueHistogram valueHistogram(const std::vector<double>& values, double low, double high, std::size_t bins,
+                              bool cumulative) {
+    ValueHistogram h;
+    h.total = values.size();
+    h.cumulative = cumulative;
+    if (bins == 0 || !(low < high) || !std::isfinite(low) || !std::isfinite(high)) return h;
+    h.edges.resize(bins + 1);
+    const double width = (high - low) / static_cast<double>(bins);
+    for (std::size_t i = 0; i <= bins; ++i) h.edges[i] = low + width * static_cast<double>(i);
+    h.edges.back() = high;
+    std::vector<std::uint64_t> counts(bins, 0);
+    for (double v : values) {
+        if (v < low) {
+            ++h.below;
+        } else if (v > high) {
+            ++h.above;
+        } else {
+            auto i = static_cast<std::size_t>((v - low) / width);
+            counts[std::min(i, bins - 1)] += 1;
+        }
+    }
+    h.counts.resize(bins);
+    double running = cumulative ? static_cast<double>(h.below) : 0.0;
+    for (std::size_t i = 0; i < bins; ++i) {
+        if (cumulative) {
+            running += static_cast<double>(counts[i]);
+            h.counts[i] = running;
+        } else {
+            h.counts[i] = static_cast<double>(counts[i]);
+        }
+    }
+    return h;
+}
+
+std::size_t autoBinCount(const std::vector<double>& values, double low, double high) {
+    constexpr std::size_t kDefault = 64;
+    std::vector<double> inside;
+    inside.reserve(values.size());
+    for (double v : values)
+        if (v >= low && v <= high) inside.push_back(v);
+    if (inside.size() < 2 || !(low < high)) return kDefault;
+    const auto at = [&](double q) {
+        const auto k = static_cast<std::size_t>(q * static_cast<double>(inside.size() - 1));
+        std::nth_element(inside.begin(), inside.begin() + static_cast<std::ptrdiff_t>(k), inside.end());
+        return inside[k];
+    };
+    const double q1 = at(0.25);
+    const double q3 = at(0.75);
+    const double iqr = q3 - q1;
+    if (!(iqr > 0.0)) return kDefault;
+    const double width = 2.0 * iqr / std::cbrt(static_cast<double>(inside.size()));
+    const double bins = std::ceil((high - low) / width);
+    return static_cast<std::size_t>(std::clamp(bins, 8.0, 4096.0));
+}
+
+LineProfile lineProfile(const Frame& frame, std::size_t plane, double x0, double y0, double x1, double y1,
+                        double width, ProfileReduce reduce) {
+    LineProfile out;
+    // One plane view per layer, made on first use.
+    std::vector<std::optional<PlaneView>> views(frame.layers().size());
+    const auto sample = [&](double fx, double fy) -> std::optional<double> {
+        const auto hit = frame.hitTest(fx, fy);
+        if (!hit) return std::nullopt;
+        const Layer& layer = frame.layers()[hit->layer];
+        if (plane >= layer.document->planeCount()) return std::nullopt;
+        auto& view = views[hit->layer];
+        if (!view) view = planeView(*layer.document, plane);
+        const auto v = sampleAt(*view, static_cast<std::size_t>(hit->pixelX), static_cast<std::size_t>(hit->pixelY));
+        if (!v || !std::isfinite(*v)) return std::nullopt;
+        return v;
+    };
+
+    const double dx = x1 - x0;
+    const double dy = y1 - y0;
+    const double length = std::hypot(dx, dy);
+    const auto steps = static_cast<std::size_t>(std::llround(length));
+    const std::size_t n = steps + 1;
+    // Unit normal (any direction for a point).
+    const double nx = length > 0.0 ? -dy / length : 0.0;
+    const double ny = length > 0.0 ? dx / length : 1.0;
+    auto across = static_cast<long long>(std::floor(std::max(width, 1.0)));
+    if (across % 2 == 0) across -= 1;
+    const long long half = across / 2;
+
+    out.distance.resize(n);
+    out.x.resize(n);
+    out.y.resize(n);
+    out.value.resize(n);
+    out.count.resize(n);
+    std::vector<double> buffer;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double t = steps == 0 ? 0.0 : static_cast<double>(i) / static_cast<double>(steps);
+        const double px = x0 + t * dx;
+        const double py = y0 + t * dy;
+        buffer.clear();
+        for (long long k = -half; k <= half; ++k)
+            if (const auto v = sample(px + static_cast<double>(k) * nx, py + static_cast<double>(k) * ny))
+                buffer.push_back(*v);
+        double value = std::numeric_limits<double>::quiet_NaN();
+        if (!buffer.empty()) {
+            if (reduce == ProfileReduce::Median) {
+                const std::size_t mid = buffer.size() / 2;
+                std::nth_element(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(mid), buffer.end());
+                value = buffer[mid];
+                if (buffer.size() % 2 == 0)
+                    value = 0.5 * (value + *std::max_element(buffer.begin(),
+                                                             buffer.begin() + static_cast<std::ptrdiff_t>(mid)));
+            } else {
+                double sum = 0.0;
+                for (double v : buffer) sum += v;
+                value = sum / static_cast<double>(buffer.size());
+            }
+        }
+        out.distance[i] = t * length;
+        out.x[i] = px;
+        out.y[i] = py;
+        out.value[i] = value;
+        out.count[i] = static_cast<std::uint32_t>(buffer.size());
+    }
+    return out;
+}
+
+} // namespace fv

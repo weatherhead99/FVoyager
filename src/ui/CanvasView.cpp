@@ -2,6 +2,7 @@
 
 #include "fv/ui/ImageLayerItem.h"
 #include "fv/ui/RegionOverlayItem.h"
+#include "fv/ui/plugin/CanvasTool.h"
 
 #include "fv/core/Roi.h"
 
@@ -10,7 +11,9 @@
 #include <QResizeEvent>
 #include <QTimer>
 #include <QWheelEvent>
+#include <QPainter>
 #include <qwt_plot_canvas.h>
+#include <qwt_plot_item.h>
 #include <qwt_plot_panner.h>
 #include <qwt_plot_textlabel.h>
 #include <qwt_scale_div.h>
@@ -47,6 +50,23 @@ Qt::CursorShape roiCursor(int handle) {
 }
 } // namespace
 
+/// Draws the plugin tools' overlays above regions and ROIs.
+class CanvasView::ToolOverlayItem : public QwtPlotItem {
+public:
+    explicit ToolOverlayItem(const CanvasView* view) : view_(view) { setZ(20.0); }
+    void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap, const QRectF&) const override {
+        for (const QPointer<CanvasTool>& tool : view_->tools_) {
+            if (!tool) continue;
+            painter->save();
+            tool->draw(painter, xMap, yMap);
+            painter->restore();
+        }
+    }
+
+private:
+    const CanvasView* view_;
+};
+
 CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
     setCanvasBackground(Qt::black);
     setAxisTitle(QwtAxis::XBottom, tr("x [px]"));
@@ -56,6 +76,8 @@ CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
 
     regions_ = new RegionOverlayItem;
     regions_->attach(this);
+    toolOverlay_ = new ToolOverlayItem(this);
+    toolOverlay_->attach(this);
 
     QwtText text(tr("No image loaded — File ▸ Open, or drop a FITS file here"));
     text.setColor(Qt::gray);
@@ -111,8 +133,56 @@ void CanvasView::setRegions(std::vector<fv::Region> regions) {
     replot();
 }
 
+void CanvasView::addTool(CanvasTool* tool) {
+    if (!tool || std::find(tools_.begin(), tools_.end(), tool) != tools_.end()) return;
+    tool->canvas_ = this;
+    tools_.emplace_back(tool);
+    connect(tool, &QObject::destroyed, this, [this] {
+        tools_.erase(std::remove_if(tools_.begin(), tools_.end(), [](const QPointer<CanvasTool>& t) { return !t; }),
+                     tools_.end());
+    });
+    updateOverlay();
+}
+
+void CanvasView::setActiveTool(CanvasTool* tool) {
+    if (tool == activeTool_) return;
+    if (tool) setRoiTool(false);
+    CanvasTool* previous = activeTool_;
+    activeTool_ = tool;
+    if (previous) {
+        previous->active_ = false;
+        emit previous->activeChanged(false);
+    }
+    if (tool) {
+        tool->active_ = true;
+        emit tool->activeChanged(true);
+    }
+    canvas()->setCursor(tool ? Qt::CrossCursor : Qt::ArrowCursor);
+    emit activeToolChanged(tool);
+}
+
+void CanvasView::updateOverlay() {
+    if (replotQueued_) return;
+    replotQueued_ = true;
+    QTimer::singleShot(0, this, [this] {
+        replotQueued_ = false;
+        replot();
+    });
+}
+
+CanvasMouseEvent CanvasView::mouseEvent(const QMouseEvent* mouse) const {
+    CanvasMouseEvent e;
+    e.screen = mouse->position();
+    e.frame = toFrame(e.screen);
+    e.button = mouse->button();
+    e.buttons = mouse->buttons();
+    e.modifiers = mouse->modifiers();
+    return e;
+}
+
 void CanvasView::setRoiTool(bool on) {
     if (on == roiTool_) return;
+    if (on) setActiveTool(nullptr);
     roiTool_ = on;
     canvas()->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
     emit roiToolChanged(on);
@@ -275,6 +345,7 @@ void CanvasView::setViewRect(const QRectF& rect) {
 void CanvasView::setView(double xMin, double xMax, double yMin, double yMax, bool deferred) {
     setAxisScale(QwtAxis::XBottom, xMin, xMax);
     setAxisScale(QwtAxis::YLeft, yMin, yMax);
+    emit viewChanged();
     if (!deferred) {
         replot();
         return;
@@ -320,7 +391,24 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
         auto* mouse = static_cast<QMouseEvent*>(event);
-        if (roiDrag_) return true;   // another button during an ROI drag
+        if (roiDrag_ || toolDrag_) return true;   // another button during a drag
+        if (!pan_ && !dragZoom_) {
+            // Plugin tools: the active one first; others after Shift+drag (ROIs).
+            const CanvasMouseEvent e = mouseEvent(mouse);
+            const bool shift = mouse->modifiers() & Qt::ShiftModifier;
+            std::vector<CanvasTool*> order;
+            if (activeTool_) order.push_back(activeTool_);
+            if (!(shift && mouse->button() == Qt::LeftButton))
+                for (auto it = tools_.rbegin(); it != tools_.rend(); ++it)
+                    if (*it && *it != activeTool_) order.push_back(*it);
+            for (CanvasTool* tool : order) {
+                if (tool->mousePress(e)) {
+                    toolDrag_ = tool;
+                    toolDragButton_ = mouse->button();
+                    return true;
+                }
+            }
+        }
         if (mouse->button() == Qt::LeftButton && !pan_ && !dragZoom_) {
             const QPointF pos = mouse->position();
             RoiHit hit;
@@ -364,6 +452,12 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
     case QEvent::MouseMove: {
         auto* mouse = static_cast<QMouseEvent*>(event);
         const QPointF pos = mouse->position();
+        if (toolDrag_) {
+            const CanvasMouseEvent e = mouseEvent(mouse);
+            toolDrag_->mouseMove(e);
+            emit cursorMoved(e.frame);
+            return true;
+        }
         if (roiDrag_) {
             const QPointF p = toFrame(pos);
             fv::Region r = roiDrag_->original;
@@ -400,9 +494,17 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
             return true;
         }
         if (!pan_ && !dragZoom_ && !(mouse->buttons() & Qt::LeftButton)) {   // hover feedback
-            const RoiHandle h = (roiTool_ || (mouse->modifiers() & Qt::ShiftModifier)) ? RoiHandle::New
-                                                                                       : roiHitTest(pos).handle;
-            if (h != RoiHandle::None) canvas()->setCursor(roiCursor(static_cast<int>(h)));
+            const bool shift = mouse->modifiers() & Qt::ShiftModifier;
+            std::optional<Qt::CursorShape> toolCursor;
+            if (!shift) {
+                const CanvasMouseEvent e = mouseEvent(mouse);
+                if (activeTool_) toolCursor = activeTool_->hoverCursor(e);
+                for (auto it = tools_.rbegin(); it != tools_.rend() && !toolCursor; ++it)
+                    if (*it && *it != activeTool_) toolCursor = (*it)->hoverCursor(e);
+            }
+            const RoiHandle h = (roiTool_ || shift) ? RoiHandle::New : roiHitTest(pos).handle;
+            if (toolCursor) canvas()->setCursor(*toolCursor);
+            else if (h != RoiHandle::None) canvas()->setCursor(roiCursor(static_cast<int>(h)));
             else canvas()->unsetCursor();
         }
         if (pan_) {
@@ -433,6 +535,14 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
     }
     case QEvent::MouseButtonRelease: {
         auto* mouse = static_cast<QMouseEvent*>(event);
+        if (toolDrag_) {
+            if (mouse->button() != toolDragButton_) return true;
+            QPointer<CanvasTool> tool = toolDrag_;
+            toolDrag_.clear();
+            tool->mouseRelease(mouseEvent(mouse));
+            if (tool) canvas()->setCursor(tool == activeTool_ ? Qt::CrossCursor : Qt::ArrowCursor);
+            return true;
+        }
         if (roiDrag_) {
             if (mouse->button() != Qt::LeftButton) return true;
             const RoiDrag drag = *roiDrag_;
@@ -489,6 +599,21 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         break;
     case QEvent::KeyPress: {
         auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape && toolDrag_) {
+            QPointer<CanvasTool> tool = toolDrag_;
+            toolDrag_.clear();
+            tool->cancelDrag();
+            return true;
+        }
+        if (key->key() == Qt::Key_Escape && activeTool_ && !roiDrag_) {
+            setActiveTool(nullptr);
+            return true;
+        }
+        if (!roiDrag_ && !toolDrag_) {
+            if (activeTool_ && activeTool_->keyPress(key)) return true;
+            for (auto it = tools_.rbegin(); it != tools_.rend(); ++it)
+                if (*it && *it != activeTool_ && (*it)->keyPress(key)) return true;
+        }
         if (key->key() == Qt::Key_Escape) {
             if (roiDrag_) {   // put the ROI back as it was
                 const RoiDrag drag = *roiDrag_;
@@ -518,7 +643,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         break;
     }
     case QEvent::Wheel: {
-        if (pan_ || dragZoom_ || roiDrag_) return true;   // a drag owns the view until release
+        if (pan_ || dragZoom_ || roiDrag_ || toolDrag_) return true;   // a drag owns the view until release
         auto* wheel = static_cast<QWheelEvent*>(event);
         const double notches = wheel->angleDelta().y() / 120.0;
         if (notches != 0.0) zoomAt(wheel->position(), std::pow(kWheelStep, notches));

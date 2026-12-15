@@ -7,6 +7,11 @@ add_executable(test_display test_display.cpp testing.h)
 target_link_libraries(test_display PRIVATE fv::core fv::warnings)
 add_test(NAME core.display COMMAND test_display)
 
+# Pixel values, histograms and line profiles of frames.
+add_executable(test_analysis test_analysis.cpp testing.h)
+target_link_libraries(test_analysis PRIVATE fv::core fv::warnings)
+add_test(NAME core.analysis COMMAND test_analysis)
+
 # FITS reading; links CFITSIO directly to write its own test files.
 add_executable(test_fits test_fits.cpp testing.h)
 target_link_libraries(test_fits PRIVATE fv::core fv::cfitsio fv::warnings)
@@ -31,3 +36,12 @@ target_link_libraries(fvoyager-test-server PRIVATE fv::core fv::warnings)
 # Smoke tests of the application binary; neither needs a display.
 add_test(NAME app.version COMMAND fvoyager --version)
 add_test(NAME app.selftest COMMAND fvoyager --self-test)
+
+# The bundled plugins load and initialise (needs a Qt platform: offscreen).
+if(FV_BUILD_PLUGINS)
+  add_test(NAME app.plugins COMMAND fvoyager --list-plugins)
+  set_tests_properties(app.plugins PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    PASS_REGULAR_EXPRESSION "loaded cutline.*\nloaded histogram"
+    FAIL_REGULAR_EXPRESSION "FAILED")
+endif()

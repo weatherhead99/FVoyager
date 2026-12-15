@@ -2,9 +2,11 @@
 
 #include "fv/core/Region.h"
 #include "fv/ui/export.h"
+#include "fv/ui/plugin/CanvasTool.h"
 
 #include <QImage>
 #include <QPointF>
+#include <QPointer>
 #include <QRectF>
 #include <QTransform>
 #include <optional>
@@ -12,6 +14,7 @@
 #include <qwt_plot.h>
 #include <qwt_scale_map.h>
 
+class QMouseEvent;
 class QwtPlotPanner;
 class QwtPlotTextLabel;
 
@@ -76,6 +79,15 @@ public:
     void selectRoi(const QString& name);
     QString selectedRoi() const;
 
+    // Plugin tools (see CanvasTool for the event order). The canvas does not
+    // own them. At most one is active; turning on the ROI tool deactivates
+    // it, and activating one turns the ROI tool off.
+    void addTool(CanvasTool* tool);
+    void setActiveTool(CanvasTool* tool);   ///< nullptr: none
+    CanvasTool* activeTool() const { return activeTool_; }
+    /// Redraws the tool overlays (coalesced into one replot per event-loop pass).
+    void updateOverlay();
+
     NavigationMode navigationMode() const { return navigationMode_; }
     void setNavigationMode(NavigationMode mode);
 
@@ -94,6 +106,9 @@ signals:
     void clicked(QPointF position);
 
     void roiToolChanged(bool on);
+    void activeToolChanged(CanvasTool* tool);
+    /// The visible area changed (pan, zoom, resize).
+    void viewChanged();
     /// During a draw, move or resize: the ROI as it is now (empty name while
     /// drawing a new one).
     void roiEditing(const fv::Region& roi);
@@ -128,6 +143,15 @@ private:
     void showEditedRoi(const fv::Region& roi);
     void setSelectedRoi(const std::string& name, bool notify);
     QPointF toFrame(QPointF canvasPos) const;
+
+    CanvasMouseEvent mouseEvent(const QMouseEvent* mouse) const;
+
+    std::vector<QPointer<CanvasTool>> tools_;
+    QPointer<CanvasTool> activeTool_;
+    QPointer<CanvasTool> toolDrag_;          // tool owning the current drag
+    Qt::MouseButton toolDragButton_ = Qt::NoButton;
+    class ToolOverlayItem;
+    ToolOverlayItem* toolOverlay_ = nullptr;
 
     bool roiTool_ = false;
     struct RoiDrag {

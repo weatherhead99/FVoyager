@@ -76,6 +76,8 @@ signals:
     /// The pixels on screen changed: new frame or data, plane, or a layer
     /// shown or hidden (not levels or colours). E.g. to update ROI statistics.
     void dataChanged();
+    /// The image was redrawn: levels, stretch or colour map may have changed.
+    void displayChanged();
 
 private:
     void showPlane(bool resetView, bool resetLevels);

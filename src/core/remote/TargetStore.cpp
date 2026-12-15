@@ -296,6 +296,12 @@ RoiStats TargetStore::roiStats(const std::string& target, const std::string& roi
     return fv::roiStats(*owner.frame, r, plane);
 }
 
+PluginResult TargetStore::callPlugin(const std::string& plugin, const std::string& method,
+                                     const std::string& paramsJson) {
+    if (!pluginHandler_) throw RemoteError(RemoteError::Code::Unsupported, "this viewer has no plugins");
+    return pluginHandler_(plugin, method, paramsJson);
+}
+
 ViewState TargetStore::view(const std::string& target) {
     if (windowFrame(target)) {
         const std::optional<WindowFrame> w = windowFrameSource_();

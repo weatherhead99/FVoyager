@@ -196,6 +196,14 @@ void RemoteController::setWindowView(std::function<remote::ViewState()> get,
     store_->setWindowView(std::move(view));
 }
 
+void RemoteController::setPluginHandler(remote::TargetStore::PluginHandler handler) {
+    store_->setPluginHandler([this, handler = std::move(handler)](const std::string& plugin, const std::string& method,
+                                                                  const std::string& params) {
+        if (flushQueued_) flush();
+        return handler(plugin, method, params);
+    });
+}
+
 std::optional<remote::ViewCommand> RemoteController::takePendingView(const std::string& target) {
     remote::Target* t = store_->find(target);
     if (!t) return std::nullopt;

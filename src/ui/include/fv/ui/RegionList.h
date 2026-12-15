@@ -4,6 +4,7 @@
 #include "fv/core/io/FitsSections.h"
 #include "fv/ui/export.h"
 
+#include <QColor>
 #include <QTreeWidget>
 
 #include <map>
@@ -22,8 +23,10 @@ namespace fv::ui {
 /// *SEC keywords that look like sections but cannot be read (non-standard
 /// syntax) are listed greyed out below, with the reason in their tooltip.
 ///
-/// Visibility the user chooses is remembered by name, so switching to
-/// another HDU or mosaic with the same keywords keeps it.
+/// Visibility and colours the user chooses (right-click ▸ Colour…, or
+/// double-click a row) are remembered by name, so switching to another HDU
+/// or mosaic with the same keywords keeps them. ROI colours are not kept
+/// here: they are asked for with roiColorRequested (they live with the ROI).
 class FV_UI_EXPORT RegionList : public QTreeWidget {
     Q_OBJECT
 
@@ -41,6 +44,8 @@ signals:
     void regionsChanged(const std::vector<fv::Region>& regions);
     /// Right-click ▸ Convert to ROI on a row: its regions (not ROIs).
     void convertToRoisRequested(const std::vector<fv::Region>& regions);
+    /// The user picked a colour for the ROI of that name.
+    void roiColorRequested(const QString& name, const QColor& color);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
@@ -49,11 +54,17 @@ private:
     void rebuild();
     void setVisible(const std::string& name, bool visible);
     void setAllVisible(bool visible);
+    /// Asks for a colour for the row's regions (ROIs: roiColorRequested).
+    void chooseColor(std::size_t row);
+    void resetColor(const std::string& name);
+    void applyColors();
 
     std::vector<fv::Region> regions_;
     std::vector<fv::io::UnreadableSection> unreadable_;
     std::vector<std::string> names_;                 // one per row, first-seen order
     std::map<std::string, bool> chosenVisibility_;   // by region name
+    std::map<std::string, fv::Rgba> chosenColor_;    // by region name (not ROIs)
+    std::vector<fv::Rgba> originalColors_;           // as given, per region
 };
 
 } // namespace fv::ui

@@ -11,10 +11,11 @@
     r.stats().mean, r.data(), r.pixels
     v.frame("dark").set_view(center=(100, 200), zoom=4)   # pan and zoom the window
     v.frame("cube").data(plane=3)            # one plane of a cube
+    h = v.histogram(source="roi1", bins=200)  # the Histogram panel's data
 """
 
 from .arrays import Layer, translation
-from .client import Event, FVoyagerError, Region, Roi, RoiStats, Target, TargetInfo, View, Viewer, connect
+from .client import Event, FVoyagerError, Histogram, PluginInfo, Region, Roi, RoiStats, Target, TargetInfo, View, Viewer, connect
 from .connection import ConnectionInfo, list_viewers, runtime_dir
 
 __version__ = "0.1.0"
@@ -23,7 +24,9 @@ __all__ = [
     "ConnectionInfo",
     "Event",
     "FVoyagerError",
+    "Histogram",
     "Layer",
+    "PluginInfo",
     "Region",
     "Roi",
     "RoiStats",

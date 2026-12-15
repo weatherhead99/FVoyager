@@ -321,6 +321,7 @@ void ImageView::render(bool resetView) {
     }
     canvas_->setLayers(layers, resetView);
     updateStretchedHistogram(lut_->levelsDragging());   // no-op for colour-map-only changes
+    emit displayChanged();
 }
 
 void ImageView::describePixel(QPointF position) {

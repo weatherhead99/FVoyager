@@ -44,8 +44,9 @@ RUN if [ "${PYTHON_TESTS}" = "1" ]; then \
     fi
 
 # Every library the installed app needs must resolve (e.g. a fetched DIPlib).
-RUN if ldd /opt/fvoyager/bin/fvoyager | grep 'not found'; then exit 1; fi \
- && /opt/fvoyager/bin/fvoyager --self-test
+RUN if ldd /opt/fvoyager/bin/fvoyager /opt/fvoyager/lib*/fvoyager/plugins/*.so | grep 'not found'; then exit 1; fi \
+ && /opt/fvoyager/bin/fvoyager --self-test \
+ && /opt/fvoyager/bin/fvoyager --list-plugins
 
 # For running the GUI from the image: Qt's Wayland plugin and a font. Not
 # needed to build, so a failure here only warns.

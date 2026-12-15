@@ -301,3 +301,25 @@ def test_view(viewer):
         t.set_view(zoom=0)
     with pytest.raises(fv.FVoyagerError, match="out of range"):
         t.set_view(plane=1)
+
+
+def test_plugins(viewer):
+    # The test server stands in for the application's plugins.
+    ids = {p.id: p for p in viewer.plugins()}
+    assert set(ids) == {"test", "histogram"} and ids["histogram"].methods == ["get"]
+    result, data = viewer.call_plugin("test", "echo", a=1, b=[1, 2], c="x")
+    assert result == {"a": 1, "b": [1, 2], "c": "x"}
+    np.testing.assert_array_equal(data["ramp"], [0.0, 1.0, 2.0])
+    with pytest.raises(fv.FVoyagerError) as e:
+        viewer.call_plugin("test", "missing")
+    assert e.value.code == "not_found"
+
+
+def test_histogram(viewer):
+    h = viewer.histogram(bins=2)
+    assert isinstance(h, fv.Histogram)
+    np.testing.assert_array_equal(h.edges, [0.0, 1.0, 2.0])
+    np.testing.assert_array_equal(h.counts, [3.0, 2.0])
+    np.testing.assert_array_equal(h.centers, [0.5, 1.5])
+    assert (h.source, h.plane, h.low, h.high, h.below, h.above, h.total) == ("image", 0, 0.0, 2.0, 1, 0, 6)
+    assert h.log and not h.cumulative and h.error == ""

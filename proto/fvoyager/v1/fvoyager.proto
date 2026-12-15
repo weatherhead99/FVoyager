@@ -158,6 +158,19 @@ message GetRoiDataRequest {
   optional uint32 plane = 3;    // unset = all planes
 }
 
+// Calls a method of a viewer plugin; plugin "" + method "list" lists them.
+// Reply: PluginReply.
+message CallPluginRequest {
+  string plugin = 1;
+  string method = 2;
+  string params_json = 3;       // a JSON object; empty = {}
+}
+
+message PluginReply {
+  string result_json = 1;       // a JSON object
+  repeated ArrayHeader arrays = 2;   // named arrays (ArrayHeader.name)
+}
+
 message GetViewRequest {
   string target = 1;            // empty = what the window shows
 }
@@ -212,6 +225,7 @@ message Request {
     GetRoiStatsRequest get_roi_stats = 21; // reply: roi_stats
     GetViewRequest get_view = 22;          // reply: view
     SetViewRequest set_view = 23;          // reply: view (after the change)
+    CallPluginRequest call_plugin = 24;    // reply: plugin
   }
 }
 
@@ -284,6 +298,7 @@ message Reply {
     DataReply data = 15;
     RoiStats roi_stats = 16;
     ViewReply view = 17;
+    PluginReply plugin = 18;
   }
 }
 

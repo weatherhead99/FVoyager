@@ -1,0 +1,39 @@
+# Where plugins are built and installed, and fv_add_plugin() to build one
+# (docs/DESIGN.md §7). The application looks for plugins relative to its
+# executable (FV_PLUGIN_RELATIVE_DIRS, '|'-separated) and in $FV_PLUGIN_PATH.
+
+if(WIN32)
+  # DLLs next to fvoyager.exe, so fvui.dll and the third-party DLLs resolve.
+  set(FV_PLUGIN_BUILD_DIR "${CMAKE_BINARY_DIR}/bin/plugins")
+  set(FV_PLUGIN_INSTALL_DIR "${CMAKE_INSTALL_BINDIR}/plugins")
+  set(FV_PLUGIN_RELATIVE_DIRS "plugins")
+else()
+  set(FV_PLUGIN_BUILD_DIR "${CMAKE_BINARY_DIR}/lib/fvoyager/plugins")
+  set(FV_PLUGIN_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/fvoyager/plugins")
+  # From bin/: the build tree (lib/) and the install tree (lib64/ or lib/).
+  set(FV_PLUGIN_RELATIVE_DIRS "../lib/fvoyager/plugins|../${CMAKE_INSTALL_LIBDIR}/fvoyager/plugins")
+endif()
+
+# fv_add_plugin(<name> SOURCES <files...> [LIBRARIES <targets...>])
+# Builds a plugin library linked to fv::ui. The sources must include the
+# class with Q_PLUGIN_METADATA and its JSON file.
+function(fv_add_plugin name)
+  cmake_parse_arguments(ARG "" "" "SOURCES;LIBRARIES" ${ARGN})
+  set(target "fvplugin_${name}")
+  add_library(${target} MODULE ${ARG_SOURCES})
+  set_target_properties(${target} PROPERTIES
+    AUTOMOC ON
+    OUTPUT_NAME "fv_${name}"
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${FV_PLUGIN_BUILD_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${FV_PLUGIN_BUILD_DIR}"
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+    # lib64/fvoyager/plugins -> lib64
+    INSTALL_RPATH "$ORIGIN/../..")
+  target_link_libraries(${target} PRIVATE fv::ui fv::warnings ${ARG_LIBRARIES})
+  install(TARGETS ${target}
+    LIBRARY DESTINATION "${FV_PLUGIN_INSTALL_DIR}"
+    RUNTIME DESTINATION "${FV_PLUGIN_INSTALL_DIR}")
+  set_property(GLOBAL APPEND PROPERTY FV_PLUGIN_TARGETS ${target})
+endfunction()

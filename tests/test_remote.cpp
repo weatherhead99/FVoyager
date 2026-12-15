@@ -627,6 +627,25 @@ void testServer() {
         vc.zoom = -1.0;
         FV_CHECK(errorCode([&] { client.setView(vc); }) == RemoteError::Code::BadRequest);
     }
+    {
+        // Plugin calls: unsupported without a handler, else JSON and named arrays both ways.
+        FV_CHECK(errorCode([&] { client.callPlugin("x", "y"); }) == RemoteError::Code::Unsupported);
+        withStore([&] {
+            store.setPluginHandler([](const std::string& plugin, const std::string& method,
+                                      const std::string& params) -> PluginResult {
+                if (plugin != "p" || method != "m") throw RemoteError(RemoteError::Code::NotFound, "no such method");
+                dip::Image a({3}, 1, dip::DT_DFLOAT);
+                for (std::size_t i = 0; i < 3; ++i) static_cast<double*>(a.Origin())[i] = 1.5 * double(i);
+                return {params, {LayerData{"a", a, {}, {}, {}}}};
+            });
+            return 0;
+        });
+        const PluginResult r = client.callPlugin("p", "m", R"({"k":1})");
+        FV_CHECK(r.json == R"({"k":1})");
+        FV_CHECK(r.arrays.size() == 1 && r.arrays[0].name == "a" && r.arrays[0].image.Sizes() == dip::UnsignedArray{3});
+        FV_CHECK_NEAR(r.arrays[0].image.At(2).As<double>(), 3.0, 0);
+        FV_CHECK(errorCode([&] { client.callPlugin("p", "other"); }) == RemoteError::Code::NotFound);
+    }
     client.removeRoi("", "roi1");
     ev = client.nextEvent(std::chrono::milliseconds(2000));
     FV_CHECK(ev && ev->kind == RemoteEvent::Kind::Regions);

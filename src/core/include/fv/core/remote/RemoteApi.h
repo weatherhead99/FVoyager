@@ -100,6 +100,12 @@ struct ViewState {
     std::size_t planes = 1;          ///< plane count of the frame
 };
 
+/// Reply of a plugin method: JSON text plus named arrays (LayerData::name).
+struct PluginResult {
+    std::string json = "{}";
+    std::vector<LayerData> arrays;
+};
+
 enum class TargetEvent { Updated, Added, Removed, Displayed };
 
 /// Calls arrive on the host thread, one at a time. Throw RemoteError for
@@ -138,6 +144,12 @@ public:
     virtual std::vector<LayerData> roiData(const std::string& target, const std::string& roi,
                                            std::optional<std::size_t> plane = std::nullopt) = 0;
     virtual RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane) = 0;
+
+    /// Calls a method a viewer plugin registered (docs/DESIGN.md §7);
+    /// `plugin` "" with method "list" lists them. Parameters and the result
+    /// are JSON objects. Unsupported if the viewer has no plugins.
+    virtual PluginResult callPlugin(const std::string& plugin, const std::string& method,
+                                    const std::string& paramsJson) = 0;
 };
 
 } // namespace fv::remote

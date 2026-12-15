@@ -474,6 +474,15 @@ void RemoteServer::Impl::handleCommand() {
             });
             break;
         }
+        case fvpb::Request::kCallPlugin:
+            hostCall(env, id,
+                     [a, plugin = req.call_plugin().plugin(), method = req.call_plugin().method(),
+                      params = req.call_plugin().params_json()](fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
+                         PluginResult result = a->callPlugin(plugin, method, params.empty() ? "{}" : params);
+                         r.mutable_plugin()->set_result_json(result.json);
+                         encodeLayers(result.arrays, r.mutable_plugin()->mutable_arrays(), buffers);
+                     });
+            break;
         case fvpb::Request::BODY_NOT_SET:
         default:
             sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "unknown request"));
