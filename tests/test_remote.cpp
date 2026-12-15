@@ -372,6 +372,9 @@ void testTargetStore() {
     FV_CHECK(t && t->display.levels && t->display.levels->high == 10.0);
     FV_CHECK(t && t->display.stretch == Stretch::Asinh && t->display.colormap == "viridis");
     FV_CHECK(store.find("dark") && !TargetDisplay{}.stretch && TargetDisplay{}.colormap.empty());
+    store.setDisplay({"", std::nullopt, std::nullopt, "", "", "grey_r"});   // reversed preset
+    FV_CHECK(store.find("dark")->display.colormap == "grey_r");
+    FV_CHECK_THROWS(store.setDisplay({"", std::nullopt, std::nullopt, "", "", "grey_x"}), RemoteError);
     FV_CHECK_THROWS(store.setDisplay({"", 1.0, std::nullopt, "", "", ""}), RemoteError);
     FV_CHECK_THROWS(store.setDisplay({"", 5.0, 1.0, "", "", ""}), RemoteError);
     FV_CHECK_THROWS(store.setDisplay({"", std::nullopt, std::nullopt, "", "cubic", ""}), RemoteError);

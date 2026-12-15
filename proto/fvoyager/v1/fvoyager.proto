@@ -125,7 +125,7 @@ message SetDisplayRequest {
   optional double level_high = 3;
   string auto_levels = 4;       // "", "percentile", "minmax", "zscale"
   string stretch = 5;           // "", "linear", "sqrt", "log", "asinh", ...
-  string colormap = 6;          // "" or a preset name
+  string colormap = 6;          // "" or a preset name; "<preset>_r" reversed
 }
 
 message AddRegionsRequest {

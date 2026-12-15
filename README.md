@@ -124,7 +124,10 @@ fvoyager --list-plugins                        # which plugins load (and why not
 - **Settings:** File ▸ Settings… (Ctrl+,). *Live panning* (on by default)
   redraws the image while you drag; turn it off if panning very large
   zoomed-out images feels sluggish, and the view is moved as a snapshot and
-  redrawn on release instead. Settings are saved between runs.
+  redrawn on release instead. *Background* is what shows around the image
+  and through NaN / blank pixels: a chosen *Colour* (black by default) or
+  the *Colour map's low end* (so reversed grey gives a white canvas); it
+  applies to plugin panels such as FFT too. Settings are saved between runs.
 - **Levels:** drag the yellow lines on the histogram to set the low/high
   levels, or the band between them to move both. *Auto* uses the
   0.5–99.5 percentiles, *Min/Max* the data range. The stretch (linear,
@@ -140,7 +143,12 @@ fvoyager --list-plugins                        # which plugins load (and why not
 - **Colour map:** drag the markers beside the gradient to move colour stops,
   click the bar to add one, double-click a marker to change its colour,
   right-click a marker to remove it, right-click elsewhere for presets
-  (grey, viridis, inferno, magma, plasma, thermal, flame, bipolar).
+  (grey, viridis, inferno, magma, plasma, thermal, flame, bipolar) and
+  *Reverse*. The **⇅** button below the bar also reverses the map, e.g.
+  for the astronomy convention of brighter values drawn darker (grey
+  reversed; `colormap="grey_r"` from Python, any preset + `_r`). Set
+  File ▸ Settings ▸ *Background* to the colour map's low end to have the
+  area around the image follow.
 - **Stretched histogram:** right of the gradient bar is a histogram of the
   pixel values *after* the levels and stretch, on the same axis as the bar,
   so each bin sits beside the colour those pixels get. Changing the stretch
@@ -164,7 +172,7 @@ import fvoyager as fv
 
 v = fv.connect()                           # the viewer running on this machine
 dark = v.show(np.random.normal(size=(512, 512)), "dark")
-dark.set_display(stretch="asinh", colormap="viridis")
+dark.set_display(stretch="asinh", colormap="viridis")  # "grey_r": reversed grey
 v.show({"amp0": a0, "amp1": a1}, "ccd")    # several arrays: a mosaic (grid, or
                                            # DETSEC from metadata=...)
 for r in v.frame("ccd").regions():         # header sections and added regions

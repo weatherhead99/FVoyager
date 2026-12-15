@@ -61,11 +61,42 @@ ColorMap::ColorMap(std::vector<ColorStop> stops, std::string name) {
     name_ = std::move(name);
 }
 
+namespace {
+constexpr std::string_view kReversedSuffix = "_r";
+
+bool endsWithReversed(std::string_view name) {
+    return name.size() > kReversedSuffix.size() && name.substr(name.size() - kReversedSuffix.size()) == kReversedSuffix;
+}
+
+bool isBasePreset(std::string_view name) {
+    const auto& names = ColorMap::presetNames();
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+} // namespace
+
 ColorMap ColorMap::preset(std::string_view name) {
-    const auto& names = presetNames();
-    const bool known = std::find(names.begin(), names.end(), name) != names.end();
-    const std::string resolved = known ? std::string(name) : std::string("grey");
-    return ColorMap(presetStops(resolved), resolved);
+    if (isBasePreset(name)) return ColorMap(presetStops(name), std::string(name));
+    if (endsWithReversed(name)) {
+        const std::string_view base = name.substr(0, name.size() - kReversedSuffix.size());
+        if (isBasePreset(base)) return ColorMap(presetStops(base), std::string(base)).reversed();
+    }
+    return ColorMap(presetStops("grey"), "grey");
+}
+
+bool ColorMap::isPresetName(std::string_view name) {
+    return isBasePreset(name) ||
+           (endsWithReversed(name) && isBasePreset(name.substr(0, name.size() - kReversedSuffix.size())));
+}
+
+ColorMap ColorMap::reversed() const {
+    std::vector<ColorStop> stops(stops_.rbegin(), stops_.rend());
+    for (ColorStop& s : stops) s.position = 1.0 - s.position;
+    std::string name;
+    if (!name_.empty())
+        name = endsWithReversed(name_) && isBasePreset(std::string_view(name_).substr(0, name_.size() - kReversedSuffix.size()))
+                   ? name_.substr(0, name_.size() - kReversedSuffix.size())
+                   : name_ + std::string(kReversedSuffix);
+    return ColorMap(std::move(stops), std::move(name));
 }
 
 const std::vector<std::string>& ColorMap::presetNames() {

@@ -421,9 +421,8 @@ void TargetStore::setDisplay(const DisplayCommand& command) {
         d.stretch = *s;
     }
     if (!command.colormap.empty()) {
-        const auto& names = ColorMap::presetNames();
-        if (std::find(names.begin(), names.end(), command.colormap) == names.end())
-            throw badRequest("unknown colormap '" + command.colormap + "'");
+        if (!ColorMap::isPresetName(command.colormap))
+            throw badRequest("unknown colormap '" + command.colormap + "' (a preset, or a preset + \"_r\" reversed)");
         d.colormap = command.colormap;
     }
     t.display = std::move(d);

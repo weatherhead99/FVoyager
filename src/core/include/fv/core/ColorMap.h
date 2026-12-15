@@ -35,9 +35,17 @@ public:
     explicit ColorMap(std::vector<ColorStop> stops, std::string name = {});
 
     /// Built-in presets: grey, viridis, inferno, magma, plasma, thermal,
-    /// flame, bipolar. Unknown names return grey.
+    /// flame, bipolar; "<preset>_r" is the preset reversed (matplotlib's
+    /// convention; "grey_r" draws bright values dark). Unknown names return
+    /// grey.
     static ColorMap preset(std::string_view name);
     static const std::vector<std::string>& presetNames();
+    /// A presetNames() entry, optionally with the "_r" suffix.
+    static bool isPresetName(std::string_view name);
+
+    /// The map run backwards (stop at p moves to 1 - p). A preset's name
+    /// gains or loses "_r", so reversing twice gives the preset back.
+    ColorMap reversed() const;
 
     const std::string& name() const { return name_; }
     const std::vector<ColorStop>& stops() const { return stops_; }

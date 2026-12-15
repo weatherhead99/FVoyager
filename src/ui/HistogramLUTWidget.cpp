@@ -186,11 +186,18 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
     logButton_->setToolTip(tr("Log histogram counts (unchecked: linear)"));
     connect(logButton_, &QToolButton::toggled, this, &HistogramLUTWidget::setLogCounts);
 
+    auto* reverseButton = new QToolButton(this);
+    reverseButton->setText(QStringLiteral("⇅"));
+    reverseButton->setToolTip(tr("Reverse the colour map (e.g. grey_r: brighter values darker, the usual way "
+                                 "to print astronomical images); also in the colour bar's right-click menu"));
+    connect(reverseButton, &QToolButton::clicked, gradient_, &GradientEditor::reverse);
+
     auto* buttons = new QHBoxLayout;
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->addWidget(autoButton);
     buttons->addWidget(minMaxButton);
     buttons->addStretch(1);
+    buttons->addWidget(reverseButton);
     buttons->addWidget(logButton_);
 
     auto* layout = new QVBoxLayout(this);

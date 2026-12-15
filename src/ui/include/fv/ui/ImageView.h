@@ -6,6 +6,7 @@
 #include "fv/core/Render.h"
 #include "fv/ui/export.h"
 
+#include <QColor>
 #include <QPointF>
 #include <QWidget>
 
@@ -20,6 +21,18 @@ namespace fv::ui {
 class CanvasView;
 class HistogramLUTWidget;
 
+/// What the canvas shows where there is no image (around it, and through
+/// NaN / blank pixels, which are drawn transparent).
+struct CanvasBackground {
+    enum class Mode {
+        Color,         ///< a fixed colour
+        ColorMapLow,   ///< the colour map's low end (black for grey, white for grey_r)
+    };
+    Mode mode = Mode::Color;
+    QColor color = Qt::black;
+    friend bool operator==(const CanvasBackground&, const CanvasBackground&) = default;
+};
+
 /// One frame with its display controls, like pyqtgraph's ImageView: the
 /// canvas, the histogram/colour-map panel on the right and, for cubes, a
 /// plane slider underneath. A frame holds one layer (simple mode) or many
@@ -30,6 +43,13 @@ class FV_UI_EXPORT ImageView : public QWidget {
 
 public:
     explicit ImageView(QWidget* parent = nullptr);
+    ~ImageView() override;
+
+    /// The background of every image view (main window and plugin panels),
+    /// saved in QSettings ("canvas/background*"). Setting it updates all
+    /// views at once.
+    static CanvasBackground canvasBackground();
+    static void setCanvasBackground(const CanvasBackground& background);
 
     /// Simple mode: shows one document (first plane, auto levels). The view
     /// is fitted unless resetView is false (e.g. when switching between
@@ -80,6 +100,7 @@ signals:
     void displayChanged();
 
 private:
+    void applyBackground();
     void showPlane(bool resetView, bool resetLevels);
     void computeAutoLevels(fv::AutoLevelMode mode);
     std::vector<fv::PlaneView> visibleViews() const;

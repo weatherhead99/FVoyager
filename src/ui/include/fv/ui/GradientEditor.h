@@ -33,6 +33,9 @@ public:
     const fv::ColorMap& colorMap() const { return map_; }
     /// Sets the map without emitting colorMapChanged.
     void setColorMap(const fv::ColorMap& map);
+    /// Runs the map backwards (dark ↔ bright for grey) and emits
+    /// colorMapChanged.
+    void reverse();
 
     void setStretchedHistogram(const fv::StretchedHistogram& histogram);
     void clearStretchedHistogram();

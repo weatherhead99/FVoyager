@@ -684,7 +684,9 @@ class Target:
         colormap: Optional[str] = None,
     ) -> None:
         """levels=(low, high) or auto_levels="percentile"/"minmax";
-        stretch: linear, sqrt, log, asinh; colormap: a preset name."""
+        stretch: linear, sqrt, log, asinh; colormap: a preset name (grey,
+        viridis, inferno, magma, plasma, thermal, flame, bipolar), with "_r"
+        to reverse it ("grey_r": brighter values darker)."""
         request = pb.Request()
         s = request.set_display
         s.target = self.name

@@ -105,6 +105,20 @@ void testColorMaps() {
     FV_CHECK(table.size() == 256);
     FV_CHECK(table.front() == 0xFF000000u && table.back() == 0xFFFFFFFFu);
     FV_CHECK_THROWS(ColorMap(std::vector<ColorStop>{}), std::invalid_argument);
+
+    // Reversed maps: "<preset>_r", and reversed() on any map.
+    const ColorMap greyR = ColorMap::preset("grey_r");
+    FV_CHECK(greyR.name() == "grey_r");
+    FV_CHECK(greyR.colorAt(0.0) == (Rgba{255, 255, 255, 255}) && greyR.colorAt(1.0) == (Rgba{0, 0, 0, 255}));
+    FV_CHECK(g.reversed() == greyR && greyR.reversed().name() == "grey" && greyR.reversed() == g);
+    FV_CHECK(ColorMap::preset("viridis_r").colorAt(1.0) == viridis.colorAt(0.0));
+    FV_CHECK(ColorMap::isPresetName("magma_r") && ColorMap::isPresetName("magma"));
+    FV_CHECK(!ColorMap::isPresetName("magma_r_r") && !ColorMap::isPresetName("_r") && !ColorMap::isPresetName("x_r"));
+    FV_CHECK(ColorMap::preset("x_r").name() == "grey");
+    const ColorMap customR = custom.reversed();
+    FV_CHECK(customR.name().empty() && customR.colorAt(0.0) == custom.colorAt(1.0));
+    FV_CHECK(customR.colorAt(0.25) == custom.colorAt(0.75));
+    FV_CHECK(customR.reversed() == custom);
 }
 
 void testStretches() {

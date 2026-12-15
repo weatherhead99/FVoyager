@@ -279,6 +279,12 @@ void GradientEditor::removeStop(int index) {
     applyStops(std::move(stops), nullptr);
 }
 
+void GradientEditor::reverse() {
+    dragIndex_ = -1;
+    setColorMap(map_.reversed());
+    emit colorMapChanged(map_);
+}
+
 void GradientEditor::setLogCounts(bool log) {
     if (log == logCounts_) return;
     logCounts_ = log;
@@ -293,6 +299,8 @@ void GradientEditor::contextMenuEvent(QContextMenuEvent* event) {
         QAction* remove = menu.addAction(tr("Remove stop"), this, [this, index] { removeStop(index); });
         remove->setEnabled(map_.stops().size() > 2);
     } else {
+        menu.addAction(tr("Reverse"), this, &GradientEditor::reverse);
+        menu.addSeparator();
         for (const std::string& name : fv::ColorMap::presetNames()) {
             const fv::ColorMap preset = fv::ColorMap::preset(name);
             QAction* action = menu.addAction(QIcon(swatch(preset, QSize(48, 12))), QString::fromStdString(name));

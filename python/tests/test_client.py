@@ -131,7 +131,8 @@ def test_display_errors(viewer):
     t = viewer.show(np.zeros((5, 5)), "d")
     t.set_display(levels=(1, 2), stretch="asinh", colormap="viridis")
     t.set_display(auto_levels="minmax")
-    for kwargs in ({"stretch": "cubic"}, {"colormap": "rainbow"}, {"levels": (5, 1)}, {"auto_levels": "zz"}):
+    t.set_display(colormap="grey_r")  # reversed preset
+    for kwargs in ({"stretch": "cubic"}, {"colormap": "rainbow"}, {"colormap": "rainbow_r"}, {"levels": (5, 1)}, {"auto_levels": "zz"}):
         with pytest.raises(fv.FVoyagerError) as err:
             t.set_display(**kwargs)
         assert err.value.code == "bad_request"

@@ -1,8 +1,12 @@
 #pragma once
 
+#include "fv/ui/ImageView.h"
+
 #include <QDialog>
 
 class QCheckBox;
+class QRadioButton;
+class QToolButton;
 
 namespace fv::app {
 
@@ -11,6 +15,8 @@ namespace fv::app {
 struct AppSettings {
     bool livePanning = true;   ///< redraw while left-dragging (CanvasView::setLivePanning)
     bool remoteApi = true;     ///< accept connections from Python (remote API, local only)
+    /// Kept by ImageView (it applies to plugin views too); save() sets it.
+    fv::ui::CanvasBackground background;
 
     static AppSettings load();
     void save() const;
@@ -30,6 +36,12 @@ private:
     AppSettings settings_;
     QCheckBox* livePanning_ = nullptr;
     QCheckBox* remoteApi_ = nullptr;
+    QRadioButton* backgroundColor_ = nullptr;
+    QRadioButton* backgroundColorMap_ = nullptr;
+    QToolButton* colorButton_ = nullptr;
+    QColor color_;
+
+    void updateColorButton();
 };
 
 } // namespace fv::app

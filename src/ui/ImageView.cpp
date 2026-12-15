@@ -7,6 +7,7 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QLabel>
+#include <QSettings>
 #include <QSlider>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -32,13 +33,62 @@ QRectF toQRectF(const fv::Bounds& b) {
     return b.valid ? QRectF(QPointF(b.xMin, b.yMin), QPointF(b.xMax, b.yMax)) : QRectF();
 }
 
+const QString kBackgroundModeKey = QStringLiteral("canvas/backgroundMode");
+const QString kBackgroundColorKey = QStringLiteral("canvas/backgroundColor");
+
+QList<ImageView*>& instances() {
+    static QList<ImageView*> list;
+    return list;
+}
+
+CanvasBackground& currentBackground() {
+    static CanvasBackground background = [] {
+        const QSettings store;
+        CanvasBackground b;
+        if (store.value(kBackgroundModeKey).toString() == QLatin1String("colormap"))
+            b.mode = CanvasBackground::Mode::ColorMapLow;
+        const QColor c(store.value(kBackgroundColorKey, b.color.name()).toString());
+        if (c.isValid()) b.color = c;
+        return b;
+    }();
+    return background;
+}
+
 } // namespace
+
+CanvasBackground ImageView::canvasBackground() { return currentBackground(); }
+
+void ImageView::setCanvasBackground(const CanvasBackground& background) {
+    if (background == currentBackground()) return;
+    currentBackground() = background;
+    QSettings store;
+    store.setValue(kBackgroundModeKey,
+                   background.mode == CanvasBackground::Mode::ColorMapLow ? "colormap" : "color");
+    store.setValue(kBackgroundColorKey, background.color.name());
+    for (ImageView* v : instances()) v->applyBackground();
+}
+
+void ImageView::applyBackground() {
+    const CanvasBackground& b = currentBackground();
+    QColor colour = b.color;
+    if (b.mode == CanvasBackground::Mode::ColorMapLow) {
+        const fv::Rgba c = settings_.colorMap.colorAt(0.0);
+        colour = QColor(c.r, c.g, c.b);
+    }
+    if (canvas_->canvasBackground().color() == colour) return;
+    canvas_->setCanvasBackground(colour);
+    canvas_->replot();
+}
+
+ImageView::~ImageView() { instances().removeAll(this); }
 
 ImageView::ImageView(QWidget* parent) : QWidget(parent) {
     canvas_ = new CanvasView(this);
     lut_ = new HistogramLUTWidget(this);
     lut_->setColorMap(settings_.colorMap);
     lut_->setStretch(settings_.stretch);
+    instances().append(this);
+    applyBackground();
 
     planeSlider_ = new QSlider(Qt::Horizontal, this);
     planeLabel_ = new QLabel(this);
@@ -73,6 +123,7 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
     connect(lut_, &HistogramLUTWidget::levelsDragFinished, this, [this] { updateStretchedHistogram(); });
     connect(lut_, &HistogramLUTWidget::colorMapChanged, this, [this](const fv::ColorMap& map) {
         settings_.colorMap = map;
+        applyBackground();
         scheduleRender();
     });
     connect(lut_, &HistogramLUTWidget::stretchChanged, this, [this](fv::Stretch stretch) {
@@ -178,6 +229,7 @@ void ImageView::setStretch(fv::Stretch stretch) {
 void ImageView::setColorMap(const fv::ColorMap& map) {
     settings_.colorMap = map;
     lut_->setColorMap(map);
+    applyBackground();
     scheduleRender();
 }
 
