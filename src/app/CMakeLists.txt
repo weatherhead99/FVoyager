@@ -1,0 +1,12 @@
+add_executable(fvoyager
+  main.cpp
+  MainWindow.h
+  MainWindow.cpp)
+
+# Console subsystem on Windows for now so --version / --self-test print and
+# debug output is visible. Switch to WIN32_EXECUTABLE when packaging.
+set_target_properties(fvoyager PROPERTIES AUTOMOC ON)
+
+target_link_libraries(fvoyager PRIVATE fv::ui fv::warnings)
+
+install(TARGETS fvoyager RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

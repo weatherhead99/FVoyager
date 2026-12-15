@@ -1,11 +1,47 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.25)
 
+project(FVoyager
+  VERSION 0.1.0
+  DESCRIPTION "Scientific image viewer for FITS, HDF5 and live data"
+  LANGUAGES C CXX)   # C is required by FindHDF5
 
-# Project definition
-project(FVoyager LANGUAGES CXX)
+# --- Global settings ---------------------------------------------------------
 
-# --- DEPENDENCY CONFIGURATION ---
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# 1. Qt Widgets (Required by Qwt)
-find_package(Qt6 COMPONENTS Widgets REQUIRED)
-find_package(Qwt REQUIRED)
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# Keep all binaries and DLLs together so the app and tests run from the build
+# tree on Windows without PATH tweaks (third-party Conan DLLs aside).
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+
+include(GNUInstallDirs)
+set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+
+option(FV_BUILD_TESTS "Build FVoyager tests" ON)
+option(FV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+
+include(FVCompilerOptions)
+include(FVDependencies)
+include(FVProtobuf)
+
+# --- Targets -----------------------------------------------------------------
+
+add_subdirectory(proto)
+add_subdirectory(src/core)
+add_subdirectory(src/ui)
+add_subdirectory(src/app)
+
+if(FV_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
+endif()

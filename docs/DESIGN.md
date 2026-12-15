@@ -6,7 +6,8 @@ opens FITS and HDF5 files, receives images from live coding environments
 multi-detector mosaics on a single canvas, and runs processing defined as
 editable node graphs.
 
-Status: design agreed, no code yet. Open items are listed at the end.
+Status: milestone 1 (build skeleton) written; not yet built on Linux or
+Windows. Open items are listed at the end.
 
 ## 1. Goals and constraints
 
@@ -240,7 +241,7 @@ fv.run("median", layer="ccd07", size=5)
 
 ## 10. Build and dependencies
 
-- CMake (≥ 3.24), C++20. CMake files use plain `find_package`; they never
+- CMake (≥ 3.25), C++20. CMake files use plain `find_package`; they never
   call Conan directly.
 - **Windows:** Conan 2 (`conanfile.py`, `CMakeDeps` + `CMakeToolchain`)
   provides Qt 6, Qwt, cfitsio, hdf5, zeromq + cppzmq, protobuf, pybind11, and
@@ -291,3 +292,8 @@ tests/
 - Downsampling method for the pyramid (mean vs. max vs. decimation; possibly
   selectable, since max preserves point sources).
 - Python node execution model in graphs (GIL contention with the console).
+- PyDIP (milestone 6) adds DIPlib's bundled copy of pybind11 via
+  `add_subdirectory`, which will clash with the pybind11 that FVoyager fetches.
+  Resolve by using DIPlib's copy, or by patching/pre-defining the targets.
+- Conan package versions in `conanfile.py` are pinned from memory; confirm
+  them against ConanCenter on the first Windows build.

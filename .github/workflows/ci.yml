@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux (openSUSE Tumbleweed, distro packages)
+    runs-on: ubuntu-latest
+    container: opensuse/tumbleweed
+    steps:
+      - name: Install dependencies
+        run: |
+          zypper --non-interactive refresh
+          zypper --non-interactive install --no-recommends \
+            git tar gzip cmake ninja gcc-c++ pkg-config \
+            qt6-base-devel qwt6-qt6-devel \
+            cfitsio-devel hdf5-devel \
+            zeromq-devel cppzmq-devel \
+            protobuf-devel python3-devel
+
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake --preset linux-release
+
+      - name: Build
+        run: cmake --build --preset linux-release
+
+      - name: Test
+        run: ctest --preset linux-release
+
+  windows:
+    name: Windows (MSVC, Conan)
+    runs-on: windows-2022
+    env:
+      # Short path: Qt's build tree overflows MAX_PATH under the default home.
+      CONAN_HOME: C:\c
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Conan
+        run: |
+          pip install "conan>=2.0"
+          conan profile detect --force
+
+      - name: Restore Conan cache
+        uses: actions/cache@v4
+        with:
+          path: C:\c\p
+          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
+          restore-keys: conan-${{ runner.os }}-
+
+      # The first run builds Qt from source and takes a long time; later runs
+      # hit the cache.
+      - name: Install dependencies
+        run: conan install . --build=missing -s build_type=Release -s compiler.cppstd=20
+
+      - name: Configure
+        run: cmake --preset conan-default
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      - name: Test
+        shell: cmd
+        run: |
+          call build\generators\conanrun.bat
+          ctest --preset conan-release --output-on-failure

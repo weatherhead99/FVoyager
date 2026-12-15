@@ -1,0 +1,19 @@
+// FVoyager remote API — language-neutral contract.
+//
+// Milestone 1 placeholder: only verifies the protoc toolchain. The real
+// protocol (frames, layers, image transfer headers, events) lands in
+// milestone 5. See docs/DESIGN.md §8.
+
+syntax = "proto3";
+
+package fvoyager.v1;
+
+message Ping {
+  uint64 nonce = 1;
+  string client = 2;
+}
+
+message Pong {
+  uint64 nonce = 1;
+  string server_version = 2;
+}
