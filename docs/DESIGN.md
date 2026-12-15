@@ -131,6 +131,17 @@ Modelled on `pg.ImageView` / `pg.show()`:
   clipped below/above the levels shown as ▼/▲ percentages rather than as
   end-bin spikes. Shows where pixels land on the colour map and what the
   stretch does.
+- **Regions** (overlays): `fv::Region` (fvcore, no GUI types) is a shape in
+  image data coordinates (pixel centres at integers) with name, source,
+  description, style and visibility. Rectangles only for now; polygons,
+  circles, lines (cut lines) and points later. Sources: FITS header sections
+  (`fv::io::headerSectionRegions`: every parsable `*SEC` keyword; DATASEC,
+  BIASSEC, TRIMSEC on by default, DETSEC/CCDSEC/AMPSEC off and dashed since
+  they are in other frames). Later: interactive ROIs (whose shapes are
+  Regions plus handles and statistics), the remote API and region files
+  (ds9 .reg). Drawn by `RegionOverlayItem` above the image layer; listed in
+  the Regions dock (`RegionList`), which remembers visibility by name across
+  HDUs. In milestone 3 DETSEC also drives mosaic placement.
 - **Planned: data-space colour strip.** A thin strip along the value axis
   of the data histogram showing colour(v) = colormap(stretch(norm(v))), so
   the data histogram also shows the effective mapping including the stretch

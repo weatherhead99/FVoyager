@@ -10,8 +10,10 @@ add_library(fvcore SHARED
   include/fv/core/ImageDocument.h
   include/fv/core/ImagePlane.h
   include/fv/core/Metadata.h
+  include/fv/core/Region.h
   include/fv/core/Render.h
   include/fv/core/io/FitsFile.h
+  include/fv/core/io/FitsSections.h
   PlaneAccess.h
   BuildInfo.cpp
   ColorMap.cpp
@@ -19,8 +21,10 @@ add_library(fvcore SHARED
   ImageDocument.cpp
   ImagePlane.cpp
   Metadata.cpp
+  Region.cpp
   Render.cpp
-  io/FitsFile.cpp)
+  io/FitsFile.cpp
+  io/FitsSections.cpp)
 add_library(fv::core ALIAS fvcore)
 
 generate_export_header(fvcore

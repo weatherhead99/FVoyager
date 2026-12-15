@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fv/core/Region.h"
 #include "fv/ui/export.h"
 
 #include <QImage>
@@ -14,6 +15,7 @@ class QwtPlotTextLabel;
 namespace fv::ui {
 
 class ImageLayerItem;
+class RegionOverlayItem;
 
 /// How mouse input navigates the canvas. In every mode left-drag pans, the
 /// wheel zooms about the cursor and double-click fits the image.
@@ -37,6 +39,9 @@ public:
 
     /// Fits the whole image in the canvas, keeping pixels square.
     void zoomToFit();
+
+    /// Regions drawn over the image (invisible ones are kept but skipped).
+    void setRegions(std::vector<fv::Region> regions);
 
     NavigationMode navigationMode() const { return navigationMode_; }
     void setNavigationMode(NavigationMode mode);
@@ -64,6 +69,7 @@ private:
     void setView(double xMin, double xMax, double yMin, double yMax, bool deferred = false);
 
     ImageLayerItem* layer_ = nullptr;
+    RegionOverlayItem* regions_ = nullptr;
     QwtPlotTextLabel* placeholder_ = nullptr;
     bool fitPending_ = false;
 

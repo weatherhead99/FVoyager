@@ -1,6 +1,7 @@
 #include "fv/ui/CanvasView.h"
 
 #include "fv/ui/ImageLayerItem.h"
+#include "fv/ui/RegionOverlayItem.h"
 
 #include <QMouseEvent>
 #include <QResizeEvent>
@@ -13,6 +14,7 @@
 #include <qwt_text.h>
 
 #include <cmath>
+#include <utility>
 
 namespace fv::ui {
 
@@ -30,6 +32,8 @@ CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
 
     layer_ = new ImageLayerItem;
     layer_->attach(this);
+    regions_ = new RegionOverlayItem;
+    regions_->attach(this);
 
     QwtText text(tr("No image loaded — File ▸ Open, or drop a FITS file here"));
     text.setColor(Qt::gray);
@@ -54,6 +58,11 @@ void CanvasView::setImage(const QImage& image, bool resetView) {
     } else {
         replot();
     }
+}
+
+void CanvasView::setRegions(std::vector<fv::Region> regions) {
+    regions_->setRegions(std::move(regions));
+    replot();
 }
 
 void CanvasView::clearImage() {

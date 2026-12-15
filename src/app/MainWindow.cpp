@@ -2,11 +2,13 @@
 
 #include "fv/core/BuildInfo.h"
 #include "fv/core/io/FitsFile.h"
+#include "fv/core/io/FitsSections.h"
 #include "fv/ui/BuildInfo.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/HduList.h"
 #include "fv/ui/ImageView.h"
 #include "fv/ui/MetadataTable.h"
+#include "fv/ui/RegionList.h"
 
 #include <QAction>
 #include <QButtonGroup>
@@ -51,6 +53,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     addDockWidget(Qt::LeftDockWidgetArea, hduDock_);
     hduDock_->hide();
     connect(hduList_, &ui::HduList::hduSelected, this, &MainWindow::selectHdu);
+
+    regionList_ = new ui::RegionList(this);
+    regionDock_ = new QDockWidget(tr("Regions"), this);
+    regionDock_->setObjectName(QStringLiteral("regionDock"));
+    regionDock_->setWidget(regionList_);
+    addDockWidget(Qt::LeftDockWidgetArea, regionDock_);
+    regionDock_->hide();
+    connect(regionList_, &ui::RegionList::regionsChanged, imageView_->canvas(), &ui::CanvasView::setRegions);
 
     statusBar()->addPermanentWidget(createNavigationSelector());
     pixelInfo_ = new QLabel(this);
@@ -121,6 +131,10 @@ void MainWindow::createMenus() {
     showHdus->setText(tr("HDU &List"));
     showHdus->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     view->addAction(showHdus);
+    QAction* showRegions = regionDock_->toggleViewAction();
+    showRegions->setText(tr("&Regions"));
+    showRegions->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
+    view->addAction(showRegions);
     QAction* showHeader = headerDock_->toggleViewAction();
     showHeader->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
     view->addAction(showHeader);
@@ -157,6 +171,8 @@ bool MainWindow::openFile(const QString& path) {
         if (file_->hdus().size() > 1) hduDock_->show();
         imageView_->setDocument(document);
         header_->setMetadata(document->metadata());
+        showHeaderRegions(document->metadata());
+        if (!regionList_->regions().empty()) regionDock_->show();
         displayedHdu_ = hdu;
         hduList_->setDisplayedHdu(hdu);
 
@@ -189,6 +205,7 @@ bool MainWindow::showHdu(int hdu) {
                               previous->height() == document->height();
         imageView_->setDocument(document, /*resetView=*/!sameSize);
         header_->setMetadata(document->metadata());
+        showHeaderRegions(document->metadata());
         displayedHdu_ = hdu;
         hduList_->setDisplayedHdu(hdu);
 
@@ -221,6 +238,11 @@ void MainWindow::selectHdu(int hdu) {
     } catch (const std::exception& e) {
         QMessageBox::critical(this, tr("Could not read HDU %1").arg(hdu), QString::fromLocal8Bit(e.what()));
     }
+}
+
+void MainWindow::showHeaderRegions(const fv::Metadata& header) {
+    // Later, user ROIs and remotely added regions join these.
+    regionList_->setRegions(io::headerSectionRegions(header));
 }
 
 void MainWindow::stepHdu(int step) {

@@ -9,6 +9,10 @@
 class QDockWidget;
 class QLabel;
 
+namespace fv {
+class Metadata;
+} // namespace fv
+
 namespace fv::io {
 class FitsFile;
 } // namespace fv::io
@@ -17,6 +21,7 @@ namespace fv::ui {
 class HduList;
 class ImageView;
 class MetadataTable;
+class RegionList;
 } // namespace fv::ui
 
 namespace fv::app {
@@ -53,6 +58,8 @@ private:
     void selectHdu(int hdu);
     /// Displays the next (step +1) or previous (-1) image HDU, wrapping.
     void stepHdu(int step);
+    /// Regions defined by the displayed image's header (DATASEC, …).
+    void showHeaderRegions(const fv::Metadata& header);
 
     ui::ImageView* imageView_ = nullptr;
     ui::MetadataTable* header_ = nullptr;
@@ -60,6 +67,8 @@ private:
     QLabel* pixelInfo_ = nullptr;
     ui::HduList* hduList_ = nullptr;
     QDockWidget* hduDock_ = nullptr;
+    ui::RegionList* regionList_ = nullptr;
+    QDockWidget* regionDock_ = nullptr;
 
     std::unique_ptr<io::FitsFile> file_;   // kept open while shown
     int displayedHdu_ = -1;

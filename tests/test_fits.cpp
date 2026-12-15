@@ -6,6 +6,7 @@
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Display.h"
 #include "fv/core/io/FitsFile.h"
+#include "fv/core/io/FitsSections.h"
 
 #include <fitsio.h>
 
@@ -315,6 +316,50 @@ void testCompressedWithReorderedKeywords() {
     FV_CHECK(sampleAt(view, 39, 29) == 40000.0 + 40 * 30 - 1);
 }
 
+void testSectionParsing() {
+    using io::FitsSection;
+    FV_CHECK(io::parseFitsSection("[11:522,1:2002]") == (FitsSection{11, 522, 1, 2002}));
+    FV_CHECK(io::parseFitsSection(" [ 11 : 522 , 1 : 2002 ] ") == (FitsSection{11, 522, 1, 2002}));
+    const auto flipped = io::parseFitsSection("[512:1,2002:1]");
+    FV_CHECK(flipped && flipped->flippedX() && flipped->flippedY());
+    for (const char* bad : {"", "[1:2]", "[1:2,3]", "1:2,3:4", "[0:5,1:2]", "[-1:5,1:2]", "[1:2,3:4]x",
+                            "[a:2,3:4]", "[1:2,3:4"})
+        FV_CHECK(!io::parseFitsSection(bad));
+}
+
+void testSectionRegions() {
+    // FITS pixels 11..522 are data pixels 10..521, i.e. edges 9.5..521.5.
+    const Region r = io::sectionRegion("DATASEC", {11, 522, 1, 2002});
+    FV_CHECK(r.xMin == 9.5 && r.xMax == 521.5 && r.yMin == -0.5 && r.yMax == 2001.5);
+    // A flipped section covers the same pixels.
+    const Region f = io::sectionRegion("DETSEC", {512, 1, 2002, 1});
+    FV_CHECK(f.xMin == -0.5 && f.xMax == 511.5 && f.yMin == -0.5 && f.yMax == 2001.5);
+    // A full-image section matches the canvas bounds of a 550 x 2080 image.
+    const Region full = io::sectionRegion("TRIMSEC", {1, 550, 1, 2080});
+    FV_CHECK(full.xMin == -0.5 && full.xMax == 549.5 && full.yMax == 2079.5);
+
+    Metadata header;
+    header.append({"EXTNAME", "Segment00", ""});
+    header.append({"DATASEC", "[11:522,1:2002]", ""});
+    header.append({"DETSEC", "[512:1,1:2002]", ""});
+    header.append({"BIASSEC", "[523:544,1:2002]", ""});
+    header.append({"DATASEC", "[1:2,1:2]", "duplicate: ignored"});
+    header.append({"DETSIZE", "[1:4096,1:4004]", "not a *SEC keyword"});
+    header.append({"OSCANSEC", "garbage", "unparsable: ignored"});
+    header.append({"PRESCSEC", "[1:10,1:2002]", ""});
+    const auto regions = io::headerSectionRegions(header);
+    std::vector<std::string> names;
+    for (const auto& reg : regions) names.push_back(reg.name);
+    FV_CHECK((names == std::vector<std::string>{"DATASEC", "DETSEC", "BIASSEC", "PRESCSEC"}));
+    FV_CHECK(regions[0].visible && regions[0].source == "header" && regions[0].description == "[11:522,1:2002]");
+    FV_CHECK(regions[0].xMax == 521.5);
+    FV_CHECK(!regions[1].visible && regions[1].style.dashed);   // detector frame: off, dashed
+    FV_CHECK(regions[2].visible);
+    FV_CHECK(!regions[3].visible);                              // unknown keyword: off by default
+    FV_CHECK(!(regions[0].style.color == regions[2].style.color));
+    FV_CHECK(io::isImageFrameSection("DATASEC") && !io::isImageFrameSection("DETSEC"));
+}
+
 void testMissingFile() {
     FV_CHECK_THROWS(FitsFile::open((tempDir() / "does-not-exist.fits").string()), FitsError);
 }
@@ -330,6 +375,8 @@ int main() {
     test::run("tile-compressed image", testTileCompressed);
     test::run("compressed header translation", testCompressedHeaderTranslation);
     test::run("compressed, keywords reordered", testCompressedWithReorderedKeywords);
+    test::run("section parsing", testSectionParsing);
+    test::run("section regions", testSectionRegions);
     test::run("missing file", testMissingFile);
     std::error_code ec;
     fs::remove_all(tempDir(), ec);

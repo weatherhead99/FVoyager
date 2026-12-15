@@ -11,6 +11,8 @@ add_library(fvui SHARED
   include/fv/ui/ImageLayerItem.h
   include/fv/ui/ImageView.h
   include/fv/ui/MetadataTable.h
+  include/fv/ui/RegionList.h
+  include/fv/ui/RegionOverlayItem.h
   BuildInfo.cpp
   CanvasView.cpp
   GradientEditor.cpp
@@ -18,7 +20,9 @@ add_library(fvui SHARED
   HistogramLUTWidget.cpp
   ImageLayerItem.cpp
   ImageView.cpp
-  MetadataTable.cpp)
+  MetadataTable.cpp
+  RegionList.cpp
+  RegionOverlayItem.cpp)
 add_library(fv::ui ALIAS fvui)
 
 set_target_properties(fvui PROPERTIES

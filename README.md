@@ -28,6 +28,13 @@ fvoyager image.fits
   buttons in the status bar add a *Right-drag zoom* mode: hold the right
   button and drag right/up to zoom in or left/down to zoom out about the
   point where you pressed.
+- **Regions:** the **Regions** panel (View ▸ Regions, Ctrl+R) lists the
+  image sections found in the header (any `*SEC` keyword such as DATASEC,
+  BIASSEC, TRIMSEC, DETSEC) with a checkbox each to outline it on the image.
+  Sections in this image's own pixels are shown by default; DETSEC, CCDSEC
+  and AMPSEC refer to other coordinate frames, so they start hidden and are
+  drawn dashed. Your choices are kept when switching HDUs; right-click for
+  Show all / Hide all.
 - **Settings:** File ▸ Settings… (Ctrl+,). *Live panning* (on by default)
   redraws the image while you drag; turn it off if panning very large
   zoomed-out images feels sluggish, and the view is moved as a snapshot and
