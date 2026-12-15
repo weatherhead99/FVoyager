@@ -6,8 +6,9 @@ opens FITS and HDF5 files, receives images from live coding environments
 multi-detector mosaics on a single canvas, and runs processing defined as
 editable node graphs.
 
-Status: milestones 1 and 2 build and run on Linux; milestone 3 (mosaic of
-one file's HDUs) written; milestone 4 (remote API) is next. Open items are listed at the end.
+Status: milestones 1–4 written (milestone 4 except CURVE), plus the start of
+the plugin SDK (milestone 9); milestone 5 (multi-file mosaics) is next. Open
+items are listed at the end.
 
 ## 1. Goals and constraints
 
@@ -65,6 +66,24 @@ API server can run headless (tests, batch processing, a future server mode).
   producing graph node — used for reload/refresh.
 - Version counter, incremented on every data change (drives re-rendering and
   graph cache invalidation).
+
+### Files
+- `io::ImageFile` is what the window opens: a path, a list of entries
+  (`FitsHduInfo`: FITS HDUs, or the arrays of other formats) and
+  `readHeader` / `readImage` per entry. The HDU list, mosaics
+  (`mosaicHdus`, `loadFitsMosaic`) and the remote API's view of the open
+  file use only this interface.
+- `io::openImageFile` picks the reader from the file's magic bytes, not
+  its extension: `NpyFile` for NumPy `.npy`, else `FitsFile` (CFITSIO
+  also handles gzip-compressed FITS, so it is the fallback).
+- `NpyFile` parses the `.npy` header itself (versions 1–3) and decodes
+  the data with the remote API's `ArrayCodec`, so dtype handling, byte
+  swapping, Fortran order and orientation are shared with `fv.show()`;
+  aligned native-order C arrays are read without a copy. xtensor's
+  `xnpy` was considered and not used: it needs the element type at
+  compile time, so the header would have to be parsed anyway, and it would
+  add a dependency for what ArrayCodec already does. `.npz` (a zip of
+  `.npy` files, one entry per array) is a natural next reader.
 
 ### Frame and Layer
 - A **Frame** is one canvas with its own coordinate system (e.g. focal-plane

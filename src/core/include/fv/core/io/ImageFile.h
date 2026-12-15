@@ -1,0 +1,72 @@
+#pragma once
+// A file the viewer can open: one or more entries (FITS HDUs, arrays of a
+// NumPy file, ...), some of which hold images. The window, the HDU list and
+// mosaics work through this interface, so they do not care about the format.
+
+#include "fv/core/ImageDocument.h"
+#include "fv/core/Metadata.h"
+#include "fv/core/export.h"
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fv::io {
+
+enum class FitsHduKind { Image, AsciiTable, BinaryTable };
+
+/// Summary of one entry, gathered when the file is opened. Named after FITS
+/// HDUs, the richest case; other formats fill in the fields that apply
+/// (kind Image, extName, axes, pixelType).
+struct FV_CORE_EXPORT FitsHduInfo {
+    int index = 0;                  ///< 0-based (0 = primary HDU)
+    FitsHduKind kind = FitsHduKind::Image;
+    std::string extName;            ///< EXTNAME / array name, if any
+    int bitpix = 0;                 ///< Stored BITPIX (FITS images only)
+    int equivBitpix = 0;            ///< BITPIX after BSCALE/BZERO (FITS images only)
+    std::vector<long long> axes;    ///< NAXISn order: x first (images only)
+    bool compressed = false;        ///< Tile-compressed image (fpack)
+    std::string pixelType;          ///< Non-FITS formats: e.g. "float32"; overrides equivBitpix
+
+    bool hasImageData() const;
+    /// Pixel type after scaling, e.g. "uint16", "float32"; empty for tables.
+    std::string pixelTypeName() const;
+    /// e.g. "[1] SCI  6144 x 6160  uint16  (compressed)"
+    std::string describe() const;
+};
+
+using ImageFileEntry = FitsHduInfo;
+
+class FV_CORE_EXPORT ImageFile {
+public:
+    virtual ~ImageFile();
+
+    virtual const std::string& path() const = 0;
+    /// Short format name for messages, e.g. "FITS", "NumPy".
+    virtual std::string formatName() const = 0;
+    virtual const std::vector<ImageFileEntry>& hdus() const = 0;
+
+    /// Header / attributes of an entry, shown in the header dock.
+    virtual Metadata readHeader(int hdu) = 0;
+    /// Reads an image entry in its native pixel type. Throws std::runtime_error
+    /// (or a subclass) when it cannot.
+    virtual std::shared_ptr<ImageDocument> readImage(int hdu) = 0;
+
+    /// The entry to show by default: the first image with at least two
+    /// non-empty axes, else the first with any image data. -1 if none.
+    int defaultImageHdu() const;
+
+protected:
+    ImageFile() = default;
+    ImageFile(const ImageFile&) = default;
+    ImageFile(ImageFile&&) noexcept = default;
+    ImageFile& operator=(const ImageFile&) = default;
+    ImageFile& operator=(ImageFile&&) noexcept = default;
+};
+
+/// Opens `path` with the reader matching its contents (magic bytes, not the
+/// extension): NumPy .npy files, else FITS (which also covers gzip- and
+/// tile-compressed FITS). Throws the reader's error type.
+FV_CORE_EXPORT std::unique_ptr<ImageFile> openImageFile(const std::string& path);
+
+} // namespace fv::io

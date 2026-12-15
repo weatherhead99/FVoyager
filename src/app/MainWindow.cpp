@@ -5,6 +5,7 @@
 #include "fv/core/BuildInfo.h"
 #include "fv/core/ColorMap.h"
 #include "fv/core/io/FitsFile.h"
+#include "fv/core/io/ImageFile.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/core/Roi.h"
@@ -382,16 +383,18 @@ void MainWindow::createMenus() {
 void MainWindow::showOpenDialog(bool asMosaic) {
     // Milestone 5: several files per mosaic (multi-selection + grouping).
     const QString path = QFileDialog::getOpenFileName(
-        this, asMosaic ? tr("Open FITS file as mosaic") : tr("Open FITS file"), lastDirectory_,
-        tr("FITS files (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz);;All files (*)"));
+        this, asMosaic ? tr("Open file as mosaic") : tr("Open file"), lastDirectory_,
+        tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy);;"
+           "FITS files (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz);;"
+           "NumPy arrays (*.npy);;All files (*)"));
     if (!path.isEmpty()) openFile(path, asMosaic);
 }
 
 bool MainWindow::openFile(const QString& path, bool asMosaic) {
     const QString name = QFileInfo(path).fileName();
     try {
-        // CFITSIO takes a narrow path: UTF-8 on Linux, the ANSI code page on Windows.
-        auto file = std::make_unique<io::FitsFile>(io::FitsFile::open(QFile::encodeName(path).toStdString()));
+        // The readers take a narrow path: UTF-8 on Linux, the ANSI code page on Windows.
+        std::unique_ptr<io::ImageFile> file = io::openImageFile(QFile::encodeName(path).toStdString());
         const int hdu = file->defaultImageHdu();
         if (hdu < 0) {
             QMessageBox::warning(this, tr("No image"), tr("%1 contains no image data.").arg(name));

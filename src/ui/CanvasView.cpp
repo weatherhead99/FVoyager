@@ -79,7 +79,7 @@ CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
     toolOverlay_ = new ToolOverlayItem(this);
     toolOverlay_->attach(this);
 
-    QwtText text(tr("No image loaded — File ▸ Open, or drop a FITS file here"));
+    QwtText text(tr("No image loaded — File ▸ Open, or drop a FITS or NumPy file here"));
     text.setColor(Qt::gray);
     placeholder_ = new QwtPlotTextLabel;
     placeholder_->setText(text);

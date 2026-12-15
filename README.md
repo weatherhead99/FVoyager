@@ -4,7 +4,8 @@ Image viewer for FITS, HDF5 and live data from Python/Jupyter, built on Qt 6,
 Qwt and DIPlib. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 Status: milestone 4 (Python client). FVoyager opens FITS images
-(including multi-extension, gzip- and tile-compressed files and cubes),
+(including multi-extension, gzip- and tile-compressed files and cubes)
+and NumPy `.npy` arrays,
 shows a file's HDUs side by side as a mosaic, and displays them with a
 pyqtgraph-style histogram and colour-map panel. Python scripts and Jupyter
 notebooks can show numpy arrays in a running viewer and read data and
@@ -21,7 +22,12 @@ fvoyager --list-plugins                        # which plugins load (and why not
 ```
 
 - **Open:** File ▸ Open, drag a file onto the window, or pass it on the
-  command line. The first image HDU with 2-D data is shown.
+  command line. The first image HDU with 2-D data is shown. NumPy `.npy`
+  files (`numpy.save`) open the same way and look as they do with
+  `fv.show(a)`: the last axis is x, row 0 is at the bottom
+  (`origin="lower"`), and further axes are planes. Any plain dtype works
+  (bool, integers, float32/64, complex; either byte order, C or Fortran
+  order); the header panel shows the dtype and shape.
 - **HDUs:** files with several HDUs open the **HDUs** panel (View ▸ HDU List,
   Ctrl+E) listing every HDU with its EXTNAME, kind, size and pixel type.
   Click a row (or use the arrow keys) to display it; Ctrl+PgDown/Ctrl+PgUp

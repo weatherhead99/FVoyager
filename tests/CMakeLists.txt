@@ -22,6 +22,11 @@ add_executable(test_fits test_fits.cpp testing.h)
 target_link_libraries(test_fits PRIVATE fv::core fv::cfitsio fv::warnings)
 add_test(NAME core.fits COMMAND test_fits)
 
+# NumPy .npy reading; writes its own test files byte by byte.
+add_executable(test_npy test_npy.cpp testing.h)
+target_link_libraries(test_npy PRIVATE fv::core fv::warnings)
+add_test(NAME core.npy COMMAND test_npy)
+
 # Frames, layouts and FITS mosaics; writes its own test files.
 add_executable(test_mosaic test_mosaic.cpp testing.h)
 target_link_libraries(test_mosaic PRIVATE fv::core fv::cfitsio fv::warnings)

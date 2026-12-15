@@ -26,7 +26,7 @@ class Metadata;
 } // namespace fv
 
 namespace fv::io {
-class FitsFile;
+class ImageFile;
 } // namespace fv::io
 
 namespace fv::ui {
@@ -56,8 +56,8 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
-    /// Opens a FITS file in simple mode: its default image HDU, with the
-    /// HDU list to switch between HDUs. With asMosaic, all its image HDUs
+    /// Opens an image file (FITS or NumPy .npy) in simple mode: its default
+    /// image HDU, with the HDU list to switch between HDUs. With asMosaic, all its image HDUs
     /// are shown as one mosaic frame instead. Errors are reported in a
     /// message box and leave the current file shown. Returns true on success.
     bool openFile(const QString& path, bool asMosaic = false);
@@ -178,7 +178,7 @@ private:
     bool remoteDisabled_ = false;   // --no-remote
     bool remoteConfigured_ = false; // startRemote() was called
 
-    std::unique_ptr<io::FitsFile> file_;   // kept open, also behind remote targets
+    std::unique_ptr<io::ImageFile> file_;   // kept open, also behind remote targets
     int displayedHdu_ = -1;       // simple mode
     bool mosaicMode_ = false;
     bool showingFile_ = false;    // else a remote target (or nothing) is shown

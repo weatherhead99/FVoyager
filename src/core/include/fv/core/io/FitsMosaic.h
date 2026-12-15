@@ -8,6 +8,7 @@
 #include "fv/core/export.h"
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/FitsSections.h"
+#include "fv/core/io/ImageFile.h"
 
 #include <memory>
 #include <string>
@@ -17,11 +18,12 @@ namespace fv::io {
 
 /// HDUs that take part in a mosaic of this file: image HDUs with data and
 /// at least two axes.
-FV_CORE_EXPORT std::vector<int> mosaicHdus(const FitsFile& file);
+FV_CORE_EXPORT std::vector<int> mosaicHdus(const ImageFile& file);
 
 /// Reads those HDUs as layers (named by EXTNAME, else "HDU n") and places
-/// them with autoLayout (by default DETSEC, else a grid). Throws FitsError.
-FV_CORE_EXPORT Frame loadFitsMosaic(FitsFile& file,
+/// them with autoLayout (by default DETSEC, else a grid). Works for any
+/// ImageFile; throws what its readImage throws.
+FV_CORE_EXPORT Frame loadFitsMosaic(ImageFile& file,
                                     const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
 
 /// Header section regions of every layer, in frame coordinates. Sections in

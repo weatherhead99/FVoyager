@@ -21,6 +21,8 @@ add_library(fvcore SHARED
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
+  include/fv/core/io/ImageFile.h
+  include/fv/core/io/NpyFile.h
   include/fv/core/remote/ArrayCodec.h
   include/fv/core/remote/ConnectionFile.h
   include/fv/core/remote/RemoteApi.h
@@ -44,6 +46,8 @@ add_library(fvcore SHARED
   io/FitsFile.cpp
   io/FitsMosaic.cpp
   io/FitsSections.cpp
+  io/ImageFile.cpp
+  io/NpyFile.cpp
   remote/ArrayCodec.cpp
   remote/ConnectionFile.cpp
   remote/ProtoConvert.cpp

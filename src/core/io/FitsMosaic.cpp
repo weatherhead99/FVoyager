@@ -6,14 +6,14 @@
 
 namespace fv::io {
 
-std::vector<int> mosaicHdus(const FitsFile& file) {
+std::vector<int> mosaicHdus(const ImageFile& file) {
     std::vector<int> hdus;
     for (const FitsHduInfo& info : file.hdus())
         if (info.hasImageData() && info.axes.size() >= 2) hdus.push_back(info.index);
     return hdus;
 }
 
-Frame loadFitsMosaic(FitsFile& file, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
+Frame loadFitsMosaic(ImageFile& file, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
     Frame frame;
     for (int hdu : mosaicHdus(file)) {
         Layer layer;

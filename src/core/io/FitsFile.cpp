@@ -79,7 +79,7 @@ PixelMapping mappingFor(int equivBitpix) {
     }
 }
 
-std::string typeName(int equivBitpix) {
+std::string fitsPixelTypeName(int equivBitpix) {
     switch (equivBitpix) {
     case BYTE_IMG: return "uint8";
     case SBYTE_IMG: return "int8";
@@ -99,7 +99,7 @@ std::string typeName(int equivBitpix) {
 
 } // namespace
 
-// --- FitsHduInfo -------------------------------------------------------------
+// --- FitsHduInfo (ImageFileEntry) --------------------------------------------
 
 bool FitsHduInfo::hasImageData() const {
     if (kind != FitsHduKind::Image || axes.empty()) return false;
@@ -109,7 +109,8 @@ bool FitsHduInfo::hasImageData() const {
 }
 
 std::string FitsHduInfo::pixelTypeName() const {
-    return kind == FitsHduKind::Image ? typeName(equivBitpix) : std::string{};
+    if (kind != FitsHduKind::Image) return {};
+    return pixelType.empty() ? fitsPixelTypeName(equivBitpix) : pixelType;
 }
 
 std::string FitsHduInfo::describe() const {
@@ -127,7 +128,7 @@ std::string FitsHduInfo::describe() const {
     }
     out << "  ";
     for (std::size_t i = 0; i < axes.size(); ++i) out << (i ? " x " : "") << axes[i];
-    out << "  " << typeName(equivBitpix);
+    out << "  " << pixelTypeName();
     if (compressed) out << "  (compressed)";
     return out.str();
 }
@@ -216,16 +217,6 @@ FitsFile FitsFile::open(const std::string& path) {
 const std::string& FitsFile::path() const { return impl_->path; }
 
 const std::vector<FitsHduInfo>& FitsFile::hdus() const { return impl_->hdus; }
-
-int FitsFile::defaultImageHdu() const {
-    int fallback = -1;
-    for (const FitsHduInfo& info : impl_->hdus) {
-        if (!info.hasImageData()) continue;
-        if (info.axes.size() >= 2) return info.index;
-        if (fallback < 0) fallback = info.index;
-    }
-    return fallback;
-}
 
 Metadata FitsFile::readHeader(int hdu) {
     impl_->moveTo(hdu);
