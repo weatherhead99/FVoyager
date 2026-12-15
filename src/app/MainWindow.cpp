@@ -18,6 +18,8 @@
 #include <QAction>
 #include <QButtonGroup>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QRadioButton>
 #include <QApplication>
 #include <QDockWidget>
@@ -32,12 +34,19 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMenu>
 #include <QMimeData>
 #include <QScopeGuard>
 #include <QStatusBar>
+#include <QStyle>
 
 
 namespace fv::app {
+
+namespace {
+/// Targets list: true on the open file's entry (Qt::UserRole holds target names).
+constexpr int kIsFileRole = Qt::UserRole + 1;
+} // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("FVoyager"));
@@ -87,20 +96,46 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(layerPanel_, &ui::LayerPanel::layerActivated, this, [this](std::size_t layer) {
         // Open that layer's HDU on its own (simple mode).
         const auto& layers = imageView_->frame().layers();
-        if (layer < layers.size()) showHdu(layers[layer].source.hdu);
+        if (fileShown() && layer < layers.size()) showHdu(layers[layer].source.hdu);
     });
 
     // Remote targets: arrays shown from Python (docs/DESIGN.md §8).
     targetList_ = new QListWidget(this);
-    targetList_->setToolTip(tr("Images sent from Python or other programs; click one to show it"));
+    targetList_->setToolTip(tr("The open file and images sent from Python; click one to show it, "
+                               "right-click to close it"));
+    targetList_->setContextMenuPolicy(Qt::CustomContextMenu);
     targetDock_ = new QDockWidget(tr("Remote Targets"), this);
     targetDock_->setObjectName(QStringLiteral("targetDock"));
     targetDock_->setWidget(targetList_);
     addDockWidget(Qt::LeftDockWidgetArea, targetDock_);
     targetDock_->hide();
     remote_ = new RemoteController(this);
-    connect(targetList_, &QListWidget::itemClicked, this,
-            [this](QListWidgetItem* item) { remote_->displayTarget(item->data(Qt::UserRole).toString()); });
+    // Python's frame().data() with no name returns what is on screen, file included.
+    remote_->setWindowFrameSource([this]() -> std::optional<remote::TargetStore::WindowFrame> {
+        if (!file_) return std::nullopt;
+        remote::TargetStore::WindowFrame w;
+        w.shown = fileShown();
+        w.frame = w.shown ? &imageView_->frame() : &fileView_.frame;
+        w.name = filePythonName_.toStdString();
+        return w;
+    });
+    connect(targetList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        if (item->data(kIsFileRole).toBool()) showFile();
+        else remote_->displayTarget(item->data(Qt::UserRole).toString());
+    });
+    connect(targetList_, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QListWidgetItem* item = targetList_->itemAt(pos);
+        if (!item) return;
+        QMenu menu(this);
+        if (item->data(kIsFileRole).toBool()) {
+            menu.addAction(tr("Set Python Name…"), this, &MainWindow::nameFileForPython);
+            menu.addAction(tr("Close File"), this, &MainWindow::closeFile);
+        } else {
+            const QString name = item->data(Qt::UserRole).toString();
+            menu.addAction(tr("Close Target"), this, [this, name] { remote_->closeTarget(name); });
+        }
+        menu.exec(targetList_->viewport()->mapToGlobal(pos));
+    });
     connect(remote_, &RemoteController::displayedTargetChanged, this, &MainWindow::showRemoteTarget);
     connect(remote_, &RemoteController::displayedSettingsChanged, this, [this] {
         if (const remote::Target* t = remote_->displayedTarget()) applyRemoteDisplay(t->display);
@@ -238,7 +273,11 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 const int previousHdu = displayedHdu_;
                 file_ = std::move(file);
                 displayedHdu_ = hdu;
+                const bool wasShowingFile = showingFile_;
+                showingFile_ = true;   // showMosaic() acts on the shown file
                 if (showMosaic()) {
+                    fileView_ = {};
+                    filePythonName_.clear();
                     remote_->windowShowsFile();
                     hduList_->setHdus(file_->hdus());
                     hduList_->setDisplayedHdu(hdu);
@@ -247,6 +286,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 }
                 file_ = std::move(previousFile);   // keep showing what was there
                 displayedHdu_ = previousHdu;
+                showingFile_ = wasShowingFile;
                 updateModeActions();
                 return false;
             }
@@ -254,6 +294,9 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         auto document = file->readImage(hdu);   // read before replacing the current file
 
         file_ = std::move(file);
+        showingFile_ = true;
+        fileView_ = {};
+        filePythonName_.clear();
         remote_->windowShowsFile();
         hduList_->setHdus(file_->hdus());
         mosaicMode_ = false;
@@ -320,7 +363,7 @@ bool MainWindow::showHdu(int hdu) {
 }
 
 void MainWindow::selectHdu(int hdu) {
-    if (!file_ || hdu < 0 || hdu >= static_cast<int>(file_->hdus().size())) return;
+    if (!fileShown() || hdu < 0 || hdu >= static_cast<int>(file_->hdus().size())) return;
     if (mosaicMode_) return;   // the HDU list is hidden in mosaic mode
     if (hdu == displayedHdu_) {   // back from a header-only HDU: restore the image's header
         if (imageView_->document()) header_->setMetadata(imageView_->document()->metadata());
@@ -387,7 +430,7 @@ bool MainWindow::showMosaic() {
 }
 
 void MainWindow::toggleMosaic(bool mosaic) {
-    if (!file_ || mosaic == mosaicMode_) {
+    if (!fileShown() || mosaic == mosaicMode_) {
         updateModeActions();
         return;
     }
@@ -415,15 +458,15 @@ void MainWindow::showLayerHeader(std::size_t layer) {
 
 void MainWindow::updateModeActions() {
     if (!mosaicAction_) return;   // menus not created yet
-    const bool canMosaic = file_ && io::mosaicHdus(*file_).size() >= 2;
+    const bool canMosaic = fileShown() && io::mosaicHdus(*file_).size() >= 2;
     mosaicAction_->setEnabled(canMosaic);
-    mosaicAction_->setChecked(mosaicMode_);
-    nextHduAction_->setEnabled(file_ && !mosaicMode_);
-    previousHduAction_->setEnabled(file_ && !mosaicMode_);
+    mosaicAction_->setChecked(fileShown() && mosaicMode_);
+    nextHduAction_->setEnabled(fileShown() && !mosaicMode_);
+    previousHduAction_->setEnabled(fileShown() && !mosaicMode_);
 }
 
 void MainWindow::stepHdu(int step) {
-    if (!file_ || mosaicMode_) return;
+    if (!fileShown() || mosaicMode_) return;
     const int hdu = hduList_->nextImageHdu(displayedHdu_, step);
     if (hdu >= 0 && hdu != displayedHdu_) showHdu(hdu);
 }
@@ -499,18 +542,112 @@ void MainWindow::updateRemoteStatus() {
             .arg(name == QLatin1String("fvoyager") ? QString() : QStringLiteral("\"%1\"").arg(name)));
 }
 
+void MainWindow::saveFileView() {
+    if (!fileShown()) return;
+    fileView_.valid = true;
+    fileView_.display = imageView_->displaySettings();
+    fileView_.perLayerLevels = imageView_->perLayerLevels();
+    fileView_.plane = imageView_->plane();
+    fileView_.view = imageView_->canvas()->viewRect();
+    fileView_.hduListVisible = hduDock_->isVisible();
+    fileView_.frame = imageView_->frame();   // shares the pixels; for Python while hidden
+}
+
+void MainWindow::showFile() {
+    if (!file_ || fileShown()) return;
+    showingFile_ = true;
+    remote_->windowShowsFile();   // also moves the bold mark in the targets list
+    hduList_->setHdus(file_->hdus());
+    bool ok = false;
+    if (mosaicMode_) {
+        ok = showMosaic();
+    } else {
+        int hdu = displayedHdu_ >= 0 ? displayedHdu_ : file_->defaultImageHdu();
+        displayedHdu_ = -1;   // force showHdu to reload it
+        ok = showHdu(hdu);
+        if (ok) hduDock_->setVisible(fileView_.valid ? fileView_.hduListVisible : file_->hdus().size() > 1);
+    }
+    if (!ok) {
+        closeFile();
+        return;
+    }
+    if (fileView_.valid) {
+        imageView_->setStretch(fileView_.display.stretch);
+        imageView_->setColorMap(fileView_.display.colorMap);
+        imageView_->setPlane(fileView_.plane);
+        if (fileView_.perLayerLevels) imageView_->setPerLayerLevels(true);
+        else imageView_->setLevels(fileView_.display.levels);
+        imageView_->canvas()->setViewRect(fileView_.view);
+        layerPanel_->setPerLayerLevels(imageView_->perLayerLevels());
+    }
+    updateModeActions();
+}
+
 void MainWindow::closeFile() {
+    if (!file_) return;
+    const bool wasShown = fileShown();
     file_.reset();
     displayedHdu_ = -1;
     mosaicMode_ = false;
+    showingFile_ = false;
+    fileView_ = {};
+    filePythonName_.clear();
     hduList_->clearHdus();
     hduDock_->hide();
+    if (wasShown) {
+        const auto& targets = remote_->store().all();
+        if (!targets.empty()) {
+            remote_->displayTarget(QString::fromStdString(targets.back().name));
+        } else {
+            clearView();
+            statusBar()->showMessage(tr("File closed"), 5000);
+        }
+    }
+    updateModeActions();
+    updateTargetList();
+}
+
+void MainWindow::nameFileForPython() {
+    if (!file_) return;
+    const QString path = QFile::decodeName(QByteArray::fromStdString(file_->path()));
+    const QString suggestion = filePythonName_.isEmpty() ? QFileInfo(path).completeBaseName() : filePythonName_;
+    bool ok = false;
+    const QString name =
+        QInputDialog::getText(this, tr("Python Name"),
+                              tr("Name for %1 in Python, as in fv.connect().frame(\"name\").data().\n"
+                                 "Leave empty to remove the name.")
+                                  .arg(QFileInfo(path).fileName()),
+                              QLineEdit::Normal, suggestion, &ok)
+            .trimmed();
+    if (!ok) return;
+    if (!name.isEmpty() && remote_->store().find(name.toStdString())) {
+        QMessageBox::warning(this, tr("Name in use"),
+                             tr("A remote target is already called “%1”; choose another name.").arg(name));
+        return;
+    }
+    filePythonName_ = name;
+    updateTargetList();
+    if (!name.isEmpty()) statusBar()->showMessage(tr("Python: fv.connect().frame(\"%1\").data()").arg(name), 10000);
+}
+
+void MainWindow::clearView() {
+    imageView_->setFrame(fv::Frame{});
+    header_->setMetadata(fv::Metadata{});
+    regionList_->setRegions({});
+    layerPanel_->clear();
+    layerDock_->hide();
+    setWindowTitle(QStringLiteral("FVoyager"));
 }
 
 void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLevels) {
     const remote::Target* t = remote_->displayedTarget();
     if (!t || t->frame.empty()) return;
-    closeFile();
+    if (fileShown()) {   // the file stays open behind the target
+        saveFileView();
+        showingFile_ = false;
+        hduDock_->hide();
+        newTarget = resetView = resetLevels = true;
+    }
 
     fv::Frame frame = t->frame;
     if (newTarget || resetView) {
@@ -539,6 +676,7 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
     showRemoteRegions();
     updateModeActions();
 
+    if (newTarget) updateTargetList();   // the bold mark moves
     const QString name = QString::fromStdString(t->name);
     setWindowTitle(tr("%1 (remote) — FVoyager").arg(name));
     if (newTarget) {
@@ -565,18 +703,37 @@ void MainWindow::showRemoteRegions() {
 }
 
 void MainWindow::closeRemoteTarget() {
-    imageView_->setFrame(fv::Frame{});
-    header_->setMetadata(fv::Metadata{});
-    regionList_->setRegions({});
-    layerPanel_->clear();
-    layerDock_->hide();
-    setWindowTitle(QStringLiteral("FVoyager"));
     statusBar()->showMessage(tr("Remote target closed"), 5000);
+    if (file_) {   // back to the file behind it
+        showFile();
+        return;
+    }
+    clearView();
+    updateTargetList();
 }
 
 void MainWindow::updateTargetList() {
-    const bool wasEmpty = targetList_->count() == 0;
+    bool hadTargets = false;
+    for (int i = 0; i < targetList_->count(); ++i)
+        if (!targetList_->item(i)->data(kIsFileRole).toBool()) hadTargets = true;
     targetList_->clear();
+    if (file_) {
+        const QString path = QFile::decodeName(QByteArray::fromStdString(file_->path()));
+        auto* item = new QListWidgetItem(style()->standardIcon(QStyle::SP_FileIcon),
+                                         filePythonName_.isEmpty()
+                                             ? tr("%1  (file)").arg(QFileInfo(path).fileName())
+                                             : tr("%1  (file: %2)").arg(QFileInfo(path).fileName(), filePythonName_),
+                                         targetList_);
+        item->setData(kIsFileRole, true);
+        item->setToolTip(filePythonName_.isEmpty()
+                             ? tr("%1\nRight-click ▸ Set Python Name… to reach it from Python by name").arg(path)
+                             : tr("%1\nPython: frame(\"%2\")").arg(path, filePythonName_));
+        if (fileShown()) {
+            QFont font = item->font();
+            font.setBold(true);
+            item->setFont(font);
+        }
+    }
     const remote::Target* shown = remote_->displayedTarget();
     for (const remote::Target& t : remote_->store().all()) {
         const QString name = QString::fromStdString(t.name);
@@ -590,7 +747,7 @@ void MainWindow::updateTargetList() {
             item->setFont(font);
         }
     }
-    if (wasEmpty && targetList_->count() > 0) targetDock_->show();   // first target arrived
+    if (!hadTargets && !remote_->store().all().empty()) targetDock_->show();   // first target arrived
 }
 
 void MainWindow::showAbout() {

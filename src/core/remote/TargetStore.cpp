@@ -149,10 +149,32 @@ std::vector<TargetSummary> TargetStore::targets() {
         s.source = "remote";
         out.push_back(std::move(s));
     }
+    if (windowFrameSource_) {
+        const std::optional<WindowFrame> w = windowFrameSource_();
+        if (w && w->frame && !w->frame->empty() && !w->name.empty() && !find(w->name)) {
+            TargetSummary s;
+            s.name = w->name;
+            for (const Layer& l : w->frame->layers()) s.layers.push_back(l.name);
+            s.layout = w->frame->layoutName();
+            s.displayed = w->shown && displayed_.empty();
+            s.source = "file";
+            out.push_back(std::move(s));
+        }
+    }
     return out;
 }
 
+const Frame* TargetStore::windowFrame(const std::string& target) const {
+    if (!windowFrameSource_) return nullptr;
+    const std::optional<WindowFrame> w = windowFrameSource_();
+    if (!w || !w->frame || w->frame->empty()) return nullptr;
+    const bool named = target.empty() ? w->shown && displayed_.empty()
+                                      : !w->name.empty() && w->name == target && !find(target);
+    return named ? w->frame : nullptr;
+}
+
 std::vector<Region> TargetStore::regions(const std::string& target) {
+    if (const Frame* shown = windowFrame(target)) return io::frameSectionRegions(*shown);
     const Target& t = resolve(target);
     std::vector<Region> out = io::frameSectionRegions(t.frame);
     out.insert(out.end(), t.remoteRegions.begin(), t.remoteRegions.end());
@@ -160,15 +182,20 @@ std::vector<Region> TargetStore::regions(const std::string& target) {
 }
 
 std::vector<LayerData> TargetStore::data(const std::string& target, const std::string& layer) {
-    const Target& t = resolve(target);
+    const Frame* frame = windowFrame(target);
+    const std::string name = !frame            ? "target '" + resolve(target).name + "'"
+                             : target.empty() ? std::string("the window")
+                                              : "file '" + target + "'";
+    if (!frame) frame = &resolve(target).frame;
     std::vector<LayerData> out;
-    for (const Layer& l : t.frame.layers()) {
+    for (const Layer& l : frame->layers()) {
+        if (!l.document) continue;
         if (!layer.empty() && l.name != layer) continue;
         const ImageDocument& doc = *l.document;
         out.push_back(LayerData{l.name, doc.image(), doc.metadata(), l.toFrame, l.crop});
     }
     if (out.empty())
-        throw RemoteError(RemoteError::Code::NotFound, "target '" + t.name + "' has no layer '" + layer + "'");
+        throw RemoteError(RemoteError::Code::NotFound, name + " has no layer '" + layer + "'");
     return out;
 }
 

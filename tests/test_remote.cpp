@@ -687,6 +687,58 @@ void testServerRefusesNonLocal() {
 
 } // namespace
 
+void testWindowFrame() {
+    // A frame the window has besides targets (an opened file).
+    const Frame fileFrame = TargetStore::buildFrame({"f", {layer("", filled(5, 4, 7))}, "", false, false});
+    TargetStore store;
+    FV_CHECK_THROWS(store.data("", ""), RemoteError);   // nothing displayed, no source
+    TargetStore::WindowFrame window{&fileFrame, true, ""};
+    bool hasFile = true;
+    store.setWindowFrameSource([&]() -> std::optional<TargetStore::WindowFrame> {
+        return hasFile ? std::optional(window) : std::nullopt;
+    });
+
+    // Shown file, unnamed: reachable as the displayed data only, not listed.
+    std::vector<LayerData> d = store.data("", "");
+    FV_CHECK(d.size() == 1 && d[0].image.Size(0) == 5 && d[0].image.Size(1) == 4);
+    FV_CHECK_NEAR(d[0].image.At(0, 0).As<double>(), 7, 0);
+    FV_CHECK(store.regions("").empty());
+    FV_CHECK_THROWS(store.data("", "nope"), RemoteError);
+    FV_CHECK_THROWS(store.data("f", ""), RemoteError);
+    FV_CHECK(store.targets().empty());
+
+    // Named: reachable by name, listed with source "file".
+    window.name = "raw";
+    FV_CHECK_NEAR(store.data("raw", "")[0].image.At(0, 0).As<double>(), 7, 0);
+    FV_CHECK(store.regions("raw").empty());
+    auto list = store.targets();
+    FV_CHECK(list.size() == 1 && list[0].name == "raw" && list[0].source == "file" && list[0].displayed);
+    FV_CHECK_THROWS(store.setDisplay({"raw", 0.0, 1.0, "", "", ""}), RemoteError);   // read-only
+
+    // A displayed target takes the empty name; the file keeps its own name.
+    store.show({"t", {layer("", filled(3, 3, 1))}, "", false, false});
+    window.shown = false;
+    FV_CHECK_NEAR(store.data("", "")[0].image.At(0, 0).As<double>(), 1, 0);
+    FV_CHECK_NEAR(store.data("raw", "")[0].image.At(0, 0).As<double>(), 7, 0);
+    list = store.targets();
+    FV_CHECK(list.size() == 2 && list[1].name == "raw" && !list[1].displayed);
+
+    // A target with the file's name wins over the file.
+    store.show({"raw", {layer("", filled(3, 3, 2))}, "", false, false});
+    FV_CHECK_NEAR(store.data("raw", "")[0].image.At(0, 0).As<double>(), 2, 0);
+    FV_CHECK(store.targets().size() == 2);
+    store.closeTarget("raw");
+    FV_CHECK_NEAR(store.data("raw", "")[0].image.At(0, 0).As<double>(), 7, 0);
+
+    // Back to the file on screen; then no file at all.
+    store.clearDisplayed();
+    window.shown = true;
+    FV_CHECK_NEAR(store.data("", "")[0].image.At(0, 0).As<double>(), 7, 0);
+    hasFile = false;
+    FV_CHECK_THROWS(store.data("", ""), RemoteError);
+    FV_CHECK_THROWS(store.data("raw", ""), RemoteError);
+}
+
 int main() {
     fv::test::run("typestr", testTypestr);
     fv::test::run("decode contiguous (zero-copy)", testDecodeContiguousSharesBuffer);
@@ -699,6 +751,7 @@ int main() {
     fv::test::run("connection files", testConnectionFiles);
     fv::test::run("build frame", testBuildFrame);
     fv::test::run("target store", testTargetStore);
+    fv::test::run("window frame", testWindowFrame);
     fv::test::run("server", testServer);
     fv::test::run("server latest wins", testServerLatestWins);
     fv::test::run("server refuses non-local bind", testServerRefusesNonLocal);

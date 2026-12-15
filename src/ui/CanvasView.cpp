@@ -136,6 +136,18 @@ void CanvasView::setNavigationMode(NavigationMode mode) {
     }
 }
 
+QRectF CanvasView::viewRect() const {
+    const QwtScaleDiv& xs = axisScaleDiv(QwtAxis::XBottom);
+    const QwtScaleDiv& ys = axisScaleDiv(QwtAxis::YLeft);
+    return QRectF(QPointF(xs.lowerBound(), ys.lowerBound()), QPointF(xs.upperBound(), ys.upperBound()));
+}
+
+void CanvasView::setViewRect(const QRectF& rect) {
+    if (!rect.isValid()) return;
+    fitPending_ = false;
+    setView(rect.left(), rect.right(), rect.top(), rect.bottom());
+}
+
 void CanvasView::setView(double xMin, double xMax, double yMin, double yMax, bool deferred) {
     setAxisScale(QwtAxis::XBottom, xMin, xMax);
     setAxisScale(QwtAxis::YLeft, yMin, yMax);

@@ -53,6 +53,12 @@ public:
     /// Fits all visible layers in the canvas, keeping pixels square.
     void zoomToFit();
 
+    /// The data rectangle on screen (left/right = x range, top/bottom = the
+    /// lower/upper y bound), e.g. to come back to it later.
+    QRectF viewRect() const;
+    /// Shows a rectangle saved with viewRect(); cancels a pending fit.
+    void setViewRect(const QRectF& rect);
+
     /// Regions drawn over the image (invisible ones are kept but skipped).
     void setRegions(std::vector<fv::Region> regions);
 

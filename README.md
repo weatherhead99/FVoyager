@@ -98,6 +98,8 @@ for r in v.frame("ccd").regions():         # header sections and added regions
     print(r.name, r.bounds)
 v.frame("dark").add_regions(fv.Region.from_pixels("star", 100, 120, 200, 220))
 img = v.frame("dark").data()               # numpy array back
+img = v.frame().data()                     # whatever is on screen, opened files too
+raw = v.frame("raw").data()                # an opened file you named "raw" (see below)
 v.on("updated", lambda e: print(e.target)) # events, on a background thread
 for frame in camera:                       # live data: newer frames replace
     v.stream(frame, "camera")              # older ones the viewer has not shown
@@ -108,8 +110,15 @@ for frame in camera:                       # live data: newer frames replace
   images. Any integer, float32/64, complex or bool dtype, either byte order.
 - `show()` to an existing name updates it in place, keeping zoom, pan and
   levels. The window shows the most recently shown target; the **Remote
-  Targets** panel (Ctrl+T) lists them all, click one to show it. Opening a
-  file takes the window back until the next `show()`.
+  Targets** panel (Ctrl+T) lists them all, click one to show it. An open
+  FITS file stays open behind them, listed first as *name.fits (file)*:
+  click it to go back to it with the HDU (or mosaic), levels and zoom you
+  had. Right-click an entry to close the file or a target (closing a target
+  also tells connected Python clients). Right-click the file ▸ *Set Python
+  Name…* to reach it from Python by that name, even while a target is
+  shown: `v.frame("raw").data()`, and `v.targets()` lists it with
+  `source="file"`. Files are read-only from Python, and a target shown
+  under the same name takes precedence.
 - Several viewers: each gets a name (`fvoyager`, `fvoyager-2`, … or
   `--name`); `fv.connect("fvoyager-2")` picks one, `fv.list_viewers()` lists
   them. The status bar shows this viewer's name.

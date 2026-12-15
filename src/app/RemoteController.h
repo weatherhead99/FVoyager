@@ -41,6 +41,11 @@ public:
     void windowShowsFile();
     /// Shows an existing target (e.g. picked from the targets list).
     void displayTarget(const QString& name);
+    /// Closes a target as if a client had (clients get a Removed event).
+    void closeTarget(const QString& name);
+    /// What the window shows when it is not a target (an opened file), so
+    /// clients asking for the displayed data get it; see TargetStore.
+    void setWindowFrameSource(remote::TargetStore::WindowFrameSource source);
 
 signals:
     /// The displayed target is new to the window, or its data changed.

@@ -50,6 +50,20 @@ public:
     /// The window shows something else now (e.g. a file); no event.
     void clearDisplayed() { displayed_.clear(); }
 
+    /// A frame the window has besides targets: a file the user opened.
+    struct WindowFrame {
+        const Frame* frame = nullptr;
+        bool shown = false;   ///< on screen (then no target is)
+        std::string name;     ///< name the user gave it for clients; may be empty
+    };
+    /// With a source set, requests read the window's frame (read-only):
+    /// data("") and regions("") when it is shown and no target is displayed,
+    /// data(name) and regions(name) for its name unless a target has that
+    /// name, and targets() lists it (source "file") once named. Called on
+    /// the host thread for each request.
+    using WindowFrameSource = std::function<std::optional<WindowFrame>()>;
+    void setWindowFrameSource(WindowFrameSource source) { windowFrameSource_ = std::move(source); }
+
     /// Places the layers of a show command: explicit transforms if any
     /// layer has one (or layout "explicit"), else "grid", "detsec" or
     /// automatic (identity for one layer, DETSEC if the metadata allows,
@@ -75,12 +89,15 @@ protected:
     Target& resolve(const std::string& name);
     void notifyEvent(const std::string& target, TargetEvent event);
     void emitRegions(const std::string& target);
+    /// The window's frame if `target` names it (see WindowFrameSource), else null.
+    const Frame* windowFrame(const std::string& target) const;
 
 private:
     std::vector<Target> targets_;
     std::string displayed_;
     Listener listener_;
     RegionsListener regionsListener_;
+    WindowFrameSource windowFrameSource_;
 };
 
 } // namespace fv::remote

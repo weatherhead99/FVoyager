@@ -2,7 +2,11 @@
 
 #include "SettingsDialog.h"
 
+#include "fv/core/Frame.h"
+#include "fv/core/Render.h"
+
 #include <QMainWindow>
+#include <QRectF>
 
 #include <memory>
 
@@ -92,8 +96,22 @@ private:
     void closeRemoteTarget();
     void updateTargetList();
     void updateRemoteStatus();
-    /// Leaves file mode (simple or mosaic): forgets the open file.
+
+    // The open file stays open while remote targets are shown, listed first
+    // in the Remote Targets panel; picking it there shows it again as it was.
+    /// The window shows the open file (not a remote target).
+    bool fileShown() const { return file_ && showingFile_; }
+    /// Remembers how the file is shown, before a remote target replaces it.
+    void saveFileView();
+    /// Shows the open file again (HDU or mosaic, levels, zoom) after a target.
+    void showFile();
+    /// Closes the open file; if it was shown, the newest remote target (if
+    /// any) takes the window.
     void closeFile();
+    /// Empties the image, header, regions and layers.
+    void clearView();
+    /// Asks for the name Python reaches the open file by (fv.frame(name)).
+    void nameFileForPython();
     bool multiLayer() const;
 
     ui::ImageView* imageView_ = nullptr;
@@ -117,9 +135,21 @@ private:
     bool remoteDisabled_ = false;   // --no-remote
     bool remoteConfigured_ = false; // startRemote() was called
 
-    std::unique_ptr<io::FitsFile> file_;   // kept open while shown
+    std::unique_ptr<io::FitsFile> file_;   // kept open, also behind remote targets
     int displayedHdu_ = -1;       // simple mode
     bool mosaicMode_ = false;
+    bool showingFile_ = false;    // else a remote target (or nothing) is shown
+    struct FileView {
+        bool valid = false;
+        fv::DisplaySettings display;
+        bool perLayerLevels = false;
+        std::size_t plane = 0;
+        QRectF view;
+        bool hduListVisible = false;
+        fv::Frame frame;          // what was shown, for Python while hidden
+    };
+    FileView fileView_;           // saved by saveFileView()
+    QString filePythonName_;      // name Python reaches the open file by; may be empty
     QString lastDirectory_;
     AppSettings settings_;
 };

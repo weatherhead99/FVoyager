@@ -300,7 +300,10 @@ class Viewer:
         ]
 
     def frame(self, name: str = "") -> "Target":
-        """A handle on target `name` (empty: whichever is displayed)."""
+        """A handle on target `name`. Empty: whatever the window shows, a
+        file opened in the viewer included. A file the user named in the
+        viewer (Remote Targets ▸ Set Python Name…) is reachable by that name.
+        Files are read-only: data(), layers() and regions()."""
         return Target(self, name)
 
     # --- events -------------------------------------------------------------------

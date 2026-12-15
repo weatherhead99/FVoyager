@@ -135,6 +135,16 @@ void RemoteController::displayTarget(const QString& name) {
     flush();
 }
 
+void RemoteController::setWindowFrameSource(remote::TargetStore::WindowFrameSource source) {
+    store_->setWindowFrameSource(std::move(source));
+}
+
+void RemoteController::closeTarget(const QString& name) {
+    const std::string n = name.toStdString();
+    if (!store_->find(n)) return;
+    store_->closeTarget(n);   // schedules the flush that updates the window
+}
+
 void RemoteController::scheduleFlush() {
     if (flushQueued_) return;
     flushQueued_ = true;
