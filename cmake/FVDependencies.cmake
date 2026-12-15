@@ -11,12 +11,68 @@ if(NOT PkgConfig_FOUND AND NOT WIN32)
   message(STATUS "FVoyager: pkg-config not found; falling back to plain header/library search")
 endif()
 
+# fv_collect_missing_link_files(<target> <out-var>)
+# Walks <target>'s link interface (recursing into other targets) and returns
+# every absolute library path that does not exist on disk. Package configs
+# often bake in absolute paths to *their* dependencies (e.g. cfitsio exports
+# /usr/lib64/libcurl.so); if that dependency's -devel package is missing, the
+# failure would otherwise only surface at link time as "No rule to make target".
+function(fv_collect_missing_link_files target out)
+  set(missing "")
+  set(pending ${target})
+  set(visited "")
+  while(pending)
+    list(POP_FRONT pending current)
+    if(current IN_LIST visited)
+      continue()
+    endif()
+    list(APPEND visited ${current})
+    get_target_property(aliased ${current} ALIASED_TARGET)
+    if(aliased)
+      list(APPEND pending ${aliased})
+      continue()
+    endif()
+    set(entries "")
+    foreach(prop INTERFACE_LINK_LIBRARIES IMPORTED_LOCATION)
+      get_target_property(value ${current} ${prop})
+      if(value)
+        list(APPEND entries ${value})
+      endif()
+    endforeach()
+    foreach(entry IN LISTS entries)
+      if(entry MATCHES "\\$<")          # generator expression: can't evaluate here
+        continue()
+      elseif(TARGET ${entry})
+        list(APPEND pending ${entry})
+      elseif(IS_ABSOLUTE "${entry}" AND NOT EXISTS "${entry}")
+        list(APPEND missing "${entry}")
+      endif()
+    endforeach()
+  endwhile()
+  list(REMOVE_DUPLICATES missing)
+  set(${out} "${missing}" PARENT_SCOPE)
+endfunction()
+
 # fv_dependency_target(<name> CANDIDATES <target>...)
-# Creates fv::<name> linking the first candidate target that exists.
+# Creates fv::<name> linking the first candidate target that exists, after
+# checking that every library file it would pull in is actually installed.
 function(fv_dependency_target name)
   cmake_parse_arguments(ARG "" "" "CANDIDATES" ${ARGN})
   foreach(candidate IN LISTS ARG_CANDIDATES)
     if(TARGET ${candidate})
+      fv_collect_missing_link_files(${candidate} missing)
+      if(missing)
+        list(JOIN missing "\n    " missing_text)
+        set(hint "")
+        if(missing MATCHES "libcurl")
+          string(APPEND hint "\nlibcurl's development files are missing: install libcurl-devel "
+                             "(openSUSE/Fedora) or libcurl4-openssl-dev (Debian/Ubuntu).")
+        endif()
+        message(FATAL_ERROR
+          "FVoyager: '${name}' was found as ${candidate}, but it links against files that do not exist:\n"
+          "    ${missing_text}\n"
+          "Install the development package that provides them, then re-run CMake.${hint}")
+      endif()
       add_library(fv_dep_${name} INTERFACE)
       target_link_libraries(fv_dep_${name} INTERFACE ${candidate})
       add_library(fv::${name} ALIAS fv_dep_${name})
