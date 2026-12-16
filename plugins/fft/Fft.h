@@ -41,6 +41,7 @@ struct Settings {
     bool subtractMean = true;
     bool logMagnitude = true;   ///< log axis for the 1-D magnitude plot
     bool autoUpdate = true;
+    bool showSecond = true;     ///< show the phase / imaginary part in the panel (saved in QSettings)
 };
 
 struct Result {
@@ -105,9 +106,11 @@ private:
     QCheckBox* subtractMean_ = nullptr;
     QCheckBox* logMagnitude_ = nullptr;
     QCheckBox* autoUpdate_ = nullptr;
+    QCheckBox* showSecond_ = nullptr;
     QPushButton* update_ = nullptr;
     std::array<QPushButton*, 2> showButtons_{};
     QStackedWidget* stack_ = nullptr;
+    std::array<QWidget*, 2> imageBoxes_{};
     std::array<QLabel*, 2> imageTitles_{};
     std::array<fv::ui::ImageView*, 2> images_{};
     std::array<QwtPlot*, 2> plots_{};

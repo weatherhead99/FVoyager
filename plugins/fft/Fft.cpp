@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPushButton>
+#include <QSettings>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTimer>
@@ -40,6 +41,7 @@ using fv::remote::RemoteError;
 
 constexpr int kViewDelayMs = 300;   // panning emits many view changes
 constexpr int kDataDelayMs = 100;   // coalesce bursts (streams, ROI drags)
+constexpr auto kShowSecondKey = "fft/showSecond";
 
 QString roiName(const QString& source) { return source.startsWith("roi:") ? source.mid(4) : QString(); }
 
@@ -116,7 +118,9 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     logMagnitude_->setToolTip(tr("Logarithmic axis for the magnitude plot"));
     autoUpdate_ = new QCheckBox(tr("Auto update"));
     autoUpdate_->setToolTip(tr("Recompute when the data, ROI, view or series change"));
+    showSecond_ = new QCheckBox;
     update_ = new QPushButton(tr("Update"));
+    settings_.showSecond = QSettings().value(kShowSecondKey, true).toBool();
     for (QPushButton*& b : showButtons_) {
         b = new QPushButton;
         b->setToolTip(tr("Show this part as an image in the main viewer, with its colour bar and levels tools "
@@ -129,7 +133,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     // 2-D page: two image views with their own colour bars.
     auto* imagesPage = new QSplitter(Qt::Horizontal);
     for (std::size_t i = 0; i < 2; ++i) {
-        auto* box = new QWidget;
+        auto* box = imageBoxes_[i] = new QWidget;
         auto* l = new QVBoxLayout(box);
         l->setContentsMargins(0, 0, 0, 0);
         imageTitles_[i] = new QLabel;
@@ -166,6 +170,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     controls->addWidget(window_);
     controls->addWidget(subtractMean_);
     controls->addWidget(logMagnitude_);
+    controls->addWidget(showSecond_);
     controls->addStretch(1);
     controls->addWidget(autoUpdate_);
     controls->addWidget(update_);
@@ -181,7 +186,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     connect(source_, &QComboBox::activated, this, &Panel::readControls);
     connect(form_, &QComboBox::activated, this, &Panel::readControls);
     connect(window_, &QComboBox::activated, this, &Panel::readControls);
-    for (QCheckBox* c : {subtractMean_, logMagnitude_, autoUpdate_})
+    for (QCheckBox* c : {subtractMean_, logMagnitude_, autoUpdate_, showSecond_})
         connect(c, &QCheckBox::toggled, this, &Panel::readControls);
     connect(update_, &QPushButton::clicked, this, [this] {
         dirty_ = true;
@@ -262,7 +267,7 @@ void Panel::refreshSources() {
 }
 
 void Panel::syncControls() {
-    const QSignalBlocker b1(form_), b2(window_), b3(subtractMean_), b4(logMagnitude_), b5(autoUpdate_);
+    const QSignalBlocker b1(form_), b2(window_), b3(subtractMean_), b4(logMagnitude_), b5(autoUpdate_), b6(showSecond_);
     refreshSources();
     form_->setCurrentIndex(static_cast<int>(settings_.form));
     window_->setCurrentIndex(static_cast<int>(settings_.window));
@@ -270,6 +275,12 @@ void Panel::syncControls() {
     logMagnitude_->setChecked(settings_.logMagnitude);
     logMagnitude_->setVisible(settings_.form == Form::Polar && !sourceIsImage());
     autoUpdate_->setChecked(settings_.autoUpdate);
+    showSecond_->setText(settings_.form == Form::Polar ? tr("Phase") : tr("Imaginary"));
+    showSecond_->setToolTip(settings_.form == Form::Polar ? tr("Show the phase plot")
+                                                          : tr("Show the imaginary-part plot"));
+    showSecond_->setChecked(settings_.showSecond);
+    imageBoxes_[1]->setVisible(settings_.showSecond);
+    plots_[1]->setVisible(settings_.showSecond);
     const auto c = components(settings_.form);
     const QStringList titles = settings_.form == Form::Polar ? QStringList{tr("Magnitude"), tr("Phase [rad]")}
                                                              : QStringList{tr("Real part"), tr("Imaginary part")};
@@ -288,6 +299,7 @@ void Panel::readControls() {
     s.subtractMean = subtractMean_->isChecked();
     s.logMagnitude = logMagnitude_->isChecked();
     s.autoUpdate = autoUpdate_->isChecked();
+    s.showSecond = showSecond_->isChecked();
     setSettings(s);
 }
 
@@ -299,6 +311,7 @@ void Panel::setSettings(const Settings& settings) {
     const bool display = formChanged || settings.logMagnitude != settings_.logMagnitude;
     if (formChanged && targetsShown_)   // the other pair of targets replaces these
         for (const QString& name : targetNames()) host_.closeTarget(name);
+    if (settings.showSecond != settings_.showSecond) QSettings().setValue(kShowSecondKey, settings.showSecond);
     settings_ = settings;
     syncControls();
     if (compute) {
