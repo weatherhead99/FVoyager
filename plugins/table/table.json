@@ -1,0 +1,7 @@
+{
+  "id": "table",
+  "name": "Table",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Table viewer for FITS ASCII and binary table HDUs and HDF5 compound datasets: pages through large tables, filters columns, copies cells, exports CSV, sends a column to the FFT panel, and gives tables to Python."
+}

@@ -108,6 +108,40 @@ API server can run headless (tests, batch processing, a future server mode).
 - The dataset list is flat for now; the planned dataset tree dock (§5)
   can be built on the same entries (their paths give the hierarchy).
 
+### Tables
+- `fv::TableReader` (`fv/core/Table.h`, no Qt) reads a table column by
+  column, a range of rows at a time (`read(column, first, count)` →
+  `ColumnBlock`: typed values, per-row offsets, null flags), so a viewer
+  pages through catalogues of millions of rows without loading them.
+  Values are held as int64, uint64, double, complex<double> or strings;
+  cells may be arrays (`cellShape`, fastest first as FITS TDIM) or
+  variable-length. `formatCell` and `columnAsDoubles` are shared by the
+  Table plugin and Python.
+- Entries that are tables have `tableRows`/`tableColumns` set
+  (`isTable()`), listed with their size in the HDU list and no longer
+  greyed out; `ImageFile::openTable(entry)` opens one. Readers outlive the
+  `ImageFile`: FITS readers open their own CFITSIO handle; HDF5 readers
+  share the file's handle (refcounted), not a second `H5Fopen` — HDF5
+  shares an open dataset's state between handles of one file, so closing
+  the handle that opened it first left variable-length reads through the
+  other pointing at a closed file (a crash, covered by `core.table`).
+- FITS (`io/FitsTable.cpp`): ASCII and binary tables, all TFORM types —
+  logical, bit (X), signed/unsigned integers (TZERO conventions stay
+  integer, other TSCAL/TZERO become float), float, complex, strings and
+  string arrays (`rAw`), TDIM cells, variable-length P/Q arrays; TNULL
+  marks nulls; TUNIT, TDISP, TCOMM are kept. Rows are numbered from 1 in
+  the viewer, as in fv and CFITSIO (`firstRowNumber()`).
+- HDF5: compound datasets of any rank (flattened to rows in C order) —
+  h5py structured arrays, PyTables/pandas `table` format, astropy tables;
+  members are columns, nested compounds flattened as `outer.inner`, array
+  members are array cells, bool enums are bools, other enums show their
+  names, {r, i} compounds are complex. 1-D string datasets are one-column
+  tables. A one-member memory compound per column makes HDF5 read just
+  that member. Rows numbered from 0. MATLAB files have no tables.
+- Opening a file without images but with tables (a catalogue) no longer
+  fails: the canvas stays empty, the first table is selected, and plugins
+  get it through `PluginHost::entrySelected`.
+
 ### Frame and Layer
 - A **Frame** is one canvas with its own coordinate system (e.g. focal-plane
   mm or reference pixels), view state, and one shared Levels + ColorMap.
@@ -322,7 +356,10 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   (`dataChanged`, `displayChanged`, `viewChanged`, `roisChanged`,
   `cursorMoved`), and places to add things: `addDock` (listed in View,
   tabbed with the ROIs dock at the bottom), `addToolAction` (Tools menu and
-  toolbar), `addCanvasTool`, `addRemoteMethod`.
+  toolbar), `addCanvasTool`, `addRemoteMethod`. The open file and the
+  entry picked in its HDU list: `file()` (an `io::ImageFile`, also while a
+  remote target is shown), `selectedEntry()`, with `fileChanged` and
+  `entrySelected(entry)` (emitted for every pick, images and tables).
 - **Targets from plugins:** `showTarget(ShowCommand)`, `setTargetDisplay`,
   `displayTarget`, `closeTarget`, `hasTarget` go through the same target
   store as the remote API, so a plugin's output gets the viewer's levels,
@@ -356,13 +393,28 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   is chosen from the same menu; the mode is global and saved
   (`plots/navigation` in QSettings).
 - **Bundled plugins** (`plugins/`, `fv_add_plugin()` in
-  `cmake/FVPlugins.cmake`, `FV_BUILD_PLUGINS`): *cutline*, *histogram* and
-  *fft*, written against the SDK only. Measurements live in fvcore
+  `cmake/FVPlugins.cmake`, `FV_BUILD_PLUGINS`): *cutline*, *histogram*,
+  *fft* and *table*, written against the SDK only. Measurements live in fvcore
   (`fv/core/Analysis.h`: `frameValues`, `valueHistogram`, `autoBinCount`,
   `lineProfile`; `fv/core/Fourier.h`: `frameRaster` resamples a frame or an
   area of it onto the frame pixel grid, `fft2D`/`fft1D` wrap DIPlib's FFT
   with mean subtraction, windows and a centred zero frequency) so the
   remote API and later processors can share them.
+- **Table plugin** (`plugins/table`, T): picking a table in the HDU list
+  shows it in the Table dock (raised automatically). A `QTableView` over
+  `TableModel`, which reads 256-row blocks per column on demand and keeps
+  up to 2048 of them (LRU), so only what is on screen is read; Qt's int
+  row index limits the view to 2^31 − 1 rows (said in the title). Column
+  headers show name and unit, tooltips type, shape, TNULL and TFORM/TDISP;
+  array cells show their first elements, the tooltip more; nulls are
+  greyed. Column filter by name words, Go to row, Copy (selection as TSV
+  with full round-trip precision), Export… (CSV of the columns shown, in
+  their order, streamed with progress). The current cell's column, if
+  numeric, is the `table` data series (FFT of Column). Python:
+  `call_plugin("table", "get"|"info"|"show")` → `Viewer.table(columns,
+  start, stop, entry)`, `table_info`, `show_table`; numeric columns come as
+  arrays (rows × cell), with `mask/<name>` arrays where there are nulls
+  (numpy masked arrays), strings and variable-length cells as JSON.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).
@@ -690,6 +742,11 @@ tests/
 - Plugins: export the SDK as a CMake package (`find_package(FVoyager)`) for
   out-of-tree plugins; cut-line drawing/editing from Python; plugin
   settings saved between runs.
+- Tables: sorting (needs a whole column and a row permutation), row
+  filters (expressions), column-vs-column plots, structured NumPy `.npy`
+  arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
+  `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
+  does not move the HDU list selection.
 
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; non-rectangular ROIs; ship the Python client on PyPI.

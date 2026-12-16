@@ -31,6 +31,8 @@ QRectF PluginHost::viewRect() const { return view_->canvas()->viewRect(); }
 std::vector<fv::Region> PluginHost::rois() const { return backend_.rois ? backend_.rois() : std::vector<fv::Region>{}; }
 QString PluginHost::displayName() const { return backend_.displayName ? backend_.displayName() : QString(); }
 QWidget* PluginHost::window() const { return view_->window(); }
+io::ImageFile* PluginHost::file() const { return backend_.file ? backend_.file() : nullptr; }
+int PluginHost::selectedEntry() const { return backend_.selectedEntry ? backend_.selectedEntry() : -1; }
 
 QDockWidget* PluginHost::addDock(QWidget* content, const QString& title, const QString& objectName,
                                  Qt::DockWidgetArea area, bool show) {

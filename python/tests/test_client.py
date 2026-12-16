@@ -336,3 +336,36 @@ def test_fft(viewer):
     np.testing.assert_array_equal(s.magnitude, [0, 2, 0, 2])
     np.testing.assert_array_equal(s.phase, [0, 0, 0, 0])
     assert s.fx.size == 0 and s.targets == []
+
+
+def test_table_from_reply():
+    """Decoding a "table" plugin reply (no viewer needed): numeric arrays
+    reshaped to (rows, *cell shape), masks for nulls, strings, variable-length
+    cells, and empty arrays for zero rows."""
+    col = lambda name, type_, shape=(), vla=False: {  # noqa: E731
+        "name": name, "type": type_, "dtype": type_, "shape": list(shape), "variable_length": vla, "unit": "m"}
+    reply = {
+        "title": "cat.fits[1] CAT", "file": "cat.fits", "entry": 1, "entry_name": "CAT", "rows": 10,
+        "first_row_number": 1, "start": 2, "stop": 4,
+        "columns": [col("ID", "int"), col("VEC", "float", (2, 3)), col("NAME", "string"), col("VLA", "float", vla=True),
+                    col("NUL", "int"), col("C", "complex", vla=True)],
+        "names": ["ID", "VEC", "NAME", "VLA", "NUL", "C"],
+        "strings": {"NAME": ["a", "b"]},
+        "lists": {"VLA": [[], [1.5, None]], "C": [[[1, 2]], []]},
+        "masked": ["NUL"],
+    }
+    arrays = {"ID": np.array([3, 4]), "VEC": np.arange(12.0).reshape(2, 6), "NUL": np.array([7, 8]),
+              "mask/NUL": np.array([False, True])}
+    t = fv.Table._from_reply(reply, arrays)
+    assert len(t) == 2 and t.rows == 10 and t.names[:2] == ["ID", "VEC"]
+    assert list(t["ID"]) == [3, 4]
+    assert t["VEC"].shape == (2, 2, 3) and t["VEC"][1, 0, 0] == 6
+    assert list(t["NAME"]) == ["a", "b"]
+    assert len(t["VLA"][0]) == 0 and np.isnan(t["VLA"][1][1])
+    assert np.ma.is_masked(t["NUL"][1]) and t["NUL"][0] == 7
+    assert t["C"][0][0] == 1 + 2j
+    assert t.column("VEC").shape == (2, 3) and t.column("ID").unit == "m"
+
+    empty = fv.Table._from_reply({**reply, "start": 4, "stop": 4, "strings": {"NAME": []},
+                                  "lists": {"VLA": [], "C": []}, "masked": []}, {})
+    assert empty["VEC"].shape == (0, 2, 3) and empty["ID"].dtype == np.int64

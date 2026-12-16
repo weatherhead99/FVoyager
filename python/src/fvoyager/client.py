@@ -29,6 +29,8 @@ __all__ = [
     "Event",
     "Histogram",
     "PluginInfo",
+    "Table",
+    "TableColumn",
     "Viewer",
     "Target",
     "connect",
@@ -269,6 +271,124 @@ class Spectrum:
     @property
     def phase(self) -> np.ndarray:
         return np.angle(self.values)
+
+
+@dataclass
+class TableColumn:
+    """A column of a table in the viewer's open file. `shape` is the shape
+    of each cell (numpy order; () for one value per row); `dtype` the type
+    stored in the file (values arrive as int64, uint64, float64,
+    complex128, bool or str)."""
+
+    name: str
+    unit: str = ""
+    type: str = "float"      # "bool", "int", "uint", "float", "complex", "string" or "other" (not readable)
+    dtype: str = ""          # e.g. "int16", "float32", "string[12]", "bit"
+    shape: Tuple[int, ...] = ()
+    variable_length: bool = False
+    description: str = ""    # e.g. FITS TFORM/TDISP/TCOMM, HDF5 type
+    null: Optional[int] = None   # FITS TNULLn
+
+
+_TABLE_DTYPES = {"bool": np.bool_, "int": np.int64, "uint": np.uint64, "float": np.float64, "complex": np.complex128}
+
+
+def _table_cell(values: Sequence[Any], dtype: Any) -> np.ndarray:
+    """A variable-length cell; nulls (None) become NaN in a float array."""
+    if any(v is None for v in values):
+        return np.array([np.nan if v is None else v for v in values], dtype=np.float64)
+    return np.array(values, dtype=dtype)
+
+
+@dataclass
+class Table:
+    """A table of the viewer's open file (plugin "table"): a FITS ASCII or
+    binary table HDU or an HDF5 compound dataset. `rows` counts the whole
+    table; `data` holds the columns read (rows start..stop-1, 0-based):
+    numpy arrays of shape (rows, *column.shape) - masked arrays where the
+    file marks nulls - and, for variable-length columns, lists of arrays.
+    `first_row_number` is the number the viewer shows for row 0 (1 for
+    FITS)."""
+
+    title: str
+    file: str
+    entry: int
+    entry_name: str
+    rows: int
+    first_row_number: int
+    columns: List[TableColumn]
+    start: int = 0
+    stop: int = 0
+    data: Dict[str, Any] = field(default_factory=dict)
+    skipped: List[str] = field(default_factory=list)   # requested columns that cannot be read
+
+    def __getitem__(self, name: str) -> Any:
+        return self.data[name]
+
+    def __len__(self) -> int:
+        return self.stop - self.start
+
+    @property
+    def names(self) -> List[str]:
+        """All column names (data may hold fewer)."""
+        return [c.name for c in self.columns]
+
+    def column(self, name: str) -> TableColumn:
+        for c in self.columns:
+            if c.name == name:
+                return c
+        raise KeyError(name)
+
+    @classmethod
+    def _from_reply(cls, result: Dict[str, Any], arrays_: Mapping[str, np.ndarray]) -> "Table":
+        columns = [
+            TableColumn(
+                name=c["name"],
+                unit=c.get("unit", ""),
+                type=c.get("type", "float"),
+                dtype=c.get("dtype", ""),
+                shape=tuple(int(n) for n in c.get("shape", [])),
+                variable_length=bool(c.get("variable_length", False)),
+                description=c.get("description", ""),
+                null=c.get("null"),
+            )
+            for c in result.get("columns", [])
+        ]
+        table = cls(
+            title=result.get("title", ""),
+            file=result.get("file", ""),
+            entry=int(result.get("entry", -1)),
+            entry_name=result.get("entry_name", ""),
+            rows=int(result.get("rows", 0)),
+            first_row_number=int(result.get("first_row_number", 0)),
+            columns=columns,
+            start=int(result.get("start", 0)),
+            stop=int(result.get("stop", 0)),
+            skipped=list(result.get("skipped", [])),
+        )
+        info = {c.name: c for c in columns}
+        n = table.stop - table.start
+        strings, lists, masked = result.get("strings", {}), result.get("lists", {}), set(result.get("masked", []))
+        for name in result.get("names", []):
+            c = info[name]
+            if c.variable_length:
+                cells = strings.get(name) if c.type == "string" else lists.get(name, [])
+                if c.type == "complex":
+                    table.data[name] = [np.array([complex(*v) for v in cell], dtype=np.complex128) for cell in cells]
+                elif c.type == "string":
+                    table.data[name] = list(cells)
+                else:
+                    table.data[name] = [_table_cell(cell, _TABLE_DTYPES.get(c.type, np.float64)) for cell in cells]
+            elif c.type == "string":
+                table.data[name] = np.array(strings.get(name, []), dtype=str).reshape((n,) + c.shape)
+            elif name in arrays_:
+                a = np.asarray(arrays_[name]).reshape((n,) + c.shape)
+                if name in masked:
+                    a = np.ma.masked_array(a, mask=np.asarray(arrays_["mask/" + name]).reshape(a.shape))
+                table.data[name] = a
+            else:   # no rows: the viewer sends no array
+                table.data[name] = np.empty((n,) + c.shape, dtype=_TABLE_DTYPES.get(c.type, np.float64))
+        return table
 
 
 @dataclass
@@ -566,6 +686,45 @@ class Viewer:
             spacing=float(result.get("spacing", float("nan"))),
             x_label=result.get("x_label", ""),
         )
+
+    def table(
+        self,
+        columns: Union[None, str, Sequence[Union[str, int]]] = None,
+        start: Optional[int] = None,
+        stop: Optional[int] = None,
+        entry: Union[None, int, str] = None,
+    ) -> Table:
+        """Reads a table of the viewer's open file: by default the one the
+        Table panel shows, else `entry` (an HDU index, an EXTNAME or an HDF5
+        dataset path such as "/catalog"). `columns` picks columns by name
+        (case-insensitive if not exact) or index, default all; `start` and
+        `stop` pick rows like a slice (0-based, negative from the end).
+
+            t = v.table(["RA", "DEC"], stop=1000)
+            ra, dec = t["RA"], t["DEC"]"""
+        params: Dict[str, Any] = {}
+        if columns is not None:
+            params["columns"] = [columns] if isinstance(columns, (str, int)) else list(columns)
+        if start is not None:
+            params["start"] = int(start)
+        if stop is not None:
+            params["stop"] = int(stop)
+        if entry is not None:
+            params["entry"] = entry
+        result, data = self.call_plugin("table", "get", **params)
+        return Table._from_reply(result, data)
+
+    def table_info(self, entry: Union[None, int, str] = None) -> Table:
+        """The columns and size of a table (see table()), without data."""
+        result, _ = self.call_plugin("table", "info", **({} if entry is None else {"entry": entry}))
+        return Table._from_reply(result, {})
+
+    def show_table(self, entry: Union[int, str]) -> Table:
+        """Shows a table of the open file in the viewer's Table panel
+        (entry: an HDU index, EXTNAME or HDF5 dataset path); returns its
+        columns, without data."""
+        result, _ = self.call_plugin("table", "show", entry=entry)
+        return Table._from_reply(result, {})
 
     # --- events -------------------------------------------------------------------
 

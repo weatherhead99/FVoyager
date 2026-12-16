@@ -5,6 +5,7 @@
 
 #include "fv/core/ImageDocument.h"
 #include "fv/core/Metadata.h"
+#include "fv/core/Table.h"
 #include "fv/core/export.h"
 
 #include <memory>
@@ -30,8 +31,12 @@ struct FV_CORE_EXPORT FitsHduInfo {
     bool compressed = false;        ///< Tile-compressed image (fpack)
     std::string pixelType;          ///< Non-FITS formats: e.g. "float32"; overrides equivBitpix
     std::string kindName;           ///< Non-FITS formats: e.g. "dataset", "string"; shown as the kind
+    long long tableRows = -1;       ///< Tables (ImageFile::openTable works): rows; -1 if not a table
+    int tableColumns = 0;           ///< Tables: columns
 
     bool hasImageData() const;
+    /// The entry can be read as a table (ImageFile::openTable).
+    bool isTable() const { return tableRows >= 0; }
     /// Pixel type after scaling, e.g. "uint16", "float32"; empty for tables.
     std::string pixelTypeName() const;
     /// e.g. "[1] SCI  6144 x 6160  uint16  (compressed)"
@@ -54,10 +59,16 @@ public:
     /// Reads an image entry in its native pixel type. Throws std::runtime_error
     /// (or a subclass) when it cannot.
     virtual std::shared_ptr<ImageDocument> readImage(int hdu) = 0;
+    /// Opens a table entry (isTable()) for reading. The reader has its own
+    /// file handle and may outlive this object. The default throws: the
+    /// format has no tables. Throws std::runtime_error (or a subclass).
+    virtual std::unique_ptr<TableReader> openTable(int hdu) const;
 
     /// The entry to show by default: the first image with at least two
     /// non-empty axes, else the first with any image data. -1 if none.
     int defaultImageHdu() const;
+    /// The first table entry, -1 if none.
+    int firstTableHdu() const;
 
 protected:
     ImageFile() = default;

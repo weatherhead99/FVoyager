@@ -5,9 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <numeric>
 #include <sstream>
 #include <string_view>
@@ -271,6 +273,84 @@ std::string typeDescription(hid_t type) {
     return out;
 }
 
+// --- tables ---------------------------------------------------------------------
+
+/// A table column: a leaf member of a compound dataset (nested compounds
+/// flattened as "outer.inner"), or the whole of a 1-D string dataset.
+struct H5Column {
+    TableColumn column;
+    std::vector<std::string> path;   ///< member names from the outside in; empty: the dataset itself
+    Id fileType;                     ///< the leaf's type in the file (array type for array members)
+    Id baseType;                     ///< element type (the array's base, else the leaf)
+    Pixel pixel;                     ///< classify(baseType)
+};
+
+std::size_t product(const std::vector<hsize_t>& dims) {
+    std::size_t n = 1;
+    for (hsize_t d : dims) n *= static_cast<std::size_t>(d);
+    return n;
+}
+
+void addColumns(hid_t type, std::vector<std::string> path, std::vector<H5Column>& out) {
+    const H5T_class_t cls = H5Tget_class(type);
+    const Pixel pixel = classify(type);
+    if (cls == H5T_COMPOUND && !pixel.image) {   // a record: its members are columns
+        const int n = H5Tget_nmembers(type);
+        for (int i = 0; i < n; ++i) {
+            Id member = checked(H5Tget_member_type(type, static_cast<unsigned>(i)), H5Tclose, "reading member type");
+            std::vector<std::string> p = path;
+            p.push_back(memberName(type, static_cast<unsigned>(i)));
+            addColumns(member.get(), std::move(p), out);
+        }
+        return;
+    }
+
+    H5Column c;
+    c.path = path;
+    for (std::size_t i = 0; i < path.size(); ++i) c.column.name += (i ? "." : "") + path[i];
+    c.fileType = checked(H5Tcopy(type), H5Tclose, "copying member type");
+    std::vector<std::size_t> shape;
+    if (cls == H5T_ARRAY) {
+        const int rank = H5Tget_array_ndims(type);
+        std::vector<hsize_t> dims(static_cast<std::size_t>(std::max(rank, 0)));
+        if (rank > 0) H5Tget_array_dims2(type, dims.data());
+        // cellShape is fastest first (FITS TDIM order); HDF5 lists slowest first.
+        for (std::size_t i = dims.size(); i-- > 0;) shape.push_back(static_cast<std::size_t>(dims[i]));
+        c.baseType = checked(H5Tget_super(type), H5Tclose, "reading array base type");
+    } else {
+        c.baseType = checked(H5Tcopy(type), H5Tclose, "copying member type");
+    }
+    c.pixel = classify(c.baseType.get());
+    c.column.cellShape = std::move(shape);
+    c.column.typeName = typeDescription(c.baseType.get());
+    c.column.description = typeDescription(type);
+    if (!c.column.cellShape.empty())
+        c.column.description += " × " + tupleText({c.column.cellShape.rbegin(), c.column.cellShape.rend()});
+
+    const H5T_class_t base = H5Tget_class(c.baseType.get());
+    if (c.pixel.image) {
+        const dip::DataType t = c.pixel.type;
+        if (t == dip::DT_BIN) c.column.type = ColumnType::Bool;
+        else if (t.IsComplex()) c.column.type = ColumnType::Complex;
+        else if (t.IsFloat()) c.column.type = ColumnType::Float;
+        else if (t.IsSigned()) c.column.type = ColumnType::Int;
+        else c.column.type = ColumnType::UInt;
+        if (base == H5T_ENUM && t != dip::DT_BIN) c.column.type = ColumnType::String;   // shown by name
+    } else if (base == H5T_STRING) {
+        c.column.type = ColumnType::String;
+    } else {
+        c.column.type = ColumnType::Other;
+    }
+    out.push_back(std::move(c));
+}
+
+/// Whether a dataset of this type and shape is listed as a table.
+bool isTableDataset(hid_t type, const Pixel& pixel, const std::vector<hsize_t>& dims) {
+    const H5T_class_t cls = H5Tget_class(type);
+    if (cls == H5T_COMPOUND && !pixel.image) return true;
+    return cls == H5T_STRING && dims.size() == 1;
+}
+
 // --- attributes ---------------------------------------------------------------
 
 template <typename T>
@@ -465,6 +545,16 @@ void addDataset(Scan& scan, hid_t dataset, const std::string& name) {
     entry.kind = info.pixel.image ? FitsHduKind::Image : FitsHduKind::Other;
     entry.kindName = info.pixel.image ? "dataset" : info.pixel.kind;
     entry.pixelType = info.pixel.typeName;
+    if (!scan.matlab && isTableDataset(type.get(), info.pixel, info.dims)) {
+        std::vector<H5Column> columns;
+        try {
+            addColumns(type.get(), {}, columns);
+            entry.tableRows = static_cast<long long>(product(info.dims));
+            entry.tableColumns = static_cast<int>(columns.size());
+            if (H5Tget_class(type.get()) == H5T_COMPOUND) entry.kindName = "table";
+        } catch (const Hdf5Error&) {   // listed, but not as a table
+        }
+    }
 
     if (scan.matlab) {
         info.matlabClass = stringAttribute(dataset, "MATLAB_class");
@@ -547,6 +637,221 @@ herr_t visitLink(hid_t group, const char* name, const H5L_info_t* link, void* da
     return 0;
 }
 
+
+// --- table reading ------------------------------------------------------------------
+
+/// The in-memory type of one element of a column.
+Id elementMemoryType(const H5Column& c) {
+    const hid_t base = c.baseType.get();
+    switch (c.column.type) {
+    case ColumnType::Int: return checked(H5Tcopy(H5T_NATIVE_INT64), H5Tclose, "copying type");
+    case ColumnType::UInt: return checked(H5Tcopy(H5T_NATIVE_UINT64), H5Tclose, "copying type");
+    case ColumnType::Float: return checked(H5Tcopy(H5T_NATIVE_DOUBLE), H5Tclose, "copying type");
+    case ColumnType::Complex: {
+        Pixel p = c.pixel;
+        p.type = dip::DT_DCOMPLEX;
+        return memoryType(base, p);
+    }
+    case ColumnType::Bool: return checked(H5Tget_native_type(base, H5T_DIR_ASCEND), H5Tclose, "reading enum type");
+    case ColumnType::String:
+        if (H5Tget_class(base) == H5T_ENUM)
+            return checked(H5Tget_native_type(base, H5T_DIR_ASCEND), H5Tclose, "reading enum type");
+        if (H5Tis_variable_str(base) > 0) {
+            Id t = checked(H5Tcopy(H5T_C_S1), H5Tclose, "copying string type");
+            checked(H5Tset_size(t.get(), H5T_VARIABLE), "creating string type");
+            checked(H5Tset_cset(t.get(), H5Tget_cset(base)), "creating string type");
+            return t;
+        }
+        return checked(H5Tcopy(base), H5Tclose, "copying string type");
+    case ColumnType::Other: break;
+    }
+    throw Hdf5Error("column " + c.column.name + " cannot be read");
+}
+
+class Hdf5TableReader final : public TableReader {
+public:
+    /// Shares the Hdf5File's handle rather than opening the file again: HDF5
+    /// shares an open dataset's state between handles of one file, so a
+    /// second handle closing first would leave variable-length reads through
+    /// this one pointing at a closed file.
+    Hdf5TableReader(std::shared_ptr<Id> file, const std::string& objectPath, const std::string& title,
+                    std::vector<hsize_t> dims)
+        : title_(title), dims_(std::move(dims)), file_(std::move(file)) {
+        const QuietErrors quiet;
+        dataset_ = checked(H5Dopen2(file_->get(), objectPath.c_str(), H5P_DEFAULT), H5Dclose, "opening " + title);
+        Id type = checked(H5Dget_type(dataset_.get()), H5Tclose, "reading type of " + title);
+        addColumns(type.get(), {}, h5columns_);
+        rows_ = product(dims_);
+        for (H5Column& c : h5columns_) {
+            if (c.column.name.empty()) {   // a plain dataset: name the column after it
+                const auto slash = objectPath.find_last_of('/');
+                c.column.name = slash == std::string::npos ? objectPath : objectPath.substr(slash + 1);
+            }
+            columns_.push_back(c.column);
+        }
+    }
+
+    std::string title() const override { return title_; }
+    const std::vector<TableColumn>& columns() const override { return columns_; }
+    std::uint64_t rowCount() const override { return rows_; }
+
+    ColumnBlock read(std::size_t column, std::uint64_t first, std::uint64_t count) override {
+        const QuietErrors quiet;
+        if (column >= h5columns_.size()) throw Hdf5Error("no column " + std::to_string(column) + " in " + title_);
+        const H5Column& c = h5columns_[column];
+        const TableColumn& col = c.column;
+        ColumnBlock block;
+        block.firstRow = first;
+        first = std::min(first, rows_);
+        count = std::min(count, rows_ - first);
+        const std::size_t rows = static_cast<std::size_t>(count);
+        const std::size_t perRow = col.cellSize();
+        block.offsets.resize(rows + 1);
+        for (std::size_t r = 0; r <= rows; ++r) block.offsets[r] = col.type == ColumnType::Other ? 0 : r * perRow;
+        switch (col.type) {
+        case ColumnType::Bool:
+        case ColumnType::Int: block.values = std::vector<std::int64_t>{}; break;
+        case ColumnType::UInt: block.values = std::vector<std::uint64_t>{}; break;
+        case ColumnType::Float: block.values = std::vector<double>{}; break;
+        case ColumnType::Complex: block.values = std::vector<std::complex<double>>{}; break;
+        case ColumnType::String:
+        case ColumnType::Other: block.values = std::vector<std::string>{}; break;
+        }
+        if (rows == 0 || col.type == ColumnType::Other) return block;
+        const std::string context = "reading column " + col.name + " of " + title_;
+
+        // Memory type: the element, as an array if the member is one, wrapped
+        // in one-member compounds down the member path (HDF5 then reads just
+        // that member).
+        Id element = elementMemoryType(c);
+        const std::size_t elementSize = H5Tget_size(element.get());
+        Id leaf;
+        if (!col.cellShape.empty()) {
+            std::vector<hsize_t> dims(col.cellShape.rbegin(), col.cellShape.rend());   // HDF5: slowest first
+            leaf = checked(H5Tarray_create2(element.get(), static_cast<unsigned>(dims.size()), dims.data()), H5Tclose,
+                           context);
+        } else {
+            leaf = checked(H5Tcopy(element.get()), H5Tclose, context);
+        }
+        Id memType = std::move(leaf);
+        for (std::size_t i = c.path.size(); i-- > 0;) {
+            Id wrapper = checked(H5Tcreate(H5T_COMPOUND, H5Tget_size(memType.get())), H5Tclose, context);
+            checked(H5Tinsert(wrapper.get(), c.path[i].c_str(), 0, memType.get()), context);
+            memType = std::move(wrapper);
+        }
+        const std::size_t rowSize = H5Tget_size(memType.get());
+
+        // Selection: a range of the flattened dataset.
+        Id fileSpace = checked(H5Dget_space(dataset_.get()), H5Sclose, context);
+        const hsize_t n = rows;
+        Id memSpace = checked(H5Screate_simple(1, &n, nullptr), H5Sclose, context);
+        if (dims_.size() == 1) {
+            const hsize_t start = first;
+            checked(H5Sselect_hyperslab(fileSpace.get(), H5S_SELECT_SET, &start, nullptr, &n, nullptr), context);
+        } else if (dims_.size() > 1) {
+            std::vector<hsize_t> coords(rows * dims_.size());
+            for (std::size_t r = 0; r < rows; ++r) {
+                std::uint64_t index = first + r;
+                for (std::size_t d = dims_.size(); d-- > 0;) {
+                    coords[r * dims_.size() + d] = index % dims_[d];
+                    index /= dims_[d];
+                }
+            }
+            checked(H5Sselect_elements(fileSpace.get(), H5S_SELECT_SET, rows, coords.data()), context);
+        } else {   // scalar dataset: one row
+            memSpace = checked(H5Screate(H5S_SCALAR), H5Sclose, context);
+        }
+
+        std::vector<unsigned char> buffer(rows * rowSize);
+        checked(H5Dread(dataset_.get(), memType.get(), memSpace.get(), fileSpace.get(), H5P_DEFAULT, buffer.data()),
+                context);
+        const bool variableString = col.type == ColumnType::String && H5Tget_class(element.get()) == H5T_STRING &&
+                                    H5Tis_variable_str(element.get()) > 0;
+
+        const std::size_t total = rows * perRow;
+        auto at = [&](std::size_t i) { return buffer.data() + (i / perRow) * rowSize + (i % perRow) * elementSize; };
+        switch (col.type) {
+        case ColumnType::Int: {
+            auto& out = std::get<std::vector<std::int64_t>>(block.values);
+            out.resize(total);
+            for (std::size_t i = 0; i < total; ++i) std::memcpy(&out[i], at(i), sizeof(std::int64_t));
+            break;
+        }
+        case ColumnType::UInt: {
+            auto& out = std::get<std::vector<std::uint64_t>>(block.values);
+            out.resize(total);
+            for (std::size_t i = 0; i < total; ++i) std::memcpy(&out[i], at(i), sizeof(std::uint64_t));
+            break;
+        }
+        case ColumnType::Float: {
+            auto& out = std::get<std::vector<double>>(block.values);
+            out.resize(total);
+            for (std::size_t i = 0; i < total; ++i) std::memcpy(&out[i], at(i), sizeof(double));
+            break;
+        }
+        case ColumnType::Complex: {
+            auto& out = std::get<std::vector<std::complex<double>>>(block.values);
+            out.resize(total);
+            for (std::size_t i = 0; i < total; ++i) {
+                double parts[2];
+                std::memcpy(parts, at(i), sizeof parts);
+                out[i] = {parts[0], parts[1]};
+            }
+            break;
+        }
+        case ColumnType::Bool: {   // an h5py bool enum: by name, so either value order works
+            auto& out = std::get<std::vector<std::int64_t>>(block.values);
+            out.resize(total);
+            for (std::size_t i = 0; i < total; ++i) {
+                char name[64] = {};
+                out[i] = H5Tenum_nameof(element.get(), at(i), name, sizeof name) >= 0 && lower(name) == "true";
+            }
+            H5Eclear2(H5E_DEFAULT);
+            break;
+        }
+        case ColumnType::String: {
+            auto& out = std::get<std::vector<std::string>>(block.values);
+            out.reserve(total);
+            const bool isEnum = H5Tget_class(element.get()) == H5T_ENUM;
+            for (std::size_t i = 0; i < total; ++i) {
+                if (isEnum) {
+                    char name[256] = {};
+                    out.emplace_back(H5Tenum_nameof(element.get(), at(i), name, sizeof name) >= 0 ? name : "?");
+                } else if (variableString) {
+                    char* text = nullptr;
+                    std::memcpy(&text, at(i), sizeof text);
+                    out.emplace_back(text ? text : "");
+                } else {
+                    std::string text(reinterpret_cast<const char*>(at(i)), elementSize);
+                    text = text.substr(0, text.find('\0'));
+                    text.erase(text.find_last_not_of(' ') + 1);
+                    out.push_back(std::move(text));
+                }
+            }
+            H5Eclear2(H5E_DEFAULT);
+            break;
+        }
+        case ColumnType::Other: break;
+        }
+        if (variableString) {
+#if H5_VERSION_GE(1, 12, 0)
+            H5Treclaim(memType.get(), memSpace.get(), H5P_DEFAULT, buffer.data());
+#else
+            H5Dvlen_reclaim(memType.get(), memSpace.get(), H5P_DEFAULT, buffer.data());
+#endif
+        }
+        return block;
+    }
+
+private:
+    std::string title_;
+    std::vector<hsize_t> dims_;
+    std::shared_ptr<Id> file_;   // declared before dataset_: closed after it
+    Id dataset_;
+    std::vector<H5Column> h5columns_;
+    std::vector<TableColumn> columns_;
+    std::uint64_t rows_ = 0;
+};
 } // namespace
 
 // --- detection ----------------------------------------------------------------
@@ -583,7 +888,7 @@ bool Hdf5File::isHdf5(const std::string& path) {
 struct Hdf5File::Impl {
     std::string path;
     std::string matHeader;   ///< MAT-file description; empty for plain HDF5
-    Id file;
+    std::shared_ptr<Id> file;   ///< shared with table readers, which may outlive this
     std::vector<ImageFileEntry> entries;
     std::vector<EntryInfo> info;
 
@@ -604,11 +909,12 @@ Hdf5File Hdf5File::open(const std::string& path) {
     auto impl = std::make_unique<Impl>();
     impl->path = path;
     impl->matHeader = matFileHeaderText(path);
-    impl->file = checked(H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose, "cannot open HDF5 file " + path);
+    impl->file = std::make_shared<Id>(
+        checked(H5Fopen(path.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose, "cannot open HDF5 file " + path));
 
     Scan scan;
     scan.matlab = !impl->matHeader.empty();
-    const herr_t status = H5Lvisit(impl->file.get(), H5_INDEX_NAME, H5_ITER_INC, visitLink, &scan);
+    const herr_t status = H5Lvisit(impl->file->get(), H5_INDEX_NAME, H5_ITER_INC, visitLink, &scan);
     if (scan.error) std::rethrow_exception(scan.error);
     if (status < 0) fail("listing the contents of " + path);
     impl->entries = std::move(scan.entries);
@@ -628,7 +934,7 @@ Metadata Hdf5File::readHeader(int hdu) {
     const QuietErrors quiet;
     const EntryInfo& info = impl_->entry(hdu);
     const ImageFileEntry& entry = impl_->entries[static_cast<std::size_t>(hdu)];
-    Id object = checked(H5Oopen(impl_->file.get(), info.objectPath.c_str(), H5P_DEFAULT), H5Oclose,
+    Id object = checked(H5Oopen(impl_->file->get(), info.objectPath.c_str(), H5P_DEFAULT), H5Oclose,
                         "opening " + entry.extName);
 
     Metadata m;
@@ -686,7 +992,7 @@ std::shared_ptr<ImageDocument> Hdf5File::readImage(int hdu) {
                         (entry.kindName.empty() ? std::string() : " (" + entry.kindName + ")"));
     }
 
-    Id dataset = checked(H5Dopen2(impl_->file.get(), info.objectPath.c_str(), H5P_DEFAULT), H5Dclose,
+    Id dataset = checked(H5Dopen2(impl_->file->get(), info.objectPath.c_str(), H5P_DEFAULT), H5Dclose,
                          "opening " + entry.extName);
     Id fileType = checked(H5Dget_type(dataset.get()), H5Tclose, "reading type of " + entry.extName);
     Id memType = memoryType(fileType.get(), info.pixel);
@@ -721,6 +1027,16 @@ std::shared_ptr<ImageDocument> Hdf5File::readImage(int hdu) {
                                                     Provenance{impl_->path, hdu, entry.extName});
     if (fill) document->setBlankValue(*fill);
     return document;
+}
+
+std::unique_ptr<TableReader> Hdf5File::openTable(int hdu) const {
+    const EntryInfo& info = impl_->entry(hdu);
+    const ImageFileEntry& entry = impl_->entries[static_cast<std::size_t>(hdu)];
+    if (!entry.isTable()) throw Hdf5Error(impl_->path + ": " + entry.extName + " is not a table");
+    std::string name = impl_->path;
+    if (const auto slash = name.find_last_of("/\\"); slash != std::string::npos) name = name.substr(slash + 1);
+    const QuietErrors quiet;
+    return std::make_unique<Hdf5TableReader>(impl_->file, info.objectPath, name + ":" + entry.extName, info.dims);
 }
 
 } // namespace fv::io

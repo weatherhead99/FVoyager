@@ -4,6 +4,8 @@
 #include "fv/core/io/Hdf5File.h"
 #include "fv/core/io/NpyFile.h"
 
+#include <stdexcept>
+
 namespace fv::io {
 
 ImageFile::~ImageFile() = default;
@@ -16,6 +18,16 @@ int ImageFile::defaultImageHdu() const {
         if (fallback < 0) fallback = info.index;
     }
     return fallback;
+}
+
+int ImageFile::firstTableHdu() const {
+    for (const ImageFileEntry& info : hdus())
+        if (info.isTable()) return info.index;
+    return -1;
+}
+
+std::unique_ptr<TableReader> ImageFile::openTable(int hdu) const {
+    throw std::runtime_error(formatName() + " entry " + std::to_string(hdu) + " of " + path() + " is not a table");
 }
 
 std::unique_ptr<ImageFile> openImageFile(const std::string& path) {

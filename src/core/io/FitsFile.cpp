@@ -1,5 +1,7 @@
 #include "fv/core/io/FitsFile.h"
 
+#include "FitsCommon.h"
+
 #include <fitsio.h>
 
 #include <algorithm>
@@ -15,19 +17,8 @@ namespace fv::io {
 
 namespace {
 
-/// Throws FitsError with CFITSIO's message stack if status is non-zero.
-void check(int status, const std::string& context) {
-    if (status == 0) return;
-    char text[FLEN_STATUS] = {};
-    fits_get_errstatus(status, text);
-    std::string message = context + ": " + text;
-    char detail[FLEN_ERRMSG] = {};
-    while (fits_read_errmsg(detail)) {
-        message += "\n  ";
-        message += detail;
-    }
-    throw FitsError(message, status);
-}
+using detail::check;
+using detail::trim;
 
 /// FITS string values arrive quoted with '' escapes; strip both.
 std::string unquote(const std::string& value) {
@@ -45,14 +36,6 @@ std::string unquote(const std::string& value) {
 
 /// Parses fits_hdr2str output (80-character cards) into metadata records.
 Metadata parseCards(const char* header, int nkeys);
-
-std::string trim(const char* s) {
-    std::string str(s);
-    const auto first = str.find_first_not_of(' ');
-    if (first == std::string::npos) return {};
-    const auto last = str.find_last_not_of(' ');
-    return str.substr(first, last - first + 1);
-}
 
 /// dip::DataType and CFITSIO datatype code for an (equivalent) BITPIX.
 struct PixelMapping {
@@ -199,6 +182,11 @@ FitsFile FitsFile::open(const std::string& path) {
             check(status, "reading image parameters of HDU " + std::to_string(i));
         } else {
             info.kind = type == ASCII_TBL ? FitsHduKind::AsciiTable : FitsHduKind::BinaryTable;
+            LONGLONG rows = 0;
+            fits_get_num_rowsll(impl->fptr, &rows, &status);
+            fits_get_num_cols(impl->fptr, &info.tableColumns, &status);
+            check(status, "reading table size of HDU " + std::to_string(i));
+            info.tableRows = rows;
         }
 
         char extname[FLEN_VALUE] = {};

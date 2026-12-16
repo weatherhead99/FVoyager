@@ -32,6 +32,11 @@ add_executable(test_hdf5 test_hdf5.cpp testing.h)
 target_link_libraries(test_hdf5 PRIVATE fv::core fv::hdf5 fv::warnings)
 add_test(NAME core.hdf5 COMMAND test_hdf5)
 
+# Tables: FITS binary/ASCII tables and HDF5 compound datasets; writes its own files.
+add_executable(test_table test_table.cpp testing.h)
+target_link_libraries(test_table PRIVATE fv::core fv::cfitsio fv::hdf5 fv::warnings)
+add_test(NAME core.table COMMAND test_table)
+
 # Frames, layouts and FITS mosaics; writes its own test files.
 add_executable(test_mosaic test_mosaic.cpp testing.h)
 target_link_libraries(test_mosaic PRIVATE fv::core fv::cfitsio fv::warnings)

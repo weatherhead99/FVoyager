@@ -57,6 +57,12 @@ public:
     /// complex). A numeric "_FillValue" attribute becomes the blank value.
     /// Throws Hdf5Error.
     std::shared_ptr<ImageDocument> readImage(int hdu) override;
+    /// Compound datasets (h5py structured arrays, PyTables/pandas tables,
+    /// astropy tables) of any rank, flattened to rows; members are columns,
+    /// nested compounds flattened as "outer.inner", array members as array
+    /// cells, enums by name. 1-D string datasets are one-column tables.
+    /// Not for MATLAB files. Throws Hdf5Error.
+    std::unique_ptr<TableReader> openTable(int hdu) const override;
 
 private:
     struct Impl;

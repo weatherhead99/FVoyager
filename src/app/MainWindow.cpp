@@ -240,6 +240,8 @@ void MainWindow::loadPlugins() {
     backend.displayTarget = [this](const QString& name) { remote_->displayTarget(name); };
     backend.closeTarget = [this](const QString& name) { remote_->closeTarget(name); };
     backend.hasTarget = [this](const QString& name) { return remote_->store().find(name.toStdString()) != nullptr; };
+    backend.file = [this] { return file_.get(); };
+    backend.selectedEntry = [this] { return file_ ? selectedHdu_ : -1; };
     pluginHost_ = new ui::PluginHost(imageView_, std::move(backend), this);
     pluginManager_ = std::make_unique<ui::PluginManager>(*pluginHost_);
     pluginManager_->loadAll(ui::PluginManager::defaultSearchPaths());
@@ -399,8 +401,24 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         std::unique_ptr<io::ImageFile> file = io::openImageFile(QFile::encodeName(path).toStdString());
         const int hdu = file->defaultImageHdu();
         if (hdu < 0) {
-            QMessageBox::warning(this, tr("No image"), tr("%1 contains no image data.").arg(name));
-            return false;
+            const int table = file->firstTableHdu();
+            if (table < 0) {
+                QMessageBox::warning(this, tr("No image"), tr("%1 contains no image or table data.").arg(name));
+                return false;
+            }
+            // Tables only (a catalogue): the HDU list and header; plugins show the table.
+            file_ = std::move(file);
+            showingFile_ = true;
+            fileView_ = {};
+            filePythonName_.clear();
+            mosaicMode_ = false;
+            remote_->clearFileRois();
+            remote_->windowShowsFile();
+            if (pluginHost_) pluginHost_->notifyFileChanged();
+            showWithoutImage(table);
+            updateModeActions();
+            lastDirectory_ = QFileInfo(path).absolutePath();
+            return true;
         }
 
         QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -423,6 +441,8 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                     remote_->windowShowsFile();
                     hduList_->setHdus(file_->hdus());
                     hduList_->setDisplayedHdu(hdu);
+                    selectedHdu_ = hdu;
+                    if (pluginHost_) pluginHost_->notifyFileChanged();
                     lastDirectory_ = QFileInfo(path).absolutePath();
                     return true;
                 }
@@ -451,8 +471,10 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         showHeaderRegions(document->metadata());
         if (!regionList_->regions().empty()) regionDock_->show();
         displayedHdu_ = hdu;
+        selectedHdu_ = hdu;
         hduList_->setDisplayedHdu(hdu);
         updateModeActions();
+        if (pluginHost_) pluginHost_->notifyFileChanged();
 
         const QString title = QString::fromStdString(document->displayName());
         setWindowTitle(tr("%1 — FVoyager").arg(title));
@@ -491,6 +513,7 @@ bool MainWindow::showHdu(int hdu) {
         header_->setMetadata(document->metadata());
         showHeaderRegions(document->metadata());
         displayedHdu_ = hdu;
+        selectedHdu_ = hdu;
         hduList_->setDisplayedHdu(hdu);
         updateModeActions();
 
@@ -510,20 +533,50 @@ void MainWindow::selectHdu(int hdu) {
     if (mosaicMode_) return;   // the HDU list is hidden in mosaic mode
     if (hdu == displayedHdu_) {   // back from a header-only HDU: restore the image's header
         if (imageView_->document()) header_->setMetadata(imageView_->document()->metadata());
+        selectedHdu_ = hdu;
+        if (pluginHost_) pluginHost_->notifyEntrySelected(hdu);
         return;
     }
-    if (file_->hdus()[static_cast<std::size_t>(hdu)].hasImageData()) {
-        showHdu(hdu);
+    const io::ImageFileEntry& entry = file_->hdus()[static_cast<std::size_t>(hdu)];
+    if (entry.hasImageData()) {
+        if (showHdu(hdu) && pluginHost_) pluginHost_->notifyEntrySelected(hdu);
         return;
     }
-    // No pixels to show: display its header instead and say so.
+    // No pixels to show: display its header instead and say so; a table
+    // goes to the plugins (the Table panel shows it).
     try {
         header_->setMetadata(file_->readHeader(hdu));
         headerDock_->show();
-        statusBar()->showMessage(tr("HDU %1 has no image data; showing its header").arg(hdu), 5000);
+        if (entry.isTable())
+            statusBar()->showMessage(tr("HDU %1 is a table of %L2 rows; showing its header").arg(hdu).arg(entry.tableRows), 5000);
+        else
+            statusBar()->showMessage(tr("HDU %1 has no image data; showing its header").arg(hdu), 5000);
     } catch (const std::exception& e) {
         QMessageBox::critical(this, tr("Could not read HDU %1").arg(hdu), QString::fromLocal8Bit(e.what()));
     }
+    selectedHdu_ = hdu;
+    if (pluginHost_) pluginHost_->notifyEntrySelected(hdu);
+}
+
+void MainWindow::showWithoutImage(int hdu) {
+    clearView();
+    displayedHdu_ = -1;
+    layerDock_->hide();
+    hduList_->setHdus(file_->hdus());
+    hduList_->setDisplayedHdu(hdu);   // marks and selects it, without signals
+    hduDock_->show();
+    selectedHdu_ = hdu;
+    const QString name = QFileInfo(QFile::decodeName(QByteArray::fromStdString(file_->path()))).fileName();
+    setWindowTitle(tr("%1 — FVoyager").arg(name));
+    try {
+        header_->setMetadata(file_->readHeader(hdu));
+    } catch (const std::exception& e) {
+        QMessageBox::critical(this, tr("Could not read HDU %1").arg(hdu), QString::fromLocal8Bit(e.what()));
+    }
+    const io::ImageFileEntry& entry = file_->hdus()[static_cast<std::size_t>(hdu)];
+    statusBar()->showMessage(tr("%1 has no images; HDU %2 is a table of %L3 rows").arg(name).arg(hdu).arg(entry.tableRows),
+                             10000);
+    if (pluginHost_) pluginHost_->notifyEntrySelected(hdu);
 }
 
 void MainWindow::showHeaderRegions(const fv::Metadata& header) {
@@ -739,6 +792,9 @@ void MainWindow::showFile() {
     bool ok = false;
     if (mosaicMode_) {
         ok = showMosaic();
+    } else if (displayedHdu_ < 0 && file_->defaultImageHdu() < 0) {   // tables only
+        showWithoutImage(selectedHdu_ >= 0 ? selectedHdu_ : file_->firstTableHdu());
+        ok = true;
     } else {
         int hdu = displayedHdu_ >= 0 ? displayedHdu_ : file_->defaultImageHdu();
         displayedHdu_ = -1;   // force showHdu to reload it
@@ -766,6 +822,8 @@ void MainWindow::closeFile() {
     const bool wasShown = fileShown();
     file_.reset();
     displayedHdu_ = -1;
+    selectedHdu_ = -1;
+    if (pluginHost_) pluginHost_->notifyFileChanged();
     mosaicMode_ = false;
     showingFile_ = false;
     fileView_ = {};

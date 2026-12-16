@@ -47,6 +47,13 @@ public:
     /// scaled data become float). Throws FitsError.
     std::shared_ptr<ImageDocument> readImage(int hdu) override;
 
+    /// ASCII and binary tables (not tile-compressed images): all column
+    /// types, including bits (X), logicals, complex, string arrays,
+    /// multi-dimensional cells (TDIMn) and variable-length arrays (P/Q).
+    /// TSCALn/TZEROn are applied (unsigned conventions stay integer); TNULLn
+    /// marks nulls. Throws FitsError.
+    std::unique_ptr<TableReader> openTable(int hdu) const override;
+
 private:
     struct Impl;
     explicit FitsFile(std::unique_ptr<Impl> impl);

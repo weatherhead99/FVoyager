@@ -94,6 +94,9 @@ private:
     /// Reaction to a selection in the HDU list: images are displayed, other
     /// HDUs only have their header shown.
     void selectHdu(int hdu);
+    /// A file without images (a FITS catalogue, an HDF5 file of tables):
+    /// empty canvas, HDU list, and `hdu` selected with its header.
+    void showWithoutImage(int hdu);
     /// Displays the next (step +1) or previous (-1) image HDU, wrapping.
     void stepHdu(int step);
     /// Regions defined by the displayed image's header (DATASEC, …).
@@ -180,6 +183,7 @@ private:
 
     std::unique_ptr<io::ImageFile> file_;   // kept open, also behind remote targets
     int displayedHdu_ = -1;       // simple mode
+    int selectedHdu_ = -1;        // last picked in the HDU list (for plugins), -1: none
     bool mosaicMode_ = false;
     bool showingFile_ = false;    // else a remote target (or nothing) is shown
     struct FileView {

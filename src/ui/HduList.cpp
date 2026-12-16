@@ -23,6 +23,7 @@ QString kindText(const io::FitsHduInfo& info) {
 }
 
 QString sizeText(const io::FitsHduInfo& info) {
+    if (info.isTable()) return HduList::tr("%L1 rows × %2 cols").arg(info.tableRows).arg(info.tableColumns);
     if (!info.hasImageData()) {
         if (info.kind == io::FitsHduKind::Image) return HduList::tr("no data");
         if (info.axes.empty()) return QString();   // tables; other entries show their size
@@ -63,7 +64,7 @@ void HduList::setHdus(const std::vector<io::FitsHduInfo>& hdus) {
         item->setText(Size, sizeText(info));
         item->setText(Type, QString::fromStdString(info.pixelTypeName()));
         item->setToolTip(Name, QString::fromStdString(info.describe()));
-        if (!info.hasImageData()) {
+        if (!info.hasImageData() && !info.isTable()) {   // only a header to show
             for (int c = 0; c < ColumnCount; ++c) item->setForeground(c, palette().brush(QPalette::Disabled, QPalette::Text));
         }
     }

@@ -25,6 +25,10 @@ class QAction;
 class QDockWidget;
 class QWidget;
 
+namespace fv::io {
+class ImageFile;
+}
+
 namespace fv::ui {
 
 class CanvasTool;
@@ -61,6 +65,9 @@ public:
         std::function<void(const QString&)> displayTarget;   ///< show it in the window
         std::function<void(const QString&)> closeTarget;
         std::function<bool(const QString&)> hasTarget;
+        // The open file and the entry picked in its HDU list; unset: none.
+        std::function<io::ImageFile*()> file;
+        std::function<int()> selectedEntry;
     };
 
     PluginHost(ImageView* view, Backend backend, QObject* parent = nullptr);
@@ -76,6 +83,14 @@ public:
     QString displayName() const;
     /// Parent for dialogs.
     QWidget* window() const;
+
+    // --- the open file -----------------------------------------------------
+    /// The open file (FITS, HDF5, ...), also while a remote target is shown;
+    /// null if none. Valid until fileChanged(); its entries' isTable() and
+    /// openTable() give tables (readers that outlive the file).
+    io::ImageFile* file() const;
+    /// The entry of file() last picked in the HDU list or shown, -1 if none.
+    int selectedEntry() const;
 
     // --- adding things (call from Plugin::initialize) --------------------
     /// Wraps `content` in a dock (objectName: for saving the layout); hidden
@@ -119,6 +134,10 @@ public:
                                     const std::string& paramsJson);
     /// Called by the application when the ROIs of what is shown changed.
     void notifyRoisChanged() { emit roisChanged(); }
+    /// Called by the application when a file was opened or closed.
+    void notifyFileChanged() { emit fileChanged(); }
+    /// Called by the application when the user picked an entry of the file.
+    void notifyEntrySelected(int entry) { emit entrySelected(entry); }
     /// Plugins loaded (id, name), for "list".
     void setPluginList(std::vector<std::pair<QString, QString>> plugins) { pluginList_ = std::move(plugins); }
 
@@ -131,6 +150,11 @@ signals:
     void roisChanged();
     void cursorMoved(QPointF frame);
     void cursorLeft();
+    /// Another file was opened, or the file was closed (file() may be null).
+    void fileChanged();
+    /// The user picked entry `entry` of file() in the HDU list (an image, a
+    /// table, ...), or opening a file without images selected its first table.
+    void entrySelected(int entry);
     void seriesListChanged();
     void seriesChanged(const QString& id);
     /// requestSeries(): connected to by plugins that show series.

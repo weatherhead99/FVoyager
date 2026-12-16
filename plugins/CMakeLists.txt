@@ -2,3 +2,4 @@
 add_subdirectory(cutline)
 add_subdirectory(fft)
 add_subdirectory(histogram)
+add_subdirectory(table)
