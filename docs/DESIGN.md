@@ -415,6 +415,32 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   start, stop, entry)`, `table_info`, `show_table`; numeric columns come as
   arrays (rows × cell), with `mask/<name>` arrays where there are nulls
   (numpy masked arrays), strings and variable-length cells as JSON.
+- **SpaceNavigator plugin** (`plugins/spacenav`): a `Source` (motion /
+  button signals in spacenavd's axis convention) feeds the panel. Unix:
+  `Connection` reads
+  spacenavd's protocol v0 from its Unix socket with a plain POSIX socket
+  and `QSocketNotifier` (no libspnav, X11 or QtNetwork; events are eight
+  native ints: type 0 motion x y z rx ry rz period, 1/2 button press /
+  release). Retries every 2 s while the daemon is away. Motion is rate
+  control: the latest deflection, past a dead zone and through a
+  |n|^1.5 curve, moves the view rect of the `CanvasView` under the pointer
+  (else the main one) on a 60 Hz timer that runs only while the cap is
+  deflected — pan in view widths per second, zoom exponentially about the
+  centre. Ignored while another application is active (spacenavd sends to
+  every client). Windows: `RawInputSource` registers for raw input
+  (usage page 1, usage 8 multi-axis controller, foreground only, with
+  device-change notifications) and parses 3Dconnexion's HID reports in
+  `HidReports.cpp` (Qt-free, unit-tested on every platform): report 1
+  translation (or all six axes in a 13-byte report), 2 rotation, 3 the
+  button mask, as little-endian int16 swizzled to x, −z, y. The settings'
+  `enabled` is the "read the device directly" toggle (unregisters with
+  `RIDEV_REMOVE`). 3DxWare also sees the device; it is detected by
+  process name (`3Dx*.exe`) and the panel explains how to turn its
+  per-application FVoyager profile off — its `.xml` cfg files are not
+  written, since the driver moves profiles it did not create to `BAK`.
+  The axis swizzle is from published report layouts and untested on real
+  hardware. Settings in QSettings `spacenav/*`; `spacenav.get` /
+  `spacenav.set` remote methods (`backend` is `spacenavd` or `rawinput`).
 - **Trimming by regions** (not a plugin; `fv/core/Trim.h`): Regions ▸
   *Show Only* / *Trim Off* set the layers' crops — the same mechanism a
   DETSEC mosaic uses to hide overscan — so pixels stay in the data.

@@ -1,0 +1,7 @@
+{
+  "id": "spacenav",
+  "name": "SpaceNavigator",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Pan and zoom with a 3Dconnexion SpaceNavigator (or other 6-DoF mouse) through spacenavd: push the cap to pan, lift/press or twist it to zoom; buttons fit the image or zoom to 1:1."
+}

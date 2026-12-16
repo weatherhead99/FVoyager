@@ -27,6 +27,12 @@ add_executable(test_trim test_trim.cpp testing.h)
 target_link_libraries(test_trim PRIVATE fv::core fv::warnings)
 add_test(NAME core.trim COMMAND test_trim)
 
+# SpaceNavigator plugin: 3Dconnexion HID reports (Windows raw input), tested everywhere.
+add_executable(test_spacenav_hid test_spacenav_hid.cpp ${PROJECT_SOURCE_DIR}/plugins/spacenav/HidReports.cpp)
+target_include_directories(test_spacenav_hid PRIVATE ${PROJECT_SOURCE_DIR}/plugins/spacenav)
+target_link_libraries(test_spacenav_hid PRIVATE fv::warnings)
+add_test(NAME plugins.spacenav_hid COMMAND test_spacenav_hid)
+
 # FITS reading; links CFITSIO directly to write its own test files.
 add_executable(test_fits test_fits.cpp testing.h)
 target_link_libraries(test_fits PRIVATE fv::core fv::cfitsio fv::warnings)
