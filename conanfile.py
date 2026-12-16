@@ -33,20 +33,27 @@ class FVoyagerRecipe(ConanFile):
         "qt/*:with_sqlite3": False,
         # HDF5: C++ API is required.
         "hdf5/*:enable_cxx": True,
+        "cpython/*:shared" : True
     }
 
     def requirements(self):
         # force=True: Qwt's recipe may default to a different Qt; everything
         # must link the same Qt 6.
-        self.requires("qt/6.7.3", force=True)
+        self.requires("qt/6.12.1", force=True)
         self.requires("qwt/6.2.0")
-        self.requires("cfitsio/4.4.0")
+        self.requires("cfitsio/4.6.3")
         self.requires("hdf5/1.14.5")
         self.requires("zeromq/4.3.5")
         self.requires("cppzmq/4.10.0")
         self.requires("protobuf/5.27.0")
         self.requires("pybind11/2.13.6")
+        self.requires("cpython/3.12.7")
+        
+        #override
+        self.requires("freetype/2.15.0", force=True)
+        self.requires("libffi/3.4.8", override=True)
 
+        
     def layout(self):
         cmake_layout(self)
 
