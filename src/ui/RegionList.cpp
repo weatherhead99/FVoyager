@@ -75,6 +75,12 @@ void RegionList::setRegions(std::vector<fv::Region> regions) {
     emit regionsChanged(regions_);
 }
 
+void RegionList::setTrims(std::vector<fv::Trim> trims) {
+    if (trims == trims_) return;
+    trims_ = std::move(trims);
+    rebuild();
+}
+
 void RegionList::rebuild() {
     const QSignalBlocker blocker(this);
     clear();
@@ -100,7 +106,15 @@ void RegionList::rebuild() {
         item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
         item->setCheckState(Name, shown == 0 ? Qt::Unchecked : shown == count ? Qt::Checked : Qt::PartiallyChecked);
         item->setIcon(Name, swatch(*first));
-        item->setText(Name, QString::fromStdString(name));
+        QString label = QString::fromStdString(name);
+        for (const fv::Trim& t : trims_)
+            if (t.region == name) {
+                label += t.mode == fv::TrimMode::ShowOnly ? tr("  (shown only)") : tr("  (trimmed off)");
+                QFont italic = item->font(Name);
+                italic.setItalic(true);
+                item->setFont(Name, italic);
+            }
+        item->setText(Name, label);
         item->setText(Description, count == 1 ? QString::fromStdString(first->description) : tr("%1 regions").arg(count));
         item->setText(Source, QString::fromStdString(first->source));
         item->setToolTip(Description, descriptions.join(QLatin1Char('\n')));
@@ -237,7 +251,37 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
         if (chosenColor_.count(name))
             menu.addAction(tr("Default Colour"), this, [this, name] { resetColor(name); });
         menu.addSeparator();
+        // Trimming: regions drawn in another frame (dashed) do not say which pixels to keep.
+        bool inFrame = false;
+        for (const fv::Region& r : regions_)
+            if (r.name == names_[row] && !r.style.dashed) inFrame = true;
+        const auto has = [this, name](fv::TrimMode mode) {
+            return std::find(trims_.begin(), trims_.end(), fv::Trim{mode, name}) != trims_.end();
+        };
+        QAction* only = menu.addAction(tr("Show Only “%1”").arg(rowName), this,
+                                       [this, rowName] { emit trimRequested(rowName, fv::TrimMode::ShowOnly); });
+        only->setCheckable(true);
+        only->setChecked(has(fv::TrimMode::ShowOnly));
+        only->setToolTip(tr("Crop the image (each layer of a mosaic) to this region, e.g. DATASEC: no prescan or overscan"));
+        QAction* cut = menu.addAction(tr("Trim Off “%1”").arg(rowName), this,
+                                      [this, rowName] { emit trimRequested(rowName, fv::TrimMode::Remove); });
+        cut->setCheckable(true);
+        cut->setChecked(has(fv::TrimMode::Remove));
+        cut->setToolTip(tr("Cut this region off the edge of the image (each layer of a mosaic), e.g. BIASSEC"));
+        if (!inFrame) {
+            for (QAction* a : {only, cut}) {
+                a->setEnabled(false);
+                a->setToolTip(tr("This region is in another frame (e.g. the detector's), not this image's pixels"));
+            }
+        }
+        menu.addSeparator();
     }
+    if (!trims_.empty()) {
+        menu.addAction(tr("Undo Trimming"), this, [this] { emit trimsResetRequested(); })
+            ->setToolTip(tr("Undo all Show Only and Trim Off steps: show each layer as it was"));
+        menu.addSeparator();
+    }
+    menu.setToolTipsVisible(true);
     menu.addAction(tr("Show all"), this, [this] { setAllVisible(true); })->setEnabled(!regions_.empty());
     menu.addAction(tr("Hide all"), this, [this] { setAllVisible(false); })->setEnabled(!regions_.empty());
     menu.exec(event->globalPos());

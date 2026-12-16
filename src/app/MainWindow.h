@@ -4,6 +4,7 @@
 
 #include "fv/core/Frame.h"
 #include "fv/core/Render.h"
+#include "fv/core/Trim.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/core/remote/RemoteApi.h"
 
@@ -11,6 +12,8 @@
 #include <QRectF>
 
 #include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
 class QAction;
@@ -142,6 +145,10 @@ private:
     /// Regions of what is shown (header sections, remote regions, ROIs) to
     /// the Regions dock and canvas; then the ROI statistics.
     void refreshRegions();
+    /// Re-applies trims_ to what is shown (Regions ▸ Show Only / Trim Off);
+    /// `userAction`: fit the view and report what could not be trimmed.
+    void applyTrims(bool userAction);
+    void toggleTrim(const QString& region, fv::TrimMode mode);
     void updateRoiStats();
     void storeRoi(const fv::Region& roi);
     void removeRois(const QString& name);   ///< empty: all
@@ -169,6 +176,10 @@ private:
     ui::PluginHost* pluginHost_ = nullptr;
     std::unique_ptr<ui::PluginManager> pluginManager_;
     std::vector<fv::Region> baseRegions_;   // the file's header/frame sections
+    // Trimming by regions, kept while browsing HDUs, mosaics and targets.
+    std::vector<fv::Trim> trims_;
+    // Crops of the layers shown before trimming, by document (new documents: taken from the frame).
+    std::vector<std::pair<const fv::ImageDocument*, std::optional<fv::PixelRect>>> trimBase_;
     std::vector<io::UnreadableSection> baseUnreadable_;   // its *SEC keywords that cannot be drawn
     QAction* mosaicAction_ = nullptr;
     QAction* nextHduAction_ = nullptr;

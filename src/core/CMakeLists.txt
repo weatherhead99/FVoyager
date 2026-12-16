@@ -17,8 +17,10 @@ add_library(fvcore SHARED
   include/fv/core/Render.h
   include/fv/core/Roi.h
   include/fv/core/Table.h
+  include/fv/core/Trim.h
   include/fv/core/Analysis.h
   include/fv/core/Fourier.h
+  include/fv/core/Overscan.h
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
@@ -44,8 +46,10 @@ add_library(fvcore SHARED
   Render.cpp
   Roi.cpp
   Table.cpp
+  Trim.cpp
   Analysis.cpp
   Fourier.cpp
+  Overscan.cpp
   io/FitsCommon.h
   io/FitsFile.cpp
   io/FitsTable.cpp

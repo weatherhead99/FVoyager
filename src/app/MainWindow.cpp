@@ -91,6 +91,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     regionDock_->hide();
     connect(regionList_, &ui::RegionList::regionsChanged, imageView_->canvas(), &ui::CanvasView::setRegions);
     connect(regionList_, &ui::RegionList::convertToRoisRequested, this, &MainWindow::convertToRois);
+    connect(regionList_, &ui::RegionList::trimRequested, this, &MainWindow::toggleTrim);
+    connect(regionList_, &ui::RegionList::trimsResetRequested, this, [this] {
+        trims_.clear();
+        applyTrims(true);
+    });
     connect(regionList_, &ui::RegionList::roiColorRequested, this, &MainWindow::setRoiColor);
 
     layerPanel_ = new ui::LayerPanel(this);
@@ -959,8 +964,68 @@ void MainWindow::refreshRegions() {
     regionList_->setUnreadableSections(std::move(unreadable));
     regionList_->setRegions(std::move(regions));   // -> canvas
     if (!regionList_->regions().empty()) regionDock_->show();
+    applyTrims(false);
     updateRoiStats();
     if (pluginHost_) pluginHost_->notifyRoisChanged();
+}
+
+void MainWindow::toggleTrim(const QString& region, fv::TrimMode mode) {
+    const fv::Trim trim{mode, region.toStdString()};
+    if (const auto it = std::find(trims_.begin(), trims_.end(), trim); it != trims_.end()) {
+        trims_.erase(it);   // picked again: undo that step
+    } else {
+        // Show Only replaces everything before it; a region is either shown only or cut off.
+        if (mode == fv::TrimMode::ShowOnly) trims_.clear();
+        std::erase_if(trims_, [&](const fv::Trim& t) { return t.region == trim.region; });
+        trims_.push_back(trim);
+    }
+    applyTrims(true);
+}
+
+void MainWindow::applyTrims(bool userAction) {
+    regionList_->setTrims(trims_);
+    fv::Frame frame = imageView_->frame();
+    if (frame.empty()) return;
+    // The crops before trimming: kept per document, so re-trimming starts
+    // from them; a new frame or new data brings its own.
+    bool same = trimBase_.size() == frame.layers().size();
+    for (std::size_t i = 0; same && i < frame.layers().size(); ++i)
+        same = trimBase_[i].first == frame.layers()[i].document.get();
+    if (!same) {
+        trimBase_.clear();
+        for (const fv::Layer& l : frame.layers()) trimBase_.emplace_back(l.document.get(), l.crop);
+    }
+    std::vector<std::optional<fv::PixelRect>> base;
+    for (const auto& b : trimBase_) base.push_back(b.second);
+    const fv::TrimResult result = fv::applyTrims(frame, base, regionList_->regions(), trims_);
+    bool changed = false;
+    for (std::size_t i = 0; i < frame.layers().size(); ++i) changed = changed || frame.layers()[i].crop != result.crops[i];
+    if (changed) {
+        // A new image seen whole (just fitted) is fitted again to what is left;
+        // a zoom the user chose (e.g. kept while stepping through HDUs) stays.
+        const fv::Bounds before = frame.bounds();
+        const QRectF view = imageView_->canvas()->viewRect();
+        const bool wasFitted = !same && before.valid && view.left() <= before.xMin + 0.5 && view.right() >= before.xMax - 0.5 &&
+                               view.top() <= before.yMin + 0.5 && view.bottom() >= before.yMax - 0.5;
+        for (std::size_t i = 0; i < frame.layers().size(); ++i) frame.layers()[i].crop = result.crops[i];
+        imageView_->updateFrame(std::move(frame));
+        if (userAction || wasFitted) {
+            remote::ViewCommand fit;
+            fit.fit = true;
+            applyView(fit);
+        }
+    }
+    if (!userAction) return;
+    QStringList steps;
+    for (const fv::Trim& t : trims_)
+        steps << (t.mode == fv::TrimMode::ShowOnly ? tr("only %1") : tr("without %1")).arg(QString::fromStdString(t.region));
+    QString message = trims_.empty() ? tr("Trimming undone") : tr("Showing %1").arg(steps.join(", "));
+    if (!result.notes.empty()) {
+        QStringList notes;
+        for (const std::string& n : result.notes) notes << QString::fromStdString(n);
+        message += tr(" — not trimmed: %1").arg(notes.join("; "));
+    }
+    statusBar()->showMessage(message, 10000);
 }
 
 void MainWindow::updateRoiStats() {

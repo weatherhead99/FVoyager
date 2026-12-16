@@ -369,3 +369,35 @@ def test_table_from_reply():
     empty = fv.Table._from_reply({**reply, "start": 4, "stop": 4, "strings": {"NAME": []},
                                   "lists": {"VLA": [], "C": []}, "masked": []}, {})
     assert empty["VEC"].shape == (0, 2, 3) and empty["ID"].dtype == np.int64
+
+
+def test_overscan_from_reply():
+    """Decoding an "overscan" plugin reply (no viewer needed): one layer per
+    entry, arrays by layer index, a layer left uncorrected."""
+    reply = {
+        "region": "auto", "region_used": "header:BIASSEC", "method": "polynomial", "statistic": "median",
+        "axis": "auto", "skip": 2, "order": 1, "clip_sigma": 3.0, "title": "ccd.fits", "plane": 0,
+        "target": "overscan.corrected", "error": "",
+        "layers": [
+            {"name": "AMP1", "region": "BIASSEC [5:6,1:3]", "corrected": True, "error": "", "per_row": True,
+             "overscan": [4, 5, 0, 2], "used": [5, 5, 0, 2], "pixels": 3, "level": 10.5, "rms": 0.1,
+             "coefficients": [10.5, 1.0], "domain": [0, 2]},
+            {"name": "AMP2", "region": "BIASSEC ", "corrected": False, "error": "no BIASSEC in the header"},
+        ],
+    }
+    arrays = {"corrected/0": np.ones((3, 6), np.float32), "model/0": np.array([9.5, 10.5, 11.5]),
+              "lines/0": np.array([0.0, 1.0, 2.0]), "measured/0": np.array([9.4, 10.6, 30.0]),
+              "rejected/0": np.array([0.0, 0.0, 1.0]), "corrected/1": np.zeros((3, 6), np.float32)}
+    o = fv.Overscan._from_reply(reply, arrays)
+    assert o.region_used == "header:BIASSEC" and o.skip == 2 and len(o.layers) == 2
+    a, b = o.layers
+    assert a.corrected and a.used == (5, 5, 0, 2) and a.coefficients.tolist() == [10.5, 1.0]
+    assert a.rejected.dtype == bool and a.rejected.tolist() == [False, False, True]
+    assert a.bias().shape == (3, 6) and a.bias()[2, 0] == 11.5
+    assert not b.corrected and b.error and b.image.shape == (3, 6) and len(b.model) == 0
+    try:
+        o.image
+        raise AssertionError("two layers: image is ambiguous")
+    except ValueError:
+        pass
+

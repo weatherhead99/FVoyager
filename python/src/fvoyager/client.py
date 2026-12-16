@@ -223,6 +223,110 @@ class Histogram:
 
 
 @dataclass
+class OverscanLayer:
+    """One layer's overscan correction (see Viewer.overscan()). Pixel
+    rectangles are (x0, x1, y0, y1), 0-based and inclusive, in the layer's
+    own pixels."""
+
+    name: str
+    region: str             # e.g. "BIASSEC [1025:1088,1:800]" or "ROI roi1"
+    corrected: bool         # False: left as it is (see `error`)
+    error: str
+    image: np.ndarray       # the corrected plane, (rows, columns); float32 or float64
+    per_row: bool = True    # the model varies along y (one value per row), else along x
+    overscan: Tuple[int, int, int, int] = (0, -1, 0, -1)
+    used: Tuple[int, int, int, int] = (0, -1, 0, -1)   # after skipping next to the data
+    pixels: int = 0         # valid overscan pixels used
+    level: float = float("nan")   # mean value subtracted over the overscan's lines
+    rms: float = float("nan")     # of measured - model over the lines kept
+    coefficients: np.ndarray = field(default_factory=lambda: np.empty(0))   # Chebyshev, polynomial method
+    domain: Tuple[float, float] = (0.0, 0.0)   # line indices mapped to -1 and +1
+    lines: np.ndarray = field(default_factory=lambda: np.empty(0))      # overscan rows (or columns)
+    measured: np.ndarray = field(default_factory=lambda: np.empty(0))   # statistic per line
+    rejected: np.ndarray = field(default_factory=lambda: np.empty(0, dtype=bool))
+    model: np.ndarray = field(default_factory=lambda: np.empty(0))      # subtracted, per image row (or column)
+
+    def bias(self) -> np.ndarray:
+        """The value subtracted at every pixel, shaped like `image`."""
+        rows, cols = self.image.shape
+        return np.broadcast_to(self.model[:, None] if self.per_row else self.model[None, :], (rows, cols))
+
+
+@dataclass
+class Overscan:
+    """Overscan (bias) subtraction from the viewer's Overscan panel
+    (plugin "overscan"): one entry per layer of the image shown."""
+
+    layers: List[OverscanLayer]
+    region: str             # the setting: "auto", "header:<KEYWORD>" or "roi:<name>"
+    region_used: str        # "auto" resolved, e.g. "header:BIASSEC"
+    method: str             # "constant", "line" or "polynomial"
+    statistic: str          # "median" or "mean"
+    axis: str               # "auto", "rows" or "columns"
+    skip: int
+    order: int
+    clip_sigma: float
+    title: str
+    plane: int
+    target: str             # the viewer target holding the corrected image
+    error: str = ""
+
+    @property
+    def image(self) -> np.ndarray:
+        """The corrected image of a single-layer frame."""
+        if len(self.layers) != 1:
+            raise ValueError(f"{len(self.layers)} layers: use layers[i].image")
+        return self.layers[0].image
+
+    @classmethod
+    def _from_reply(cls, result: Dict[str, Any], data: Dict[str, np.ndarray]) -> "Overscan":
+        def rect(v: Any) -> Tuple[int, int, int, int]:
+            return tuple(int(x) for x in v) if v else (0, -1, 0, -1)  # type: ignore[return-value]
+
+        layers = []
+        for i, l in enumerate(result.get("layers", [])):
+            n = f"/{i}"
+            lines = data.get("lines" + n, np.empty(0))
+            ok = bool(l.get("corrected", False))
+            layers.append(
+                OverscanLayer(
+                    name=l.get("name", ""),
+                    region=l.get("region", ""),
+                    corrected=ok,
+                    error=l.get("error", ""),
+                    image=data.get("corrected" + n, np.empty((0, 0))),
+                    per_row=bool(l.get("per_row", True)),
+                    overscan=rect(l.get("overscan")),
+                    used=rect(l.get("used")),
+                    pixels=int(l.get("pixels", 0)),
+                    level=float(l.get("level", float("nan"))),
+                    rms=float(l.get("rms", float("nan"))),
+                    coefficients=np.asarray(l.get("coefficients", []), dtype=float),
+                    domain=tuple(l.get("domain", (0.0, 0.0))),  # type: ignore[arg-type]
+                    lines=lines,
+                    measured=data.get("measured" + n, np.empty(0)),
+                    rejected=np.asarray(data.get("rejected" + n, np.empty(0))).astype(bool)[: len(lines)],
+                    model=data.get("model" + n, np.empty(0)),
+                )
+            )
+        return cls(
+            layers=layers,
+            region=result.get("region", ""),
+            region_used=result.get("region_used", ""),
+            method=result.get("method", ""),
+            statistic=result.get("statistic", ""),
+            axis=result.get("axis", ""),
+            skip=int(result.get("skip", 0)),
+            order=int(result.get("order", 0)),
+            clip_sigma=float(result.get("clip_sigma", 0.0)),
+            title=result.get("title", ""),
+            plane=int(result.get("plane", 0)),
+            target=result.get("target", ""),
+            error=result.get("error", ""),
+        )
+
+
+@dataclass
 class Spectrum:
     """A Fourier transform from the viewer's FFT panel (plugin "fft"):
     unnormalised, with zero frequency at index n // 2 of each axis.
@@ -585,7 +689,7 @@ class Viewer:
 
     # --- plugins ------------------------------------------------------------------
 
-    def call_plugin(self, plugin: str, method: str, **params: Any) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
+    def call_plugin(self, plugin: str, method: str, /, **params: Any) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
         """Calls a method a viewer plugin offers (see plugins()). Parameters
         go as JSON; returns the reply's JSON object and its named arrays
         (empty arrays may be left out)."""
@@ -686,6 +790,36 @@ class Viewer:
             spacing=float(result.get("spacing", float("nan"))),
             x_label=result.get("x_label", ""),
         )
+
+    def overscan(self, **settings: Any) -> Overscan:
+        """The overscan (bias) correction the viewer's Overscan panel makes
+        of the image shown, layer by layer. Settings, if given, change the
+        panel first:
+
+        region      "auto" (the header's BIASSEC, else another overscan
+                    section), a header keyword ("BIASSEC" or
+                    "header:BIASSEC"), or an ROI ("roi1" or "roi:roi1")
+        method      "constant" (one value), "line" (one per row or
+                    column; "row" / "column" also set the axis) or
+                    "polynomial" (a Chebyshev fit to the per-line values)
+        statistic   "median" or "mean"
+        axis        "auto" (per row if the overscan is taller than wide),
+                    "rows" or "columns"
+        skip        overscan pixels to ignore next to the data (CTI trails)
+        order       polynomial degree
+        clip_sigma  reject lines this many robust sigmas off the fit
+                    (0: no clipping)
+
+        The corrected image is also the viewer target `target`
+        ("overscan.corrected"); see show_overscan()."""
+        result, data = self.call_plugin("overscan", "get", **settings)
+        return Overscan._from_reply(result, data)
+
+    def show_overscan(self, **settings: Any) -> Overscan:
+        """As overscan(), and shows the corrected image in the viewer and
+        the Overscan panel with the profile and model."""
+        result, data = self.call_plugin("overscan", "show", **settings)
+        return Overscan._from_reply(result, data)
 
     def table(
         self,

@@ -1,0 +1,7 @@
+{
+  "id": "overscan",
+  "name": "Overscan",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Overscan (bias) subtraction from the header's BIASSEC or an ROI: one value, per row/column, or a Chebyshev polynomial, optionally skipping the overscan pixels next to the data; the corrected image is the viewer target overscan.corrected."
+}

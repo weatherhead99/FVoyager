@@ -17,6 +17,16 @@ add_executable(test_fourier test_fourier.cpp testing.h)
 target_link_libraries(test_fourier PRIVATE fv::core fv::warnings)
 add_test(NAME core.fourier COMMAND test_fourier)
 
+# Overscan (bias) models and subtraction.
+add_executable(test_overscan test_overscan.cpp testing.h)
+target_link_libraries(test_overscan PRIVATE fv::core fv::warnings)
+add_test(NAME core.overscan COMMAND test_overscan)
+
+# Trimming frames by regions (show only / cut off).
+add_executable(test_trim test_trim.cpp testing.h)
+target_link_libraries(test_trim PRIVATE fv::core fv::warnings)
+add_test(NAME core.trim COMMAND test_trim)
+
 # FITS reading; links CFITSIO directly to write its own test files.
 add_executable(test_fits test_fits.cpp testing.h)
 target_link_libraries(test_fits PRIVATE fv::core fv::cfitsio fv::warnings)

@@ -78,6 +78,18 @@ fvoyager --list-plugins                        # which plugins load (and why not
   holds one section per layer and becomes one ROI each (`DATASEC_1`,
   `DATASEC_2`, …). Dashed sections are converted where they are drawn,
   i.e. in this image's pixels.
+- **Trimming:** right-click a row of the Regions panel ▸ *Show Only “…”* to
+  show just that region (e.g. DATASEC, or DETSEC in a DETSEC mosaic: no
+  prescan or overscan), or ▸ *Trim Off “…”* to cut it off the edge of the
+  image (e.g. BIASSEC; a region in the middle cannot be cut off). In a
+  mosaic every layer is trimmed by its own section; ROIs work too (an ROI
+  shown only follows it as you move it). Steps add up (trim off BIASSEC,
+  then a prescan); *Show Only* starts afresh, picking an item again undoes
+  it, and *Undo Trimming* undoes all. Trimming only hides pixels (cursor,
+  statistics, FFT and histogram of the whole image follow it; the data and
+  the Overscan plugin still use them), and it is kept while switching HDUs,
+  mosaics and targets, e.g. the overscan-corrected image. Trimmed rows are
+  marked in the panel. Regions in another frame (dashed) cannot be used.
 - **ROIs:** press **R** (Tools ▸ Draw ROI, or the toolbar button) and drag,
   or Shift+left-drag at any time, to draw a rectangle. Edges snap to whole
   pixels; a pixel counts when its centre is inside. Click an ROI to select
@@ -132,6 +144,22 @@ fvoyager --list-plugins                        # which plugins load (and why not
   tools. Their headers give the frequency axes (CRPIX/CDELT in cycles per
   pixel). The panel's images pan and zoom like the main view and follow
   its *Navigation* choice in the status bar. It follows the data, ROI or line as they change (*Auto update*).
+- **Overscan** (plugin): press **O** (Tools ▸ Overscan). Subtracts the
+  bias measured in the overscan from every layer of the image shown. The
+  overscan is *Detected* from each layer's header (BIASSEC, else another
+  overscan-like `*SEC` section), a header section picked by name, or an
+  ROI drawn over it. *One value*, *Per row/column*, or *Polynomial* (a
+  Chebyshev fit of the chosen *Degree* to the per-row values, leaving out
+  rows more than *Clip* robust σ off the fit); *Median* or *Mean*. *Skip*
+  ignores that many overscan columns (rows, for a per-column model) next
+  to the data, where CTI trails spill into the overscan; the side is taken
+  from DATASEC (else the image centre), so prescans and amplifiers read
+  out the other way skip the right edge. *Auto* models per row when the
+  overscan is taller than wide. The plot shows the per-row overscan level,
+  rejected rows and the model subtracted; the corrected image is the target
+  `overscan.corrected` (*Show Corrected*), placed like the original and
+  with BIASSUB/BIASLVL added to its headers. The profile is also a data
+  series for the FFT panel.
 - **Plot navigation** (cut-line, histogram and FFT plots): right-drag zooms
   about the point you pressed (drag right / up to zoom in on the x / y
   axis, left / down to zoom out), left-drag scrolls; double-click, or
@@ -272,6 +300,15 @@ for frame in camera:                       # live data: newer frames replace
   the panel display and target names), `window` ("none", "hann",
   "hamming"), `subtract_mean`. The 2-D result is also readable as
   `v.frame("fft.magnitude").data()` etc.
+- `overscan(**settings)` returns the Overscan panel's correction as an
+  `Overscan` with one `OverscanLayer` per layer: the corrected `image`, the
+  `lines` / `measured` / `rejected` profile, the `model` subtracted per
+  row (or column; `bias()` broadcasts it), `level`, `rms` and Chebyshev
+  `coefficients`. Settings: `region` ("auto", a header keyword or an ROI
+  name), `method` ("constant", "line" — or "row" / "column" — or
+  "polynomial"), `statistic` ("median" / "mean"), `axis` ("auto", "rows",
+  "columns"), `skip`, `order`, `clip_sigma`. `show_overscan(...)` also
+  shows the corrected image and the panel.
 - File ▸ Settings… can turn the API off.
 
 ## Building on Linux (distro packages)
@@ -414,7 +451,7 @@ proto/        Remote API schema (Protobuf)
 src/core/     fvcore — data model, I/O, processing, API (no Qt Widgets)
 src/ui/       fvui — Qwt canvas and widgets
 src/app/      fvoyager executable
-plugins/      bundled plugins (cut lines, histogram, FFT), loaded at run time
+plugins/      bundled plugins (cut lines, histogram, FFT, tables, overscan), loaded at run time
 python/       fvoyager Python client package (+ its tests)
 tests/        ctest tests
 docs/         Design document

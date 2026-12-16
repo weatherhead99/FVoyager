@@ -39,6 +39,9 @@ struct FV_CORE_EXPORT Region {
 
     RegionStyle style;
     bool visible = true;
+    /// The frame layer whose own pixels it describes (a mosaic layer's
+    /// header section), or -1: the frame as a whole (ROIs, single images).
+    int layer = -1;
 
     double width() const { return xMax - xMin; }
     double height() const { return yMax - yMin; }

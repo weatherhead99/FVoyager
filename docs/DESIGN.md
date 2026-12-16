@@ -218,8 +218,8 @@ switched by the user.
   coordinates through the layer transform (`Region` gains a layer id).
 - Levels: shared across the frame by default (computed from a sample of
   all layers); optional per-layer auto levels.
-- No overscan/bias correction at display time for now — deliberately left
-  for careful treatment later (processing graph).
+- No overscan/bias correction at display time: the Overscan plugin (§7)
+  makes a corrected copy as a target; a processing-graph node later.
 
 ## 4. Rendering
 
@@ -415,6 +415,36 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   start, stop, entry)`, `table_info`, `show_table`; numeric columns come as
   arrays (rows × cell), with `mask/<name>` arrays where there are nulls
   (numpy masked arrays), strings and variable-length cells as JSON.
+- **Trimming by regions** (not a plugin; `fv/core/Trim.h`): Regions ▸
+  *Show Only* / *Trim Off* set the layers' crops — the same mechanism a
+  DETSEC mosaic uses to hide overscan — so pixels stay in the data.
+  `applyTrims` runs a list of steps (`Trim{mode, region name}`) from the
+  layers' crops as shown before trimming: Show Only crops a layer to the
+  bounding box of the named regions on it; Trim Off cuts the region off the
+  edge it touches, keeping the larger part (`trimOff`; impossible inside
+  the image). Header regions of a mosaic carry their `Region::layer`, so
+  each layer is trimmed by its own section, not a neighbour's section that
+  overlaps its hidden pixels; frame-wide regions (ROIs) are clipped to what
+  each layer showed. MainWindow keeps the steps for the session, re-applies
+  them whenever regions are refreshed (new HDU, mosaic, target, ROI moved),
+  and remembers the untrimmed crops per document so re-trimming starts from
+  them. Not yet in the remote API.
+- **Overscan plugin** (`plugins/overscan`, O): the algorithms are in
+  fvcore (`fv/core/Overscan.h`: `fitOverscan` gives an `OverscanModel` —
+  the per-line median/mean of the overscan after skipping `skip` lines
+  next to the data, then a constant, the per-line values (gaps
+  interpolated, the nearest end beyond the overscan) or a least-squares
+  Chebyshev fit (Householder QR, iterative rejection at `clipSigma` ×
+  1.4826 MAD); `subtractOverscan` returns float32 for ≤16-bit and float32
+  input, float64 otherwise). The plugin works per layer of the frame shown
+  (a mosaic's amplifiers each use their own BIASSEC and DATASEC; an ROI is
+  mapped into each layer's pixels through its placement) and keeps a copy
+  of its input frame and ROIs, so showing its own target
+  `overscan.corrected` (same placements and crops, layout "explicit") does
+  not feed back. Its overscan profile is the `overscan:profile` series.
+  Python: `call_plugin("overscan", "get"|"show")` → `Viewer.overscan`,
+  `show_overscan`; arrays `corrected/<i>`, `model/<i>`, `lines/<i>`,
+  `measured/<i>`, `rejected/<i>` per layer.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).
@@ -747,6 +777,13 @@ tests/
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
+
+- Trimming: from Python (a target's trim steps); saving trimmed data;
+  remembering steps between runs.
+- Overscan: pixel-based overscan detection when the header has no
+  BIASSEC; parallel and serial overscan together (2-D bias); sigma
+  clipping within each row; spline models; running off the GUI thread for
+  large mosaics; overscan as a processing-graph node.
 
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; non-rectangular ROIs; ship the Python client on PyPI.

@@ -30,7 +30,7 @@ FV_CORE_EXPORT Frame loadFitsMosaic(ImageFile& file,
 /// a layer's own pixels (DATASEC, BIASSEC, …) go through its placement;
 /// DETSEC is already in frame coordinates when the DETSEC layout placed the
 /// frame; other frames (CCDSEC, AMPSEC) are left out. Descriptions are
-/// prefixed with the layer name.
+/// prefixed with the layer name; `layer` is set to the layer's index.
 FV_CORE_EXPORT std::vector<Region> frameSectionRegions(const Frame& frame);
 
 /// unreadableHeaderSections of every layer, with the layer name set.

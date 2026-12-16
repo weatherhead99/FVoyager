@@ -52,10 +52,12 @@ std::vector<UnreadableSection> frameUnreadableSections(const Frame& frame) {
 std::vector<Region> frameSectionRegions(const Frame& frame) {
     std::vector<Region> out;
     const bool detsecFrame = frame.layoutName() == "DETSEC";
-    for (const Layer& layer : frame.layers()) {
+    for (std::size_t i = 0; i < frame.layers().size(); ++i) {
+        const Layer& layer = frame.layers()[i];
         if (!layer.document) continue;
         for (Region r : headerSectionRegions(layer.document->metadata())) {
             r.description = layer.name + "  " + r.description;
+            r.layer = static_cast<int>(i);
             if (isImageFrameSection(r.name)) {
                 out.push_back(transformed(std::move(r), layer.toFrame));
             } else if (r.name == "DETSEC" && detsecFrame) {

@@ -15,6 +15,13 @@ Bounds pixelEdges(const PixelRect& rect) {
             static_cast<double>(rect.y0) - 0.5, static_cast<double>(rect.y1) + 0.5, true};
 }
 
+PixelRect regionPixels(const Region& region, std::size_t width, std::size_t height) {
+    // Pixel centres c with xMin <= c <= xMax (edges at half integers).
+    PixelRect r{static_cast<long long>(std::ceil(region.xMin)), static_cast<long long>(std::floor(region.xMax)),
+                static_cast<long long>(std::ceil(region.yMin)), static_cast<long long>(std::floor(region.yMax))};
+    return r.intersected({0, static_cast<long long>(width) - 1, 0, static_cast<long long>(height) - 1});
+}
+
 Bounds mapBounds(const Affine2D& t, const Bounds& box) {
     Bounds out;
     if (!box.valid) return out;

@@ -5,6 +5,7 @@
 #include "fv/core/export.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <utility>
 
 namespace fv {
@@ -73,6 +74,10 @@ struct Bounds {
 
 /// Edges of a pixel rectangle (pixel centres at integers).
 FV_CORE_EXPORT Bounds pixelEdges(const PixelRect& rect);
+
+/// Pixels whose centres lie in `region` (data coordinates, edges at half
+/// integers), clipped to a width x height image; empty if none.
+FV_CORE_EXPORT PixelRect regionPixels(const Region& region, std::size_t width, std::size_t height);
 
 /// Bounding box of `box` mapped through `t`.
 FV_CORE_EXPORT Bounds mapBounds(const Affine2D& t, const Bounds& box);

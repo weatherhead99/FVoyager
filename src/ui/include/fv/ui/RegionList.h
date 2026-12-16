@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fv/core/Region.h"
+#include "fv/core/Trim.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/ui/export.h"
 
@@ -27,6 +28,11 @@ namespace fv::ui {
 /// double-click a row) are remembered by name, so switching to another HDU
 /// or mosaic with the same keywords keeps them. ROI colours are not kept
 /// here: they are asked for with roiColorRequested (they live with the ROI).
+///
+/// Right-click ▸ Show Only / Trim Off asks to trim what is shown by a row's
+/// regions (trimRequested); rows in use say so, and Undo Trimming undoes
+/// all trimming. Regions in another frame (dashed, e.g. the DETSEC of a
+/// single image) cannot be used.
 class FV_UI_EXPORT RegionList : public QTreeWidget {
     Q_OBJECT
 
@@ -38,6 +44,8 @@ public:
     const std::vector<fv::Region>& regions() const { return regions_; }
     /// Header sections that could not be read; shown as greyed rows.
     void setUnreadableSections(std::vector<fv::io::UnreadableSection> sections);
+    /// The trimming in effect, to mark the rows it uses.
+    void setTrims(std::vector<fv::Trim> trims);
 
 signals:
     /// The full list (visible and hidden), after any change.
@@ -46,6 +54,10 @@ signals:
     void convertToRoisRequested(const std::vector<fv::Region>& regions);
     /// The user picked a colour for the ROI of that name.
     void roiColorRequested(const QString& name, const QColor& color);
+    /// Right-click ▸ Show Only / Trim Off on a row (again: undo that step).
+    void trimRequested(const QString& name, fv::TrimMode mode);
+    /// Right-click ▸ Undo Trimming.
+    void trimsResetRequested();
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
@@ -65,6 +77,7 @@ private:
     std::map<std::string, bool> chosenVisibility_;   // by region name
     std::map<std::string, fv::Rgba> chosenColor_;    // by region name (not ROIs)
     std::vector<fv::Rgba> originalColors_;           // as given, per region
+    std::vector<fv::Trim> trims_;
 };
 
 } // namespace fv::ui
