@@ -470,14 +470,24 @@ conan install . --build=missing -s build_type=Release -s compiler.cppstd=20
 cmake --preset conan-default
 ```
 
+(With a Ninja profile, `tools.cmake.cmaketoolchain:generator=Ninja`, the
+configure preset is `conan-release` and the build goes to `build\Release`.)
+
 ```bash
 cmake --build --preset conan-release
 ```
 
-Run tests with the Conan runtime environment so Qt and other DLLs are found:
+The build runs `windeployqt` (`cmake/FVDeployQt.cmake`), which copies Qt's
+DLLs and plugins next to `fvoyager.exe`, so the app starts from the build tree
+even when another Qt (MiKTeX, Anaconda, ...) is on `PATH`. `cmake --install`
+does the same in the install prefix. Set `-DFV_DEPLOY_QT=OFF` to skip it.
 
-```bat
-build\generators\conanrun.bat && ctest --preset conan-release
+Run tests with the Conan runtime environment so the remaining Conan DLLs are
+found. From PowerShell (the script is under `build\generators` or
+`build\Release\generators`, depending on the generator):
+
+```powershell
+. .\build\Release\generators\conanrun.ps1; ctest --preset conan-release
 ```
 
 ## Layout

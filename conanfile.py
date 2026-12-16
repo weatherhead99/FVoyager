@@ -13,6 +13,8 @@ DIPlib is fetched by CMake (FetchContent) until a Conan recipe exists for it.
 Python is not taken from Conan yet: the bundled interpreter is milestone 8.
 """
 
+import os
+
 from conan import ConanFile
 from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
 
@@ -53,6 +55,9 @@ class FVoyagerRecipe(ConanFile):
         self.requires("freetype/2.15.0", force=True)
         self.requires("libffi/3.4.8", override=True)
 
+        if self.settings.os == "Windows":
+            self.requires("zlib/1.4")
+
         
     def layout(self):
         cmake_layout(self)
@@ -61,6 +66,11 @@ class FVoyagerRecipe(ConanFile):
         CMakeDeps(self).generate()
         toolchain = CMakeToolchain(self)
         toolchain.cache_variables["FV_BUILD_TESTS"] = True
+        if self.settings.os == "Windows":
+            # cmake/FVDeployQt.cmake copies Qt's DLLs and plugins next to
+            # fvoyager.exe, so it never picks up another Qt from PATH.
+            qt_bin = os.path.join(self.dependencies["qt"].package_folder, "bin")
+            toolchain.cache_variables["FV_WINDEPLOYQT"] = os.path.join(qt_bin, "windeployqt.exe").replace("\\", "/")
         toolchain.generate()
 
     def build(self):

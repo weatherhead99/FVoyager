@@ -47,6 +47,9 @@ if(FV_BUILD_PLUGINS)
   add_subdirectory(plugins)
 endif()
 
+# Windows: copy Qt next to fvoyager.exe (after the app and plugin targets exist).
+include(FVDeployQt)
+
 if(FV_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
