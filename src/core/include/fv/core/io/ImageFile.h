@@ -13,7 +13,9 @@
 
 namespace fv::io {
 
-enum class FitsHduKind { Image, AsciiTable, BinaryTable };
+/// Other: an entry of a non-FITS format that holds no image (an HDF5
+/// string dataset, a MATLAB cell array, ...); kindName says what it is.
+enum class FitsHduKind { Image, AsciiTable, BinaryTable, Other };
 
 /// Summary of one entry, gathered when the file is opened. Named after FITS
 /// HDUs, the richest case; other formats fill in the fields that apply
@@ -21,12 +23,13 @@ enum class FitsHduKind { Image, AsciiTable, BinaryTable };
 struct FV_CORE_EXPORT FitsHduInfo {
     int index = 0;                  ///< 0-based (0 = primary HDU)
     FitsHduKind kind = FitsHduKind::Image;
-    std::string extName;            ///< EXTNAME / array name, if any
+    std::string extName;            ///< EXTNAME / array name / HDF5 dataset path, if any
     int bitpix = 0;                 ///< Stored BITPIX (FITS images only)
     int equivBitpix = 0;            ///< BITPIX after BSCALE/BZERO (FITS images only)
     std::vector<long long> axes;    ///< NAXISn order: x first (images only)
     bool compressed = false;        ///< Tile-compressed image (fpack)
     std::string pixelType;          ///< Non-FITS formats: e.g. "float32"; overrides equivBitpix
+    std::string kindName;           ///< Non-FITS formats: e.g. "dataset", "string"; shown as the kind
 
     bool hasImageData() const;
     /// Pixel type after scaling, e.g. "uint16", "float32"; empty for tables.
@@ -65,8 +68,10 @@ protected:
 };
 
 /// Opens `path` with the reader matching its contents (magic bytes, not the
-/// extension): NumPy .npy files, else FITS (which also covers gzip- and
-/// tile-compressed FITS). Throws the reader's error type.
+/// extension): NumPy .npy, HDF5 (including MATLAB v7.3 MAT-files), else
+/// FITS (which also covers gzip- and tile-compressed FITS). Older MAT-files
+/// are refused with a message saying how to re-save them. Throws the
+/// reader's error type.
 FV_CORE_EXPORT std::unique_ptr<ImageFile> openImageFile(const std::string& path);
 
 } // namespace fv::io

@@ -281,6 +281,7 @@ NpyFile NpyFile::open(const std::string& path) {
     for (std::size_t i = impl->header.shape.size(); i-- > 0;)   // x first, like NAXISn
         entry.axes.push_back(static_cast<long long>(impl->header.shape[i]));
     entry.pixelType = numpyTypeName(impl->type);
+    entry.kindName = "array";
     impl->entries.push_back(std::move(entry));
     return NpyFile(std::move(impl));
 }

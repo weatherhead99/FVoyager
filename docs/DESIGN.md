@@ -74,8 +74,11 @@ API server can run headless (tests, batch processing, a future server mode).
   (`mosaicHdus`, `loadFitsMosaic`) and the remote API's view of the open
   file use only this interface.
 - `io::openImageFile` picks the reader from the file's magic bytes, not
-  its extension: `NpyFile` for NumPy `.npy`, else `FitsFile` (CFITSIO
-  also handles gzip-compressed FITS, so it is the fallback).
+  its extension: `NpyFile` for NumPy `.npy`, `Hdf5File` for the HDF5
+  signature (at 0 or after a user block, so MATLAB v7.3 MAT-files too),
+  else `FitsFile` (CFITSIO also handles gzip-compressed FITS, so it is the
+  fallback). Older MAT-files are recognised by their text header and
+  refused with a hint to re-save with `-v7.3`.
 - `NpyFile` parses the `.npy` header itself (versions 1–3) and decodes
   the data with the remote API's `ArrayCodec`, so dtype handling, byte
   swapping, Fortran order and orientation are shared with `fv.show()`;
@@ -84,6 +87,26 @@ API server can run headless (tests, batch processing, a future server mode).
   compile time, so the header would have to be parsed anyway, and it would
   add a dependency for what ArrayCodec already does. `.npz` (a zip of
   `.npy` files, one entry per array) is a natural next reader.
+- `Hdf5File` (HDF5 C API) lists every dataset reachable by hard links as an
+  entry named by its path; numeric datasets are images (any integer or
+  float size, converted to native by HDF5, so float16 reads as float32),
+  h5py/MATLAB complex compounds ({r, i} / {real, imag}) are complex and
+  h5py's bool enum is binary. Other datasets are `FitsHduKind::Other`
+  entries whose `kindName` says what they are. Orientation follows
+  `.npy`: the last (fastest) dimension is x, row 0 at the bottom.
+  `readHeader` gives type, shape, layout, chunks and filters, then the
+  attributes; a numeric `_FillValue` (netCDF/CF) becomes the blank value
+  (HDF5's own fill value is not used: h5py's default of 0 would blank
+  real zeros).
+- MATLAB v7.3: `MATLAB_class` decides what is an image (numeric and
+  `logical`, the latter binary); `char`, `cell`, objects, `MATLAB_empty`
+  and sparse groups are listed without image; struct groups are walked,
+  so fields appear as `/s/field`; `#refs#` and `#subsystem#` are hidden.
+  MATLAB writes dimensions reversed (column-major), so variables are
+  transposed and flipped to show as `imagesc(A)` does: columns along x,
+  row 1 at the top.
+- The dataset list is flat for now; the planned dataset tree dock (§5)
+  can be built on the same entries (their paths give the hierarchy).
 
 ### Frame and Layer
 - A **Frame** is one canvas with its own coordinate system (e.g. focal-plane
@@ -533,7 +556,9 @@ tests/
 6. Tile pyramid, `FitsFileCache` and background loading, so large mosaics
    (ZTF, DEIMOS at full resolution) stay interactive. *(Formerly "3c".)*
 7. Embedded Python console + PyDIP.
-8. HDF5 loader and dataset browser.
+8. HDF5 loader and dataset browser. *(Loader written, with MATLAB v7.3
+   MAT-files; datasets are listed flat in the HDU list. The tree dock
+   and partial reads of large datasets remain.)*
 9. Plugin SDK; histogram and cut-line plugins. *(Started early, after
    milestone 4: SDK, loader, cut lines and histogram written; see §7.
    Instrument, layout and processor plugin kinds follow with milestones 5

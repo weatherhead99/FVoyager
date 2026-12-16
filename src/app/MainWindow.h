@@ -56,7 +56,7 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
-    /// Opens an image file (FITS or NumPy .npy) in simple mode: its default
+    /// Opens an image file (FITS, HDF5, MATLAB v7.3 or NumPy .npy) in simple mode: its default
     /// image HDU, with the HDU list to switch between HDUs. With asMosaic, all its image HDUs
     /// are shown as one mosaic frame instead. Errors are reported in a
     /// message box and leave the current file shown. Returns true on success.

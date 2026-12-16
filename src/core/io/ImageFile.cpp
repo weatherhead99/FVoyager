@@ -1,6 +1,7 @@
 #include "fv/core/io/ImageFile.h"
 
 #include "fv/core/io/FitsFile.h"
+#include "fv/core/io/Hdf5File.h"
 #include "fv/core/io/NpyFile.h"
 
 namespace fv::io {
@@ -19,6 +20,12 @@ int ImageFile::defaultImageHdu() const {
 
 std::unique_ptr<ImageFile> openImageFile(const std::string& path) {
     if (NpyFile::isNpy(path)) return std::make_unique<NpyFile>(NpyFile::open(path));
+    if (Hdf5File::isHdf5(path)) return std::make_unique<Hdf5File>(Hdf5File::open(path));   // also MAT v7.3
+    if (const std::string mat = matFileHeaderText(path); !mat.empty()) {
+        throw Hdf5Error("This MAT-file uses MATLAB's older v5/v7 format, which is not HDF5 (\"" + mat +
+                        "\"). FVoyager reads MAT-files saved in the -v7.3 format; in MATLAB: "
+                        "save('file.mat', 'A', '-v7.3').");
+    }
     // FITS last: CFITSIO also opens gzip-compressed and remote files, so it
     // is the fallback rather than something to sniff for.
     return std::make_unique<FitsFile>(FitsFile::open(path));

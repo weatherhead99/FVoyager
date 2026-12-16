@@ -4,8 +4,8 @@ Image viewer for FITS, HDF5 and live data from Python/Jupyter, built on Qt 6,
 Qwt and DIPlib. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 Status: milestone 4 (Python client). FVoyager opens FITS images
-(including multi-extension, gzip- and tile-compressed files and cubes)
-and NumPy `.npy` arrays,
+(including multi-extension, gzip- and tile-compressed files and cubes),
+HDF5 files, MATLAB v7.3 MAT-files and NumPy `.npy` arrays,
 shows a file's HDUs side by side as a mosaic, and displays them with a
 pyqtgraph-style histogram and colour-map panel. Python scripts and Jupyter
 notebooks can show numpy arrays in a running viewer and read data and
@@ -28,6 +28,19 @@ fvoyager --list-plugins                        # which plugins load (and why not
   (`origin="lower"`), and further axes are planes. Any plain dtype works
   (bool, integers, float32/64, complex; either byte order, C or Fortran
   order); the header panel shows the dtype and shape.
+- **HDF5 and MATLAB:** every dataset of an HDF5 file is listed in the
+  **HDUs** panel by its path (`/entry/data`); numeric ones are images
+  (oriented as `.npy` files), others (strings, references, records) show
+  only their attributes. The header panel lists the dataset's type, shape,
+  chunking and compression filters, then its attributes; a numeric
+  `_FillValue` attribute marks no-data pixels. Datasets using filters
+  outside the HDF5 library (Blosc, LZ4, bitshuffle) need the filter plugin
+  and `HDF5_PLUGIN_PATH`. MATLAB MAT-files saved with `-v7.3` are HDF5
+  inside and open the same way, with variables shown as `imagesc(A)`
+  shows them (columns along x, row 1 at the top); `logical` arrays are
+  masks, struct fields are listed as `/s/field`, and `char`, `cell` and
+  sparse variables are listed without an image. Older (v5/v7) MAT-files
+  are not HDF5 and are refused with a hint to re-save them with `-v7.3`.
 - **HDUs:** files with several HDUs open the **HDUs** panel (View ▸ HDU List,
   Ctrl+E) listing every HDU with its EXTNAME, kind, size and pixel type.
   Click a row (or use the arrow keys) to display it; Ctrl+PgDown/Ctrl+PgUp

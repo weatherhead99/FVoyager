@@ -11,9 +11,11 @@ namespace {
 enum Column { Index, Name, Kind, Size, Type, ColumnCount };
 
 QString kindText(const io::FitsHduInfo& info) {
+    if (!info.kindName.empty()) return QString::fromStdString(info.kindName);
     switch (info.kind) {
     case io::FitsHduKind::AsciiTable: return HduList::tr("ASCII table");
     case io::FitsHduKind::BinaryTable: return HduList::tr("binary table");
+    case io::FitsHduKind::Other: return HduList::tr("other");
     case io::FitsHduKind::Image: break;
     }
     if (info.index == 0) return info.compressed ? HduList::tr("primary (compressed)") : HduList::tr("primary");
@@ -21,7 +23,10 @@ QString kindText(const io::FitsHduInfo& info) {
 }
 
 QString sizeText(const io::FitsHduInfo& info) {
-    if (!info.hasImageData()) return info.kind == io::FitsHduKind::Image ? HduList::tr("no data") : QString();
+    if (!info.hasImageData()) {
+        if (info.kind == io::FitsHduKind::Image) return HduList::tr("no data");
+        if (info.axes.empty()) return QString();   // tables; other entries show their size
+    }
     QStringList parts;
     for (long long n : info.axes) parts << QString::number(n);
     return parts.join(QStringLiteral(" × "));

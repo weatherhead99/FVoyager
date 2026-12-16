@@ -384,8 +384,10 @@ void MainWindow::showOpenDialog(bool asMosaic) {
     // Milestone 5: several files per mosaic (multi-selection + grouping).
     const QString path = QFileDialog::getOpenFileName(
         this, asMosaic ? tr("Open file as mosaic") : tr("Open file"), lastDirectory_,
-        tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy);;"
+        tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy *.h5 *.hdf5 *.he5 *.nxs *.mat);;"
            "FITS files (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz);;"
+           "HDF5 files (*.h5 *.hdf5 *.he5 *.nxs);;"
+           "MATLAB v7.3 files (*.mat);;"
            "NumPy arrays (*.npy);;All files (*)"));
     if (!path.isEmpty()) openFile(path, asMosaic);
 }

@@ -120,6 +120,7 @@ std::string FitsHduInfo::describe() const {
     switch (kind) {
     case FitsHduKind::AsciiTable: out << "  ASCII table"; return out.str();
     case FitsHduKind::BinaryTable: out << "  binary table"; return out.str();
+    case FitsHduKind::Other: out << "  " << kindName; return out.str();
     case FitsHduKind::Image: break;
     }
     if (!hasImageData()) {
