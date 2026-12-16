@@ -275,10 +275,13 @@ else()
   set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
   # No FIND_PACKAGE_ARGS: the installed-package decision was made above.
+  # PATCH_COMMAND: DIPlib's add_definitions(/EHa) leaks into rc.exe under
+  # Ninja (RC1106); the script limits it to C/C++. See the script for details.
   FetchContent_Declare(DIPlib
     GIT_REPOSITORY https://github.com/DIPlib/diplib.git
     GIT_TAG ${FV_DIPLIB_GIT_TAG}
     GIT_SHALLOW TRUE
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patches/diplib_eha_cxx_only.cmake
     SYSTEM)
   FetchContent_MakeAvailable(DIPlib)
 endif()
