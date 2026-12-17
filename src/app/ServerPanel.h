@@ -7,6 +7,7 @@
 #include "fv/core/remote/RemoteApi.h"
 
 #include <QDialog>
+#include <QPointer>
 #include <QString>
 #include <QWidget>
 
@@ -23,6 +24,7 @@ class QTreeWidgetItem;
 namespace fv::app {
 
 class ServerConnection;
+class ServerJob;
 
 /// File ▸ Connect to Server…: a host (empty: this computer), the servers
 /// running there, one picked.
@@ -37,11 +39,14 @@ public:
 
 private:
     void findServers();
+    void showServers(const QString& host, std::vector<remote::ConnectionInfo> servers);
 
     QComboBox* host_ = nullptr;
     QListWidget* list_ = nullptr;
     QLabel* status_ = nullptr;
     QPushButton* ok_ = nullptr;
+    QPushButton* find_ = nullptr;
+    QPointer<ServerJob> job_;   ///< a listing in progress
     std::vector<remote::ConnectionInfo> found_;
     QString foundHost_;
     remote::ConnectionInfo chosen_;
@@ -54,9 +59,9 @@ public:
     explicit ServerPanel(QWidget* parent = nullptr);
     ~ServerPanel() override;
 
-    /// Asks for a host and server and connects; false if cancelled or failed
-    /// (the failure is reported).
-    bool connectToServer();
+    /// Asks for a host and server and starts connecting: the server shows
+    /// as "(connecting…)" until it answers; a failure is reported.
+    void connectToServer();
     const std::vector<std::unique_ptr<ServerConnection>>& connections() const { return connections_; }
 
 signals:
@@ -68,7 +73,17 @@ signals:
     void disconnecting(ServerConnection* connection);
 
 private:
+    void addConnection(std::unique_ptr<ServerConnection> connection);
     void refresh(ServerConnection* connection);
+    /// A "Files" branch under the connection with the server's roots.
+    void addFiles(ServerConnection* connection, const remote::FileListing& roots);
+    /// Lists a directory item's entries (once, when first expanded).
+    void loadDirectory(QTreeWidgetItem* item);
+    void fillDirectory(ServerConnection* connection, const QString& path, const remote::FileListing& listing,
+                       const QString& error);
+    /// Opens a file item on the server and shows it.
+    void openFile(QTreeWidgetItem* item);
+    QTreeWidgetItem* filesItem(ServerConnection* connection) const;
     void disconnectSelected();
     ServerConnection* connectionOf(QTreeWidgetItem* item) const;
     QTreeWidgetItem* itemOf(ServerConnection* connection) const;

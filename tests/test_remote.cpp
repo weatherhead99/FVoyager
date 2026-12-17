@@ -1346,6 +1346,109 @@ void testRemoteAnalyses() {
     FV_CHECK(errorCode([&] { plain.histogram({}, {}); }) == RemoteError::Code::Unsupported);
 }
 
+/// A float32 (rows, columns) .npy file with values 0, 1, 2, ...
+void writeNpy(const fs::path& path, int rows, int columns, float offset = 0) {
+    std::string header = "{'descr': '<f4', 'fortran_order': False, 'shape': (" + std::to_string(rows) + ", " +
+                         std::to_string(columns) + "), }";
+    while ((10 + header.size() + 1) % 64 != 0) header += ' ';
+    header += '\n';
+    std::ofstream out(path, std::ios::binary);
+    out.write("\x93NUMPY\x01\x00", 8);
+    const auto len = static_cast<std::uint16_t>(header.size());
+    const char lenBytes[2] = {static_cast<char>(len & 0xff), static_cast<char>(len >> 8)};
+    out.write(lenBytes, 2);
+    out.write(header.data(), static_cast<std::streamsize>(header.size()));
+    for (int i = 0; i < rows * columns; ++i) {
+        const float v = offset + static_cast<float>(i);   // little-endian hosts only, as the tests run
+        out.write(reinterpret_cast<const char*>(&v), sizeof v);
+    }
+}
+
+void testFiles() {
+    const fs::path dir = tempDir("files");
+    const fs::path root = dir / "data";
+    fs::create_directories(root / "night1");
+    fs::create_directories(dir / "outside");
+    writeNpy(root / "night1" / "img.npy", 3, 4);
+    writeNpy(dir / "outside" / "secret.npy", 2, 2);
+    std::ofstream(root / "notes.txt") << "not an image\n";
+    std::ofstream(root / ".hidden") << "x";
+    std::error_code ec;
+    fs::create_directory_symlink(dir / "outside", root / "escape", ec);   // may be refused (Windows)
+
+    TargetStore none;
+    FV_CHECK(errorCode([&] { none.listFiles(""); }) == RemoteError::Code::Unsupported);
+    FV_CHECK(errorCode([&] { none.openFile({(root / "night1" / "img.npy").string(), "", {}}); }) ==
+             RemoteError::Code::Unsupported);
+
+    TargetStore store;
+    FV_CHECK_THROWS(store.setFileRoots({dir / "missing"}), std::runtime_error);
+    store.setFileRoots({root, root / "night1" / ".." / "night1"});
+    FV_CHECK(store.fileRoots().size() == 2 && store.fileRoots()[1] == fs::canonical(root / "night1"));
+
+    FileListing l = store.listFiles("");
+    FV_CHECK(l.path.empty() && l.roots.size() == 2 && l.entries.size() == 2 && l.entries[0].directory);
+    l = store.listFiles(root.string());
+    FV_CHECK(l.path == fs::canonical(root).string() && l.parent.empty());   // a root: no way up
+    std::vector<std::string> names;
+    for (const FileEntry& e : l.entries) names.push_back(e.name);
+    const bool linked = !ec;
+    FV_CHECK((names == (linked ? std::vector<std::string>{"escape", "night1", "notes.txt"}
+                               : std::vector<std::string>{"night1", "notes.txt"})));   // dirs first, no dot-files
+    FV_CHECK(l.entries.back().size == 13 && l.entries.back().modified > 1700000000);
+    l = store.listFiles((root / "night1").string());
+    FV_CHECK(l.entries.size() == 1 && l.entries[0].name == "img.npy" && !l.entries[0].directory);
+    FV_CHECK(l.parent.empty());   // night1 is a root too
+
+    // Outside the roots, by a path or through a link: refused.
+    FV_CHECK(errorCode([&] { store.listFiles(dir.string()); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { store.listFiles((root / ".." / "outside").string()); }) ==
+             RemoteError::Code::BadRequest);
+    if (linked)
+        FV_CHECK(errorCode([&] { store.openFile({(root / "escape" / "secret.npy").string(), "", {}}); }) ==
+                 RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { store.listFiles("relative/path"); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { store.listFiles((root / "nope").string()); }) == RemoteError::Code::NotFound);
+    FV_CHECK(errorCode([&] { store.listFiles((root / "notes.txt").string()); }) == RemoteError::Code::BadRequest);
+
+    // Opening: a target named after the file, source file:<path>.
+    std::vector<std::pair<std::string, TargetEvent>> events;
+    store.setListener([&](const std::string& t, TargetEvent e) { events.emplace_back(t, e); });
+    const std::string img = (root / "night1" / "img.npy").string();
+    TargetSummary s = store.openFile({img, "", {}});
+    FV_CHECK(s.name == "img.npy" && s.source == "file:" + fs::canonical(img).string() && s.layers.size() == 1);
+    FV_CHECK(store.displayed() == "img.npy");
+    const Target* t = store.find("img.npy");
+    FV_CHECK(t && t->frame.layers()[0].width() == 4 && t->frame.layers()[0].height() == 3);
+    FV_CHECK(!store.geometry("img.npy").empty());
+    // Again (changed on disk): reloaded in place.
+    writeNpy(root / "night1" / "img.npy", 5, 6, 100);
+    s = store.openFile({img, "", {}});
+    FV_CHECK(s.name == "img.npy" && store.all().size() == 1 && store.find("img.npy")->frame.layers()[0].width() == 6);
+    FV_CHECK(events.size() >= 2 && events.back().second == TargetEvent::Updated);
+    // A script's target of that name is not replaced; the file gets another.
+    store.show({"x.npy", {layer("a", ramp(2, 2, 0))}, "", false, false});
+    writeNpy(root / "x.npy", 2, 2);
+    FV_CHECK(store.openFile({(root / "x.npy").string(), "", {}}).name == "x.npy (2)");
+    FV_CHECK(store.openFile({img, "mine", 0}).name == "mine");
+    // Not an image, or no such entry.
+    FV_CHECK(errorCode([&] { store.openFile({(root / "notes.txt").string(), "", {}}); }) ==
+             RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { store.openFile({img, "", 7}); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { store.openFile({root.string(), "", {}}); }) == RemoteError::Code::BadRequest);
+
+    // Over the wire.
+    ServerOptions options;
+    options.runtimeDir = dir / "runtime";
+    RemoteServer server(store, {}, options);
+    RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
+    const FileListing w = client.listFiles((root / "night1").string());
+    FV_CHECK(w.entries.size() == 1 && w.entries[0].size == fs::file_size(img) && w.roots.size() == 2);
+    FV_CHECK(client.openFile({img, "wire", {}}).name == "wire");
+    FV_CHECK(errorCode([&] { client.listFiles(dir.string()); }) == RemoteError::Code::BadRequest);
+    fs::remove_all(dir, ec);
+}
+
 int main() {
     fv::test::run("typestr", testTypestr);
     fv::test::run("decode contiguous (zero-copy)", testDecodeContiguousSharesBuffer);
@@ -1368,5 +1471,6 @@ int main() {
     fv::test::run("tiles over the server", testTilesOverServer);
     fv::test::run("remote frame", testRemoteFrame);
     fv::test::run("remote analyses", testRemoteAnalyses);
+    fv::test::run("files", testFiles);
     return fv::test::report();
 }

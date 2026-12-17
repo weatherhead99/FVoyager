@@ -343,6 +343,40 @@ message GetAreaStatsRequest {
   Region roi = 2;
 }
 
+// --- files on a server's disk (fvoyager-server --root) -------------------------
+//
+// Only servers started with roots answer these (others: UNSUPPORTED); paths
+// are resolved (symbolic links followed) and must stay inside a root.
+
+// Reply: files.
+message ListFilesRequest {
+  string path = 1;              // a directory inside a root; "" = the roots
+}
+
+message FileEntry {
+  string name = 1;              // in the directory (the full path for a root)
+  bool directory = 2;
+  uint64 size = 3;              // bytes (files)
+  int64 modified = 4;           // seconds since the epoch
+}
+
+message FileList {
+  string path = 1;              // resolved; "" for the roots
+  string parent = 2;            // "" when path is a root (or the roots)
+  repeated FileEntry entries = 3;   // directories first, then by name; dot-files left out
+  repeated string roots = 4;
+  bool truncated = 5;           // more entries than sent
+}
+
+// Opens a file (FITS, HDF5, MAT, .npy) as a target with source
+// "file:<path>"; opening it again reloads it. Reply: targets (that one).
+message OpenFileRequest {
+  string path = 1;
+  string target = 2;            // "" = the file's name
+  optional int32 hdu = 3;       // that entry (0-based); unset: all image HDUs placed as one
+                                // frame if there are several (DETSEC, else a grid), else the default image
+}
+
 message Request {
   string key = 1;               // auth key from the connection file
   uint64 id = 2;                // echoed in the reply
@@ -368,6 +402,8 @@ message Request {
     GetProfileRequest get_profile = 28;      // reply: profile
     GetRasterRequest get_raster = 29;        // reply: raster
     GetAreaStatsRequest get_area_stats = 30; // reply: roi_stats
+    ListFilesRequest list_files = 31;        // reply: files
+    OpenFileRequest open_file = 32;          // reply: targets
   }
 }
 
@@ -396,7 +432,7 @@ message TargetInfo {
   repeated string layers = 2;
   string layout = 3;
   bool displayed = 4;
-  string source = 5;            // "remote", "file"
+  string source = 5;            // "remote"; "file" (a viewer's file); "file:<path>" (opened on a server)
 }
 
 message TargetList {
@@ -446,6 +482,7 @@ message Reply {
     HistogramReply histogram = 21;
     ProfileReply profile = 22;
     RasterReply raster = 23;
+    FileList files = 24;
   }
 }
 

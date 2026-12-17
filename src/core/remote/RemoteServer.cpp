@@ -45,6 +45,14 @@ RoiStats RemoteApi::areaStats(const FrameQuery&, const Region&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server does not compute area statistics");
 }
 
+FileListing RemoteApi::listFiles(const std::string&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
+}
+
+TargetSummary RemoteApi::openFile(const OpenFileCommand&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
+}
+
 FrameQuery frameQuery(std::string target, const Frame& frame, std::size_t plane, std::optional<Region> area) {
     FrameQuery q;
     q.target = std::move(target);
@@ -576,6 +584,21 @@ void RemoteServer::Impl::handleCommand() {
                 toPb(a->areaStats(fromPb(g.query()), fromPb(g.roi())), r.mutable_roi_stats());
             });
             break;
+        case fvpb::Request::kListFiles:
+            hostCall(env, id, [a, path = req.list_files().path()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                toPb(a->listFiles(path), r.mutable_files());
+            });
+            break;
+        case fvpb::Request::kOpenFile: {
+            OpenFileCommand cmd;
+            cmd.path = req.open_file().path();
+            cmd.target = req.open_file().target();
+            if (req.open_file().has_hdu()) cmd.hdu = req.open_file().hdu();
+            hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                toPb(a->openFile(cmd), r.mutable_targets()->add_targets());
+            });
+            break;
+        }
         case fvpb::Request::BODY_NOT_SET:
         default:
             sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "unknown request"));

@@ -6,6 +6,7 @@
 // viewer ("fft.magnitude" and "fft.phase", or "fft.real" and "fft.imag").
 
 #include "fv/core/Fourier.h"
+#include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
 
 #include <QJsonObject>
@@ -89,7 +90,10 @@ private:
     /// then be the FFT itself).
     bool windowShowsOwnTarget() const;
     void invalidate(int delayMs = 0);
-    void recompute();
+    /// For a server's target the raster is fetched and transformed in the
+    /// background (shown when done) unless `wait`.
+    void recompute(bool wait = false);
+    void apply(Result result);
     void updateDisplay();
     void updateTargets(bool formChanged);
 
@@ -97,6 +101,7 @@ private:
     Settings settings_;
     Result result_;
     bool dirty_ = true;
+    fv::ui::LatestTask* task_ = nullptr;   ///< server targets: off the GUI thread
     bool targetsShown_ = false;   // targets exist for the current result's form
     QTimer* timer_ = nullptr;
 

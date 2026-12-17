@@ -10,6 +10,7 @@
 #include "fv/core/remote/RemoteApi.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -39,6 +40,7 @@ struct Target {
     std::vector<Region> remoteRegions;      ///< added through the API
     std::vector<Region> rois;               ///< ROIs (source "roi"), kept across updates
     std::optional<ViewCommand> pendingView; ///< set while not on screen; applied when shown
+    std::string file;                       ///< opened from this file (openFile); empty otherwise
 };
 
 class FV_CORE_EXPORT TargetStore : public RemoteApi {
@@ -142,6 +144,17 @@ public:
     FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0) override;
     RoiStats areaStats(const FrameQuery& query, const Region& roi) override;
 
+    /// Directories whose files listFiles/openFile serve (fvoyager-server
+    /// --root); none (the default): they are Unsupported. Throws
+    /// std::runtime_error for a root that is not a directory.
+    void setFileRoots(const std::vector<std::filesystem::path>& roots);
+    const std::vector<std::filesystem::path>& fileRoots() const { return roots_; }
+    /// Most entries listFiles returns.
+    static constexpr std::size_t kMaxFileEntries = 5000;
+    FileListing listFiles(const std::string& path) override;
+    /// Reads on the calling thread (the server's: other requests wait).
+    TargetSummary openFile(const OpenFileCommand& command) override;
+
 protected:
     /// The target a request names: `name`, or the displayed one if empty.
     /// Throws RemoteError(NotFound).
@@ -169,6 +182,11 @@ private:
     WindowView windowView_;
     PluginHandler pluginHandler_;
     std::vector<Region> fileRois_;   ///< ROIs of the window's file
+    std::vector<std::filesystem::path> roots_;   ///< canonical
+
+    /// `path` resolved (links followed); NotFound if missing, BadRequest
+    /// if outside the roots.
+    std::filesystem::path resolveInRoots(const std::string& path) const;
 
     /// The frame a pull request names (a target or the window's frame).
     const Frame& pullFrame(const std::string& target);

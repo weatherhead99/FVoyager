@@ -1,5 +1,6 @@
 #include "Fft.h"
 
+#include "fv/core/FrameServer.h"
 #include "fv/core/ImageDocument.h"
 #include "fv/core/Metadata.h"
 #include "fv/ui/CanvasView.h"
@@ -98,9 +99,10 @@ fv::remote::LayerData vectorArray(const std::string& name, const std::vector<dou
 } // namespace
 
 Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_(host) {
+    task_ = new fv::ui::LatestTask(this);
     timer_ = new QTimer(this);
     timer_->setSingleShot(true);
-    connect(timer_, &QTimer::timeout, this, &Panel::recompute);
+    connect(timer_, &QTimer::timeout, this, [this] { recompute(); });
 
     source_ = new QComboBox;
     source_->setToolTip(tr("What to transform: the image shown, the visible area or an ROI (2-D), "
@@ -194,7 +196,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     });
     for (std::size_t i = 0; i < 2; ++i)
         connect(showButtons_[i], &QPushButton::clicked, this, [this, i] {
-            if (dirty_) recompute();
+            if (dirty_ || task_->busy()) recompute(true);
             if (!result_.twoD || !result_.error.isEmpty()) return;
             if (!targetsShown_) updateTargets(true);
             host_.displayTarget(targetNames()[i]);
@@ -340,7 +342,7 @@ void Panel::invalidate(int delayMs) {
     if (isVisible() || targetsShown_) timer_->start(delayMs);
 }
 
-void Panel::recompute() {
+void Panel::recompute(bool wait) {
     dirty_ = false;
     timer_->stop();
     Result r;
@@ -367,17 +369,35 @@ void Panel::recompute() {
             }
             if (r.title.isEmpty() || r.title.endsWith(QStringLiteral(" of "))) r.title += tr("the image");
             if (windowShowsOwnTarget()) {   // keep what we have: the "image" is our own output
+                task_->cancel();
                 result_.error.clear();
                 return;
             }
             if (host_.frame().empty()) throw std::invalid_argument(tr("no image").toStdString());
-            const fv::FrameRaster raster = fv::frameRaster(host_.frame(), host_.plane(), area);
-            if (raster.image.IsForged() == false || raster.valid == 0)
-                throw std::invalid_argument(tr("no pixels with data there").toStdString());
-            r.x0 = raster.x0;
-            r.y0 = raster.y0;
-            r.valid = raster.valid;
-            r.spectrum = fv::fft2D(raster.image, {settings_.subtractMean, settings_.window});
+            // Copies only: on a worker thread for a server's target.
+            const auto transform = [frame = host_.frame(), plane = host_.plane(), area,
+                                    options = fv::FftOptions{settings_.subtractMean, settings_.window}](Result& out) {
+                try {
+                    const fv::FrameRaster raster = fv::frameRaster(frame, plane, area);
+                    if (raster.image.IsForged() == false || raster.valid == 0)
+                        throw std::invalid_argument(tr("no pixels with data there").toStdString());
+                    out.x0 = raster.x0;
+                    out.y0 = raster.y0;
+                    out.valid = raster.valid;
+                    out.spectrum = fv::fft2D(raster.image, options);
+                } catch (const std::exception& e) {
+                    out.error = QString::fromStdString(e.what());
+                }
+            };
+            if (!wait && fv::frameServer(host_.frame())) {
+                info_->setText(tr("Fetching the pixels from the server…"));
+                task_->run([this, r, transform]() mutable -> std::function<void()> {
+                    transform(r);
+                    return [this, r = std::move(r)]() mutable { apply(std::move(r)); };
+                });
+                return;
+            }
+            transform(r);
         } else {
             const std::optional<fv::ui::DataSeries> s = host_.series(settings_.source);
             if (!s) throw std::invalid_argument(tr("%1 is not available").arg(settings_.source).toStdString());
@@ -392,6 +412,11 @@ void Panel::recompute() {
     } catch (const std::exception& e) {
         r.error = QString::fromStdString(e.what());
     }
+    task_->cancel();
+    apply(std::move(r));
+}
+
+void Panel::apply(Result r) {
     const bool kindChanged = r.twoD != result_.twoD;
     result_ = std::move(r);
     if (kindChanged) targetsShown_ = false;
@@ -400,7 +425,7 @@ void Panel::recompute() {
 }
 
 const Result& Panel::result() {
-    if (dirty_) recompute();
+    if (dirty_ || task_->busy()) recompute(true);   // callers (remote API) need it now
     return result_;
 }
 

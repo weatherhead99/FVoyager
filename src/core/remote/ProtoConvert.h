@@ -66,6 +66,8 @@ FrameHistogram fromPb(const fvpb::HistogramReply& reply);
 void toPb(const LineProfile& profile, fvpb::ProfileReply* out);
 /// Throws RemoteError(BadRequest) if the columns differ in length.
 LineProfile fromPb(const fvpb::ProfileReply& reply);
+void toPb(const FileListing& listing, fvpb::FileList* out);
+FileListing fromPb(const fvpb::FileList& list);
 void encodeRaster(const FrameRaster& raster, fvpb::RasterReply* out, std::vector<zmq::message_t>& buffers);
 FrameRaster decodeRaster(const fvpb::RasterReply& reply, std::vector<zmq::message_t>& frames, std::size_t first);
 

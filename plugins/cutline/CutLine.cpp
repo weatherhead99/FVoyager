@@ -1,5 +1,6 @@
 #include "CutLine.h"
 
+#include "fv/core/FrameServer.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/PlotNavigator.h"
 #include "fv/ui/plugin/PluginHost.h"
@@ -552,6 +553,7 @@ bool Panel::eventFilter(QObject* watched, QEvent* event) {
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
     host_ = &host;
+    task_ = new fv::ui::LatestTask(this);
     tool_ = new Tool(&model_, this);
     host.addCanvasTool(tool_);
     connect(host.canvas(), &fv::ui::CanvasView::clicked, tool_, &Tool::canvasClicked);
@@ -585,7 +587,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
 
     // Python: viewer.call_plugin("cutline", "get") -> lines and their profiles.
     host.addRemoteMethod("cutline", "get", [this](const QJsonObject&) {
-        if (profilesQueued_) computeProfiles();
+        ensureProfiles();
         fv::remote::PluginResult result;
         QJsonArray lines;
         for (const CutLine& l : model_.lines()) {
@@ -623,24 +625,58 @@ void Plugin::scheduleProfiles() {
     });
 }
 
-void Plugin::computeProfiles() {
+void Plugin::ensureProfiles() {
+    if (profilesQueued_ || task_->busy()) computeProfiles(true);
+}
+
+void Plugin::computeProfiles(bool wait) {
     profilesQueued_ = false;
-    const fv::Frame& frame = host_->frame();
-    for (int i = 0; i < static_cast<int>(model_.lines().size()); ++i) {
-        const CutLine& l = *model_.line(i);
-        if (frame.empty()) {
-            model_.setProfile(i, {});
-            continue;
+    struct Line {
+        QString name;
+        QPointF p0, p1;
+        int width;
+        fv::ProfileReduce reduce;
+    };
+    struct Out {
+        QString name;
+        fv::LineProfile profile;
+        QString error;
+    };
+    std::vector<Line> lines;
+    for (const CutLine& l : model_.lines()) lines.push_back({l.name, l.p0, l.p1, l.width, l.reduce});
+    // Copies only: on a worker thread for a server's target.
+    const auto sample = [lines, frame = host_->frame(), plane = host_->plane()] {
+        std::vector<Out> out;
+        for (const Line& l : lines) {
+            Out o{l.name, {}, {}};
+            if (!frame.empty()) {
+                try {   // a target on a server: sampled there, and that can fail
+                    o.profile = fv::lineProfile(frame, plane, l.p0.x(), l.p0.y(), l.p1.x(), l.p1.y(), l.width,
+                                                l.reduce);
+                } catch (const std::exception& e) {
+                    o.error = QString::fromStdString(e.what());
+                }
+            }
+            out.push_back(std::move(o));
         }
-        try {   // a target on a server: sampled there, and that can fail
-            model_.setProfile(i, fv::lineProfile(frame, host_->plane(), l.p0.x(), l.p0.y(), l.p1.x(), l.p1.y(),
-                                                 l.width, l.reduce));
-        } catch (const std::exception& e) {
-            model_.setProfile(i, {}, QString::fromStdString(e.what()));
-        }
+        return out;
+    };
+    const auto apply = [this](std::vector<Out> out) {
+        // Lines may have been added or removed meanwhile: match by name.
+        for (Out& o : out)
+            for (int i = 0; i < static_cast<int>(model_.lines().size()); ++i)
+                if (model_.line(i)->name == o.name) model_.setProfile(i, std::move(o.profile), std::move(o.error));
+        emit model_.profilesChanged();
+        publishSeries();
+    };
+    if (!wait && fv::frameServer(host_->frame())) {
+        task_->run([sample, apply]() -> std::function<void()> {
+            return [apply, out = sample()]() mutable { apply(std::move(out)); };
+        });
+        return;
     }
-    emit model_.profilesChanged();
-    publishSeries();
+    task_->cancel();
+    apply(sample());
 }
 
 void Plugin::publishSeries() {
@@ -650,7 +686,7 @@ void Plugin::publishSeries() {
         ids.push_back(id);
         const QString name = l.name;
         host_->addSeries(id, tr("Cut line %1").arg(name), [this, name] {
-            if (profilesQueued_) computeProfiles();
+            ensureProfiles();
             fv::ui::DataSeries s;
             for (const CutLine& line : model_.lines())
                 if (line.name == name) {

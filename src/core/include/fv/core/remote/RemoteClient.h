@@ -80,6 +80,9 @@ public:
                         ProfileReduce reduce = ProfileReduce::Mean);
     FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0);
     RoiStats areaStats(const FrameQuery& query, const Region& roi);
+    // Files on the server's disk (fvoyager-server --root).
+    FileListing listFiles(const std::string& path = {});
+    TargetSummary openFile(const OpenFileCommand& command);
 
     /// Starts receiving events (call before the changes of interest; a
     /// fresh subscription needs a moment to connect).

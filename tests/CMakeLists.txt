@@ -69,6 +69,11 @@ add_executable(test_remote test_remote.cpp testing.h)
 target_link_libraries(test_remote PRIVATE fv::core fv::cppzmq fv::warnings)
 add_test(NAME core.remote COMMAND test_remote)
 
+# fv::ui::LatestTask (analyses of a server's target off the GUI thread).
+add_executable(test_latest_task test_latest_task.cpp testing.h)
+target_link_libraries(test_latest_task PRIVATE fv::ui fv::warnings)
+add_test(NAME ui.latest_task COMMAND test_latest_task)
+
 # Headless server the Python client tests run against.
 add_executable(fvoyager-test-server remote_test_server.cpp)
 target_link_libraries(fvoyager-test-server PRIVATE fv::core fv::warnings)
@@ -76,6 +81,7 @@ target_link_libraries(fvoyager-test-server PRIVATE fv::core fv::warnings)
 # Smoke tests of the application binary; neither needs a display.
 add_test(NAME app.version COMMAND fvoyager --version)
 add_test(NAME app.selftest COMMAND fvoyager --self-test)
+add_test(NAME server.version COMMAND fvoyager-server --version)
 
 # The bundled plugins load and initialise (needs a Qt platform: offscreen).
 if(FV_BUILD_PLUGINS)

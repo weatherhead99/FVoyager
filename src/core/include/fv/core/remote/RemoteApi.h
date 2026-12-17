@@ -14,6 +14,7 @@
 
 #include <diplib.h>
 
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <stdexcept>
@@ -139,6 +140,29 @@ struct TilesCommand {
     std::string downsample;            ///< empty = "mean"
 };
 
+/// A directory entry on a server's disk (list_files).
+struct FileEntry {
+    std::string name;            ///< in the directory; the full path for a root
+    bool directory = false;
+    std::uint64_t size = 0;
+    std::int64_t modified = 0;   ///< seconds since the epoch
+};
+
+struct FileListing {
+    std::string path;            ///< resolved; empty for the roots
+    std::string parent;          ///< empty when `path` is a root (or the roots)
+    std::vector<FileEntry> entries;
+    std::vector<std::string> roots;
+    bool truncated = false;
+};
+
+/// Open a file on the server's disk as a target (open_file).
+struct OpenFileCommand {
+    std::string path;
+    std::string target;          ///< empty = the file's name
+    std::optional<int> hdu;      ///< unset: all image HDUs as one frame if several, else the default
+};
+
 /// A viewer's state of a target's layers, sent with each analysis so the
 /// server's answer matches what the viewer shows.
 struct LayerState {
@@ -236,6 +260,14 @@ public:
     virtual FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0);
     /// roiStats for a rectangle that need not be stored.
     virtual RoiStats areaStats(const FrameQuery& query, const Region& roi);
+
+    // Files on the server's disk, inside its roots (fvoyager-server
+    // --root). The defaults throw Unsupported.
+    /// A directory's entries, or the roots for "". NotFound for a missing
+    /// path, BadRequest for one outside the roots or not a directory.
+    virtual FileListing listFiles(const std::string& path);
+    /// Reads the file into a target (source "file:<path>"); again: reloads.
+    virtual TargetSummary openFile(const OpenFileCommand& command);
 };
 
 } // namespace fv::remote

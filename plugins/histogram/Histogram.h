@@ -5,6 +5,7 @@
 // (viewer.histogram()).
 
 #include "fv/core/Analysis.h"
+#include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
 
 #include <QJsonObject>
@@ -79,7 +80,10 @@ private:
     void syncControls();
     void refreshSources();
     void invalidate(int delayMs = 0);
-    void recompute();
+    /// Recomputes now; for a server's target in the background (shown when
+    /// it arrives) unless `wait`.
+    void recompute(bool wait = false);
+    void apply(Result result);
     void updatePlot();
     void updateLevelMarkers();
     QString csv(QChar separator) const;
@@ -91,6 +95,7 @@ private:
     Result result_;
     bool dirty_ = true;
     QTimer* timer_ = nullptr;
+    fv::ui::LatestTask* task_ = nullptr;   ///< server targets: computed off the GUI thread
 
     QComboBox* source_ = nullptr;
     QComboBox* binRule_ = nullptr;

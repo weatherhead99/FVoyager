@@ -1,5 +1,6 @@
 #include "Histogram.h"
 
+#include "fv/core/FrameServer.h"
 #include "fv/ui/ImageView.h"
 #include "fv/ui/PlotNavigator.h"
 #include "fv/ui/plugin/PluginHost.h"
@@ -68,9 +69,26 @@ double number(const QJsonValue& v, const char* key) {
     return v.toDouble();
 }
 
+/// Fills r's histogram (or error) from the frame: on a worker thread for a
+/// server's target.
+void computeHistogram(Result& r, const fv::Frame& frame, const std::optional<fv::Region>& area,
+                      const fv::HistogramSpec& spec) {
+    try {   // a target on a server: computed there, and that can fail
+        fv::FrameHistogram h = fv::frameHistogram(frame, r.plane, area, spec);
+        r.low = h.low;
+        r.high = h.high;
+        r.widened = h.widened;
+        r.histogram = std::move(h.histogram);
+        if (r.histogram.total == 0) r.error = Panel::tr("no valid pixels");
+    } catch (const std::exception& e) {
+        r.error = QString::fromStdString(e.what());
+    }
+}
+
 } // namespace
 
 Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_(host) {
+    task_ = new fv::ui::LatestTask(this);
     timer_ = new QTimer(this);
     timer_->setSingleShot(true);
     connect(timer_, &QTimer::timeout, this, [this] {
@@ -334,7 +352,7 @@ void Panel::invalidate(int delayMs) {
     else host_.notifySeriesChanged(QStringLiteral("histogram"));   // a consumer (FFT) recomputes it when it asks
 }
 
-void Panel::recompute() {
+void Panel::recompute(bool wait) {
     dirty_ = false;
     timer_->stop();
     Result r;
@@ -371,17 +389,21 @@ void Panel::recompute() {
         spec.bins.width = settings_.binWidth;
         spec.bins.entropyM = settings_.entropyM;
         spec.cumulative = settings_.cumulative;
-        try {   // a target on a server: computed there, and that can fail
-            fv::FrameHistogram h = fv::frameHistogram(frame, r.plane, area, spec);
-            r.low = h.low;
-            r.high = h.high;
-            r.widened = h.widened;
-            r.histogram = std::move(h.histogram);
-            if (r.histogram.total == 0) r.error = tr("no valid pixels");
-        } catch (const std::exception& e) {
-            r.error = QString::fromStdString(e.what());
+        if (!wait && fv::frameServer(frame)) {
+            info_->setText(tr("Computing on the server…"));
+            task_->run([this, r, frame, area, spec]() mutable -> std::function<void()> {
+                computeHistogram(r, frame, area, spec);
+                return [this, r = std::move(r)]() mutable { apply(std::move(r)); };
+            });
+            return;
         }
+        computeHistogram(r, frame, area, spec);
     }
+    task_->cancel();
+    apply(std::move(r));
+}
+
+void Panel::apply(Result r) {
     result_ = std::move(r);
     syncControls();
     updatePlot();
@@ -389,7 +411,7 @@ void Panel::recompute() {
 }
 
 const Result& Panel::result() {
-    if (dirty_) recompute();
+    if (dirty_ || task_->busy()) recompute(true);   // callers (remote API, series) need it now
     return result_;
 }
 

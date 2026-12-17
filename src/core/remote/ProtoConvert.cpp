@@ -422,6 +422,30 @@ LineProfile fromPb(const fvpb::ProfileReply& in) {
     return p;
 }
 
+void toPb(const FileListing& l, fvpb::FileList* out) {
+    out->set_path(l.path);
+    out->set_parent(l.parent);
+    for (const FileEntry& e : l.entries) {
+        fvpb::FileEntry* f = out->add_entries();
+        f->set_name(e.name);
+        f->set_directory(e.directory);
+        f->set_size(e.size);
+        f->set_modified(e.modified);
+    }
+    for (const std::string& r : l.roots) out->add_roots(r);
+    out->set_truncated(l.truncated);
+}
+
+FileListing fromPb(const fvpb::FileList& in) {
+    FileListing l;
+    l.path = in.path();
+    l.parent = in.parent();
+    for (const fvpb::FileEntry& f : in.entries()) l.entries.push_back({f.name(), f.directory(), f.size(), f.modified()});
+    l.roots.assign(in.roots().begin(), in.roots().end());
+    l.truncated = in.truncated();
+    return l;
+}
+
 void encodeRaster(const FrameRaster& raster, fvpb::RasterReply* out, std::vector<zmq::message_t>& buffers) {
     out->set_x0(raster.x0);
     out->set_y0(raster.y0);

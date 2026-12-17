@@ -21,6 +21,7 @@
 #include "fv/ui/MetadataTable.h"
 #include "fv/ui/RegionList.h"
 #include "fv/ui/RoiPanel.h"
+#include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/PluginHost.h"
 #include "fv/ui/plugin/PluginManager.h"
 
@@ -188,6 +189,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     // ROIs: drawn on the canvas, stored with the shown target or file, listed
     // with statistics in the ROIs dock.
     roiPanel_ = new ui::RoiPanel(this);
+    roiStatsTask_ = new ui::LatestTask(this);
     roiDock_ = new QDockWidget(tr("ROIs"), this);
     roiDock_->setObjectName(QStringLiteral("roiDock"));
     roiDock_->setWidget(roiPanel_);
@@ -1076,19 +1078,51 @@ void MainWindow::applyTrims(bool userAction) {
 
 void MainWindow::updateRoiStats() {
     const std::vector<fv::Region> rois = remote_->currentRois();
-    std::vector<fv::RoiStats> stats;
-    stats.reserve(rois.size());
-    QString error;
-    for (const fv::Region& roi : rois) {
-        try {   // a target on a server: computed there, and that can fail
-            stats.push_back(fv::roiStats(imageView_->frame(), roi, imageView_->plane()));
-        } catch (const std::exception& e) {
-            stats.emplace_back();
-            if (error.isEmpty()) error = QString::fromStdString(e.what());
+    struct Computed {
+        std::vector<fv::RoiStats> stats;
+        QString error;
+    };
+    // Copies only: on a worker thread for a server's target.
+    const auto compute = [rois, frame = imageView_->frame(), plane = imageView_->plane()] {
+        Computed out;
+        out.stats.reserve(rois.size());
+        for (const fv::Region& roi : rois) {
+            try {   // a target on a server: computed there, and that can fail
+                out.stats.push_back(fv::roiStats(frame, roi, plane));
+            } catch (const std::exception& e) {
+                out.stats.emplace_back();
+                if (out.error.isEmpty()) out.error = QString::fromStdString(e.what());
+            }
         }
+        return out;
+    };
+    const auto apply = [this, rois](const Computed& c) {
+        if (!c.error.isEmpty()) statusBar()->showMessage(tr("ROI statistics: %1").arg(c.error), 10000);
+        roiPanel_->setRois(rois, c.stats);
+        roiStatsShown_.clear();
+        for (std::size_t i = 0; i < rois.size(); ++i) roiStatsShown_.emplace_back(rois[i].name, c.stats[i]);
+    };
+    if (fv::frameServer(imageView_->frame())) {
+        // List the ROIs now with the statistics shown so far; the new ones
+        // follow when the server answers.
+        std::vector<fv::RoiStats> known;
+        for (const fv::Region& roi : rois) {
+            const auto it = std::find_if(roiStatsShown_.begin(), roiStatsShown_.end(),
+                                         [&](const auto& p) { return p.first == roi.name; });
+            known.push_back(it != roiStatsShown_.end() ? it->second : fv::RoiStats{});
+        }
+        roiPanel_->setRois(rois, known);
+        roiStatsTask_->run([this, compute, apply]() -> std::function<void()> {
+            return [this, apply, c = compute()] {
+                const QString selected = imageView_->canvas()->selectedRoi();
+                apply(c);
+                roiPanel_->selectRoi(selected);
+            };
+        });
+    } else {
+        roiStatsTask_->cancel();
+        apply(compute());
     }
-    if (!error.isEmpty()) statusBar()->showMessage(tr("ROI statistics: %1").arg(error), 10000);
-    roiPanel_->setRois(rois, stats);
     // Keep the selection only if that ROI still exists.
     ui::CanvasView* canvas = imageView_->canvas();
     const QString selected = canvas->selectedRoi();

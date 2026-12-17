@@ -17,6 +17,7 @@ add_library(fvui SHARED
   include/fv/ui/RoiPanel.h
   include/fv/ui/PlotNavigator.h
   include/fv/ui/plugin/CanvasTool.h
+  include/fv/ui/plugin/LatestTask.h
   include/fv/ui/plugin/Plugin.h
   include/fv/ui/plugin/PluginHost.h
   include/fv/ui/plugin/PluginManager.h
@@ -34,6 +35,7 @@ add_library(fvui SHARED
   RoiPanel.cpp
   PlotNavigator.cpp
   plugin/CanvasTool.cpp
+  plugin/LatestTask.cpp
   plugin/PluginHost.cpp
   plugin/PluginManager.cpp)
 add_library(fv::ui ALIAS fvui)

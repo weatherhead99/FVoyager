@@ -298,6 +298,23 @@ RoiStats RemoteClient::areaStats(const FrameQuery& query, const Region& roi) {
     return fromPb(impl_->call(req).roi_stats());
 }
 
+FileListing RemoteClient::listFiles(const std::string& path) {
+    fvpb::Request req;
+    req.mutable_list_files()->set_path(path);
+    return fromPb(impl_->call(req).files());
+}
+
+TargetSummary RemoteClient::openFile(const OpenFileCommand& command) {
+    fvpb::Request req;
+    fvpb::OpenFileRequest* o = req.mutable_open_file();
+    o->set_path(command.path);
+    o->set_target(command.target);
+    if (command.hdu) o->set_hdu(*command.hdu);
+    const fvpb::Reply r = impl_->call(req);
+    if (r.targets().targets_size() != 1) throw RemoteError(RemoteError::Code::Internal, "open_file: no target in reply");
+    return fromPb(r.targets().targets(0));
+}
+
 PluginResult RemoteClient::callPlugin(const std::string& plugin, const std::string& method,
                                       const std::string& paramsJson) {
     fvpb::Request req;

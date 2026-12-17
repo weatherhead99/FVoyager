@@ -5,6 +5,7 @@
 
 #include "fv/core/Analysis.h"
 #include "fv/ui/plugin/CanvasTool.h"
+#include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
 
 #include <QColor>
@@ -159,7 +160,11 @@ public:
 
 private:
     void scheduleProfiles();
-    void computeProfiles();
+    /// For a server's target in the background (applied when they arrive)
+    /// unless `wait`.
+    void computeProfiles(bool wait = false);
+    /// Profiles are needed now (remote API, data series).
+    void ensureProfiles();
     /// Offers each line's profile as a data series ("cutline:<name>").
     void publishSeries();
 
@@ -168,6 +173,7 @@ private:
     Tool* tool_ = nullptr;
     QAction* action_ = nullptr;
     bool profilesQueued_ = false;
+    fv::ui::LatestTask* task_ = nullptr;   ///< server targets: sampled off the GUI thread
     std::vector<QString> seriesIds_;   // offered to other plugins
 };
 

@@ -15,8 +15,9 @@ in the background, pulling geometry and tiles over the remote API
 (`get_geometry`, `get_tiles`, `RemoteTileSource`), and the viewer side
 (File ▸ Connect to Server…, the SSH tunnel, the Servers dock) are written,
 and histograms, line profiles, cut-outs (for the FFT) and ROI statistics
-of a server's target are computed on the server;
-`fvoyager-server` itself is not yet (any viewer or the test server serves). On Windows, commit e277ef0 builds with MSVC
+of a server's target are computed on the server, and `fvoyager-server`
+serves targets and the files under its `--root` directories (not yet tried
+on a remote host). On Windows, commit e277ef0 builds with MSVC
 and passes ctest (checked 2026-12-17); large files in the GUI and the
 Python client have not been tried there yet. Open items are listed at the
 end.
@@ -1048,8 +1049,9 @@ tests/
   (coalesced, 100 ms) and its tiles as they are drawn; a removed one closes
   its mirror. The fetcher times out after 20 s, and the Servers dock marks
   a server "(not answering)" until requests work again, or
-  "(disconnected)" when ssh exits. Listing and connecting block the window
-  (busy cursor) while ssh runs. Connect to Server remembers ten hosts.
+  "(disconnected)" when ssh exits. Listing and connecting run as a
+  `ServerJob` (the window stays responsive; the server shows as
+  "(connecting…)"; deleting the job cancels it and stops its ssh). Connect to Server remembers ten hosts.
 - Checked in the GUI against `fvoyager-test-server` on this computer: an
   8000 × 6000 float image (fit, zoom to level 0, values), a two-layer
   grid mosaic, a cube's planes, an update on the server (redrawn with the
@@ -1073,20 +1075,29 @@ tests/
   The viewer sends them through `remote::RemoteQueries`, a third
   connection per server (20 s timeout, one request at a time from any
   thread); after a timeout further requests fail at once for 5 s, so a
-  dead server does not block the window on every redraw. They run on the
-  caller's thread (the GUI's, for the plugins): each costs a round trip,
-  so live ROI statistics while dragging are left out for remote targets
+  dead server does not block the window on every redraw. The Histogram,
+  FFT and Cut Lines plugins run them through `fv::ui::LatestTask` (off the
+  GUI thread; only the latest request's result is shown). Each costs a
+  round trip, so live ROI statistics while dragging are left out for remote targets
   (they update when the drag ends), while cut lines still update as they
   are dragged. Errors (an old server's `UNSUPPORTED`, a timeout) show in
   the plugin's status line and the status bar. Checked in the GUI against
   the test server: a 48 M pixel histogram, a 7200-sample profile across
   the image, the FFT of a mosaic, and ROI statistics across two layers.
-- Not done yet: `fvoyager-server` (`--root`, opening files on the server),
-  reopening a dropped tunnel, browsing the server's files in the dock,
-  `get_pixel`, Python access to tiles and to the analysis requests (the
-  committed `fvoyager_pb2.py` predates the pull and analysis messages:
-  host protoc is 36.2, it was generated with 29.3), running analyses off
-  the GUI thread, and connecting without blocking the window.
+- `fvoyager-server [--name N] [--root DIR]… [--runtime-dir DIR]`
+  (`src/server`, fvcore only): a `TargetStore` behind a `RemoteServer`,
+  serving until SIGINT/SIGTERM; roots default to home. `list_files` and
+  `open_file` (UNSUPPORTED without roots) resolve paths (links followed)
+  and refuse any outside a root; listings put directories first and leave
+  out dot-files. An opened file becomes a target with source
+  `file:<path>`; opening it again reloads it. The Servers dock shows a
+  "Files" branch per server, lists a directory when first expanded and
+  opens a file on double-click. Tested in `test_remote`; not yet tried in
+  the GUI against a remote host.
+- Not done yet: reopening a dropped tunnel, `get_pixel`, Python access to
+  tiles, to the analysis requests and to the file requests (the committed
+  `fvoyager_pb2.py` predates the pull and analysis messages: host protoc
+  is 36.2, it was generated with 29.3).
 
 ## 12. Open items
 

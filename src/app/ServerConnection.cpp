@@ -10,8 +10,11 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <exception>
+#include <functional>
+#include <memory>
 #include <utility>
 
 namespace fv::app {
@@ -53,6 +56,18 @@ void sortNewestFirst(std::vector<remote::ConnectionInfo>& servers) {
               [](const remote::ConnectionInfo& a, const remote::ConnectionInfo& b) { return a.started > b.started; });
 }
 
+/// The gist of ssh's stderr: its last two lines, without banners of '@'
+/// (a changed host key prints a screenful ending in the reason).
+QString sshError(const QByteArray& stderrText) {
+    QStringList lines;
+    for (const QString& line : QString::fromLocal8Bit(stderrText).split(QLatin1Char('\n'))) {
+        const QString t = line.trimmed();
+        if (!t.isEmpty() && !t.startsWith(QLatin1Char('@'))) lines << t;
+    }
+    while (lines.size() > 2) lines.removeFirst();
+    return lines.join(QLatin1Char(' '));
+}
+
 /// True once the server answers through `info` (the tunnel is up).
 bool answers(const remote::ConnectionInfo& info) {
     try {
@@ -66,105 +81,191 @@ bool answers(const remote::ConnectionInfo& info) {
 
 } // namespace
 
-std::optional<std::vector<remote::ConnectionInfo>> ServerConnection::list(const QString& host, QString* error) {
-    std::vector<remote::ConnectionInfo> out;
-    if (host.isEmpty()) {
-        for (remote::ConnectionInfo& info : remote::listViewers(remote::defaultRuntimeDirectory()))
-            if (info.pid != remote::currentProcessId()) out.push_back(std::move(info));
-        sortNewestFirst(out);
+// --- listing ----------------------------------------------------------------------
+
+namespace {
+
+class ListJob : public ServerJob {
+public:
+    ListJob(const QString& host, QObject* parent, ServerConnection::ListDone done)
+        : ServerJob(parent), host_(host), done_(std::move(done)) {
+        if (host.isEmpty()) {   // reading a directory: quick, but report from the event loop like ssh
+            QTimer::singleShot(0, this, [this] {
+                std::vector<remote::ConnectionInfo> out;
+                for (remote::ConnectionInfo& info : remote::listViewers(remote::defaultRuntimeDirectory()))
+                    if (info.pid != remote::currentProcessId()) out.push_back(std::move(info));
+                finish(std::move(out), {});
+            });
+            return;
+        }
+        ssh_ = new QProcess(this);
+        connect(ssh_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) finish(std::nullopt, tr("Could not run ssh: %1").arg(ssh_->errorString()));
+        });
+        connect(ssh_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+            if (status != QProcess::NormalExit || code != 0) {
+                const QString err = sshError(ssh_->readAllStandardError());
+                finish(std::nullopt,
+                       tr("ssh %1 failed: %2").arg(host_, err.isEmpty() ? tr("exit code %1").arg(code) : err));
+                return;
+            }
+            finish(parse(QString::fromUtf8(ssh_->readAllStandardOutput())), {});
+        });
+        QTimer::singleShot(30000, this, [this] {
+            ssh_->kill();
+            finish(std::nullopt, tr("ssh %1 did not finish within 30 s").arg(host_));
+        });
+        ssh_->start(QStringLiteral("ssh"),
+                    sshBase(host) << QStringLiteral("sh -c ") + shellQuote(QString::fromUtf8(kListScript)));
+        ssh_->closeWriteChannel();
+    }
+
+private:
+    static std::vector<remote::ConnectionInfo> parse(const QString& text) {
+        std::vector<remote::ConnectionInfo> out;
+        const QStringList chunks = text.split(QLatin1Char('\n') + kMark);
+        for (qsizetype i = 1; i < chunks.size(); ++i) {
+            const qsizetype newline = chunks[i].indexOf(QLatin1Char('\n'));
+            if (newline < 0) continue;
+            if (auto info = remote::connectionFromJson(chunks[i].mid(newline + 1).toStdString()))
+                out.push_back(std::move(*info));
+        }
         return out;
     }
 
-    QProcess ssh;
-    ssh.start(QStringLiteral("ssh"), sshBase(host) << QStringLiteral("sh -c ") + shellQuote(QString::fromUtf8(kListScript)));
-    if (!ssh.waitForStarted(5000)) {
-        if (error) *error = tr("Could not run ssh: %1").arg(ssh.errorString());
-        return std::nullopt;
+    void finish(std::optional<std::vector<remote::ConnectionInfo>> servers, const QString& error) {
+        if (finished_) return;
+        finished_ = true;
+        if (servers) sortNewestFirst(*servers);
+        if (ssh_) ssh_->disconnect(this);
+        deleteLater();
+        done_(std::move(servers), error);
     }
-    ssh.closeWriteChannel();
-    if (!ssh.waitForFinished(30000)) {
-        ssh.kill();
-        if (error) *error = tr("ssh %1 did not finish within 30 s").arg(host);
-        return std::nullopt;
-    }
-    if (ssh.exitStatus() != QProcess::NormalExit || ssh.exitCode() != 0) {
-        const QString err = QString::fromLocal8Bit(ssh.readAllStandardError()).trimmed();
-        if (error)
-            *error = tr("ssh %1 failed: %2").arg(host, err.isEmpty() ? tr("exit code %1").arg(ssh.exitCode()) : err);
-        return std::nullopt;
-    }
-    const QString text = QString::fromUtf8(ssh.readAllStandardOutput());
-    const QStringList chunks = text.split(QLatin1Char('\n') + kMark);
-    for (qsizetype i = 1; i < chunks.size(); ++i) {
-        const qsizetype newline = chunks[i].indexOf(QLatin1Char('\n'));
-        if (newline < 0) continue;
-        if (auto info = remote::connectionFromJson(chunks[i].mid(newline + 1).toStdString()))
-            out.push_back(std::move(*info));
-    }
-    sortNewestFirst(out);
-    return out;
+
+    QString host_;
+    ServerConnection::ListDone done_;
+    QProcess* ssh_ = nullptr;
+    bool finished_ = false;
+};
+
+/// Probes `info` on a short-lived thread (a probe waits up to 0.7 s) and
+/// calls `then` on `context`'s thread, unless `context` is gone by then.
+void probeAsync(QObject* context, const remote::ConnectionInfo& info, std::function<void(bool)> then) {
+    auto ok = std::make_shared<std::atomic<bool>>(false);
+    QThread* thread = QThread::create([info, ok] { *ok = answers(info); });
+    QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    QObject::connect(thread, &QThread::finished, context, [ok, then = std::move(then)] { then(*ok); });
+    thread->start();
 }
 
-std::unique_ptr<ServerConnection> ServerConnection::open(const QString& host, const remote::ConnectionInfo& info,
-                                                         QString* error, QObject* parent) {
-    const auto fail = [error](const QString& message) {
-        if (error) *error = message;
-        return nullptr;
-    };
-    if (host.isEmpty()) {
-        if (!answers(info)) return fail(tr("%1 does not answer").arg(QString::fromStdString(info.name)));
-        return std::unique_ptr<ServerConnection>(new ServerConnection(host, info, info, parent));
-    }
+} // namespace
 
-    // Command and event ports; the data port takes pushes from the server's
-    // own host and is not needed (docs/DESIGN.md §8).
-    remote::ConnectionInfo local = info;
-    local.host = "127.0.0.1";
-    local.commandPort = remote::RemoteClient::freeLocalPort();
-    local.eventPort = remote::RemoteClient::freeLocalPort();
-    local.dataPort = 0;
-    if (local.commandPort == 0 || local.eventPort == 0 || local.commandPort == local.eventPort)
-        return fail(tr("No free local ports for the tunnel"));
+ServerJob* ServerConnection::list(const QString& host, QObject* parent, ListDone done) {
+    return new ListJob(host, parent, std::move(done));
+}
 
-    auto* ssh = new QProcess;
-    QStringList args = sshBase(host);
-    args << QStringLiteral("-N") << QStringLiteral("-o") << QStringLiteral("ExitOnForwardFailure=yes");
-    for (const auto& [localPort, remotePort] : {std::pair{local.commandPort, info.commandPort},
-                                                 std::pair{local.eventPort, info.eventPort}})
-        args << QStringLiteral("-L") << QStringLiteral("127.0.0.1:%1:127.0.0.1:%2").arg(localPort).arg(remotePort);
-    ssh->setStandardOutputFile(QProcess::nullDevice());
-    ssh->start(QStringLiteral("ssh"), args);
-    if (!ssh->waitForStarted(5000)) {
-        const QString message = tr("Could not run ssh: %1").arg(ssh->errorString());
-        delete ssh;
-        return fail(message);
-    }
-    ssh->closeWriteChannel();
+// --- connecting ---------------------------------------------------------------------
 
-    QElapsedTimer clock;
-    clock.start();
-    while (!answers(local)) {
-        if (ssh->state() == QProcess::NotRunning || ssh->waitForFinished(100)) {
-            const QString err = QString::fromLocal8Bit(ssh->readAllStandardError()).trimmed();
-            delete ssh;
-            return fail(tr("The SSH tunnel to %1 failed: %2").arg(host, err.isEmpty() ? tr("ssh exited") : err));
+class OpenJob : public ServerJob {
+public:
+    OpenJob(const QString& host, const remote::ConnectionInfo& info, QObject* parent, ServerConnection::OpenDone done)
+        : ServerJob(parent), host_(host), info_(info), local_(info), done_(std::move(done)) {
+        clock_.start();
+        if (host.isEmpty()) {
+            probeAsync(this, info_, [this](bool ok) {
+                if (ok) succeed();
+                else fail(tr("%1 does not answer").arg(QString::fromStdString(info_.name)));
+            });
+            return;
         }
-        if (clock.elapsed() > 15000) {
-            ssh->kill();
-            ssh->waitForFinished(2000);
-            delete ssh;
-            return fail(tr("The SSH tunnel to %1 did not come up within 15 s").arg(host));
+        // Command and event ports; the data port takes pushes from the
+        // server's own host and is not needed (docs/DESIGN.md §8).
+        local_.host = "127.0.0.1";
+        local_.commandPort = remote::RemoteClient::freeLocalPort();
+        local_.eventPort = remote::RemoteClient::freeLocalPort();
+        local_.dataPort = 0;
+        if (local_.commandPort == 0 || local_.eventPort == 0 || local_.commandPort == local_.eventPort) {
+            QTimer::singleShot(0, this, [this] { fail(tr("No free local ports for the tunnel")); });
+            return;
         }
+        ssh_ = new QProcess(this);
+        QStringList args = sshBase(host);
+        args << QStringLiteral("-N") << QStringLiteral("-o") << QStringLiteral("ExitOnForwardFailure=yes");
+        for (const auto& [localPort, remotePort] : {std::pair{local_.commandPort, info.commandPort},
+                                                     std::pair{local_.eventPort, info.eventPort}})
+            args << QStringLiteral("-L") << QStringLiteral("127.0.0.1:%1:127.0.0.1:%2").arg(localPort).arg(remotePort);
+        ssh_->setStandardOutputFile(QProcess::nullDevice());
+        connect(ssh_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+            if (e == QProcess::FailedToStart) fail(tr("Could not run ssh: %1").arg(ssh_->errorString()));
+        });
+        connect(ssh_, &QProcess::finished, this, [this] {
+            const QString err = sshError(ssh_->readAllStandardError());
+            fail(tr("The SSH tunnel to %1 failed: %2").arg(host_, err.isEmpty() ? tr("ssh exited") : err));
+        });
+        connect(ssh_, &QProcess::started, this, [this] {
+            ssh_->closeWriteChannel();
+            probe();
+        });
+        ssh_->start(QStringLiteral("ssh"), args);
     }
-    std::unique_ptr<ServerConnection> c(new ServerConnection(host, info, local, parent));
-    ssh->setParent(c.get());
-    c->ssh_ = ssh;
-    connect(ssh, &QProcess::finished, c.get(), [c = c.get()] {
-        const QString err = QString::fromLocal8Bit(c->ssh_->readAllStandardError()).trimmed();
-        c->poll_->stop();
-        emit c->lost(err.isEmpty() ? tr("the SSH tunnel closed") : err);
+
+private:
+    /// Until the server answers through the tunnel, the ssh exits or 15 s pass.
+    void probe() {
+        probeAsync(this, local_, [this](bool ok) {
+            if (finished_) return;
+            if (ok) succeed();
+            else if (clock_.elapsed() > 15000) fail(tr("The SSH tunnel to %1 did not come up within 15 s").arg(host_));
+            else QTimer::singleShot(150, this, [this] { probe(); });
+        });
+    }
+
+    void succeed() {
+        if (finished_) return;
+        finished_ = true;
+        std::unique_ptr<ServerConnection> c(new ServerConnection(host_, info_, local_, nullptr));
+        if (ssh_) {
+            ssh_->disconnect(this);
+            c->adoptTunnel(ssh_);
+            ssh_ = nullptr;
+        }
+        deleteLater();
+        done_(std::move(c), {});
+    }
+
+    void fail(const QString& error) {
+        if (finished_) return;
+        finished_ = true;
+        if (ssh_) {
+            ssh_->disconnect(this);
+            ssh_->kill();   // deleted with the job
+        }
+        deleteLater();
+        done_(nullptr, error);
+    }
+
+    QString host_;
+    remote::ConnectionInfo info_;
+    remote::ConnectionInfo local_;
+    ServerConnection::OpenDone done_;
+    QProcess* ssh_ = nullptr;
+    QElapsedTimer clock_;
+    bool finished_ = false;
+};
+
+ServerJob* ServerConnection::open(const QString& host, const remote::ConnectionInfo& info, QObject* parent,
+                                  OpenDone done) {
+    return new OpenJob(host, info, parent, std::move(done));
+}
+
+void ServerConnection::adoptTunnel(QProcess* ssh) {
+    ssh->setParent(this);
+    ssh_ = ssh;
+    connect(ssh, &QProcess::finished, this, [this] {
+        const QString err = sshError(ssh_->readAllStandardError());
+        poll_->stop();
+        emit lost(err.isEmpty() ? tr("the SSH tunnel closed") : err);
     });
-    return c;
 }
 
 ServerConnection::ServerConnection(QString host, remote::ConnectionInfo info, remote::ConnectionInfo local,
@@ -203,6 +304,22 @@ fv::Frame ServerConnection::frame(const std::string& target) {
         out.layers().push_back(remote::RemoteLayerPixels::makeLayer(fetcher_, server, target, layer, analyses));
     out.setLayoutName("remote");
     return out;
+}
+
+void ServerConnection::inBackground(QObject* context, std::chrono::milliseconds timeout, Work work) const {
+    auto apply = std::make_shared<std::function<void()>>();
+    QThread* thread = QThread::create([info = local_, timeout, work = std::move(work), apply] {
+        try {
+            remote::RemoteClient client(info, timeout);
+            *apply = work(client);
+        } catch (...) {   // work catches its own; the client cannot fail to construct for a valid info
+        }
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    connect(thread, &QThread::finished, context, [apply] {
+        if (*apply) (*apply)();
+    });
+    thread->start();
 }
 
 void ServerConnection::pollEvents() {

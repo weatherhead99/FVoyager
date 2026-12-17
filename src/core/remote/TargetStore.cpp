@@ -5,12 +5,15 @@
 #include "fv/core/Layout.h"
 #include "fv/core/Pyramid.h"
 #include "fv/core/io/FitsMosaic.h"
+#include "fv/core/io/ImageFile.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 #include <utility>
 
 namespace fv::remote {
@@ -149,6 +152,7 @@ bool TargetStore::sameGeometry(const Frame& a, const Frame& b) {
 void TargetStore::show(ShowCommand command) {
     Frame frame = buildFrame(command);
     showFrame(command.target, std::move(frame), command.display, command.resetView, command.resetLevels);
+    if (Target* t = find(command.target)) t->file.clear();   // the script's data now, not the file's
 }
 
 void TargetStore::showFrame(const std::string& name, Frame frame, bool display, bool /*resetView*/,
@@ -182,7 +186,7 @@ std::vector<TargetSummary> TargetStore::targets() {
         for (const Layer& l : t.frame.layers()) s.layers.push_back(l.name);
         s.layout = t.frame.layoutName();
         s.displayed = t.name == displayed_;
-        s.source = "remote";
+        s.source = t.file.empty() ? "remote" : "file:" + t.file;
         out.push_back(std::move(s));
     }
     if (windowFrameSource_) {
@@ -486,6 +490,124 @@ std::vector<LayerInfo> TargetStore::geometry(const std::string& target) {
         out.push_back(std::move(info));
     }
     return out;
+}
+
+// --- files on the server's disk ---------------------------------------------------
+
+void TargetStore::setFileRoots(const std::vector<std::filesystem::path>& roots) {
+    std::vector<std::filesystem::path> out;
+    for (const std::filesystem::path& r : roots) {
+        std::error_code ec;
+        const std::filesystem::path c = std::filesystem::canonical(r, ec);
+        if (ec || !std::filesystem::is_directory(c)) throw std::runtime_error("not a directory: " + r.string());
+        if (std::find(out.begin(), out.end(), c) == out.end()) out.push_back(c);
+    }
+    roots_ = std::move(out);
+}
+
+std::filesystem::path TargetStore::resolveInRoots(const std::string& path) const {
+    if (roots_.empty()) throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files");
+    const std::filesystem::path p(path);
+    if (!p.is_absolute()) throw badRequest("not an absolute path: " + path);
+    std::error_code ec;
+    const std::filesystem::path c = std::filesystem::canonical(p, ec);   // follows links: no way out through one
+    if (ec) throw RemoteError(RemoteError::Code::NotFound, "no such file or directory: " + path);
+    for (const std::filesystem::path& root : roots_) {
+        const std::filesystem::path rel = c.lexically_relative(root);
+        if (!rel.empty() && *rel.begin() != "..") return c;
+    }
+    throw badRequest("outside the served directories: " + path);
+}
+
+FileListing TargetStore::listFiles(const std::string& path) {
+    if (roots_.empty()) throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files");
+    FileListing out;
+    for (const std::filesystem::path& r : roots_) out.roots.push_back(r.string());
+    const auto modified = [](const std::filesystem::path& p) -> std::int64_t {
+        std::error_code ec;
+        const auto t = std::filesystem::last_write_time(p, ec);
+        if (ec) return 0;
+        const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(t);
+        return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+    };
+    if (path.empty()) {
+        for (const std::filesystem::path& r : roots_) out.entries.push_back({r.string(), true, 0, modified(r)});
+        return out;
+    }
+    const std::filesystem::path dir = resolveInRoots(path);
+    if (!std::filesystem::is_directory(dir)) throw badRequest("not a directory: " + path);
+    out.path = dir.string();
+    if (std::find(roots_.begin(), roots_.end(), dir) == roots_.end()) out.parent = dir.parent_path().string();
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, std::filesystem::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.empty() || name.front() == '.') continue;
+        if (out.entries.size() >= kMaxFileEntries) {
+            out.truncated = true;
+            break;
+        }
+        std::error_code e2;
+        const bool isDir = it->is_directory(e2);   // follows links, like the resolution
+        FileEntry f{name, isDir, 0, modified(it->path())};
+        if (!isDir) {
+            const std::uintmax_t size = it->file_size(e2);
+            f.size = e2 ? 0 : static_cast<std::uint64_t>(size);
+        }
+        out.entries.push_back(std::move(f));
+    }
+    if (ec) throw RemoteError(RemoteError::Code::Internal, "cannot read " + path + ": " + ec.message());
+    std::sort(out.entries.begin(), out.entries.end(), [](const FileEntry& a, const FileEntry& b) {
+        if (a.directory != b.directory) return a.directory;
+        return a.name < b.name;
+    });
+    return out;
+}
+
+TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
+    const std::filesystem::path file = resolveInRoots(command.path);
+    if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + command.path);
+    Frame frame;
+    try {
+        std::unique_ptr<io::ImageFile> f = io::openImageFile(file.string());
+        const std::vector<int> mosaic = io::mosaicHdus(*f);
+        if (command.hdu) {
+            const int n = static_cast<int>(f->hdus().size());
+            if (*command.hdu < 0 || *command.hdu >= n)
+                throw badRequest("no entry " + std::to_string(*command.hdu) + " (" + std::to_string(n) + " entries)");
+            if (!f->hdus()[static_cast<std::size_t>(*command.hdu)].hasImageData())
+                throw badRequest("entry " + std::to_string(*command.hdu) + " holds no image");
+            frame = Frame::single(f->readImage(*command.hdu));
+        } else if (mosaic.size() > 1) {
+            frame = io::loadFitsMosaic(*f);   // its header sections come with regions()
+        } else {
+            const int hdu = f->defaultImageHdu();
+            if (hdu < 0) throw badRequest("no image in " + command.path);
+            frame = Frame::single(f->readImage(hdu));
+        }
+    } catch (const RemoteError&) {
+        throw;
+    } catch (const std::exception& e) {
+        const std::string what = e.what();   // the readers name the file themselves
+        throw badRequest(what.find(file.string()) != std::string::npos ? what : "cannot open " + command.path + ": " + what);
+    }
+    // The file's name, unless another file (or a script's data) has it.
+    std::string name = command.target;
+    if (name.empty()) {
+        const std::string base = file.filename().string();
+        name = base;
+        for (int k = 2; const Target* t = find(name); ++k) {
+            if (t->file == file.string()) break;   // reopened: reload it
+            name = base + " (" + std::to_string(k) + ")";
+        }
+    }
+    showFrame(name, std::move(frame), true, true, true);
+    Target& t = *find(name);
+    t.file = file.string();
+    emitRegions(name);
+    for (const TargetSummary& s : targets())
+        if (s.name == name) return s;
+    throw RemoteError(RemoteError::Code::Internal, "the opened target vanished");
 }
 
 Frame TargetStore::queryFrame(const FrameQuery& query) {

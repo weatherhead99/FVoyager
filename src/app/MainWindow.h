@@ -47,6 +47,7 @@ class PluginManager;
 struct PluginInfo;
 class RegionList;
 class RoiPanel;
+class LatestTask;
 } // namespace fv::ui
 
 namespace fv::remote {
@@ -185,6 +186,9 @@ private:
     ui::LayerPanel* layerPanel_ = nullptr;
     QDockWidget* layerDock_ = nullptr;
     ui::RoiPanel* roiPanel_ = nullptr;
+    /// ROI statistics of a server's target, computed off the GUI thread.
+    ui::LatestTask* roiStatsTask_ = nullptr;
+    std::vector<std::pair<std::string, fv::RoiStats>> roiStatsShown_;   ///< by ROI name
     QDockWidget* roiDock_ = nullptr;
     QAction* roiToolAction_ = nullptr;
     QMenu* toolsMenu_ = nullptr;
