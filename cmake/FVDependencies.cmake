@@ -215,7 +215,7 @@ endif()
 
 # --- Python (embedded) + pybind11 --------------------------------------------
 # Milestone 1 only compiles against Python; the bundled interpreter arrives in
-# milestone 6.
+# milestone 8.
 
 find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Embed)
 
@@ -264,7 +264,7 @@ else()
   endif()
 
   set(DIP_SHARED_LIBRARY  ON  CACHE BOOL "Build DIPlib as a shared library")
-  set(DIP_BUILD_PYDIP     OFF CACHE BOOL "PyDIP (enabled in milestone 6)")
+  set(DIP_BUILD_PYDIP     OFF CACHE BOOL "PyDIP (enabled in milestone 8)")
   set(DIP_BUILD_DIPVIEWER OFF CACHE BOOL "DIPviewer (not used)")
   set(DIP_BUILD_JAVAIO    OFF CACHE BOOL "DIPjavaio (not used)")
   set(DIP_BUILD_DIPIMAGE  OFF CACHE BOOL "DIPimage MATLAB toolbox (not used)")

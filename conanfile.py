@@ -10,7 +10,7 @@ this recipe is not needed there.
     cmake --build --preset conan-release
 
 DIPlib is fetched by CMake (FetchContent) until a Conan recipe exists for it.
-Python is not taken from Conan yet: the bundled interpreter is milestone 6.
+Python is not taken from Conan yet: the bundled interpreter is milestone 8.
 """
 
 from conan import ConanFile

@@ -6,9 +6,11 @@ opens FITS and HDF5 files, receives images from live coding environments
 multi-detector mosaics on a single canvas, and runs processing defined as
 editable node graphs.
 
-Status: milestones 1–4 written (milestone 4 except CURVE), plus the start of
-the plugin SDK (milestone 9); milestone 5 (multi-file mosaics) is next. Open
-items are listed at the end.
+Status: milestones 1–4 written (milestone 4 except CURVE), most of the
+HDF5 loader (milestone 9) and the plugin SDK with its first plugins
+(milestone 10: histogram, cut lines, FFT, tables, overscan,
+SpaceNavigator); trimming by regions is in the core. Milestone 5 (the
+headless server) is next. Open items are listed at the end.
 
 ## 1. Goals and constraints
 
@@ -190,7 +192,7 @@ fvcore with only instrument-neutral implementations there:
   Most instruments should need only this.
 - *Instrument plugins* (code, `ILayoutProvider`/`IExposureGrouper` in a
   shared library under `plugins/instruments/<name>/`) for anything a
-  description cannot express. Until the plugin loader (milestone 9) exists
+  description cannot express. Until the plugin loader (milestone 10) exists
   they are separate static libraries registered by the app at start-up,
   so moving them to real plugins later changes no code in them.
 
@@ -230,7 +232,51 @@ Pipeline per layer: 2-D slice → levels (min/max, percentile, z-scale, manual)
   background threads. Redraw renders only visible tiles at the level matching
   the current zoom, so cost scales with screen size, not data size. Full-res
   RGBA for a ZTF mosaic would be ~2.4 GB; this is never materialised.
-- Rendered tiles are cached (LRU with a memory budget) and invalidated by
+- **The pyramid holds data, not colours** (`fv/core/Pyramid.h`, no Qt):
+  level 0 is the layer itself, level n+1 halves level n in each direction,
+  down to one tile; tiles are 256² and addressed by (level, plane, tx, ty).
+  Levels ≥ 1 are float32 (≈ ⅓ of the data size extra) and record which
+  pixels are blank (all inputs NaN/BLANK). Changing levels, stretch or
+  colour map re-colours only the tiles on screen and never rebuilds or
+  refetches the pyramid. A layer's pyramid covers only its shown part
+  (its crop: DATASEC, *Show Only*, *Trim Off*), so coarse pixels at a crop
+  edge never average in what is cut off, such as overscan. Local layers
+  read their pyramid directly; a `TileSource` interface in front of it,
+  so that `fvoyager-server` tiles can stand in, comes with the rest of
+  milestone 5.
+- **Downsampling is a choice, not a constant.** A `Downsampler` makes
+  level n+1 (or a tile of it) from level n, is named, takes parameters,
+  and is found in a registry, so plugins can add methods. Pyramids are
+  cached per (layer, plane, method + parameters); switching method builds
+  a new one in the background while the old one stays on screen. Level 0
+  is always the exact data, so the choice changes only zoomed-out views.
+  The default is a setting, overridden per frame (View menu, and
+  `set_view(downsample=...)` from Python). **So far only `mean` exists**
+  (the `Downsampler` interface and registry are in place, with no choice
+  in the UI or API yet); the other methods are wanted and are added as
+  further registry entries:
+
+  | Method | Status | Cost | Good for |
+  |---|---|---|---|
+  | `mean` (default) | written | cheap; exact from level n | faithful look and statistics zoomed out; ignores NaN/BLANK |
+  | `median` | planned | 2×2 median of level n is cheap but only approximates the median of the 2ⁿ×2ⁿ block; the exact block median is computed from level 0 at O(N) per level | robust to hot pixels and cosmic rays |
+  | `decimate` | planned | cheapest | speed; aliases on noisy data |
+  | `max` | planned | cheap; exact from level n | keeping single bright pixels (stars, cosmic rays) visible; brightens noise |
+  | `wavelet` | planned | lifting DWT, a few operations per pixel per level | see below |
+
+- **Wavelets** (as in JPEG 2000: LeGall 5/3, lossless on integers, or
+  CDF 9/7): the low-pass band (LL) of each level, scaled back to data
+  units, is that level's image. The detail bands (LH, HL, HH) are what
+  makes it different from the other methods: level n is rebuilt exactly
+  from level n+1 plus its details, so a full wavelet pyramid is the size
+  of the data (not ⅓ more), and a remote viewer that zooms in fetches only
+  the details, which compress well. The filters reach across tile edges
+  (tiles are computed with a margin of the filter length, symmetric
+  extension at the image edges), and blank pixels are filled (local mean)
+  before the transform and masked again after it. The first version uses
+  only the LL bands, like any other method; progressive transfer of
+  details is a milestone 5 option (`get_tiles` with `refine=true`).
+- Coloured tiles are cached (LRU with a memory budget) and invalidated by
   level/colormap/data changes.
 - `dip::ImageDisplay` and `dip::ApplyColorMap` are used where they fit
   (slicing, complex-to-real modes, range computation); custom stretches are
@@ -241,8 +287,14 @@ Pipeline per layer: 2-D slice → levels (min/max, percentile, z-scale, manual)
   to this data size.
 - Qwt provides axes (optional, on by default for mosaics), zoomer, panner,
   picker and overlay items.
-- Histograms/auto-levels use a coarse pyramid level for interactivity; exact
-  statistics on demand.
+- The sidebar histograms (data, detail and stretched) read a **decimated**
+  pyramid level: every 2ⁿ-th pixel of each visible layer, one factor for
+  all, the smallest that keeps about 4 Mpixel (`sampledViews`; strided
+  views of the data, nothing stored; images up to ~2048² are read whole).
+  Not the `mean` levels: averaging halves the noise spread per level and
+  removes hot pixels, so histograms and levels set from them would be too
+  narrow. Percentile auto levels already sample ~1 Mpixel on a grid;
+  Min/Max levels, ROI statistics and the Histogram plugin use every pixel.
 - Live streams: if frames arrive faster than they can be rendered,
   intermediate frames are dropped (latest wins).
 
@@ -543,6 +595,68 @@ Each viewer binds three ZeroMQ sockets:
 - Every request carries the connection's auth key even on localhost, so
   another user on a shared machine cannot drive your viewer.
 
+### Headless server: viewing data that lives on another host
+The usual remote case above has the *viewer* as the server, so a script on
+a cluster needs a tunnel back to the desktop and the data has to be pushed
+whole. `fvoyager-server` turns this round: a viewer-less process on the
+host where the data is, which the desktop viewer connects to and pulls
+from.
+
+- **What it holds:** targets shown into it by scripts on that host
+  (`fv.connect()` there finds it through its connection file, like a viewer,
+  so notebooks do not change; the targets outlive viewer connections), and
+  files on its disk opened on the viewer's request (FITS, HDF5, MAT,
+  `.npy`, with the same readers as the viewer; a file's HDUs or mosaic
+  become a target with source `file:<path>`). It grows out of
+  `fvoyager-test-server` (a `TargetStore` behind a `RemoteServer`): Qt Core
+  only, no display needed. Started by hand (or `tmux`, `nohup`,
+  `systemd --user`) with `fvoyager-server [--name N] [--root DIR]…`.
+- **Ports:** the same three sockets as a viewer, bound to 127.0.0.1. A
+  viewer pulling needs two of them — *command* (requests, and tiles in the
+  replies) and *events* (a target was added or changed, so refetch) — while
+  *data* takes pushes from processes on the server's own host and is not
+  forwarded. Both go through one `ssh -N -L … -L …` process, as
+  `fv.connect(ssh=...)` does now. CURVE (direct connections) stays a
+  separate item.
+- **Connecting** (File ▸ Connect to Server…): a host as `ssh` knows it
+  (`~/.ssh/config` handles users, keys and jump hosts); the viewer lists
+  the servers in that host's runtime dir over SSH (`ssh.py`'s logic, in C++
+  over `QProcess`), forwards the ports and talks through `RemoteClient`.
+  SSH runs with `BatchMode=yes`, so keys or an agent are needed. A Server
+  dock lists its targets and browses its `--root` directories (default:
+  home; paths are resolved and must stay inside a root). Several servers
+  at once; a dropped tunnel is reopened and the server's targets come back.
+- **Pulling, not copying:** a frame from a server has the full geometry up
+  front (layers, `toFrame` transforms, sizes, dtype, headers, regions), and
+  pixels on demand:
+  - `get_tiles(target, layer, plane, level, tiles, downsample)`:
+    fixed-size tiles of a resolution pyramid (level 0 = full resolution,
+    each level halves; the method as in §4).
+    The viewer asks for the tiles covering the view at the level matching
+    the zoom, draws the coarser level it already has meanwhile, drops
+    requests that have scrolled off (generation number), and keeps an LRU
+    tile cache. The first request is the whole layer at a level of about
+    one screen, which serves as the overview.
+  - The server builds levels lazily per layer and plane and keeps them
+    within a memory budget. This is the core of milestone 7's tile pyramid
+    brought forward (levels, tile addressing, downsampling); the local
+    canvas draws remote tiles the same way, so big local files only need
+    a local tile source in milestone 7.
+  - Whatever needs all the data is computed on the server: histograms and
+    percentiles for levels and auto levels (`get_histogram`), ROI
+    statistics (`get_roi_stats`, as now), cut-line profiles
+    (`get_profile`), and full-resolution pixel values for the cursor
+    readout when the level-0 tile is not cached (`get_pixel`, throttled).
+    Plugins that need full-resolution pixels (FFT, Table, Overscan) pull a
+    capped cut-out of what they use; running them on the server waits for
+    the processing graph.
+  - `target_changed` events invalidate that target's tiles and refetch the
+    visible ones; a stream is followed at most every 100 ms (latest wins).
+- **Security** is unchanged: loopback binds, the 0600 connection file with
+  its auth key (read over SSH), and SSH's own authentication.
+- New messages are additions to `fvoyager.v1` (Hello negotiates them). A
+  GUI viewer could answer the same pull requests, but that is not a goal.
+
 ### Exposed operations (grouped)
 - Session: hello, list viewers' frames/layers, close.
 - Data: show/update arrays (command or stream), get layer data (current
@@ -651,27 +765,39 @@ tests/
    several viewers, connection files, SSH tunnels and CURVE for remote
    hosts. Moved forward: the Python/ZMQ integration is the priority.
    *(Written, except CURVE: see the notes. Rectangular ROIs added.)*
-5. Multi-file mosaics: grouping/placement registry; JSON layout
+5. **Headless server and remote viewing** (§8, Headless server):
+   `fvoyager-server` on the host where the data is holds targets shown by
+   scripts there and opens files from its disk; the viewer connects over an
+   SSH tunnel (command and events ports) and pulls pyramid tiles for what
+   is on screen, with histograms, statistics, profiles and pixel values
+   computed on the server. Brings the core of milestone 7's tile pyramid
+   forward. Target: a full-resolution ZTF or DEIMOS file on a cluster,
+   browsed interactively from a laptop. *(Started: the core pyramid with
+   `mean` downsampling, and the canvas drawing from it; see the notes.)*
+6. Multi-file mosaics: grouping/placement registry; JSON layout
    descriptions; multi-file Open Mosaic…; instrument plugin directory;
    save/load mosaic definitions. Target: DEIMOS upgrade (8 detectors × 2
-   outputs). *(Formerly "3b".)* The DEIMOS-upgrade test data write their
+   outputs). *(Formerly "3b", then 5.)* The DEIMOS-upgrade test data write their
    sections numpy-style, `[row0:row1:step,col0:col1:step]` (1-based,
    inclusive), with negative indices for the mirrored amplifier and no
    DATASEC (DETSEC holds the data section in amplifier pixels); the AMPF
    values look off by one and its BIASSEC malformed. Read them through an
    instrument plugin, not the core parser; until then such keywords are
    listed greyed out with the reason (`io::unreadableHeaderSections`).
-6. Tile pyramid, `FitsFileCache` and background loading, so large mosaics
-   (ZTF, DEIMOS at full resolution) stay interactive. *(Formerly "3c".)*
-7. Embedded Python console + PyDIP.
-8. HDF5 loader and dataset browser. *(Loader written, with MATLAB v7.3
-   MAT-files; datasets are listed flat in the HDU list. The tree dock
-   and partial reads of large datasets remain.)*
-9. Plugin SDK; histogram and cut-line plugins. *(Started early, after
-   milestone 4: SDK, loader, cut lines and histogram written; see §7.
-   Instrument, layout and processor plugin kinds follow with milestones 5
-   and 10.)*
-10. Processing graph core + executor; node editor UI.
+7. Tile pyramid for local files, `FitsFileCache` and background loading,
+   so large mosaics (ZTF, DEIMOS at full resolution) stay interactive.
+   *(Formerly "3c", then 6; the pyramid itself comes with milestone 5.)*
+8. Embedded Python console + PyDIP.
+9. HDF5 loader and dataset browser. *(Loader written, with MATLAB v7.3
+   MAT-files; datasets are listed flat in the HDU list and tables open in
+   the Table plugin. The tree dock and partial reads of large datasets
+   remain.)*
+10. Plugin SDK; histogram and cut-line plugins. *(Started early, after
+   milestone 4: SDK, loader, cut lines and histogram written, then the
+   FFT, Table, Overscan and SpaceNavigator plugins; see §7. Instrument,
+   layout and processor plugin kinds follow with milestones 6 and 11.)*
+11. Processing graph core + executor; node editor UI. Overscan
+   subtraction becomes a node here.
 
 ### Milestone 2 implementation notes
 - `fv::io::FitsFile` wraps CFITSIO directly (not CCfits) and reads pixels
@@ -683,19 +809,18 @@ tests/
 - Panning is our own (CanvasView event filter), not `QwtPlotPanner`: the
   panner drags a snapshot of the canvas and only redraws on release. Ours
   updates the axes on every move and coalesces replots to one per event-loop
-  pass. Each replot redraws the visible image region; for zoomed-out large
-  images that is a full-image downscale per frame, which milestone 6's tile
-  pyramid makes cheap. Until then File ▸ Settings… can switch back to the
-  snapshot panner (`CanvasView::setLivePanning`).
+  pass. Each replot redraws the visible tiles of the pyramid level that
+  matches the zoom (milestone 5 notes), so this stays cheap for zoomed-out
+  large images. File ▸ Settings… can still switch back to the snapshot
+  panner (`CanvasView::setLivePanning`).
 - User preferences live in `fv::app::AppSettings` (QSettings, organisation
   and application "FVoyager"), edited in `SettingsDialog`.
 - The main window keeps the `FitsFile` open while it is shown; the HDU list
   dock (`fv::ui::HduList`) switches HDUs; milestone 3 added mosaic mode, with
   several HDUs as layers of one frame.
 - Rendering (`fv::renderPlane`) folds stretch + colour map into a 4096-entry
-  table; one full-resolution ARGB image per view. Level dragging re-renders
-  the whole plane (coalesced per event-loop pass); on very large detectors
-  this is the main thing milestone 6's tile pyramid fixes.
+  table. It first coloured one full-resolution ARGB image per view; since
+  milestone 5 it colours pyramid tiles, only those on screen.
 - `fvcore`/`fvui` are built with hidden symbol visibility on Linux too, so a
   missing export macro fails the Linux build instead of only Windows.
 - CFITSIO takes narrow paths: non-ANSI file names on Windows will need
@@ -710,18 +835,17 @@ tests/
 - DETSEC placement shows only DATASEC pixels (crop), so overscan/prescan
   never overlap neighbouring outputs. Binning (DETSEC longer than DATASEC)
   scales the layer.
-- Each layer is rendered to its own ARGB image (`flipY = false`: image row
-  = data row) and drawn by an `ImageLayerItem` through layer→frame→screen
-  `QTransform`s, visible pixels only. All layers are re-rendered on a level
-  change; fine for a CCD (18 Mpix), milestone 6's pyramid fixes larger
-  frames.
+- Each layer is drawn by an `ImageLayerItem` through layer→frame→screen
+  `QTransform`s (`flipY = false`: image row = data row), visible pixels
+  only. Originally every layer was re-rendered whole on a level change;
+  since milestone 5 only the visible pyramid tiles are.
 - Statistics, histograms and auto levels cover the visible layers
   (multi-plane overloads in Display.h); per-layer auto levels are an option,
   and dragging the shared levels switches it off.
 - Regions in a mosaic are grouped by name in the Regions dock (one row
   toggles e.g. every DATASEC). Regions of hidden layers stay visible.
 - All of a file's HDUs are read up front (no `FitsFileCache` yet); lazy and
-  background loading come with milestone 6.
+  background loading come with milestone 7.
 - Checked against the LSST E2V test file: 16 segments tile 4096 × 4004
   exactly (no gaps or overlaps).
 
@@ -793,6 +917,44 @@ tests/
   is refused; use `connect(ssh=...)`) and other ROI shapes (ellipse,
   polygon, line cuts).
 
+### Milestone 5 implementation notes (so far: the pyramid)
+- `fv::Pyramid` (`fv/core/Pyramid.h`): built from a `PlaneView` plus an
+  owner that keeps its data alive. Level sizes halve, rounding up, until
+  both sides fit in one 256² tile. Level 0 tiles are views of the plane
+  (native type and blank value, `cropView`); tiles of higher levels are
+  float32 with NaN for no data, computed on first use from the level below
+  (recursively; a `Downsampler` gets the finer pixels with its margin, NaN
+  outside the image) and kept in one process-wide LRU cache for all
+  pyramids (512 MB by default, `Pyramid::setCacheBudget`). Evicted tiles
+  are recomputed. Thread-safe; nothing runs in the background yet.
+- `ImageView` keeps one pyramid per layer for the current plane, built on
+  the first render from the layer's shown part and rebuilt when the crop or
+  plane changes. `CanvasLayer` carries the pyramid, its origin in the
+  layer and the display settings instead of a rendered image.
+- `ImageLayerItem::draw` uses the coarsest level whose pixels are at most
+  one screen pixel (`levelFor`), colours the visible tiles with
+  `renderPlane` into one `QCache` shared by all layers and views (keyed by
+  item and a generation that `setSource` bumps, so stale tiles age out; so
+  panning re-colours nothing) and draws each tile with the layer
+  transform, nearest-neighbour, clipped to the crop. Checked for seams at
+  tile edges on levels 0–3 and for overscan bleed at crop edges.
+- File ▸ Settings… ▸ Image Pyramid sets both budgets (QSettings
+  `pyramid/memoryMB`, default 512, and `pyramid/colouredTilesMB`, default
+  256) and can turn the pyramid off (`pyramid/enabled`,
+  `ImageView::setPyramidEnabled`, applied to every view at once): every
+  view then draws level 0 at any zoom (each screen pixel shows one data
+  pixel, nearest-neighbour, so zoomed out it aliases, as before the
+  pyramid) and the sidebar histograms read every pixel. View ▸ Show Pyramid Tiles outlines the drawn tiles with their
+  level and index (not saved). `python/examples/pyramid_demo.py` shows a
+  2048² test image (zone plate, one-pixel checkerboard, hot pixels) and
+  zooms through its four levels.
+- Timings for a 12000 × 12000 float32 plane (Xvfb): the first fitted view
+  computes the coarse levels in its paint, 0.36 s; later paints 2–6 ms; a
+  level change paints in 2.5 ms instead of re-colouring 144 Mpix (≈ 0.4 s
+  before). With the sidebar histograms read from a decimated level (factor
+  8 here, 2.25 Mpixel), a whole level change takes ≈ 25 ms instead of
+  ≈ 0.9 s (≈ 1.25 s before the pyramid).
+
 ## 12. Open items
 
 - Plugins: export the SDK as a CMake package (`find_package(FVoyager)`) for
@@ -811,6 +973,11 @@ tests/
   clipping within each row; spline models; running off the GUI thread for
   large mosaics; overscan as a processing-graph node.
 
+- Headless server: compressing tiles in transit (lz4 or zstd, negotiated
+  in Hello; until then `ssh -C`); a disk cache for pyramid levels; starting
+  a server from the viewer when none is running; interactive SSH
+  authentication (passwords, OTP) via `SSH_ASKPASS`; Windows hosts as
+  servers.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; non-rectangular ROIs; ship the Python client on PyPI.
   The SSH tunnel (`connect(ssh=...)`) is untested so far (no SSH server in
@@ -824,10 +991,18 @@ tests/
   the default per platform.
 - Bundled CPython source on Windows (Conan `cpython` recipe vs the official
   embeddable distribution).
-- Downsampling method for the pyramid (mean vs. max vs. decimation; possibly
-  selectable, since max preserves point sources).
+- Pyramid: compute tiles in background threads and draw the next coarser
+  level until they arrive (the first zoomed-out paint of a full ZTF mosaic
+  would otherwise block for seconds); an exact (every-pixel) histogram on
+  demand, and doing the same sampling in the Histogram plugin; the `median`,
+  `decimate`, `max` and `wavelet` downsamplers and the choice of method in
+  the View menu and `set_view(downsample=...)`.
+- Pyramid downsampling (§4): which wavelet first (5/3 or 9/7); window
+  size for `median` beyond the 2ⁿ block (a 3×3-overlap median is more
+  robust but larger); whether the histogram should use the chosen method's
+  level or always `mean`; per-layer rather than per-frame choice.
 - Python node execution model in graphs (GIL contention with the console).
-- PyDIP (milestone 7) adds DIPlib's bundled copy of pybind11 via
+- PyDIP (milestone 8) adds DIPlib's bundled copy of pybind11 via
   `add_subdirectory`, which will clash with the pybind11 that FVoyager fetches.
   Resolve by using DIPlib's copy, or by patching/pre-defining the targets.
 - Conan package versions in `conanfile.py` are pinned from memory; confirm

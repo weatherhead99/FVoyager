@@ -1,5 +1,7 @@
 #include "SettingsDialog.h"
 
+#include <algorithm>
+
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QColorDialog>
@@ -11,7 +13,9 @@
 #include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QLabel>
+#include <QFormLayout>
 #include <QSettings>
+#include <QSpinBox>
 #include <QVBoxLayout>
 
 namespace fv::app {
@@ -19,6 +23,9 @@ namespace fv::app {
 namespace {
 const QString kLivePanning = QStringLiteral("canvas/livePanning");
 const QString kRemoteApi = QStringLiteral("remote/enabled");
+const QString kPyramid = QStringLiteral("pyramid/enabled");
+const QString kPyramidMemory = QStringLiteral("pyramid/memoryMB");
+const QString kColouredTiles = QStringLiteral("pyramid/colouredTilesMB");
 } // namespace
 
 AppSettings AppSettings::load() {
@@ -26,6 +33,9 @@ AppSettings AppSettings::load() {
     AppSettings s;
     s.livePanning = store.value(kLivePanning, s.livePanning).toBool();
     s.remoteApi = store.value(kRemoteApi, s.remoteApi).toBool();
+    s.pyramid = store.value(kPyramid, s.pyramid).toBool();
+    s.pyramidMemoryMB = std::max(16, store.value(kPyramidMemory, s.pyramidMemoryMB).toInt());
+    s.colouredTilesMB = std::max(16, store.value(kColouredTiles, s.colouredTilesMB).toInt());
     s.background = fv::ui::ImageView::canvasBackground();
     return s;
 }
@@ -34,6 +44,9 @@ void AppSettings::save() const {
     QSettings store;
     store.setValue(kLivePanning, livePanning);
     store.setValue(kRemoteApi, remoteApi);
+    store.setValue(kPyramid, pyramid);
+    store.setValue(kPyramidMemory, pyramidMemoryMB);
+    store.setValue(kColouredTiles, colouredTilesMB);
     fv::ui::ImageView::setCanvasBackground(background);   // stores it and updates every view
 }
 
@@ -107,22 +120,64 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, QWidget* parent)
     remoteLayout->addWidget(remoteApi_);
     remoteLayout->addWidget(remoteHelp);
 
+    // Image pyramid memory (docs/DESIGN.md §4).
+    auto megabytes = [this](int value) {
+        auto* box = new QSpinBox(this);
+        box->setRange(16, 1 << 20);
+        box->setSingleStep(64);
+        box->setSuffix(tr(" MB"));
+        box->setValue(value);
+        return box;
+    };
+    pyramidMemory_ = megabytes(settings_.pyramidMemoryMB);
+    pyramidMemory_->setToolTip(tr("Zoomed-out copies of the images (all images together). When full, the "
+                                  "least recently used tiles are dropped and computed again when needed."));
+    colouredTiles_ = megabytes(settings_.colouredTilesMB);
+    colouredTiles_->setToolTip(tr("Tiles already coloured with the current levels and colour map (all "
+                                  "layers and views together), so panning back does not colour them again."));
+    pyramid_ = new QCheckBox(tr("Use the resolution pyramid"), this);
+    pyramid_->setChecked(settings_.pyramid);
+    auto* pyramidHelp = new QLabel(tr("Zoomed out, images are drawn from averaged smaller copies, and the "
+                                      "histograms beside the image read a sample of about 4 million pixels. "
+                                      "Turn off to draw and count every pixel: exact, but slow for large "
+                                      "images. Memory is only used as needed."),
+                                   this);
+    pyramidHelp->setWordWrap(true);
+    pyramidHelp->setForegroundRole(QPalette::PlaceholderText);
+
+    auto* pyramidGroup = new QGroupBox(tr("Image Pyramid"), this);
+    auto* pyramidLayout = new QVBoxLayout(pyramidGroup);
+    auto* pyramidForm = new QFormLayout;
+    pyramidForm->addRow(tr("Pyramid memory:"), pyramidMemory_);
+    pyramidForm->addRow(tr("Coloured tiles:"), colouredTiles_);
+    pyramidLayout->addWidget(pyramid_);
+    pyramidLayout->addLayout(pyramidForm);
+    pyramidMemory_->setEnabled(settings_.pyramid);
+    connect(pyramid_, &QCheckBox::toggled, pyramidMemory_, &QWidget::setEnabled);
+    pyramidLayout->addWidget(pyramidHelp);
+
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(canvasGroup);
+    layout->addWidget(pyramidGroup);
     layout->addWidget(remoteGroup);
     layout->addStretch(1);
     layout->addWidget(buttons);
-    resize(420, sizeHint().height());
+    // Wrapped help texts need their height at the dialog's width.
+    constexpr int width = 460;
+    resize(width, layout->hasHeightForWidth() ? layout->totalHeightForWidth(width) : sizeHint().height());
 }
 
 AppSettings SettingsDialog::settings() const {
     AppSettings s = settings_;
     s.livePanning = livePanning_->isChecked();
     s.remoteApi = remoteApi_->isChecked();
+    s.pyramid = pyramid_->isChecked();
+    s.pyramidMemoryMB = pyramidMemory_->value();
+    s.colouredTilesMB = colouredTiles_->value();
     s.background.mode = backgroundColorMap_->isChecked() ? fv::ui::CanvasBackground::Mode::ColorMapLow
                                                          : fv::ui::CanvasBackground::Mode::Color;
     s.background.color = color_;

@@ -111,7 +111,7 @@ void CanvasView::setLayers(const std::vector<CanvasLayer>& layers, bool resetVie
     for (std::size_t i = 0; i < layers.size(); ++i) {
         ImageLayerItem* item = layers_[i];
         item->setZ(static_cast<double>(i) * 1e-3);   // below the regions (z = 10), in order
-        item->setImage(layers[i].image);
+        item->setSource(layers[i].pyramid, layers[i].origin, layers[i].settings);
         item->setPlacement(layers[i].toFrame, layers[i].clip);
         item->setVisible(layers[i].visible);
     }
@@ -287,7 +287,7 @@ void CanvasView::clearImage() {
 QRectF CanvasView::layersBounds() const {
     QRectF bounds;
     for (const ImageLayerItem* item : layers_) {
-        if (!item->isVisible() || item->image().isNull()) continue;
+        if (!item->isVisible() || !item->hasImage()) continue;
         bounds = bounds.isNull() ? item->boundingRect() : bounds.united(item->boundingRect());
     }
     return bounds;

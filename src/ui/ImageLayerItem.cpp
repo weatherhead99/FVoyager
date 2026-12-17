@@ -1,10 +1,12 @@
 #include "fv/ui/ImageLayerItem.h"
 
+#include <QCache>
 #include <QPainter>
 #include <qwt_scale_map.h>
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace fv::ui {
 
@@ -17,20 +19,80 @@ QTransform frameToScreen(const QwtScaleMap& xMap, const QwtScaleMap& yMap) {
     return QTransform(sx, 0.0, 0.0, sy, xMap.p1() - xMap.s1() * sx, yMap.p1() - yMap.s1() * sy);
 }
 
+/// A coloured tile in the shared cache.
+struct TileKey {
+    quint64 item;
+    quint64 generation;
+    std::size_t level, tx, ty;
+    bool operator==(const TileKey&) const = default;
+};
+
+size_t qHash(const TileKey& k, size_t seed = 0) {
+    return qHashMulti(seed, k.item, k.generation, k.level, k.tx, k.ty);
+}
+
+/// Coloured tiles of every layer item; cost in KiB.
+QCache<TileKey, QImage>& tileCache() {
+    static QCache<TileKey, QImage> cache(256 * 1024);
+    return cache;
+}
+
+quint64 nextSerial = 1;
+bool showTileOutlines = false;
+bool usePyramidLevels = true;
+
 } // namespace
 
-ImageLayerItem::ImageLayerItem() : QwtPlotItem(QStringLiteral("image")) {
+ImageLayerItem::ImageLayerItem() : QwtPlotItem(QStringLiteral("image")), serial_(nextSerial++) {
     setItemAttribute(QwtPlotItem::AutoScale, true);
     setZ(0.0);
+}
+
+ImageLayerItem::~ImageLayerItem() {
+    QCache<TileKey, QImage>& cache = tileCache();
+    for (const TileKey& key : cache.keys())
+        if (key.item == serial_) cache.remove(key);
+}
+
+void ImageLayerItem::setTileCacheBudget(std::size_t bytes) {
+    tileCache().setMaxCost(static_cast<qsizetype>(std::max<std::size_t>(1, bytes / 1024)));
+}
+
+std::size_t ImageLayerItem::tileCacheBudget() {
+    return static_cast<std::size_t>(tileCache().maxCost()) * 1024;
+}
+
+void ImageLayerItem::setShowTiles(bool show) {
+    showTileOutlines = show;
+}
+
+bool ImageLayerItem::showTiles() {
+    return showTileOutlines;
+}
+
+void ImageLayerItem::setUsePyramid(bool use) {
+    usePyramidLevels = use;
+}
+
+bool ImageLayerItem::usePyramid() {
+    return usePyramidLevels;
 }
 
 int ImageLayerItem::rtti() const {
     return QwtPlotItem::Rtti_PlotUserItem + 1;
 }
 
-void ImageLayerItem::setImage(const QImage& image) {
-    image_ = image;
+void ImageLayerItem::setSource(std::shared_ptr<const fv::Pyramid> pyramid, QPoint origin,
+                               const fv::DisplaySettings& settings) {
+    pyramid_ = std::move(pyramid);
+    origin_ = origin;
+    settings_ = settings;
+    ++generation_;   // this item's cached tiles are stale; they age out of the cache
     itemChanged();
+}
+
+bool ImageLayerItem::hasImage() const {
+    return pyramid_ && pyramid_->base().valid();
 }
 
 void ImageLayerItem::setPlacement(const QTransform& toFrame, const QRectF& clip) {
@@ -40,48 +102,111 @@ void ImageLayerItem::setPlacement(const QTransform& toFrame, const QRectF& clip)
 }
 
 QRectF ImageLayerItem::clipRect() const {
-    const QRectF whole(-0.5, -0.5, image_.width(), image_.height());
+    if (!hasImage()) return {};
+    const fv::PlaneView& base = pyramid_->base();
+    const QRectF whole(origin_.x() - 0.5, origin_.y() - 0.5, static_cast<double>(base.width),
+                       static_cast<double>(base.height));
     return clip_.isEmpty() ? whole : clip_.intersected(whole);
 }
 
 QRectF ImageLayerItem::boundingRect() const {
-    if (image_.isNull()) return QRectF(1.0, 1.0, -2.0, -2.0);   // Qwt's "invalid" rect
+    if (!hasImage()) return QRectF(1.0, 1.0, -2.0, -2.0);   // Qwt's "invalid" rect
     return toFrame_.mapRect(clipRect());
+}
+
+std::size_t ImageLayerItem::levelFor(double screenPerPixel, std::size_t levelCount) {
+    if (levelCount == 0 || !(screenPerPixel > 0.0) || screenPerPixel >= 1.0) return 0;
+    // The coarsest level whose pixels are still at most one screen pixel.
+    const double level = std::floor(std::log2(1.0 / screenPerPixel) + 1e-9);
+    return std::min(static_cast<std::size_t>(level), levelCount - 1);
+}
+
+QImage ImageLayerItem::tileImage(std::size_t level, std::size_t tx, std::size_t ty) const {
+    const TileKey key{serial_, generation_, level, tx, ty};
+    QCache<TileKey, QImage>& cache = tileCache();
+    if (const QImage* cached = cache.object(key)) return *cached;
+    std::shared_ptr<const fv::PyramidTile> keep;
+    const fv::PlaneView view = pyramid_->tileView(level, tx, ty, keep);
+    auto* image = new QImage(static_cast<int>(view.width), static_cast<int>(view.height), QImage::Format_ARGB32);
+    // Row y = data row y: the layer transform puts y = 0 at the bottom.
+    fv::renderPlane(view, settings_, reinterpret_cast<std::uint32_t*>(image->bits()),
+                    static_cast<std::size_t>(image->bytesPerLine() / 4), /*flipY=*/false);
+    const QImage result = *image;
+    cache.insert(key, image, std::max<qsizetype>(1, image->sizeInBytes() / 1024));
+    return result;
 }
 
 void ImageLayerItem::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
                           const QRectF& canvasRect) const {
-    if (image_.isNull() || xMap.s1() == xMap.s2() || yMap.s1() == yMap.s2()) return;
+    if (!hasImage() || xMap.s1() == xMap.s2() || yMap.s1() == yMap.s2()) return;
 
     const QTransform layerToScreen = toFrame_ * frameToScreen(xMap, yMap);   // toFrame first
     bool invertible = false;
     const QTransform screenToLayer = layerToScreen.inverted(&invertible);
     if (!invertible) return;
 
-    // Whole pixels of the clip area that are on screen.
-    const QRectF visible = screenToLayer.mapRect(canvasRect).intersected(clipRect());
+    const QRectF clip = clipRect();
+    const QRectF visible = screenToLayer.mapRect(canvasRect).intersected(clip);
     if (visible.isEmpty()) return;
-    const int w = image_.width();
-    const int h = image_.height();
-    // The tolerance keeps rounding error at a clip edge (e.g. 521.5000001)
-    // from pulling in the neighbouring overscan column.
-    constexpr double eps = 1e-6;
-    const int x0 = std::clamp(static_cast<int>(std::floor(visible.left() + 0.5 + eps)), 0, w);
-    const int x1 = std::clamp(static_cast<int>(std::ceil(visible.right() + 0.5 - eps)), 0, w);
-    const int y0 = std::clamp(static_cast<int>(std::floor(visible.top() + 0.5 + eps)), 0, h);
-    const int y1 = std::clamp(static_cast<int>(std::ceil(visible.bottom() + 0.5 - eps)), 0, h);
-    if (x1 <= x0 || y1 <= y0) return;
 
-    // Image row y is data row y, so source and target rects correspond
-    // directly in layer coordinates; the transform does the flips.
-    const QRect source(x0, y0, x1 - x0, y1 - y0);
-    const QRectF target(x0 - 0.5, y0 - 0.5, x1 - x0, y1 - y0);
+    const fv::Pyramid& p = *pyramid_;
+    const std::size_t level =
+        usePyramidLevels ? levelFor(std::sqrt(std::abs(layerToScreen.determinant())), p.levelCount()) : 0;
+    const double f = static_cast<double>(fv::Pyramid::scale(level));
+    const auto T = static_cast<std::ptrdiff_t>(fv::Pyramid::kTileSize);
+
+    // Level pixels on screen: level pixel i covers layer
+    // [origin + i f - 0.5, origin + (i + 1) f - 0.5].
+    auto range = [&](double low, double high, double origin, std::size_t size) {
+        const auto n = static_cast<std::ptrdiff_t>(size);
+        const auto a = std::clamp(static_cast<std::ptrdiff_t>(std::floor((low - origin + 0.5) / f)), std::ptrdiff_t{0}, n);
+        const auto b = std::clamp(static_cast<std::ptrdiff_t>(std::ceil((high - origin + 0.5) / f)), std::ptrdiff_t{0}, n);
+        return std::pair{a, b};
+    };
+    const double ox = origin_.x();
+    const double oy = origin_.y();
+    const auto [x0, x1] = range(visible.left(), visible.right(), ox, p.width(level));
+    const auto [y0, y1] = range(visible.top(), visible.bottom(), oy, p.height(level));
+    if (x1 <= x0 || y1 <= y0) return;
 
     painter->save();
     painter->setRenderHint(QPainter::SmoothPixmapTransform, false);
     painter->setWorldTransform(layerToScreen, /*combine=*/true);
-    painter->drawImage(target, image_, source);
+    // Edge pixels of coarse levels reach past a clip edge (e.g. DATASEC).
+    painter->setClipRect(clip, Qt::IntersectClip);
+    struct Outline {
+        QRectF rect;   // screen
+        QString label;
+    };
+    std::vector<Outline> outlines;
+    for (std::ptrdiff_t ty = y0 / T; ty <= (y1 - 1) / T; ++ty) {
+        for (std::ptrdiff_t tx = x0 / T; tx <= (x1 - 1) / T; ++tx) {
+            const QImage image = tileImage(level, static_cast<std::size_t>(tx), static_cast<std::size_t>(ty));
+            const QRectF target(ox + static_cast<double>(tx * T) * f - 0.5, oy + static_cast<double>(ty * T) * f - 0.5,
+                                image.width() * f, image.height() * f);
+            painter->drawImage(target, image);
+            if (showTileOutlines)
+                outlines.push_back({layerToScreen.mapRect(target),
+                                    QStringLiteral("L%1 (%2, %3)").arg(level).arg(tx).arg(ty)});
+        }
+    }
     painter->restore();
+
+    if (!outlines.empty()) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, false);
+        for (const Outline& o : outlines) {
+            painter->setPen(QPen(QColor(255, 200, 0), 0));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRect(o.rect);
+            const QRectF text = o.rect.adjusted(4, 4, -4, -4);
+            painter->setPen(Qt::black);
+            painter->drawText(text.translated(1, 1), Qt::AlignLeft | Qt::AlignTop, o.label);
+            painter->setPen(QColor(255, 200, 0));
+            painter->drawText(text, Qt::AlignLeft | Qt::AlignTop, o.label);
+        }
+        painter->restore();
+    }
 }
 
 } // namespace fv::ui

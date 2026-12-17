@@ -21,6 +21,7 @@ add_library(fvcore SHARED
   include/fv/core/Analysis.h
   include/fv/core/Fourier.h
   include/fv/core/Overscan.h
+  include/fv/core/Pyramid.h
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
@@ -50,6 +51,7 @@ add_library(fvcore SHARED
   Analysis.cpp
   Fourier.cpp
   Overscan.cpp
+  Pyramid.cpp
   io/FitsCommon.h
   io/FitsFile.cpp
   io/FitsTable.cpp

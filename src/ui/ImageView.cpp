@@ -1,5 +1,7 @@
 #include "fv/ui/ImageView.h"
 
+#include "fv/ui/ImageLayerItem.h"
+
 #include "fv/core/Display.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/HistogramLUTWidget.h"
@@ -23,6 +25,9 @@ namespace {
 constexpr std::size_t kHistogramBins = 256;
 constexpr std::size_t kStretchedBins = 128;
 constexpr std::size_t kStretchedSamples = 250'000;   // while levels are dragged; 0 = every pixel
+// The sidebar histograms read a decimated pyramid level (a regular sample)
+// of about this many pixels; smaller images are read whole.
+constexpr std::size_t kHistogramSamples = 4'000'000;
 
 QTransform toQTransform(const fv::Affine2D& t) {
     // QTransform: x' = m11 x + m21 y + dx,  y' = m12 x + m22 y + dy.
@@ -57,6 +62,25 @@ CanvasBackground& currentBackground() {
 } // namespace
 
 CanvasBackground ImageView::canvasBackground() { return currentBackground(); }
+
+namespace {
+bool usePyramid = true;
+} // namespace
+
+bool ImageView::pyramidEnabled() { return usePyramid; }
+
+void ImageView::setPyramidEnabled(bool enabled) {
+    if (enabled == usePyramid) return;
+    usePyramid = enabled;
+    ImageLayerItem::setUsePyramid(enabled);
+    for (ImageView* v : instances()) {
+        if (v->frame_.empty()) continue;
+        v->updateHistogram();
+        v->stretchedDirty_ = true;
+        v->updateStretchedHistogram();
+        v->canvas_->replot();
+    }
+}
 
 void ImageView::setCanvasBackground(const CanvasBackground& background) {
     if (background == currentBackground()) return;
@@ -164,6 +188,7 @@ void ImageView::setFrame(fv::Frame frame, bool resetView) {
     frame_ = std::move(frame);
     plane_ = 0;
     views_.clear();
+    pyramids_.clear();
     layerLevels_.clear();
     stretchedDirty_ = true;
     if (frame_.empty()) {
@@ -262,8 +287,10 @@ void ImageView::setPlane(std::size_t plane) {
 
 void ImageView::showPlane(bool resetView, bool resetLevels) {
     views_.clear();
+    pyramids_.clear();
     for (const fv::Layer& layer : frame_.layers())
         views_.push_back(layer.document ? fv::planeView(*layer.document, plane_) : fv::PlaneView{});
+    pyramids_.resize(views_.size());
     planeLabel_->setText(tr("%1 / %2").arg(plane_ + 1).arg(frame_.planeCount()));
     if (resetLevels || layerLevels_.size() != views_.size()) computeAutoLevels(fv::AutoLevelMode::Percentile);
     updateHistogram();
@@ -291,8 +318,12 @@ std::vector<fv::PlaneView> ImageView::visibleViews() const {
     return out;
 }
 
+std::vector<fv::PlaneView> ImageView::histogramViews() const {
+    return fv::sampledViews(visibleViews(), usePyramid ? kHistogramSamples : 0);   // 0: every pixel
+}
+
 void ImageView::updateHistogram() {
-    const std::vector<fv::PlaneView> views = visibleViews();
+    const std::vector<fv::PlaneView> views = histogramViews();
     const fv::PlaneStats stats = fv::planeStats(views);
     if (stats.validCount == 0) {
         lut_->clearHistogram();
@@ -305,7 +336,7 @@ void ImageView::updateHistogram() {
 void ImageView::updateDetailHistogram() {
     const auto range = lut_->zoomRange();
     if (!range) return;
-    const std::vector<fv::PlaneView> views = visibleViews();
+    const std::vector<fv::PlaneView> views = histogramViews();
     const fv::PlaneStats stats = fv::planeStats(views);
     const double low = std::max(range->first, stats.min);
     const double high = std::min(range->second, stats.max);
@@ -333,7 +364,9 @@ void ImageView::updateStretchedHistogram(bool sampled) {
         if (!frame_.layers()[i].visible || !views_[i].valid() || totalPixels == 0) continue;
         const double share = static_cast<double>(views_[i].pixelCount()) / static_cast<double>(totalPixels);
         const std::size_t budget =
-            sampled ? std::max<std::size_t>(1, static_cast<std::size_t>(share * kStretchedSamples)) : 0;
+            sampled      ? std::max<std::size_t>(1, static_cast<std::size_t>(share * kStretchedSamples))
+            : usePyramid ? std::max<std::size_t>(1, static_cast<std::size_t>(share * kHistogramSamples))
+                         : 0;   // every pixel
         const fv::Levels levels = perLayerLevels_ ? layerLevels_[i] : settings_.levels;
         sum.add(fv::computeStretchedHistogram(views_[i], levels, settings_.stretch, kStretchedBins, budget));
     }
@@ -359,15 +392,21 @@ void ImageView::render(bool resetView) {
         CanvasLayer out;
         out.visible = layer.visible && views_[i].valid();
         out.toFrame = toQTransform(layer.toFrame);
-        out.clip = toQRectF(fv::pixelEdges(layer.shownPixels()));
+        const fv::PixelRect shown = layer.shownPixels();
+        out.clip = toQRectF(fv::pixelEdges(shown));
+        out.visible = out.visible && !shown.empty();
         if (out.visible) {
-            fv::DisplaySettings settings = settings_;
-            if (perLayerLevels_ && i < layerLevels_.size()) settings.levels = layerLevels_[i];
-            const fv::PlaneView& view = views_[i];
-            out.image = QImage(static_cast<int>(view.width), static_cast<int>(view.height), QImage::Format_ARGB32);
-            // Row y = data row y: the canvas transform puts y = 0 at the bottom.
-            fv::renderPlane(view, settings, reinterpret_cast<std::uint32_t*>(out.image.bits()),
-                            static_cast<std::size_t>(out.image.bytesPerLine() / 4), /*flipY=*/false);
+            LayerPyramid& lp = pyramids_[i];
+            if (!lp.pyramid || lp.shown != shown) {
+                const fv::PlaneView part =
+                    fv::cropView(views_[i], static_cast<std::size_t>(shown.x0), static_cast<std::size_t>(shown.y0),
+                                 static_cast<std::size_t>(shown.width()), static_cast<std::size_t>(shown.height()));
+                lp = {std::make_shared<const fv::Pyramid>(part, layer.document), shown};
+            }
+            out.pyramid = lp.pyramid;
+            out.origin = QPoint(static_cast<int>(shown.x0), static_cast<int>(shown.y0));
+            out.settings = settings_;
+            if (perLayerLevels_ && i < layerLevels_.size()) out.settings.levels = layerLevels_[i];
         }
         layers.push_back(std::move(out));
     }

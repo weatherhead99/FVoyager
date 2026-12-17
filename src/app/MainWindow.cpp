@@ -12,6 +12,7 @@
 #include "fv/ui/BuildInfo.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/HduList.h"
+#include "fv/ui/ImageLayerItem.h"
 #include "fv/ui/ImageView.h"
 #include "fv/ui/LayerPanel.h"
 #include "fv/ui/MetadataTable.h"
@@ -346,6 +347,13 @@ void MainWindow::createMenus() {
     QMenu* view = viewMenu_ = menuBar()->addMenu(tr("&View"));
     QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+    QAction* showTiles = view->addAction(tr("Show Pyramid &Tiles"));
+    showTiles->setCheckable(true);
+    showTiles->setToolTip(tr("Outline the tiles drawn, labelled with their pyramid level (L0 = full resolution)"));
+    connect(showTiles, &QAction::toggled, this, [this](bool on) {
+        ui::ImageLayerItem::setShowTiles(on);
+        imageView_->canvas()->replot();
+    });
     view->addSeparator();
     mosaicAction_ = view->addAction(tr("Show All HDUs as &Mosaic"));
     mosaicAction_->setCheckable(true);
@@ -388,7 +396,7 @@ void MainWindow::createMenus() {
 }
 
 void MainWindow::showOpenDialog(bool asMosaic) {
-    // Milestone 5: several files per mosaic (multi-selection + grouping).
+    // Milestone 6: several files per mosaic (multi-selection + grouping).
     const QString path = QFileDialog::getOpenFileName(
         this, asMosaic ? tr("Open file as mosaic") : tr("Open file"), lastDirectory_,
         tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy *.h5 *.hdf5 *.he5 *.nxs *.mat);;"
@@ -683,7 +691,7 @@ void MainWindow::dropEvent(QDropEvent* event) {
     for (const QUrl& url : event->mimeData()->urls()) {
         if (url.isLocalFile()) {
             openFile(url.toLocalFile());
-            break;   // one file per window for now; multi-file mosaics in milestone 5
+            break;   // one file per window for now; multi-file mosaics in milestone 6
         }
     }
 }
@@ -698,6 +706,9 @@ void MainWindow::showSettings() {
 
 void MainWindow::applySettings() {
     imageView_->canvas()->setLivePanning(settings_.livePanning);
+    ui::ImageView::setPyramidEnabled(settings_.pyramid);
+    fv::Pyramid::setCacheBudget(static_cast<std::size_t>(settings_.pyramidMemoryMB) << 20);
+    ui::ImageLayerItem::setTileCacheBudget(static_cast<std::size_t>(settings_.colouredTilesMB) << 20);
     applyRemoteEnabled();
 }
 

@@ -1,6 +1,6 @@
 #pragma once
 // Building mosaic frames from FITS files (milestone 3: the image HDUs of
-// one file; multi-file grouping follows in milestone 5).
+// one file; multi-file grouping follows in milestone 6).
 
 #include "fv/core/Frame.h"
 #include "fv/core/Layout.h"

@@ -23,6 +23,10 @@ target_link_libraries(test_overscan PRIVATE fv::core fv::warnings)
 add_test(NAME core.overscan COMMAND test_overscan)
 
 # Trimming frames by regions (show only / cut off).
+add_executable(test_pyramid test_pyramid.cpp testing.h)
+target_link_libraries(test_pyramid PRIVATE fv::core fv::warnings)
+add_test(NAME core.pyramid COMMAND test_pyramid)
+
 add_executable(test_trim test_trim.cpp testing.h)
 target_link_libraries(test_trim PRIVATE fv::core fv::warnings)
 add_test(NAME core.trim COMMAND test_trim)

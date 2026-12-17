@@ -1,7 +1,7 @@
 #pragma once
 // Placement of layers in a frame (docs/DESIGN.md §3, "Mosaics"). Only
 // instrument-neutral layouts live here; instrument layouts plug in from
-// outside the core (JSON descriptions or plugins, milestone 5).
+// outside the core (JSON descriptions or plugins, milestone 6).
 
 #include "fv/core/Geometry.h"
 #include "fv/core/Metadata.h"

@@ -1,14 +1,18 @@
 #pragma once
 
+#include "fv/core/Pyramid.h"
 #include "fv/core/Region.h"
+#include "fv/core/Render.h"
 #include "fv/ui/export.h"
 #include "fv/ui/plugin/CanvasTool.h"
 
 #include <QImage>
+#include <QPoint>
 #include <QPointF>
 #include <QPointer>
 #include <QRectF>
 #include <QTransform>
+#include <memory>
 #include <optional>
 #include <vector>
 #include <qwt_plot.h>
@@ -30,10 +34,13 @@ enum class NavigationMode {
     RightDragZoom,   ///< also: right-drag zooms about the press point (right/up = in)
 };
 
-/// One rendered layer for the canvas (see ImageLayerItem for conventions:
-/// image row y = data row y; clip in layer data coordinates, empty = all).
+/// One layer for the canvas: its pyramid and colouring (see ImageLayerItem
+/// for conventions; clip in layer data coordinates, empty = all). The
+/// pyramid covers the layer's pixels from `origin` on (its shown part).
 struct CanvasLayer {
-    QImage image;
+    std::shared_ptr<const fv::Pyramid> pyramid;
+    QPoint origin;
+    fv::DisplaySettings settings;
     QTransform toFrame;
     QRectF clip;
     bool visible = true;

@@ -3,6 +3,8 @@
 #include "PlaneAccess.h"
 #include "fv/core/ImageDocument.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <stdexcept>
 
 namespace fv {
@@ -30,6 +32,47 @@ PlaneView planeView(const ImageDocument& doc, std::size_t plane) {
     view.strideY = nd >= 2 ? img.Stride(1) : 0;
     view.blank = doc.blankValue();
     return view;
+}
+
+PlaneView cropView(const PlaneView& view, std::size_t x0, std::size_t y0, std::size_t w, std::size_t h) {
+    PlaneView out = view;
+    x0 = std::min(x0, view.width);
+    y0 = std::min(y0, view.height);
+    out.width = std::min(w, view.width - x0);
+    out.height = std::min(h, view.height - y0);
+    if (out.width == 0 || out.height == 0) {
+        out.data = nullptr;
+        return out;
+    }
+    const auto offset = static_cast<std::ptrdiff_t>(x0) * view.strideX + static_cast<std::ptrdiff_t>(y0) * view.strideY;
+    out.data = static_cast<const std::uint8_t*>(view.data) + offset * static_cast<std::ptrdiff_t>(view.type.SizeOf());
+    return out;
+}
+
+PlaneView decimatedView(const PlaneView& view, std::size_t factor) {
+    if (factor <= 1 || !view.valid()) return view;
+    PlaneView out = view;
+    out.width = (view.width + factor - 1) / factor;
+    out.height = (view.height + factor - 1) / factor;
+    out.strideX = view.strideX * static_cast<std::ptrdiff_t>(factor);
+    out.strideY = view.strideY * static_cast<std::ptrdiff_t>(factor);
+    return out;
+}
+
+std::vector<PlaneView> sampledViews(const std::vector<PlaneView>& views, std::size_t maxPixels, std::size_t* factor) {
+    auto pixelsAt = [&](std::size_t f) {
+        std::size_t total = 0;
+        for (const PlaneView& v : views)
+            if (v.valid()) total += ((v.width + f - 1) / f) * ((v.height + f - 1) / f);
+        return total;
+    };
+    std::size_t f = 1;
+    while (maxPixels > 0 && pixelsAt(f) > maxPixels && f < (std::size_t{1} << 30)) f *= 2;
+    if (factor) *factor = f;
+    std::vector<PlaneView> out;
+    out.reserve(views.size());
+    for (const PlaneView& v : views) out.push_back(decimatedView(v, f));
+    return out;
 }
 
 std::optional<double> sampleAt(const PlaneView& view, std::size_t x, std::size_t y) {

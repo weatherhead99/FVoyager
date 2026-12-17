@@ -3,14 +3,15 @@
 Image viewer for FITS, HDF5 and live data from Python/Jupyter, built on Qt 6,
 Qwt and DIPlib. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
-Status: milestone 4 (Python client). FVoyager opens FITS images
+Status: milestones 1–4 (up to the Python client), plus plugins. FVoyager opens FITS images
 (including multi-extension, gzip- and tile-compressed files and cubes),
 HDF5 files, MATLAB v7.3 MAT-files and NumPy `.npy` arrays,
 shows a file's HDUs side by side as a mosaic, and displays them with a
 pyqtgraph-style histogram and colour-map panel. Python scripts and Jupyter
 notebooks can show numpy arrays in a running viewer and read data and
 regions back. Rectangular ROIs can be drawn, edited and measured, in the
-viewer or from Python. Next: multi-file mosaics (milestone 5). `--version` and
+viewer or from Python. Next: a headless server, so a viewer can pull data that lives on
+another host over SSH (milestone 5). `--version` and
 `--self-test` check that every dependency is wired up.
 
 ## Using it

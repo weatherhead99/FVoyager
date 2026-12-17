@@ -3,6 +3,7 @@
 #include "fv/core/Frame.h"
 #include "fv/core/ImageDocument.h"
 #include "fv/core/ImagePlane.h"
+#include "fv/core/Pyramid.h"
 #include "fv/core/Render.h"
 #include "fv/ui/export.h"
 
@@ -50,6 +51,13 @@ public:
     /// views at once.
     static CanvasBackground canvasBackground();
     static void setCanvasBackground(const CanvasBackground& background);
+
+    /// The resolution pyramid (on by default): zoomed-out views drawn from
+    /// coarser levels and sidebar histograms from a decimated sample. Off,
+    /// every view draws full-resolution pixels and histograms read every
+    /// pixel (exact, slower on large images). Updates all views at once.
+    static bool pyramidEnabled();
+    static void setPyramidEnabled(bool enabled);
 
     /// Simple mode: shows one document (first plane, auto levels). The view
     /// is fitted unless resetView is false (e.g. when switching between
@@ -110,8 +118,11 @@ private:
     /// Recomputes the stretched histogram if levels, stretch or plane changed,
     /// or if the shown one was sampled and `sampled` is false. Sampled is
     /// cheap enough to redo on every move while levels are dragged; the rest
-    /// use every pixel so narrow levels do not leave the bins sparse.
+    /// use a larger sample (every pixel of images up to ~4 Mpixel), so
+    /// narrow levels do not leave the bins sparse.
     void updateStretchedHistogram(bool sampled = false);
+    /// The visible layers' planes, decimated for the sidebar histograms.
+    std::vector<fv::PlaneView> histogramViews() const;
     void scheduleRender();
     void render(bool resetView);
     void describePixel(QPointF position);
@@ -124,6 +135,12 @@ private:
 
     fv::Frame frame_;
     std::vector<fv::PlaneView> views_;   // one per layer, current plane
+    // One per layer: the current plane's shown part (crop), built on first render.
+    struct LayerPyramid {
+        std::shared_ptr<const fv::Pyramid> pyramid;
+        fv::PixelRect shown;
+    };
+    std::vector<LayerPyramid> pyramids_;
     std::size_t plane_ = 0;
     fv::DisplaySettings settings_;       // shared levels, stretch, colour map
     bool perLayerLevels_ = false;
