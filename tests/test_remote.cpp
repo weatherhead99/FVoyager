@@ -1462,7 +1462,7 @@ void testFiles() {
     fs::create_directories(dir / "outside");
     writeNpy(root / "night1" / "img.npy", 3, 4);
     writeNpy(dir / "outside" / "secret.npy", 2, 2);
-    std::ofstream(root / "notes.txt") << "not an image\n";
+    std::ofstream(root / "notes.txt", std::ios::binary) << "not an image\n";   // 13 bytes: no \r\n on Windows
     std::ofstream(root / ".hidden") << "x";
     std::error_code ec;
     fs::create_directory_symlink(dir / "outside", root / "escape", ec);   // may be refused (Windows)
