@@ -261,4 +261,29 @@ void RemoteTileSource::request(std::vector<TileIndex> tiles, std::function<void(
     s.wake.notify_all();
 }
 
+RemoteLayerPixels::RemoteLayerPixels(std::shared_ptr<TileFetcher> fetcher, std::string server, std::string target,
+                                     LayerInfo layer, std::string downsample)
+    : fetcher_(std::move(fetcher)), server_(std::move(server)), target_(std::move(target)), layer_(std::move(layer)),
+      downsample_(std::move(downsample)) {}
+
+std::string RemoteLayerPixels::displayName() const {
+    std::string name = server_ + ":" + target_;
+    if (!layer_.name.empty()) name += "/" + layer_.name;
+    return name;
+}
+
+std::shared_ptr<const TileSource> RemoteLayerPixels::tiles(std::size_t plane) const {
+    return std::make_shared<const RemoteTileSource>(fetcher_, target_, layer_, plane, downsample_);
+}
+
+Layer RemoteLayerPixels::makeLayer(std::shared_ptr<TileFetcher> fetcher, const std::string& server,
+                                   const std::string& target, const LayerInfo& layer) {
+    Layer out;
+    out.name = layer.name;
+    out.toFrame = layer.toFrame;
+    out.crop = layer.crop;
+    out.remote = std::make_shared<const RemoteLayerPixels>(std::move(fetcher), server, target, layer);
+    return out;
+}
+
 } // namespace fv::remote

@@ -9,9 +9,14 @@
 #include "fv/core/remote/RemoteApi.h"
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QRectF>
+#include <QSet>
+#include <QString>
 
+#include <map>
 #include <memory>
+#include <string>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -51,6 +56,8 @@ struct TargetDisplay;
 namespace fv::app {
 
 class RemoteController;
+class ServerConnection;
+class ServerPanel;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -122,6 +129,16 @@ private:
     void updateTargetList();
     void updateRemoteStatus();
 
+    // Servers the window pulls from (docs/DESIGN.md §8, Headless server): a
+    // server's target is shown as a remote target named "host:server/target"
+    // (a mirror) whose layers fetch tiles as they are drawn.
+    void openServerTarget(ServerConnection* connection, const QString& target);
+    void serverTargetChanged(ServerConnection* connection, const QString& target, remote::TargetEvent event);
+    /// Refetches the geometry of mirrors that changed on their servers.
+    void refreshMirrors();
+    /// Closes the mirrors of a connection that is going away.
+    void closeMirrors(ServerConnection* connection);
+
     // The open file stays open while remote targets are shown, listed first
     // in the Remote Targets panel; picking it there shows it again as it was.
     /// The window shows the open file (not a remote target).
@@ -178,8 +195,9 @@ private:
     std::vector<fv::Region> baseRegions_;   // the file's header/frame sections
     // Trimming by regions, kept while browsing HDUs, mosaics and targets.
     std::vector<fv::Trim> trims_;
-    // Crops of the layers shown before trimming, by document (new documents: taken from the frame).
-    std::vector<std::pair<const fv::ImageDocument*, std::optional<fv::PixelRect>>> trimBase_;
+    // Crops of the layers shown before trimming, by document or remote pixels
+    // (new ones: taken from the frame).
+    std::vector<std::pair<const void*, std::optional<fv::PixelRect>>> trimBase_;
     std::vector<io::UnreadableSection> baseUnreadable_;   // its *SEC keywords that cannot be drawn
     QAction* mosaicAction_ = nullptr;
     QAction* nextHduAction_ = nullptr;
@@ -188,6 +206,14 @@ private:
     QDockWidget* targetDock_ = nullptr;
     QLabel* remoteStatus_ = nullptr;
     RemoteController* remote_ = nullptr;
+    ServerPanel* serverPanel_ = nullptr;
+    QDockWidget* serverDock_ = nullptr;
+    struct Mirror {
+        QPointer<ServerConnection> connection;
+        std::string target;   // name on the server
+    };
+    std::map<QString, Mirror> mirrors_;   // by local target name
+    QSet<QString> staleMirrors_;          // updated on their servers, refetch pending
     QString viewerName_;          // requested with --name
     bool remoteDisabled_ = false;   // --no-remote
     bool remoteConfigured_ = false; // startRemote() was called

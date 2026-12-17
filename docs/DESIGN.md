@@ -11,8 +11,10 @@ HDF5 loader (milestone 9) and the plugin SDK with its first plugins
 (milestone 10: histogram, cut lines, FFT, tables, overscan,
 SpaceNavigator); trimming by regions is in the core. Milestone 5 (the
 headless server) is under way: the resolution pyramid, with tiles computed
-in the background, and pulling geometry and tiles over the remote API
-(`get_geometry`, `get_tiles`, `RemoteTileSource`) are written. On Windows, commit e277ef0 builds with MSVC
+in the background, pulling geometry and tiles over the remote API
+(`get_geometry`, `get_tiles`, `RemoteTileSource`), and the viewer side
+(File ▸ Connect to Server…, the SSH tunnel, the Servers dock) are written;
+`fvoyager-server` itself is not yet (any viewer or the test server serves). On Windows, commit e277ef0 builds with MSVC
 and passes ctest (checked 2026-12-17); large files in the GUI and the
 Python client have not been tried there yet. Open items are listed at the
 end.
@@ -922,7 +924,7 @@ tests/
   is refused; use `connect(ssh=...)`) and other ROI shapes (ellipse,
   polygon, line cuts).
 
-### Milestone 5 implementation notes (so far: the pyramid and remote tiles)
+### Milestone 5 implementation notes (so far: the pyramid, remote tiles, the viewer side)
 - `fv::Pyramid` (`fv/core/Pyramid.h`): built from a `PlaneView` plus an
   owner that keeps its data alive. Level sizes halve, rounding up, until
   both sides fit in one 256² tile. Level 0 tiles are views of the plane
@@ -1014,9 +1016,49 @@ tests/
   client is recreated after an error, so a late reply cannot be mistaken
   for the next one. `RemoteTileSource` is a `TileSource`, so
   `ImageLayerItem` draws it unchanged; dropping a source cancels its queue
-  and frees its tiles. Not done yet: the viewer side (Connect to Server,
-  the tunnel, the Server dock, `CanvasLayer`s from remote geometry),
-  `get_histogram`, `get_profile`, `get_pixel`, and Python access to tiles.
+  and frees its tiles.
+- Viewer side: `fv::Layer` has an optional `remote` (`fv::RemotePixels`:
+  sizes, header, the rectangle its tiles cover, and a new tile source per
+  caller and plane) instead of a document; `Frame` bounds, hit tests and
+  plane counts count such layers, and what needs local pixels (ROI
+  statistics, profiles, `TargetStore::data`) skips them. A server's target
+  is shown as a remote target of the window's own store named
+  `host:server/target` (`local:` on this computer) through
+  `TargetStore::showFrame`, so the Remote Targets list, switching, views,
+  ROIs and trims work unchanged; its layers are
+  `remote::RemoteLayerPixels` over one `TileFetcher` per connection.
+- `ImageView` draws a remote layer from its tile source, placed at the
+  server's shown rectangle and clipped to the local crop (so trims work and
+  keep the fetched tiles: sources are kept while the layer's pixels and
+  plane are the same). Histograms and auto levels use the coarsest level
+  (one tile, through a second source so the canvas's requests do not
+  cancel it): a mean level, so the histogram is narrower than the data's
+  until `get_histogram` exists. Auto levels computed before it arrives are
+  redone when it does, unless levels were set meanwhile. The cursor readout
+  shows values from level-0 tiles once they are loaded (zoomed in), else
+  "… (zoom in for values)".
+- `ServerConnection` (app): lists servers on this computer
+  (`listViewers`) or on a host by running `ssh -o BatchMode=yes host sh -c
+  '…'` with the script of `python/src/fvoyager/ssh.py`; connects directly
+  or through `ssh -N -L` for the command and event ports (local ports from
+  `RemoteClient::freeLocalPort`, ready when `hello()` answers, ≤ 15 s);
+  polls events every 200 ms. An updated target refetches its geometry
+  (coalesced, 100 ms) and its tiles as they are drawn; a removed one closes
+  its mirror. The fetcher times out after 20 s, and the Servers dock marks
+  a server "(not answering)" until requests work again, or
+  "(disconnected)" when ssh exits. Listing and connecting block the window
+  (busy cursor) while ssh runs. Connect to Server remembers ten hosts.
+- Checked in the GUI against `fvoyager-test-server` on this computer: an
+  8000 × 6000 float image (fit, zoom to level 0, values), a two-layer
+  grid mosaic, a cube's planes, an update on the server (redrawn with the
+  view and levels kept), a target closed there, Disconnect, and the server
+  killed while shown (coarser tiles stay, then "not answering"). The SSH
+  path is not tried yet: ssh to localhost was refused here (host key
+  mismatch).
+- Not done yet: `fvoyager-server` (`--root`, opening files on the server),
+  reopening a dropped tunnel, browsing the server's files in the dock,
+  `get_histogram`, `get_profile`, `get_pixel`, Python access to tiles, and
+  connecting without blocking the window.
 
 ## 12. Open items
 

@@ -8,7 +8,9 @@
 
 #include <QHBoxLayout>
 #include <QImage>
+#include <QApplication>
 #include <QLabel>
+#include <QMetaObject>
 #include <QSettings>
 #include <QSlider>
 #include <QTimer>
@@ -104,7 +106,10 @@ void ImageView::applyBackground() {
     canvas_->replot();
 }
 
-ImageView::~ImageView() { instances().removeAll(this); }
+ImageView::~ImageView() {
+    *alive_ = false;
+    instances().removeAll(this);
+}
 
 ImageView::ImageView(QWidget* parent) : QWidget(parent) {
     canvas_ = new CanvasView(this);
@@ -136,6 +141,7 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
 
     connect(lut_, &HistogramLUTWidget::levelsChanged, this, [this](fv::Levels levels) {
         settings_.levels = levels;
+        autoLevelsPending_ = false;   // the user's levels win over late overviews
         if (perLayerLevels_) {   // dragging the shared levels takes over
             perLayerLevels_ = false;
             stretchedDirty_ = true;
@@ -229,6 +235,7 @@ void ImageView::updateFrame(fv::Frame frame, bool resetLevels) {
 
 void ImageView::setLevels(fv::Levels levels) {
     settings_.levels = levels;
+    autoLevelsPending_ = false;
     lut_->setLevels(levels);
     layerLevels_.assign(views_.size(), levels);
     if (perLayerLevels_) {
@@ -286,11 +293,33 @@ void ImageView::setPlane(std::size_t plane) {
 }
 
 void ImageView::showPlane(bool resetView, bool resetLevels) {
+    // Remote layers keep their tile sources (and so their fetched tiles)
+    // while their pixels and plane stay the same, e.g. across trims.
+    std::vector<LayerPyramid> oldPyramids = std::move(pyramids_);
+    std::vector<Overview> oldOverviews = std::move(overviews_);
     views_.clear();
     pyramids_.clear();
-    for (const fv::Layer& layer : frame_.layers())
+    overviews_.clear();
+    for (const fv::Layer& layer : frame_.layers()) {
         views_.push_back(layer.document ? fv::planeView(*layer.document, plane_) : fv::PlaneView{});
-    pyramids_.resize(views_.size());
+        LayerPyramid lp;
+        Overview ov;
+        if (!layer.document && layer.remote) {
+            for (LayerPyramid& old : oldPyramids)
+                if (old.source && old.remote == layer.remote && old.plane == plane_) {
+                    lp = std::move(old);
+                    break;
+                }
+            for (Overview& old : oldOverviews)
+                if (old.source && old.remote == layer.remote && old.plane == plane_) {
+                    ov = std::move(old);
+                    break;
+                }
+        }
+        pyramids_.push_back(std::move(lp));
+        overviews_.push_back(std::move(ov));
+    }
+    requestOverviews();
     planeLabel_->setText(tr("%1 / %2").arg(plane_ + 1).arg(frame_.planeCount()));
     if (resetLevels || layerLevels_.size() != views_.size()) computeAutoLevels(fv::AutoLevelMode::Percentile);
     updateHistogram();
@@ -309,6 +338,53 @@ void ImageView::computeAutoLevels(fv::AutoLevelMode mode) {
             if (views_[i].valid()) layerLevels_[i] = fv::autoLevels(views_[i], mode);
     }
     stretchedDirty_ = true;
+    // Remote layers whose overview has not arrived: redo these levels then.
+    autoLevelsPending_ = false;
+    pendingAutoMode_ = mode;
+    for (std::size_t i = 0; i < views_.size() && i < overviews_.size(); ++i)
+        if (overviews_[i].source && frame_.layers()[i].visible && !views_[i].valid()) autoLevelsPending_ = true;
+}
+
+void ImageView::requestOverviews() {
+    for (std::size_t i = 0; i < frame_.layers().size() && i < overviews_.size(); ++i) {
+        const fv::Layer& layer = frame_.layers()[i];
+        if (layer.document || !layer.remote) continue;
+        Overview& o = overviews_[i];
+        if (!o.source) o = {layer.remote->tiles(plane_), nullptr, layer.remote, plane_};
+        // The coarsest level fits in one tile.
+        const fv::TileIndex top{o.source->levelCount() - 1, 0, 0};
+        std::shared_ptr<const void> keep;
+        const fv::PlaneView v = o.source->readyTile(top, keep);
+        if (v.valid()) {
+            views_[i] = v;
+            o.keep = std::move(keep);
+            continue;
+        }
+        o.source->request({top}, [alive = alive_, this] {
+            // On a fetcher thread: hand over to the GUI thread.
+            QMetaObject::invokeMethod(
+                qApp, [alive, this] { if (*alive) overviewArrived(); }, Qt::QueuedConnection);
+        });
+    }
+}
+
+void ImageView::overviewArrived() {
+    bool changed = false;
+    for (std::size_t i = 0; i < overviews_.size() && i < views_.size(); ++i) {
+        Overview& o = overviews_[i];
+        if (!o.source || views_[i].valid()) continue;
+        std::shared_ptr<const void> keep;
+        const fv::PlaneView v = o.source->readyTile({o.source->levelCount() - 1, 0, 0}, keep);
+        if (!v.valid()) continue;
+        views_[i] = v;
+        o.keep = std::move(keep);
+        changed = true;
+    }
+    if (!changed) return;
+    if (autoLevelsPending_) computeAutoLevels(pendingAutoMode_);
+    updateHistogram();
+    stretchedDirty_ = true;
+    scheduleRender();
 }
 
 std::vector<fv::PlaneView> ImageView::visibleViews() const {
@@ -390,21 +466,30 @@ void ImageView::render(bool resetView) {
     for (std::size_t i = 0; i < views_.size(); ++i) {
         const fv::Layer& layer = frame_.layers()[i];
         CanvasLayer out;
-        out.visible = layer.visible && views_[i].valid();
+        const bool remote = !layer.document && layer.remote;
+        out.visible = layer.visible && (remote || views_[i].valid());
         out.toFrame = toQTransform(layer.toFrame);
         const fv::PixelRect shown = layer.shownPixels();
         out.clip = toQRectF(fv::pixelEdges(shown));
         out.visible = out.visible && !shown.empty();
         if (out.visible) {
             LayerPyramid& lp = pyramids_[i];
-            if (!lp.pyramid || lp.shown != shown) {
-                const fv::PlaneView part =
-                    fv::cropView(views_[i], static_cast<std::size_t>(shown.x0), static_cast<std::size_t>(shown.y0),
-                                 static_cast<std::size_t>(shown.width()), static_cast<std::size_t>(shown.height()));
-                lp = {std::make_shared<const fv::Pyramid>(part, layer.document), shown};
+            if (remote) {
+                // The server's tiles cover its shown pixels; a local crop
+                // (trims) only clips them.
+                if (!lp.source) lp = {layer.remote->tiles(plane_), {}, layer.remote, plane_};
+                const fv::PixelRect tiled = layer.remote->tiledPixels();
+                out.origin = QPoint(static_cast<int>(tiled.x0), static_cast<int>(tiled.y0));
+            } else {
+                if (!lp.source || lp.shown != shown) {
+                    const fv::PlaneView part = fv::cropView(
+                        views_[i], static_cast<std::size_t>(shown.x0), static_cast<std::size_t>(shown.y0),
+                        static_cast<std::size_t>(shown.width()), static_cast<std::size_t>(shown.height()));
+                    lp = {std::make_shared<const fv::Pyramid>(part, layer.document), shown, nullptr, plane_};
+                }
+                out.origin = QPoint(static_cast<int>(shown.x0), static_cast<int>(shown.y0));
             }
-            out.source = lp.pyramid;
-            out.origin = QPoint(static_cast<int>(shown.x0), static_cast<int>(shown.y0));
+            out.source = lp.source;
             out.settings = settings_;
             if (perLayerLevels_ && i < layerLevels_.size()) out.settings.levels = layerLevels_[i];
         }
@@ -424,8 +509,13 @@ void ImageView::describePixel(QPointF position) {
     const fv::PlaneView& view = views_[hit->layer];
     const auto x = static_cast<std::size_t>(hit->pixelX);
     const auto y = static_cast<std::size_t>(hit->pixelY);
-    const auto value = fv::sampleAt(view, x, y);
-    const QString valueText = value ? QString::number(*value, 'g', 7) : tr("no data");
+    QString valueText;
+    if (const fv::Layer& l = frame_.layers()[hit->layer]; !l.document && l.remote) {
+        valueText = remoteValue(hit->layer, hit->pixelX, hit->pixelY);
+    } else {
+        const auto value = fv::sampleAt(view, x, y);
+        valueText = value ? QString::number(*value, 'g', 7) : tr("no data");
+    }
     // 0-based array indices, plus the 1-based FITS pixel convention.
     QString text = tr("x %1  y %2  (FITS %3, %4)   value %5")
                        .arg(x)
@@ -435,11 +525,27 @@ void ImageView::describePixel(QPointF position) {
                        .arg(valueText);
     if (frame_.layers().size() > 1) {
         const fv::Layer& layer = frame_.layers()[hit->layer];
-        text = QStringLiteral("%1 %2   ").arg(QString::fromStdString(layer.name),
-                                            QString::fromStdString(layer.source.displayName())) +
-               text;
+        const std::string where = layer.remote && !layer.document ? std::string() : layer.source.displayName();
+        text = QStringLiteral("%1 %2   ").arg(QString::fromStdString(layer.name), QString::fromStdString(where)) + text;
     }
     emit pixelInfoChanged(text);
+}
+
+QString ImageView::remoteValue(std::size_t layer, long long x, long long y) const {
+    const fv::Layer& l = frame_.layers()[layer];
+    if (layer >= pyramids_.size() || !pyramids_[layer].source) return QStringLiteral("…");
+    const fv::PixelRect tiled = l.remote->tiledPixels();
+    if (!tiled.contains(x, y)) return tr("no data");
+    const auto lx = static_cast<std::size_t>(x - tiled.x0);
+    const auto ly = static_cast<std::size_t>(y - tiled.y0);
+    constexpr std::size_t n = fv::TileSource::kTileSize;
+    std::shared_ptr<const void> keep;
+    const fv::PlaneView tile = pyramids_[layer].source->readyTile({0, lx / n, ly / n}, keep);
+    // Full-resolution values come with level-0 tiles (zoomed in); a value
+    // read from a coarser level would be a block mean, so none is shown.
+    if (!tile.valid()) return tr("… (zoom in for values)");
+    const auto value = fv::sampleAt(tile, lx % n, ly % n);
+    return value ? QString::number(*value, 'g', 7) : tr("no data");
 }
 
 } // namespace fv::ui

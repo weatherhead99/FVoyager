@@ -1,6 +1,8 @@
 #include "MainWindow.h"
 
 #include "RemoteController.h"
+#include "ServerConnection.h"
+#include "ServerPanel.h"
 
 #include "fv/core/BuildInfo.h"
 #include "fv/core/ColorMap.h"
@@ -41,6 +43,7 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QTimer>
 #include <QMenu>
 #include <QMimeData>
 #include <QScopeGuard>
@@ -169,6 +172,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(remote_, &RemoteController::fileRegionsChanged, this, [this] {
         if (fileShown()) refreshRegions();
     });
+
+    // Servers whose data is pulled as it is viewed.
+    serverPanel_ = new ServerPanel(this);
+    serverDock_ = new QDockWidget(tr("Servers"), this);
+    serverDock_->setObjectName(QStringLiteral("serverDock"));
+    serverDock_->setWidget(serverPanel_);
+    addDockWidget(Qt::LeftDockWidgetArea, serverDock_);
+    serverDock_->hide();
+    connect(serverPanel_, &ServerPanel::targetActivated, this, &MainWindow::openServerTarget);
+    connect(serverPanel_, &ServerPanel::serverTargetChanged, this, &MainWindow::serverTargetChanged);
+    connect(serverPanel_, &ServerPanel::disconnecting, this, &MainWindow::closeMirrors);
 
     // ROIs: drawn on the canvas, stored with the shown target or file, listed
     // with statistics in the ROIs dock.
@@ -321,6 +335,12 @@ void MainWindow::createMenus() {
     QAction* openMosaic = file->addAction(tr("Open &Mosaic…"), this, [this] { showOpenDialog(true); });
     openMosaic->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
     openMosaic->setToolTip(tr("Open a file with all its image HDUs placed as one mosaic"));
+    QAction* connectServer = file->addAction(tr("Connect to &Server…"), this, [this] {
+        serverDock_->show();
+        serverPanel_->connectToServer();
+    });
+    connectServer->setToolTip(tr("Browse images held by fvoyager-server or a viewer on this or another computer "
+                                 "(over SSH); tiles are fetched as you view them"));
     file->addSeparator();
     QAction* settings = file->addAction(tr("&Settings…"), this, &MainWindow::showSettings);
     settings->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
@@ -379,6 +399,9 @@ void MainWindow::createMenus() {
     showRois->setText(tr("R&OIs"));
     showRois->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
     view->addAction(showRois);
+    QAction* showServers = serverDock_->toggleViewAction();
+    showServers->setText(tr("&Servers"));
+    view->addAction(showServers);
     QAction* showTargets = targetDock_->toggleViewAction();
     showTargets->setText(tr("Remote &Targets"));
     showTargets->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
@@ -660,11 +683,13 @@ void MainWindow::toggleMosaic(bool mosaic) {
 
 void MainWindow::showLayerHeader(std::size_t layer) {
     const auto& layers = imageView_->frame().layers();
-    if (!multiLayer() || layer >= layers.size() || !layers[layer].document) return;
-    header_->setMetadata(layers[layer].document->metadata());
+    if (!multiLayer() || layer >= layers.size() || !layers[layer].hasPixels()) return;
+    header_->setMetadata(layers[layer].metadata());
+    const fv::Layer& l = layers[layer];
     statusBar()->showMessage(tr("Header of %1 (%2)")
-                                 .arg(QString::fromStdString(layers[layer].name),
-                                      QString::fromStdString(layers[layer].source.displayName())),
+                                 .arg(QString::fromStdString(l.name),
+                                      QString::fromStdString(l.remote && !l.document ? l.remote->displayName()
+                                                                                       : l.source.displayName())),
                              5000);
 }
 
@@ -931,7 +956,7 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
             layerDock_->hide();
         }
     }
-    if (frame.layers().front().document) header_->setMetadata(frame.layers().front().document->metadata());
+    header_->setMetadata(frame.layers().front().metadata());
     showRemoteRegions();
     updateModeActions();
 
@@ -993,6 +1018,13 @@ void MainWindow::toggleTrim(const QString& region, fv::TrimMode mode) {
     applyTrims(true);
 }
 
+namespace {
+/// What identifies a layer's pixels: its document, or its remote pixels.
+const void* pixelsOf(const fv::Layer& layer) {
+    return layer.document ? static_cast<const void*>(layer.document.get()) : layer.remote.get();
+}
+} // namespace
+
 void MainWindow::applyTrims(bool userAction) {
     regionList_->setTrims(trims_);
     fv::Frame frame = imageView_->frame();
@@ -1001,10 +1033,10 @@ void MainWindow::applyTrims(bool userAction) {
     // from them; a new frame or new data brings its own.
     bool same = trimBase_.size() == frame.layers().size();
     for (std::size_t i = 0; same && i < frame.layers().size(); ++i)
-        same = trimBase_[i].first == frame.layers()[i].document.get();
+        same = trimBase_[i].first == pixelsOf(frame.layers()[i]);
     if (!same) {
         trimBase_.clear();
-        for (const fv::Layer& l : frame.layers()) trimBase_.emplace_back(l.document.get(), l.crop);
+        for (const fv::Layer& l : frame.layers()) trimBase_.emplace_back(pixelsOf(l), l.crop);
     }
     std::vector<std::optional<fv::PixelRect>> base;
     for (const auto& b : trimBase_) base.push_back(b.second);
@@ -1199,6 +1231,79 @@ void MainWindow::updateTargetList() {
         }
     }
     if (!hadTargets && !remote_->store().all().empty()) targetDock_->show();   // first target arrived
+}
+
+// --- servers ------------------------------------------------------------------
+
+void MainWindow::openServerTarget(ServerConnection* connection, const QString& target) {
+    const QString name = connection->label() + QLatin1Char('/') + target;
+    fv::Frame frame;
+    try {
+        frame = connection->frame(target.toStdString());
+    } catch (const std::exception& e) {
+        QMessageBox::warning(this, tr("Show Server Target"),
+                             tr("Could not get %1 from %2:\n%3")
+                                 .arg(target, connection->label(), QString::fromLocal8Bit(e.what())));
+        return;
+    }
+    if (frame.empty()) {
+        statusBar()->showMessage(tr("%1 has no image layers").arg(name), 8000);
+        return;
+    }
+    mirrors_[name] = {connection, target.toStdString()};
+    remote_->showFrame(name, std::move(frame), /*display=*/true);
+}
+
+void MainWindow::serverTargetChanged(ServerConnection* connection, const QString& target,
+                                     remote::TargetEvent event) {
+    for (auto it = mirrors_.begin(); it != mirrors_.end();) {
+        const auto& [name, mirror] = *it;
+        if (!remote_->store().find(name.toStdString())) {   // closed here
+            it = mirrors_.erase(it);
+            continue;
+        }
+        if (mirror.connection == connection && QString::fromStdString(mirror.target) == target) {
+            if (event == remote::TargetEvent::Removed) {
+                const QString gone = name;
+                it = mirrors_.erase(it);
+                remote_->closeTarget(gone);
+                statusBar()->showMessage(tr("%1 was closed on its server").arg(gone), 8000);
+                continue;
+            }
+            if (event == remote::TargetEvent::Updated || event == remote::TargetEvent::Added) {
+                // Coalesced: a stream of updates refetches the geometry once per pass.
+                if (staleMirrors_.isEmpty()) QTimer::singleShot(100, this, &MainWindow::refreshMirrors);
+                staleMirrors_.insert(name);
+            }
+        }
+        ++it;
+    }
+}
+
+void MainWindow::refreshMirrors() {
+    const QSet<QString> stale = std::exchange(staleMirrors_, {});
+    for (const QString& name : stale) {
+        const auto it = mirrors_.find(name);
+        if (it == mirrors_.end() || !it->second.connection || !remote_->store().find(name.toStdString())) continue;
+        try {
+            fv::Frame frame = it->second.connection->frame(it->second.target);
+            if (!frame.empty()) remote_->showFrame(name, std::move(frame), /*display=*/false);
+        } catch (const std::exception& e) {
+            statusBar()->showMessage(tr("Could not update %1: %2").arg(name, QString::fromLocal8Bit(e.what())), 8000);
+        }
+    }
+}
+
+void MainWindow::closeMirrors(ServerConnection* connection) {
+    for (auto it = mirrors_.begin(); it != mirrors_.end();) {
+        if (it->second.connection != connection) {
+            ++it;
+            continue;
+        }
+        const QString name = it->first;
+        it = mirrors_.erase(it);
+        remote_->closeTarget(name);
+    }
 }
 
 void MainWindow::showAbout() {

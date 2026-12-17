@@ -379,7 +379,7 @@ LineProfile lineProfile(const Frame& frame, std::size_t plane, double x0, double
         const auto hit = frame.hitTest(fx, fy);
         if (!hit) return std::nullopt;
         const Layer& layer = frame.layers()[hit->layer];
-        if (plane >= layer.document->planeCount()) return std::nullopt;
+        if (!layer.document || plane >= layer.document->planeCount()) return std::nullopt;   // remote: no pixels here
         auto& view = views[hit->layer];
         if (!view) view = planeView(*layer.document, plane);
         const auto v = sampleAt(*view, static_cast<std::size_t>(hit->pixelX), static_cast<std::size_t>(hit->pixelY));

@@ -65,8 +65,8 @@ void testMosaic() {
     // Two amplifiers side by side; the second is mirrored (overscan on the
     // left in its own pixels) and placed so that its DATASEC is at frame x 14..27.
     Frame f;
-    Layer a{"A", {}, amp("[4:17,1:10]", "[18:20,1:10]"), Affine2D::translation(-3, 0), std::nullopt, true};
-    Layer b{"B", {}, amp("[4:17,1:10]", "[1:3,1:10]"), {-1, 0, 0, 1, 30, 0}, std::nullopt, true};
+    Layer a{"A", {}, amp("[4:17,1:10]", "[18:20,1:10]"), Affine2D::translation(-3, 0), std::nullopt, true, nullptr};
+    Layer b{"B", {}, amp("[4:17,1:10]", "[1:3,1:10]"), {-1, 0, 0, 1, 30, 0}, std::nullopt, true, nullptr};
     f.layers() = {a, b};
     const auto regions = io::frameSectionRegions(f);
     FV_CHECK(regions.size() == 4 && regions[0].layer == 0 && regions[3].layer == 1);

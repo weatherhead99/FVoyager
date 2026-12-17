@@ -148,24 +148,30 @@ bool TargetStore::sameGeometry(const Frame& a, const Frame& b) {
 
 void TargetStore::show(ShowCommand command) {
     Frame frame = buildFrame(command);
-    Target* existing = find(command.target);
+    showFrame(command.target, std::move(frame), command.display, command.resetView, command.resetLevels);
+}
+
+void TargetStore::showFrame(const std::string& name, Frame frame, bool display, bool /*resetView*/,
+                            bool resetLevels) {
+    if (name.empty()) throw badRequest("a target needs a name");
+    Target* existing = find(name);
     if (existing) {
         // Keep per-layer visibility for layers that still exist.
         for (Layer& layer : frame.layers())
             for (const Layer& old : existing->frame.layers())
                 if (old.name == layer.name) layer.visible = old.visible;
         existing->frame = std::move(frame);
-        if (command.resetLevels) existing->display.levels.reset();
-        notifyEvent(command.target, TargetEvent::Updated);
+        if (resetLevels) existing->display.levels.reset();
+        notifyEvent(name, TargetEvent::Updated);
     } else {
         Target t;
-        t.name = command.target;
+        t.name = name;
         t.frame = std::move(frame);
         targets_.push_back(std::move(t));
-        notifyEvent(command.target, TargetEvent::Added);
+        notifyEvent(name, TargetEvent::Added);
     }
     prunePyramids();
-    if (command.display) setDisplayed(command.target);
+    if (display) setDisplayed(name);
 }
 
 std::vector<TargetSummary> TargetStore::targets() {

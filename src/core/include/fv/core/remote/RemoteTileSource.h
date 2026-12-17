@@ -3,6 +3,7 @@
 // TileSource whose tiles come over the remote API, so the canvas draws a
 // layer that lives on another host as it draws a local pyramid.
 
+#include "fv/core/Frame.h"
 #include "fv/core/TileSource.h"
 #include "fv/core/export.h"
 #include "fv/core/remote/ConnectionFile.h"
@@ -72,6 +73,35 @@ private:
     std::string downsample_;
     std::uint64_t id_ = 0;
     std::vector<std::pair<std::size_t, std::size_t>> sizes_;
+};
+
+/// A server's layer as a Layer::remote: its geometry, and a fresh
+/// RemoteTileSource for each caller and plane.
+class FV_CORE_EXPORT RemoteLayerPixels : public RemotePixels {
+public:
+    /// `server` names the server in displayName(), e.g. "cluster".
+    RemoteLayerPixels(std::shared_ptr<TileFetcher> fetcher, std::string server, std::string target, LayerInfo layer,
+                      std::string downsample = {});
+
+    std::size_t width() const override { return layer_.width; }
+    std::size_t height() const override { return layer_.height; }
+    std::size_t planeCount() const override { return layer_.planes; }
+    const Metadata& metadata() const override { return layer_.metadata; }
+    std::string displayName() const override;
+    PixelRect tiledPixels() const override { return layer_.shown; }
+    std::shared_ptr<const TileSource> tiles(std::size_t plane) const override;
+
+    const LayerInfo& layer() const { return layer_; }
+
+    /// A layer for a frame: name, placement, crop and these pixels.
+    static Layer makeLayer(std::shared_ptr<TileFetcher> fetcher, const std::string& server, const std::string& target,
+                           const LayerInfo& layer);
+
+private:
+    std::shared_ptr<TileFetcher> fetcher_;
+    std::string server_, target_;
+    LayerInfo layer_;
+    std::string downsample_;
 };
 
 } // namespace fv::remote

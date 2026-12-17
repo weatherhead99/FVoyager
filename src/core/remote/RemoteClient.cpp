@@ -5,7 +5,9 @@
 
 #include <zmq_addon.hpp>
 
+#include <exception>
 #include <iterator>
+#include <string>
 #include <utility>
 
 namespace fv::remote {
@@ -86,6 +88,19 @@ std::optional<ConnectionInfo> RemoteClient::findViewer(const std::filesystem::pa
     for (const ConnectionInfo& v : viewers)
         if (name.empty() || v.name == name) return v;   // newest first
     return std::nullopt;
+}
+
+int RemoteClient::freeLocalPort() {
+    try {
+        zmq::context_t context;
+        zmq::socket_t socket(context, zmq::socket_type::rep);
+        socket.set(zmq::sockopt::linger, 0);
+        socket.bind("tcp://127.0.0.1:*");
+        const std::string endpoint = socket.get(zmq::sockopt::last_endpoint);   // tcp://127.0.0.1:PORT
+        return std::stoi(endpoint.substr(endpoint.rfind(':') + 1));
+    } catch (const std::exception&) {
+        return 0;
+    }
 }
 
 const ConnectionInfo& RemoteClient::connection() const { return impl_->info; }

@@ -51,6 +51,13 @@ std::string SourceRef::displayName() const {
     return name;
 }
 
+RemotePixels::~RemotePixels() = default;
+
+const Metadata& Layer::metadata() const {
+    static const Metadata none;
+    return document ? document->metadata() : remote ? remote->metadata() : none;
+}
+
 PixelRect Layer::shownPixels() const {
     const PixelRect all{0, static_cast<long long>(width()) - 1, 0, static_cast<long long>(height()) - 1};
     return crop ? crop->intersected(all) : all;
@@ -78,14 +85,14 @@ Frame Frame::single(std::shared_ptr<ImageDocument> document) {
 Bounds Frame::bounds() const {
     Bounds b;
     for (const Layer& layer : layers_)
-        if (layer.visible && layer.document) b.include(layer.frameBounds());
+        if (layer.visible && layer.hasPixels()) b.include(layer.frameBounds());
     return b;
 }
 
 std::optional<Frame::Hit> Frame::hitTest(double frameX, double frameY) const {
     for (std::size_t i = layers_.size(); i-- > 0;) {
         const Layer& layer = layers_[i];
-        if (!layer.visible || !layer.document || !layer.toFrame.invertible()) continue;
+        if (!layer.visible || !layer.hasPixels() || !layer.toFrame.invertible()) continue;
         const auto [x, y] = layer.toFrame.inverse().apply(frameX, frameY);
         const auto px = static_cast<long long>(std::floor(x + 0.5));
         const auto py = static_cast<long long>(std::floor(y + 0.5));
@@ -99,7 +106,7 @@ std::size_t Frame::planeCount() const {
     if (layers_.empty()) return 0;
     std::size_t planes = std::numeric_limits<std::size_t>::max();
     for (const Layer& layer : layers_)
-        planes = std::min(planes, layer.document ? layer.document->planeCount() : std::size_t{0});
+        planes = std::min(planes, layer.planeCount());
     return planes;
 }
 

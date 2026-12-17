@@ -103,6 +103,13 @@ public:
     /// so a viewer can keep its view when one replaces the other.
     static bool sameGeometry(const Frame& a, const Frame& b);
 
+    /// Creates or updates a target from a frame built elsewhere (e.g. layers
+    /// pulled from a server); show() builds its frame and calls this.
+    /// `resetView` is for subclasses that drive a window. Throws
+    /// RemoteError(BadRequest) for an empty name.
+    virtual void showFrame(const std::string& name, Frame frame, bool display = true, bool resetView = false,
+                           bool resetLevels = false);
+
     // RemoteApi
     void show(ShowCommand command) override;
     std::vector<TargetSummary> targets() override;

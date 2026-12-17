@@ -30,15 +30,13 @@ public:
     Pending pending;
     std::function<void()> changed;   // schedules the flush
 
-    void show(remote::ShowCommand command) override {
-        const std::string name = command.target;
-        const bool resetView = command.resetView;
-        const bool resetLevels = command.resetLevels;
+    // show() comes here too, with its frame built.
+    void showFrame(const std::string& name, Frame frame, bool display, bool resetView, bool resetLevels) override {
         std::optional<Frame> before;
         if (const remote::Target* t = find(name)) before = t->frame;
         else pending.listChanged = true;
 
-        TargetStore::show(std::move(command));
+        TargetStore::showFrame(name, std::move(frame), display, resetView, resetLevels);
 
         const remote::Target* t = find(name);
         const bool newGeometry = !before || !t || !sameGeometry(*before, t->frame);
@@ -172,6 +170,10 @@ void RemoteController::windowShowsFile() {
 
 void RemoteController::showTarget(remote::ShowCommand command) {
     store_->show(std::move(command));   // schedules the flush
+}
+
+void RemoteController::showFrame(const QString& name, fv::Frame frame, bool display) {
+    store_->showFrame(name.toStdString(), std::move(frame), display, /*resetView=*/false, /*resetLevels=*/false);
 }
 
 void RemoteController::setTargetDisplay(const remote::DisplayCommand& command) {

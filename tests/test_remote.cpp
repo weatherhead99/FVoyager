@@ -1187,6 +1187,60 @@ void testTilesOverServer() {
     FV_CHECK(fetcher->lastError().find("nope") != std::string::npos);
 }
 
+void testRemoteFrame() {
+    const fs::path dir = tempDir("rframe");
+    TargetStore server;
+    ServerOptions options;
+    options.runtimeDir = dir;
+    RemoteServer running(server, {}, options);
+    RemoteClient client(running.connection(), std::chrono::milliseconds(5000));
+    LayerData a = layer("a", ramp(300, 200));
+    a.crop = PixelRect{10, 289, 0, 199};
+    client.show({"m", {a, layer("b", ramp(100, 200))}, "grid", false, false});
+
+    // A frame of remote layers, as the viewer builds it from the geometry.
+    auto fetcher = std::make_shared<TileFetcher>(running.connection());
+    Frame frame;
+    for (const LayerInfo& info : client.geometry("m"))
+        frame.layers().push_back(RemoteLayerPixels::makeLayer(fetcher, "local:test", "m", info));
+    FV_CHECK(frame.layers().size() == 2 && frame.planeCount() == 1);
+    const Layer& la = frame.layers()[0];
+    FV_CHECK(!la.document && la.hasPixels() && la.width() == 300 && la.shownPixels().width() == 280);
+    FV_CHECK(la.remote->displayName() == "local:test:m/a");
+    FV_CHECK(la.remote->tiledPixels().x0 == 10);
+    FV_CHECK(frame.bounds().valid);
+    const auto [fx, fy] = la.toFrame.apply(50.0, 20.0);
+    const auto hit = frame.hitTest(fx, fy);
+    FV_CHECK(hit && hit->layer == 0 && hit->pixelX == 50 && hit->pixelY == 20);
+
+    // Kept in a store like any target; its pixels are not there to read.
+    TargetStore local;
+    local.showFrame("local:test/m", frame);
+    FV_CHECK(local.find("local:test/m") && local.displayed() == "local:test/m");
+    FV_CHECK(errorCode([&] { local.data("local:test/m", ""); }) == RemoteError::Code::NotFound);
+    FV_CHECK(errorCode([&] { local.showFrame("", frame); }) == RemoteError::Code::BadRequest);
+
+    // Each tiles() call is its own source; level 0 starts at the crop.
+    auto source = la.remote->tiles(0);
+    FV_CHECK(source != la.remote->tiles(0) && source->width(0) == 280);
+    std::mutex m;
+    std::condition_variable cv;
+    bool ready = false;
+    source->request({{0, 0, 0}}, [&] {
+        const std::lock_guard lock(m);
+        ready = true;
+        cv.notify_all();
+    });
+    {
+        std::unique_lock lock(m);
+        cv.wait_for(lock, std::chrono::seconds(10), [&] { return ready; });
+    }
+    std::shared_ptr<const void> keep;
+    const PlaneView v = source->readyTile({0, 0, 0}, keep);
+    FV_CHECK(v.valid());
+    if (v.valid()) FV_CHECK_NEAR(static_cast<const float*>(v.data)[3 * v.strideY + 2], (10 + 2) + 10.0 * 3, 0);
+}
+
 int main() {
     fv::test::run("typestr", testTypestr);
     fv::test::run("decode contiguous (zero-copy)", testDecodeContiguousSharesBuffer);
@@ -1207,5 +1261,6 @@ int main() {
     fv::test::run("server refuses non-local bind", testServerRefusesNonLocal);
     fv::test::run("tiles from the store", testTilesFromStore);
     fv::test::run("tiles over the server", testTilesOverServer);
+    fv::test::run("remote frame", testRemoteFrame);
     return fv::test::report();
 }

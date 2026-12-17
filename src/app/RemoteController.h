@@ -55,6 +55,9 @@ public:
     /// Creates or updates a target from inside the application (plugins);
     /// see ShowCommand::display. Throws remote::RemoteError.
     void showTarget(remote::ShowCommand command);
+    /// Creates or updates a target from a frame built here (layers pulled
+    /// from a server); shown in the window if `display`.
+    void showFrame(const QString& name, fv::Frame frame, bool display);
     void setTargetDisplay(const remote::DisplayCommand& command);
     /// Closes a target as if a client had (clients get a Removed event).
     void closeTarget(const QString& name);

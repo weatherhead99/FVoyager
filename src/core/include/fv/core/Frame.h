@@ -24,6 +24,27 @@ struct FV_CORE_EXPORT SourceRef {
     friend bool operator==(const SourceRef&, const SourceRef&) = default;
 };
 
+class TileSource;
+
+/// Pixels that live elsewhere (a layer pulled from a server, docs/DESIGN.md
+/// §8): sizes, header and tiles, but no ImageDocument to read them from.
+class FV_CORE_EXPORT RemotePixels {
+public:
+    virtual ~RemotePixels();
+    virtual std::size_t width() const = 0;
+    virtual std::size_t height() const = 0;
+    virtual std::size_t planeCount() const = 0;
+    virtual const Metadata& metadata() const = 0;
+    /// e.g. "cluster:fp/ccd07"
+    virtual std::string displayName() const = 0;
+    /// The pixels the tiles cover (the shown pixels where they live); tile
+    /// (0, 0) of level 0 starts at its corner.
+    virtual PixelRect tiledPixels() const = 0;
+    /// A new tile source for a plane, over tiledPixels() (each caller gets
+    /// its own, so their requests do not replace each other's).
+    virtual std::shared_ptr<const TileSource> tiles(std::size_t plane) const = 0;
+};
+
 struct FV_CORE_EXPORT Layer {
     std::string name;   ///< e.g. EXTNAME "Segment05"
     SourceRef source;
@@ -32,9 +53,19 @@ struct FV_CORE_EXPORT Layer {
     Affine2D toFrame;                 ///< layer data coords -> frame coords
     std::optional<PixelRect> crop;    ///< pixels shown (e.g. DATASEC); all if unset
     bool visible = true;
+    /// Instead of a document: pixels pulled from a server (last, so
+    /// aggregate initialisation of the fields above stays as it was).
+    std::shared_ptr<const RemotePixels> remote;
 
-    std::size_t width() const { return document ? document->width() : 0; }
-    std::size_t height() const { return document ? document->height() : 0; }
+    std::size_t width() const { return document ? document->width() : remote ? remote->width() : 0; }
+    std::size_t height() const { return document ? document->height() : remote ? remote->height() : 0; }
+    std::size_t planeCount() const {
+        return document ? document->planeCount() : remote ? remote->planeCount() : 0;
+    }
+    /// Has pixels to show: a document or remote pixels.
+    bool hasPixels() const { return document || remote; }
+    /// The header: the document's or the remote layer's.
+    const Metadata& metadata() const;
     /// The pixels drawn: crop clipped to the image, or the whole image.
     PixelRect shownPixels() const;
     /// Frame-coordinate bounding box of the shown pixels.

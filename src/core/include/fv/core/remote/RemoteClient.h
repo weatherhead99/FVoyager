@@ -44,6 +44,10 @@ public:
 
     const ConnectionInfo& connection() const;
 
+    /// A TCP port on 127.0.0.1 that was free a moment ago (for forwarding
+    /// a server's ports through an SSH tunnel); 0 if none could be had.
+    static int freeLocalPort();
+
     // Requests; failures throw RemoteError (timeouts: Code::Internal).
     HelloInfo hello();
     void show(const ShowCommand& command);

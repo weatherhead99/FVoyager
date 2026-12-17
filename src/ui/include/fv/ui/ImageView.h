@@ -9,6 +9,7 @@
 
 #include <QColor>
 #include <QPointF>
+#include <QString>
 #include <QWidget>
 
 #include <memory>
@@ -135,12 +136,35 @@ private:
 
     fv::Frame frame_;
     std::vector<fv::PlaneView> views_;   // one per layer, current plane
-    // One per layer: the current plane's shown part (crop), built on first render.
+    // One per layer: the current plane's tiles, built on first render. Local
+    // layers: a pyramid of the shown part (crop); remote layers: their tile
+    // source, made once per plane.
     struct LayerPyramid {
-        std::shared_ptr<const fv::Pyramid> pyramid;
+        std::shared_ptr<const fv::TileSource> source;
         fv::PixelRect shown;
+        std::shared_ptr<const fv::RemotePixels> remote;   // remote layers: what `source` serves
+        std::size_t plane = 0;
     };
     std::vector<LayerPyramid> pyramids_;
+    // Remote layers: the coarsest pyramid level, standing in for the pixels
+    // in histograms and auto levels (views_ points into it once it is there).
+    struct Overview {
+        std::shared_ptr<const fv::TileSource> source;
+        std::shared_ptr<const void> keep;
+        std::shared_ptr<const fv::RemotePixels> remote;
+        std::size_t plane = 0;
+    };
+    std::vector<Overview> overviews_;
+    bool autoLevelsPending_ = false;   // auto levels computed before all overviews arrived
+    fv::AutoLevelMode pendingAutoMode_ = fv::AutoLevelMode::Percentile;
+    std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+    /// Asks for the remote layers' overviews (the coarsest level).
+    void requestOverviews();
+    /// Some overview arrived: histograms, and auto levels if still pending.
+    void overviewArrived();
+    /// Text for the value of pixel (x, y) of a remote layer, if its
+    /// full-resolution tile is loaded.
+    QString remoteValue(std::size_t layer, long long x, long long y) const;
     std::size_t plane_ = 0;
     fv::DisplaySettings settings_;       // shared levels, stretch, colour map
     bool perLayerLevels_ = false;
