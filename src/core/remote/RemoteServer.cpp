@@ -1,6 +1,7 @@
 #include "fv/core/remote/RemoteServer.h"
 
 #include "ProtoConvert.h"
+#include "fv/core/TileSource.h"
 
 #include <zmq.hpp>
 #include <zmq_addon.hpp>
@@ -19,6 +20,14 @@
 namespace fv::remote {
 
 RemoteApi::~RemoteApi() = default;
+
+std::vector<LayerInfo> RemoteApi::geometry(const std::string&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server does not serve geometry");
+}
+
+std::vector<TileData> RemoteApi::tiles(const TilesCommand&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server does not serve tiles");
+}
 
 using namespace detail;
 
@@ -483,6 +492,27 @@ void RemoteServer::Impl::handleCommand() {
                          encodeLayers(result.arrays, r.mutable_plugin()->mutable_arrays(), buffers);
                      });
             break;
+        case fvpb::Request::kGetGeometry:
+            hostCall(env, id, [a, target = req.get_geometry().target()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                fvpb::GeometryReply* g = r.mutable_geometry();
+                g->set_tile_size(static_cast<std::uint32_t>(TileSource::kTileSize));
+                for (const LayerInfo& layer : a->geometry(target)) toPb(layer, g->add_layers());
+            });
+            break;
+        case fvpb::Request::kGetTiles: {
+            const fvpb::GetTilesRequest& t = req.get_tiles();
+            TilesCommand cmd;
+            cmd.target = t.target();
+            cmd.layer = t.layer();
+            cmd.plane = t.plane();
+            cmd.level = t.level();
+            cmd.downsample = t.downsample();
+            for (const fvpb::TileAddress& address : t.tiles()) cmd.tiles.emplace_back(address.tx(), address.ty());
+            hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
+                encodeTiles(cmd.level, a->tiles(cmd), r.mutable_tiles(), buffers);
+            });
+            break;
+        }
         case fvpb::Request::BODY_NOT_SET:
         default:
             sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "unknown request"));

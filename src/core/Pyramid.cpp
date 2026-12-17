@@ -261,14 +261,7 @@ Pyramid::Pyramid(const PlaneView& base, std::shared_ptr<const void> keep,
                  std::shared_ptr<const Downsampler> method)
     : base_(base), keep_(std::move(keep)), method_(std::move(method)), id_(nextPyramidId++) {
     if (!method_) throw std::invalid_argument("Pyramid: no downsampling method");
-    std::size_t w = base_.width;
-    std::size_t h = base_.height;
-    sizes_.emplace_back(w, h);
-    while (std::max(w, h) > kTileSize) {
-        w = (w + 1) / 2;
-        h = (h + 1) / 2;
-        sizes_.emplace_back(w, h);
-    }
+    sizes_ = levelSizes(base_.width, base_.height);
 }
 
 Pyramid::~Pyramid() {

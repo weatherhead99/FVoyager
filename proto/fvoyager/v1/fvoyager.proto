@@ -207,6 +207,57 @@ message GetRoiStatsRequest {
   uint32 plane = 3;
 }
 
+// --- pulling from a server (docs/DESIGN.md §8, Headless server) ---------------
+//
+// A viewer browsing data that lives elsewhere asks for the layers' geometry
+// first, then for tiles of a resolution pyramid covering what it shows.
+
+// Reply: GeometryReply.
+message GetGeometryRequest {
+  string target = 1;            // empty = what the window shows
+}
+
+message LayerGeometry {
+  // Name, numpy shape ((rows, columns) or (planes, rows, columns)), dtype of
+  // the displayed values (the modulus for complex data), metadata, transform
+  // (always set) and crop. No buffer follows.
+  ArrayHeader header = 1;
+  PixelRect shown = 2;          // pixels drawn (crop clipped to the image); tiles cover this
+  optional double blank = 3;    // value meaning no data in level-0 tiles, if any
+}
+
+message GeometryReply {
+  repeated LayerGeometry layers = 1;
+  uint32 tile_size = 2;         // pixels per tile side (256)
+}
+
+message TileAddress {
+  uint32 tx = 1;
+  uint32 ty = 2;
+}
+
+// Tiles of one layer's pyramid, built over its shown pixels: level 0 is full
+// resolution, each level halves the one below (sizes rounded up) until one
+// tile holds it; tile (tx, ty) starts at (tx, ty) * tile_size of its level.
+// Reply: TilesReply.
+message GetTilesRequest {
+  string target = 1;            // empty = what the window shows
+  string layer = 2;             // empty = the only layer
+  uint32 plane = 3;
+  uint32 level = 4;
+  repeated TileAddress tiles = 5;   // at most 64
+  string downsample = 6;        // "" = "mean"
+}
+
+// One array per tile, in the order of `tiles`. Level 0 tiles have the
+// layer's dtype; higher levels are "<f4" with NaN for no data. Edge tiles
+// are smaller than tile_size.
+message TilesReply {
+  uint32 level = 1;
+  repeated TileAddress tiles = 2;
+  repeated ArrayHeader arrays = 3;
+}
+
 message Request {
   string key = 1;               // auth key from the connection file
   uint64 id = 2;                // echoed in the reply
@@ -226,6 +277,8 @@ message Request {
     GetViewRequest get_view = 22;          // reply: view
     SetViewRequest set_view = 23;          // reply: view (after the change)
     CallPluginRequest call_plugin = 24;    // reply: plugin
+    GetGeometryRequest get_geometry = 25;  // reply: geometry
+    GetTilesRequest get_tiles = 26;        // reply: tiles
   }
 }
 
@@ -299,6 +352,8 @@ message Reply {
     RoiStats roi_stats = 16;
     ViewReply view = 17;
     PluginReply plugin = 18;
+    GeometryReply geometry = 19;
+    TilesReply tiles = 20;
   }
 }
 

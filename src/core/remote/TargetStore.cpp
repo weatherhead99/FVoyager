@@ -1,11 +1,15 @@
 #include "fv/core/remote/TargetStore.h"
 
 #include "fv/core/ColorMap.h"
+#include "fv/core/ImagePlane.h"
 #include "fv/core/Layout.h"
+#include "fv/core/Pyramid.h"
 #include "fv/core/io/FitsMosaic.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <utility>
 
@@ -160,6 +164,7 @@ void TargetStore::show(ShowCommand command) {
         targets_.push_back(std::move(t));
         notifyEvent(command.target, TargetEvent::Added);
     }
+    prunePyramids();
     if (command.display) setDisplayed(command.target);
 }
 
@@ -443,11 +448,142 @@ void TargetStore::closeTarget(const std::string& target) {
     const std::string name = resolve(target).name;
     targets_.erase(std::remove_if(targets_.begin(), targets_.end(), [&](const Target& t) { return t.name == name; }),
                    targets_.end());
+    prunePyramids();
     notifyEvent(name, TargetEvent::Removed);
     if (displayed_ == name) {
         displayed_.clear();
         if (!targets_.empty()) setDisplayed(targets_.back().name);
     }
+}
+
+const Frame& TargetStore::pullFrame(const std::string& target) {
+    if (const Frame* frame = windowFrame(target)) return *frame;
+    return resolve(target).frame;
+}
+
+std::vector<LayerInfo> TargetStore::geometry(const std::string& target) {
+    std::vector<LayerInfo> out;
+    for (const Layer& l : pullFrame(target).layers()) {
+        if (!l.document) continue;
+        const ImageDocument& doc = *l.document;
+        LayerInfo info;
+        info.name = l.name;
+        info.width = doc.width();
+        info.height = doc.height();
+        info.planes = std::max<std::size_t>(doc.planeCount(), 1);
+        info.type = doc.displayImage().DataType();
+        info.metadata = doc.metadata();
+        info.toFrame = l.toFrame;
+        info.crop = l.crop;
+        info.shown = l.shownPixels();
+        info.blank = doc.blankValue();
+        out.push_back(std::move(info));
+    }
+    return out;
+}
+
+void TargetStore::prunePyramids() {
+    if (pyramids_.empty()) return;
+    std::vector<const ImageDocument*> live;
+    const auto collect = [&live](const Frame& frame) {
+        for (const Layer& l : frame.layers())
+            if (l.document) live.push_back(l.document.get());
+    };
+    for (const Target& t : targets_) collect(t.frame);
+    if (windowFrameSource_)
+        if (const std::optional<WindowFrame> w = windowFrameSource_(); w && w->frame) collect(*w->frame);
+    std::erase_if(pyramids_, [&live](const KeptPyramid& k) {
+        const std::shared_ptr<const ImageDocument> doc = k.document.lock();
+        return !doc || doc->version() != k.version || std::find(live.begin(), live.end(), doc.get()) == live.end();
+    });
+}
+
+std::shared_ptr<const Pyramid> TargetStore::pyramidFor(const Layer& layer, std::size_t plane,
+                                                      std::shared_ptr<const Downsampler> method) {
+    const ImageDocument& doc = *layer.document;
+    const PixelRect shown = layer.shownPixels();
+    const std::string name = method->name();
+    for (const KeptPyramid& k : pyramids_)
+        if (k.document.lock() == layer.document && k.version == doc.version() && k.plane == plane &&
+            k.shown.x0 == shown.x0 && k.shown.x1 == shown.x1 && k.shown.y0 == shown.y0 && k.shown.y1 == shown.y1 &&
+            k.method == name)
+            return k.pyramid;
+
+    // The pyramid holds its own reference to the pixels: an update that
+    // replaces the document's image cannot pull them away from under it.
+    auto pixels = std::make_shared<const dip::Image>(doc.displayImage());
+    const PlaneView part = cropView(planeView(doc, plane), static_cast<std::size_t>(shown.x0),
+                                    static_cast<std::size_t>(shown.y0), static_cast<std::size_t>(shown.width()),
+                                    static_cast<std::size_t>(shown.height()));
+    auto pyramid = std::make_shared<const Pyramid>(part, pixels, std::move(method));
+    pyramids_.push_back({layer.document, doc.version(), plane, shown, name, pyramid});
+    return pyramid;
+}
+
+namespace {
+
+/// A copy of a tile's pixels as a 2-D image of the same type.
+dip::Image copyTile(const PlaneView& v) {
+    dip::Image out({v.width, v.height}, 1, v.type);
+    const std::size_t bytes = v.type.SizeOf();
+    auto* dst = static_cast<std::uint8_t*>(out.Origin());
+    const auto* src = static_cast<const std::uint8_t*>(v.data);
+    const std::ptrdiff_t outStrideY = out.Stride(1);
+    for (std::size_t y = 0; y < v.height; ++y) {
+        const std::uint8_t* row = src + static_cast<std::ptrdiff_t>(y) * v.strideY * static_cast<std::ptrdiff_t>(bytes);
+        std::uint8_t* to = dst + static_cast<std::ptrdiff_t>(y) * outStrideY * static_cast<std::ptrdiff_t>(bytes);
+        if (v.strideX == 1) {
+            std::memcpy(to, row, v.width * bytes);
+        } else {
+            for (std::size_t x = 0; x < v.width; ++x)
+                std::memcpy(to + x * bytes, row + static_cast<std::ptrdiff_t>(x) * v.strideX * static_cast<std::ptrdiff_t>(bytes),
+                            bytes);
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+std::vector<TileData> TargetStore::tiles(const TilesCommand& command) {
+    if (command.tiles.size() > TilesCommand::kMaxTiles)
+        throw badRequest("at most " + std::to_string(TilesCommand::kMaxTiles) + " tiles per request");
+    prunePyramids();
+    const Frame& frame = pullFrame(command.target);
+    const Layer* layer = nullptr;
+    std::size_t withData = 0;
+    for (const Layer& l : frame.layers()) {
+        if (!l.document) continue;
+        ++withData;
+        if (command.layer.empty() ? !layer : l.name == command.layer) layer = &l;
+    }
+    if (!layer || (command.layer.empty() && withData > 1))
+        throw RemoteError(RemoteError::Code::NotFound,
+                          command.layer.empty() ? std::string("name a layer: the frame has several")
+                                                : "no layer '" + command.layer + "'");
+    const std::size_t planes = std::max<std::size_t>(layer->document->planeCount(), 1);
+    if (command.plane >= planes)
+        throw badRequest("plane " + std::to_string(command.plane) + " out of range: layer '" + layer->name + "' has " +
+                         std::to_string(planes) + " plane(s)");
+    const std::string methodName = command.downsample.empty() ? std::string("mean") : command.downsample;
+    std::shared_ptr<const Downsampler> method = findDownsampler(methodName);
+    if (!method) throw badRequest("unknown downsampling method '" + methodName + "'");
+    if (layer->shownPixels().empty()) throw badRequest("layer '" + layer->name + "' shows no pixels");
+
+    const std::shared_ptr<const Pyramid> pyramid = pyramidFor(*layer, command.plane, std::move(method));
+    if (command.level >= pyramid->levelCount())
+        throw badRequest("level " + std::to_string(command.level) + " out of range: the pyramid has " +
+                         std::to_string(pyramid->levelCount()) + " level(s)");
+    std::vector<TileData> out;
+    out.reserve(command.tiles.size());
+    for (const auto& [tx, ty] : command.tiles) {
+        if (tx >= pyramid->tilesX(command.level) || ty >= pyramid->tilesY(command.level))
+            throw badRequest("tile (" + std::to_string(tx) + ", " + std::to_string(ty) + ") is outside level " +
+                             std::to_string(command.level));
+        std::shared_ptr<const PyramidTile> keep;
+        out.push_back(TileData{tx, ty, copyTile(pyramid->tileView(command.level, tx, ty, keep))});
+    }
+    return out;
 }
 
 } // namespace fv::remote

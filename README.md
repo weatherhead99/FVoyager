@@ -174,7 +174,7 @@ fvoyager --list-plugins                        # which plugins load (and why not
   and turn off pan/zoom and rotation there, or untick *Read the device
   directly* to leave the device to 3DxWare. (FVoyager does not write
   3DxWare's profile files: the driver owns them and sets aside ones it did
-  not make.) The Windows path is untested on real hardware. Push the cap sideways or forward/back to pan (the
+  not make.) The Windows path has been tried with a real device. Push the cap sideways or forward/back to pan (the
   deflection sets the speed), lift it / press it down to zoom out / in (or
   twist it, if chosen); the left button fits the image, the right one zooms
   to 1:1. It drives the image under the pointer (the main view, or e.g. an

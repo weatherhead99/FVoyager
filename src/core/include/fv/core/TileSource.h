@@ -7,9 +7,11 @@
 #include "fv/core/ImagePlane.h"
 #include "fv/core/export.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 namespace fv {
@@ -37,6 +39,19 @@ public:
 
     /// Level pixels per side covered by one pixel of `level` (2^level).
     static std::size_t scale(std::size_t level) { return std::size_t{1} << level; }
+
+    /// (width, height) of each level of a pyramid over a w × h image: each
+    /// halves the one below, rounding up, until one tile holds it. Every
+    /// source uses these sizes, so local and remote tiles line up.
+    static std::vector<std::pair<std::size_t, std::size_t>> levelSizes(std::size_t w, std::size_t h) {
+        std::vector<std::pair<std::size_t, std::size_t>> sizes{{w, h}};
+        while (std::max(w, h) > kTileSize) {
+            w = (w + 1) / 2;
+            h = (h + 1) / 2;
+            sizes.emplace_back(w, h);
+        }
+        return sizes;
+    }
 
     /// The tile if it can be had without waiting, else an invalid view.
     /// `keep` holds its memory while the view is used.

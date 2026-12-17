@@ -17,6 +17,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fv::remote {
@@ -110,6 +111,41 @@ struct PluginResult {
     std::vector<LayerData> arrays;
 };
 
+/// A layer's geometry without its pixels (get_geometry): what a viewer
+/// pulling from a server needs before asking for tiles.
+struct FV_CORE_EXPORT LayerInfo {
+    std::string name;
+    std::size_t width = 0;
+    std::size_t height = 0;
+    std::size_t planes = 1;
+    dip::DataType type;                ///< of the displayed values (level-0 tiles)
+    Metadata metadata;
+    Affine2D toFrame;
+    std::optional<PixelRect> crop;
+    PixelRect shown;                   ///< pixels drawn; the pyramid covers these
+    std::optional<double> blank;       ///< no-data value of level-0 tiles
+};
+
+/// Tiles of one layer's resolution pyramid (fv/core/TileSource.h), built
+/// over its shown pixels.
+struct TilesCommand {
+    static constexpr std::size_t kMaxTiles = 64;
+    std::string target;                ///< empty = what the window shows
+    std::string layer;                 ///< empty = the only layer
+    std::size_t plane = 0;
+    std::size_t level = 0;
+    std::vector<std::pair<std::size_t, std::size_t>> tiles;   ///< (tx, ty)
+    std::string downsample;            ///< empty = "mean"
+};
+
+/// One tile: 2-D, level 0 in the layer's type, higher levels float32 with
+/// NaN for no data. Edge tiles are smaller than the tile size.
+struct FV_CORE_NO_EXPORT TileData {
+    std::size_t tx = 0;
+    std::size_t ty = 0;
+    dip::Image image;
+};
+
 enum class TargetEvent { Updated, Added, Removed, Displayed };
 
 /// Calls arrive on the host thread, one at a time. Throw RemoteError for
@@ -154,6 +190,14 @@ public:
     /// are JSON objects. Unsupported if the viewer has no plugins.
     virtual PluginResult callPlugin(const std::string& plugin, const std::string& method,
                                     const std::string& paramsJson) = 0;
+
+    // Pulling (docs/DESIGN.md §8, Headless server). The defaults throw
+    // Unsupported.
+    /// Every layer's geometry, in frame order.
+    virtual std::vector<LayerInfo> geometry(const std::string& target);
+    /// The tiles asked for, in that order. BadRequest for more than
+    /// TilesCommand::kMaxTiles, an unknown method, or tiles outside the level.
+    virtual std::vector<TileData> tiles(const TilesCommand& command);
 };
 
 } // namespace fv::remote

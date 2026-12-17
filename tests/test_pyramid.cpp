@@ -256,6 +256,61 @@ void testBackgroundRequests() {
     FV_CHECK_THROWS(onStack.request({{1, 0, 0}}, [] {}), std::logic_error);
 }
 
+/// Many threads asking for overlapping tiles at once, reading them
+/// synchronously, and dropping pyramids with work queued, under a cache small
+/// enough to evict while they run. Mostly for ThreadSanitizer: the checks
+/// here are only that values stay right.
+void testConcurrentRequests() {
+    TestPlane<float> a(2048, 2048);
+    for (std::size_t y = 0; y < 2048; ++y)
+        for (std::size_t x = 0; x < 2048; ++x) a.at(x, y) = static_cast<float>((x + 2 * y) % 64);
+    const std::size_t oldBudget = Pyramid::cacheBudget();
+    Pyramid::setCacheBudget(std::size_t{8} * 256 * 256 * sizeof(float));   // eight tiles
+    auto shared = std::make_shared<const Pyramid>(a.view, a.pixels);
+
+    auto callbacks = std::make_shared<std::atomic<int>>(0);   // outlives late callbacks
+    std::atomic<bool> wrong{false};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 6; ++t) {
+        threads.emplace_back([&, t] {
+            for (int round = 0; round < 40; ++round) {
+                std::vector<TileIndex> want;
+                for (std::size_t level = 1; level <= 3; ++level)
+                    for (std::size_t ty = 0; ty < shared->tilesY(level); ++ty)
+                        for (std::size_t tx = 0; tx < shared->tilesX(level); ++tx)
+                            if ((tx + ty + level + static_cast<std::size_t>(round + t)) % 3 == 0)
+                                want.push_back({level, tx, ty});
+                shared->request(want, [callbacks] { ++*callbacks; });
+
+                // Synchronous reads of the same tiles, racing the workers.
+                const std::size_t level = 1 + static_cast<std::size_t>(round % 3);
+                const auto tile = shared->tile(level, static_cast<std::size_t>(t) % shared->tilesX(level), 0);
+                const std::size_t block = std::size_t{1} << level;
+                double sum = 0.0;
+                for (std::size_t j = 0; j < block; ++j)
+                    for (std::size_t i = 0; i < block; ++i)
+                        sum += a.at((static_cast<std::size_t>(t) % shared->tilesX(level)) * 256 * block + i, j);
+                if (std::abs(tile->data[0] - sum / static_cast<double>(block * block)) > 1e-3) wrong = true;
+
+                std::shared_ptr<const void> keep;
+                const PlaneView v = shared->readyTile({level, 0, 0}, keep);
+                if (v.valid() && keep == nullptr) wrong = true;
+
+                // A short-lived pyramid with queued work.
+                auto brief = std::make_shared<const Pyramid>(a.view, a.pixels);
+                brief->request({{1, 0, 0}, {1, 1, 0}, {2, 0, 0}}, [callbacks] { ++*callbacks; });
+                if (round % 2 == 0) brief->request({}, {});
+            }
+        });
+    }
+    for (auto& th : threads) th.join();
+    shared->request({}, {});
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));   // let started jobs finish
+    FV_CHECK(!wrong.load());
+    FV_CHECK(callbacks->load() > 0);
+    Pyramid::setCacheBudget(oldBudget);
+}
+
 /// Takes the top-left pixel of each block: decimation, as a test method.
 class FirstPixel final : public Downsampler {
 public:
@@ -296,6 +351,7 @@ int main() {
     fv::test::run("cropped base", testCroppedBase);
     fv::test::run("decimated views", testDecimatedViews);
     fv::test::run("background requests", testBackgroundRequests);
+    fv::test::run("concurrent requests", testConcurrentRequests);
     fv::test::run("sampled histogram keeps the distribution", testSampledHistogramKeepsDistribution);
     fv::test::run("registry", testRegistry);
     return fv::test::report();

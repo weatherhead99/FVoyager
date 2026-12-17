@@ -1,0 +1,6 @@
+# ThreadSanitizer suppressions for the test suite:
+#   TSAN_OPTIONS=suppressions=tests/tsan.supp ctest
+# libzmq is not instrumented, so messages handed to its I/O thread through
+# its lock-free pipes look like races (allocated on the caller's thread,
+# read and freed on ZMQbg/IO). Only reports with a libzmq frame are hidden.
+race:libzmq.so

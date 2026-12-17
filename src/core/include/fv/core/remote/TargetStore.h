@@ -9,10 +9,17 @@
 #include "fv/core/export.h"
 #include "fv/core/remote/RemoteApi.h"
 
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace fv {
+class Downsampler;
+class Pyramid;
+} // namespace fv
 
 namespace fv::remote {
 
@@ -114,6 +121,11 @@ public:
     RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane) override;
     PluginResult callPlugin(const std::string& plugin, const std::string& method,
                             const std::string& paramsJson) override;
+    std::vector<LayerInfo> geometry(const std::string& target) override;
+    /// Computed on the calling thread from pyramids kept per layer, plane
+    /// and method while the layer's data is in a target or the window's
+    /// frame; their tiles share the tile cache (Pyramid::setCacheBudget).
+    std::vector<TileData> tiles(const TilesCommand& command) override;
 
 protected:
     /// The target a request names: `name`, or the displayed one if empty.
@@ -142,6 +154,22 @@ private:
     WindowView windowView_;
     PluginHandler pluginHandler_;
     std::vector<Region> fileRois_;   ///< ROIs of the window's file
+
+    /// The frame a pull request names (a target or the window's frame).
+    const Frame& pullFrame(const std::string& target);
+    std::shared_ptr<const Pyramid> pyramidFor(const Layer& layer, std::size_t plane,
+                                              std::shared_ptr<const Downsampler> method);
+    /// Drops pyramids of documents no target or window frame holds any more.
+    void prunePyramids();
+    struct KeptPyramid {
+        std::weak_ptr<const ImageDocument> document;
+        std::uint64_t version = 0;
+        std::size_t plane = 0;
+        PixelRect shown;
+        std::string method;
+        std::shared_ptr<const Pyramid> pyramid;
+    };
+    std::vector<KeptPyramid> pyramids_;
 };
 
 } // namespace fv::remote

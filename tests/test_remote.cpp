@@ -7,6 +7,7 @@
 #include "fv/core/remote/ConnectionFile.h"
 #include "fv/core/remote/RemoteClient.h"
 #include "fv/core/remote/RemoteServer.h"
+#include "fv/core/remote/RemoteTileSource.h"
 #include "fv/core/remote/TargetStore.h"
 
 #include <zmq.hpp>
@@ -16,6 +17,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
 #include <deque>
@@ -1016,6 +1018,175 @@ void testPlanesAndView() {
     FV_CHECK(!store.view("c").shown);
 }
 
+// --- pulling tiles (get_geometry / get_tiles) ------------------------------------
+
+double tileAt(const dip::Image& tile, dip::uint x, dip::uint y) { return tile.At(x, y).As<double>(); }
+
+void testTilesFromStore() {
+    TargetStore store;
+    LayerData cropped = layer("", ramp(600, 300));
+    cropped.crop = PixelRect{10, 529, 4, 299};   // 520 x 296 shown
+    store.show({"big", {cropped}, "", false, false});
+
+    std::vector<LayerInfo> g = store.geometry("big");
+    FV_CHECK(g.size() == 1);
+    FV_CHECK(g[0].width == 600 && g[0].height == 300 && g[0].planes == 1 && g[0].type == dip::DT_SFLOAT);
+    FV_CHECK(g[0].shown.x0 == 10 && g[0].shown.width() == 520 && g[0].shown.y0 == 4 && g[0].shown.height() == 296);
+    FV_CHECK(g[0].crop.has_value());
+
+    // Level 0: the shown pixels, tile (1, 0) starting 256 pixels into them.
+    TilesCommand c;
+    c.target = "big";
+    c.tiles = {{1, 0}, {2, 1}};
+    std::vector<TileData> t = store.tiles(c);
+    FV_CHECK(t.size() == 2 && t[0].tx == 1 && t[0].ty == 0 && t[1].tx == 2 && t[1].ty == 1);
+    FV_CHECK(t[0].image.Sizes() == dip::UnsignedArray({256, 256}) && t[0].image.DataType() == dip::DT_SFLOAT);
+    FV_CHECK_NEAR(tileAt(t[0].image, 3, 5), (10 + 256 + 3) + 10.0 * (4 + 5), 0);
+    FV_CHECK(t[1].image.Sizes() == dip::UnsignedArray({520 - 512, 296 - 256}));   // edge tile
+    FV_CHECK_NEAR(tileAt(t[1].image, 0, 0), (10 + 512) + 10.0 * (4 + 256), 0);
+
+    // Level 1: 2 x 2 means; the pyramid has levels 520 -> 260 -> 130.
+    c.level = 1;
+    c.tiles = {{0, 0}, {1, 0}};
+    t = store.tiles(c);
+    FV_CHECK(t.size() == 2 && t[0].image.DataType() == dip::DT_SFLOAT && t[1].image.Sizes()[0] == 4);
+    const double x0 = 10 + 2 * 3, y0 = 4 + 2 * 5;   // pixel (3, 5) of level 1
+    FV_CHECK_NEAR(tileAt(t[0].image, 3, 5), (x0 + 0.5) + 10.0 * (y0 + 0.5), 1e-3);
+    c.level = 2;
+    c.tiles = {{0, 0}};
+    FV_CHECK(store.tiles(c)[0].image.Sizes() == dip::UnsignedArray({130, 74}));
+
+    // Bad requests.
+    const auto code = [&](auto edit) {
+        TilesCommand bad = c;
+        edit(bad);
+        return errorCode([&] { store.tiles(bad); });
+    };
+    FV_CHECK(code([](TilesCommand& b) { b.level = 3; }) == RemoteError::Code::BadRequest);
+    FV_CHECK(code([](TilesCommand& b) { b.tiles = {{1, 0}}; }) == RemoteError::Code::BadRequest);
+    FV_CHECK(code([](TilesCommand& b) { b.downsample = "wavelet"; }) == RemoteError::Code::BadRequest);
+    FV_CHECK(code([](TilesCommand& b) { b.plane = 1; }) == RemoteError::Code::BadRequest);
+    FV_CHECK(code([](TilesCommand& b) { b.layer = "nope"; }) == RemoteError::Code::NotFound);
+    FV_CHECK(code([](TilesCommand& b) { b.target = "nope"; }) == RemoteError::Code::NotFound);
+    FV_CHECK(code([](TilesCommand& b) { b.tiles.assign(TilesCommand::kMaxTiles + 1, {0, 0}); }) ==
+             RemoteError::Code::BadRequest);
+
+    // Mosaics need a layer name; cubes a plane.
+    store.show({"m", {layer("a", ramp(20, 10)), layer("b", ramp(30, 10))}, "grid", false, false});
+    TilesCommand m;
+    m.target = "m";
+    m.tiles = {{0, 0}};
+    FV_CHECK(errorCode([&] { store.tiles(m); }) == RemoteError::Code::NotFound);
+    m.layer = "b";
+    FV_CHECK(store.tiles(m)[0].image.Sizes() == dip::UnsignedArray({30, 10}));
+    FV_CHECK(store.geometry("m").size() == 2 && store.geometry("m")[1].name == "b");
+    store.show({"c", {layer("", cube())}, "", false, false});
+    TilesCommand p;
+    p.target = "c";
+    p.plane = 3;
+    p.tiles = {{0, 0}};
+    FV_CHECK(store.geometry("c")[0].planes == 4);
+    FV_CHECK_NEAR(tileAt(store.tiles(p)[0].image, 1, 1), 304, 0);
+
+    // An update replaces the pyramid: new values, at every level.
+    store.show({"big", {layer("", ramp(600, 300))}, "", false, false});   // no crop now
+    c.level = 0;
+    c.tiles = {{0, 0}};
+    FV_CHECK_NEAR(tileAt(store.tiles(c)[0].image, 0, 0), 0, 0);
+    c.level = 1;
+    FV_CHECK_NEAR(tileAt(store.tiles(c)[0].image, 0, 0), 0.5 + 10.0 * 0.5, 1e-3);
+    store.closeTarget("big");
+    FV_CHECK(errorCode([&] { store.tiles(c); }) == RemoteError::Code::NotFound);
+}
+
+void testTilesOverServer() {
+    const fs::path dir = tempDir("tiles");
+    TargetStore store;
+    ServerOptions options;
+    options.runtimeDir = dir;
+    std::mutex hostMutex;
+    Dispatcher locked = [&](std::function<void()> task) {
+        std::lock_guard lock(hostMutex);
+        task();
+    };
+    RemoteServer server(store, locked, options);
+    RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
+
+    // A uint16 image travels in its own type at level 0.
+    dip::Image u({700, 300}, 1, dip::DT_UINT16);
+    for (dip::uint y = 0; y < 300; ++y)
+        for (dip::uint x = 0; x < 700; ++x) u.At(x, y) = static_cast<double>((x + 3 * y) % 1000);
+    client.show({"u", {layer("amp", u)}, "", false, false});
+
+    std::vector<LayerInfo> g = client.geometry("u");
+    FV_CHECK(g.size() == 1 && g[0].name == "amp" && g[0].type == dip::DT_UINT16);
+    FV_CHECK(g[0].width == 700 && g[0].height == 300 && g[0].shown.width() == 700);
+    FV_CHECK(g[0].toFrame.a == 1.0 && g[0].toFrame.d == 1.0);
+
+    TilesCommand c;
+    c.target = "u";
+    c.tiles = {{2, 1}, {0, 0}};
+    std::vector<TileData> t = client.tiles(c);
+    FV_CHECK(t.size() == 2 && t[0].tx == 2 && t[0].ty == 1);
+    FV_CHECK(t[0].image.DataType() == dip::DT_UINT16 &&
+             t[0].image.Sizes() == dip::UnsignedArray({700 - 512, 300 - 256}));
+    FV_CHECK_NEAR(tileAt(t[0].image, 5, 7), (512 + 5 + 3 * (256 + 7)) % 1000, 0);
+    c.level = 5;
+    FV_CHECK(errorCode([&] { client.tiles(c); }) == RemoteError::Code::BadRequest);
+
+    // Through a RemoteTileSource, as the canvas uses it.
+    auto fetcher = std::make_shared<TileFetcher>(server.connection());
+    {
+        auto source = std::make_shared<const RemoteTileSource>(fetcher, "u", g[0]);
+        FV_CHECK(source->levelCount() == 3 && source->width(1) == 350 && source->height(2) == 75);
+        std::shared_ptr<const void> keep;
+        FV_CHECK(!source->readyTile({1, 0, 0}, keep).valid());
+
+        std::mutex m;
+        std::condition_variable cv;
+        int calls = 0;
+        source->request({{1, 1, 0}, {1, 0, 0}, {0, 2, 1}, {2, 0, 0}, {7, 0, 0}}, [&] {
+            const std::lock_guard lock(m);
+            ++calls;
+            cv.notify_all();
+        });
+        const auto ready = [&] {
+            std::shared_ptr<const void> k;
+            return source->readyTile({1, 1, 0}, k).valid() && source->readyTile({1, 0, 0}, k).valid() &&
+                   source->readyTile({0, 2, 1}, k).valid() && source->readyTile({2, 0, 0}, k).valid();
+        };
+        {
+            std::unique_lock lock(m);
+            cv.wait_for(lock, std::chrono::seconds(10), [&] { return calls >= 3 && ready(); });
+        }
+        FV_CHECK(ready());
+        FV_CHECK(fetcher->lastError().empty());
+        FV_CHECK(fetcher->requestsSent() == 3);   // one batch per level
+
+        const PlaneView v0 = source->readyTile({0, 2, 1}, keep);
+        FV_CHECK(v0.type == dip::DT_UINT16 && v0.width == 188 && v0.height == 44 && keep);
+        FV_CHECK_NEAR(static_cast<const std::uint16_t*>(v0.data)[7 * v0.strideY + 5],
+                      (512 + 5 + 3 * (256 + 7)) % 1000, 0);
+        const PlaneView v1 = source->readyTile({1, 1, 0}, keep);
+        FV_CHECK(v1.type == dip::DT_SFLOAT && v1.width == 350 - 256);
+        double sum = 0;
+        for (dip::uint j = 0; j < 2; ++j)
+            for (dip::uint i = 0; i < 2; ++i) sum += static_cast<double>((512 + i + 3 * j) % 1000);
+        FV_CHECK_NEAR(static_cast<const float*>(v1.data)[0], sum / 4, 1e-3);
+        FV_CHECK(fetcher->cachedBytes() > 0);
+    }
+    FV_CHECK(fetcher->cachedBytes() == 0);   // the source's tiles went with it
+
+    // A failing request is reported, not retried on its own.
+    LayerInfo gone = g[0];
+    gone.name = "nope";
+    auto bad = std::make_shared<const RemoteTileSource>(fetcher, "u", gone);
+    bad->request({{1, 0, 0}}, [] {});
+    for (int i = 0; i < 100 && fetcher->lastError().empty(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    FV_CHECK(fetcher->lastError().find("nope") != std::string::npos);
+}
+
 int main() {
     fv::test::run("typestr", testTypestr);
     fv::test::run("decode contiguous (zero-copy)", testDecodeContiguousSharesBuffer);
@@ -1034,5 +1205,7 @@ int main() {
     fv::test::run("server", testServer);
     fv::test::run("server latest wins", testServerLatestWins);
     fv::test::run("server refuses non-local bind", testServerRefusesNonLocal);
+    fv::test::run("tiles from the store", testTilesFromStore);
+    fv::test::run("tiles over the server", testTilesOverServer);
     return fv::test::report();
 }

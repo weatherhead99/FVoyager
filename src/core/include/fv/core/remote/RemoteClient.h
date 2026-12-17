@@ -66,6 +66,11 @@ public:
     ViewState setView(const ViewCommand& command);
     RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane = 0);
 
+    // Pulling from a server (docs/DESIGN.md §8, Headless server).
+    std::vector<LayerInfo> geometry(const std::string& target = {});
+    /// The tiles in the reply's order (the order asked for).
+    std::vector<TileData> tiles(const TilesCommand& command);
+
     /// Starts receiving events (call before the changes of interest; a
     /// fresh subscription needs a moment to connect).
     void subscribe();

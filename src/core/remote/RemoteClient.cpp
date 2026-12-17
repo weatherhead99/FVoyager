@@ -1,6 +1,7 @@
 #include "fv/core/remote/RemoteClient.h"
 
 #include "ProtoConvert.h"
+#include "fv/core/TileSource.h"
 
 #include <zmq_addon.hpp>
 
@@ -203,6 +204,37 @@ std::vector<LayerData> RemoteClient::roiData(const std::string& target, const st
     std::vector<zmq::message_t> buffers;
     const fvpb::Reply r = impl_->call(req, {}, &buffers);
     return decodeLayers(r.data().arrays(), buffers, 0);
+}
+
+std::vector<LayerInfo> RemoteClient::geometry(const std::string& target) {
+    fvpb::Request req;
+    req.mutable_get_geometry()->set_target(target);
+    const fvpb::Reply r = impl_->call(req);
+    if (r.geometry().tile_size() != TileSource::kTileSize)
+        throw RemoteError(RemoteError::Code::Unsupported,
+                          "server tiles are " + std::to_string(r.geometry().tile_size()) + " pixels, expected " +
+                              std::to_string(TileSource::kTileSize));
+    std::vector<LayerInfo> out;
+    for (const fvpb::LayerGeometry& g : r.geometry().layers()) out.push_back(fromPb(g));
+    return out;
+}
+
+std::vector<TileData> RemoteClient::tiles(const TilesCommand& c) {
+    fvpb::Request req;
+    fvpb::GetTilesRequest* t = req.mutable_get_tiles();
+    t->set_target(c.target);
+    t->set_layer(c.layer);
+    t->set_plane(static_cast<std::uint32_t>(c.plane));
+    t->set_level(static_cast<std::uint32_t>(c.level));
+    t->set_downsample(c.downsample);
+    for (const auto& [tx, ty] : c.tiles) {
+        fvpb::TileAddress* a = t->add_tiles();
+        a->set_tx(static_cast<std::uint32_t>(tx));
+        a->set_ty(static_cast<std::uint32_t>(ty));
+    }
+    std::vector<zmq::message_t> buffers;
+    const fvpb::Reply r = impl_->call(req, {}, &buffers);
+    return decodeTiles(r.tiles(), buffers, 0);
 }
 
 PluginResult RemoteClient::callPlugin(const std::string& plugin, const std::string& method,

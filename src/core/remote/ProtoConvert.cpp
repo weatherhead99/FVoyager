@@ -242,6 +242,96 @@ std::vector<LayerData> decodeLayers(const google::protobuf::RepeatedPtrField<fvp
     return layers;
 }
 
+void toPb(const LayerInfo& info, fvpb::LayerGeometry* out) {
+    fvpb::ArrayHeader* h = out->mutable_header();
+    h->set_dtype(typestrFromDataType(info.type));
+    if (info.planes > 1) h->add_shape(info.planes);
+    h->add_shape(info.height);
+    h->add_shape(info.width);
+    h->set_name(info.name);
+    for (const MetadataRecord& rec : info.metadata.records()) {
+        fvpb::MetadataRecord* m = h->add_metadata();
+        m->set_key(rec.key);
+        m->set_value(rec.value);
+        m->set_comment(rec.comment);
+    }
+    h->set_origin(fvpb::ORIGIN_LOWER);
+    fvpb::Transform* t = h->mutable_transform();
+    t->set_a(info.toFrame.a);
+    t->set_b(info.toFrame.b);
+    t->set_c(info.toFrame.c);
+    t->set_d(info.toFrame.d);
+    t->set_tx(info.toFrame.tx);
+    t->set_ty(info.toFrame.ty);
+    const auto rect = [](const PixelRect& r, fvpb::PixelRect* p) {
+        p->set_x0(r.x0);
+        p->set_x1(r.x1);
+        p->set_y0(r.y0);
+        p->set_y1(r.y1);
+    };
+    if (info.crop) rect(*info.crop, h->mutable_crop());
+    rect(info.shown, out->mutable_shown());
+    if (info.blank) out->set_blank(*info.blank);
+}
+
+LayerInfo fromPb(const fvpb::LayerGeometry& geometry) {
+    const fvpb::ArrayHeader& h = geometry.header();
+    LayerInfo info;
+    info.name = h.name();
+    try {
+        info.type = dataTypeFromTypestr(h.dtype());
+    } catch (const ArrayError& e) {
+        throw RemoteError(RemoteError::Code::BadRequest, "layer '" + h.name() + "': " + e.what());
+    }
+    if (h.shape_size() != 2 && h.shape_size() != 3)
+        throw RemoteError(RemoteError::Code::BadRequest, "layer '" + h.name() + "': geometry must be 2-D or 3-D");
+    const int n = h.shape_size();
+    info.width = h.shape(n - 1);
+    info.height = h.shape(n - 2);
+    info.planes = n == 3 ? h.shape(0) : 1;
+    for (const fvpb::MetadataRecord& m : h.metadata()) info.metadata.append({m.key(), m.value(), m.comment()});
+    if (h.has_transform()) {
+        const fvpb::Transform& t = h.transform();
+        info.toFrame = Affine2D{t.a(), t.b(), t.c(), t.d(), t.tx(), t.ty()};
+    }
+    if (h.has_crop()) {
+        const fvpb::PixelRect& c = h.crop();
+        info.crop = PixelRect{c.x0(), c.x1(), c.y0(), c.y1()};
+    }
+    const fvpb::PixelRect& s = geometry.shown();
+    info.shown = PixelRect{s.x0(), s.x1(), s.y0(), s.y1()};
+    if (geometry.has_blank()) info.blank = geometry.blank();
+    return info;
+}
+
+void encodeTiles(std::size_t level, const std::vector<TileData>& tiles, fvpb::TilesReply* out,
+                 std::vector<zmq::message_t>& buffers) {
+    out->set_level(static_cast<std::uint32_t>(level));
+    std::vector<LayerData> arrays;
+    arrays.reserve(tiles.size());
+    for (const TileData& t : tiles) {
+        fvpb::TileAddress* a = out->add_tiles();
+        a->set_tx(static_cast<std::uint32_t>(t.tx));
+        a->set_ty(static_cast<std::uint32_t>(t.ty));
+        arrays.push_back(LayerData{{}, t.image, {}, std::nullopt, std::nullopt});
+    }
+    encodeLayers(arrays, out->mutable_arrays(), buffers);
+}
+
+std::vector<TileData> decodeTiles(const fvpb::TilesReply& reply, std::vector<zmq::message_t>& frames,
+                                  std::size_t first) {
+    if (reply.tiles_size() != reply.arrays_size())
+        throw RemoteError(RemoteError::Code::BadRequest, "tile addresses and arrays differ in number");
+    std::vector<LayerData> arrays = decodeLayers(reply.arrays(), frames, first);
+    std::vector<TileData> tiles;
+    tiles.reserve(arrays.size());
+    for (std::size_t i = 0; i < arrays.size(); ++i) {
+        const fvpb::TileAddress& a = reply.tiles(static_cast<int>(i));
+        tiles.push_back(TileData{a.tx(), a.ty(), std::move(arrays[i].image)});
+    }
+    return tiles;
+}
+
 zmq::message_t serialize(const google::protobuf::MessageLite& message) {
     // Pixels travel in their own frames, so messages are small; protobuf
     // cannot serialize anything over 2 GB.

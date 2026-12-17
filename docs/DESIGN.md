@@ -10,7 +10,12 @@ Status: milestones 1–4 written (milestone 4 except CURVE), most of the
 HDF5 loader (milestone 9) and the plugin SDK with its first plugins
 (milestone 10: histogram, cut lines, FFT, tables, overscan,
 SpaceNavigator); trimming by regions is in the core. Milestone 5 (the
-headless server) is next. Open items are listed at the end.
+headless server) is under way: the resolution pyramid, with tiles computed
+in the background, and pulling geometry and tiles over the remote API
+(`get_geometry`, `get_tiles`, `RemoteTileSource`) are written. On Windows, commit e277ef0 builds with MSVC
+and passes ctest (checked 2026-12-17); large files in the GUI and the
+Python client have not been tried there yet. Open items are listed at the
+end.
 
 ## 1. Goals and constraints
 
@@ -490,8 +495,8 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   process name (`3Dx*.exe`) and the panel explains how to turn its
   per-application FVoyager profile off — its `.xml` cfg files are not
   written, since the driver moves profiles it did not create to `BAK`.
-  The axis swizzle is from published report layouts and untested on real
-  hardware. Settings in QSettings `spacenav/*`; `spacenav.get` /
+  The axis swizzle is from published report layouts; the Windows path has
+  been checked with a real device. Settings in QSettings `spacenav/*`; `spacenav.get` /
   `spacenav.set` remote methods (`backend` is `spacenavd` or `rawinput`).
 - **Trimming by regions** (not a plugin; `fv/core/Trim.h`): Regions ▸
   *Show Only* / *Trim Off* set the layers' crops — the same mechanism a
@@ -627,8 +632,8 @@ from.
   home; paths are resolved and must stay inside a root). Several servers
   at once; a dropped tunnel is reopened and the server's targets come back.
 - **Pulling, not copying:** a frame from a server has the full geometry up
-  front (layers, `toFrame` transforms, sizes, dtype, headers, regions), and
-  pixels on demand:
+  front (layers, `toFrame` transforms, sizes, dtype, headers: `get_geometry`;
+  regions: `get_regions`), and pixels on demand:
   - `get_tiles(target, layer, plane, level, tiles, downsample)`:
     fixed-size tiles of a resolution pyramid (level 0 = full resolution,
     each level halves; the method as in §4).
@@ -917,7 +922,7 @@ tests/
   is refused; use `connect(ssh=...)`) and other ROI shapes (ellipse,
   polygon, line cuts).
 
-### Milestone 5 implementation notes (so far: the pyramid)
+### Milestone 5 implementation notes (so far: the pyramid and remote tiles)
 - `fv::Pyramid` (`fv/core/Pyramid.h`): built from a `PlaneView` plus an
   owner that keeps its data alive. Level sizes halve, rounding up, until
   both sides fit in one 256² tile. Level 0 tiles are views of the plane
@@ -972,6 +977,46 @@ tests/
   before). With the sidebar histograms read from a decimated level (factor
   8 here, 2.25 Mpixel), a whole level change takes ≈ 25 ms instead of
   ≈ 0.9 s (≈ 1.25 s before the pyramid).
+- Thread safety: ThreadSanitizer finds no races in `test_pyramid`, which
+  has a stress test (six threads requesting overlapping tiles, reading
+  them synchronously and dropping pyramids with work queued, under an
+  eight-tile cache), nor in `test_remote`. The UI callback only copies a
+  `shared_ptr` on the worker and posts to the GUI thread. libzmq is not
+  instrumented, so its I/O thread's hand-offs are reported as races;
+  `tests/tsan.supp` hides reports with a libzmq frame. A TSan build:
+  `-DCMAKE_CXX_FLAGS=-fsanitize=thread` (and the linker flags) in a
+  separate build directory, then
+  `TSAN_OPTIONS=suppressions=tests/tsan.supp ctest`.
+- Remote tiles, protocol: `get_geometry` returns every layer's header
+  without pixels (numpy shape, dtype of the displayed values, metadata,
+  transform, crop), its shown rectangle, its blank value and the tile size.
+  `get_tiles` names a layer (empty: the only one), plane, level, up to 64
+  tiles and a method (empty: `mean`) and returns one array per tile: level
+  0 in the layer's dtype, higher levels `<f4` with NaN for no data. The
+  pyramid covers the shown rectangle, as the local one does, and every
+  source takes its level sizes from `TileSource::levelSizes`, so remote
+  tiles line up with local ones. Old servers answer `UNSUPPORTED`.
+- Remote tiles, server: `RemoteApi::geometry`/`tiles` default to
+  `UNSUPPORTED`; `TargetStore` implements them for targets and the
+  window's file. It keeps one pyramid per document, version, plane, shown
+  rectangle and method, holding its own reference to the pixels (an update
+  cannot free them under it), and drops it when no target or window frame
+  holds that document any more (checked on show, close and each tile
+  request). Tiles are computed on the host thread for now, so a burst of
+  coarse tiles delays other requests; moving them to the worker pool is a
+  later step.
+- Remote tiles, client: `TileFetcher` is one background thread with its
+  own `RemoteClient` (60 s timeout), shared by all of a server's
+  `RemoteTileSource`s, with an LRU cache (256 MB by default). It sends
+  batches of up to 16 tiles of one layer and level, most wanted first, and
+  calls the source's `onReady` once per batch. A failed request is kept
+  as `lastError()` and not retried until the canvas asks again; the
+  client is recreated after an error, so a late reply cannot be mistaken
+  for the next one. `RemoteTileSource` is a `TileSource`, so
+  `ImageLayerItem` draws it unchanged; dropping a source cancels its queue
+  and frees its tiles. Not done yet: the viewer side (Connect to Server,
+  the tunnel, the Server dock, `CanvasLayer`s from remote geometry),
+  `get_histogram`, `get_profile`, `get_pixel`, and Python access to tiles.
 
 ## 12. Open items
 

@@ -47,6 +47,17 @@ void encodeLayers(const std::vector<LayerData>& layers,
 std::vector<LayerData> decodeLayers(const google::protobuf::RepeatedPtrField<fvpb::ArrayHeader>& headers,
                                     std::vector<zmq::message_t>& frames, std::size_t first);
 
+void toPb(const LayerInfo& info, fvpb::LayerGeometry* out);
+/// Throws RemoteError(BadRequest) for an unknown dtype or a bad shape.
+LayerInfo fromPb(const fvpb::LayerGeometry& geometry);
+
+/// Tiles -> addresses and array headers of `out` plus one buffer each.
+void encodeTiles(std::size_t level, const std::vector<TileData>& tiles, fvpb::TilesReply* out,
+                 std::vector<zmq::message_t>& buffers);
+/// The reverse; the images share the frames' memory where possible.
+std::vector<TileData> decodeTiles(const fvpb::TilesReply& reply, std::vector<zmq::message_t>& frames,
+                                  std::size_t first);
+
 zmq::message_t serialize(const google::protobuf::MessageLite& message);
 
 } // namespace fv::remote::detail
