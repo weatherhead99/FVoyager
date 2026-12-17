@@ -145,6 +145,7 @@ void toPb(const TargetSummary& t, fvpb::TargetInfo* out) {
     out->set_layout(t.layout);
     out->set_displayed(t.displayed);
     out->set_source(t.source);
+    if (t.hdu) out->set_hdu(*t.hdu);
 }
 
 TargetSummary fromPb(const fvpb::TargetInfo& in) {
@@ -154,6 +155,7 @@ TargetSummary fromPb(const fvpb::TargetInfo& in) {
     t.layout = in.layout();
     t.displayed = in.displayed();
     t.source = in.source();
+    if (in.has_hdu()) t.hdu = in.hdu();
     return t;
 }
 
@@ -443,6 +445,52 @@ FileListing fromPb(const fvpb::FileList& in) {
     for (const fvpb::FileEntry& f : in.entries()) l.entries.push_back({f.name(), f.directory(), f.size(), f.modified()});
     l.roots.assign(in.roots().begin(), in.roots().end());
     l.truncated = in.truncated();
+    return l;
+}
+
+void toPb(const HduListing& l, fvpb::HduList* out) {
+    out->set_path(l.path);
+    for (const io::ImageFileEntry& e : l.hdus) {
+        fvpb::HduInfo* h = out->add_hdus();
+        h->set_index(e.index);
+        h->set_kind(static_cast<fvpb::HduInfo::Kind>(e.kind));
+        h->set_ext_name(e.extName);
+        h->set_bitpix(e.bitpix);
+        h->set_equiv_bitpix(e.equivBitpix);
+        h->mutable_axes()->Add(e.axes.begin(), e.axes.end());
+        h->set_compressed(e.compressed);
+        h->set_pixel_type(e.pixelType);
+        h->set_kind_name(e.kindName);
+        h->set_table_rows(e.tableRows);
+        h->set_table_columns(e.tableColumns);
+    }
+    out->mutable_mosaic()->Add(l.mosaic.begin(), l.mosaic.end());
+}
+
+HduListing fromPb(const fvpb::HduList& in) {
+    HduListing l;
+    l.path = in.path();
+    for (const fvpb::HduInfo& h : in.hdus()) {
+        io::ImageFileEntry e;
+        e.index = h.index();
+        switch (h.kind()) {   // unknown kinds (a newer server): Other
+            case fvpb::HduInfo::IMAGE: e.kind = io::FitsHduKind::Image; break;
+            case fvpb::HduInfo::ASCII_TABLE: e.kind = io::FitsHduKind::AsciiTable; break;
+            case fvpb::HduInfo::BINARY_TABLE: e.kind = io::FitsHduKind::BinaryTable; break;
+            default: e.kind = io::FitsHduKind::Other; break;
+        }
+        e.extName = h.ext_name();
+        e.bitpix = h.bitpix();
+        e.equivBitpix = h.equiv_bitpix();
+        e.axes.assign(h.axes().begin(), h.axes().end());
+        e.compressed = h.compressed();
+        e.pixelType = h.pixel_type();
+        e.kindName = h.kind_name();
+        e.tableRows = h.table_rows();
+        e.tableColumns = h.table_columns();
+        l.hdus.push_back(std::move(e));
+    }
+    l.mosaic.assign(in.mosaic().begin(), in.mosaic().end());
     return l;
 }
 

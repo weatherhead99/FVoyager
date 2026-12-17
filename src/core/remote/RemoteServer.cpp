@@ -53,6 +53,10 @@ TargetSummary RemoteApi::openFile(const OpenFileCommand&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
 }
 
+HduListing RemoteApi::listHdus(const std::string&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
+}
+
 FrameQuery frameQuery(std::string target, const Frame& frame, std::size_t plane, std::optional<Region> area) {
     FrameQuery q;
     q.target = std::move(target);
@@ -599,6 +603,11 @@ void RemoteServer::Impl::handleCommand() {
             });
             break;
         }
+        case fvpb::Request::kListHdus:
+            hostCall(env, id, [a, path = req.list_hdus().path()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                toPb(a->listHdus(path), r.mutable_hdus());
+            });
+            break;
         case fvpb::Request::BODY_NOT_SET:
         default:
             sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "unknown request"));

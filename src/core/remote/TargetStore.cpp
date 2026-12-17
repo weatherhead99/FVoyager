@@ -152,7 +152,10 @@ bool TargetStore::sameGeometry(const Frame& a, const Frame& b) {
 void TargetStore::show(ShowCommand command) {
     Frame frame = buildFrame(command);
     showFrame(command.target, std::move(frame), command.display, command.resetView, command.resetLevels);
-    if (Target* t = find(command.target)) t->file.clear();   // the script's data now, not the file's
+    if (Target* t = find(command.target)) {   // the script's data now, not the file's
+        t->file.clear();
+        t->fileHdu.reset();
+    }
 }
 
 void TargetStore::showFrame(const std::string& name, Frame frame, bool display, bool /*resetView*/,
@@ -187,6 +190,7 @@ std::vector<TargetSummary> TargetStore::targets() {
         s.layout = t.frame.layoutName();
         s.displayed = t.name == displayed_;
         s.source = t.file.empty() ? "remote" : "file:" + t.file;
+        s.hdu = t.fileHdu;
         out.push_back(std::move(s));
     }
     if (windowFrameSource_) {
@@ -568,6 +572,7 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
     const std::filesystem::path file = resolveInRoots(command.path);
     if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + command.path);
     Frame frame;
+    std::optional<int> shown;   // the entry shown; unset for several as one frame
     try {
         std::unique_ptr<io::ImageFile> f = io::openImageFile(file.string());
         const std::vector<int> mosaic = io::mosaicHdus(*f);
@@ -578,12 +583,14 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
             if (!f->hdus()[static_cast<std::size_t>(*command.hdu)].hasImageData())
                 throw badRequest("entry " + std::to_string(*command.hdu) + " holds no image");
             frame = Frame::single(f->readImage(*command.hdu));
+            shown = command.hdu;
         } else if (mosaic.size() > 1) {
             frame = io::loadFitsMosaic(*f);   // its header sections come with regions()
         } else {
             const int hdu = f->defaultImageHdu();
             if (hdu < 0) throw badRequest("no image in " + command.path);
             frame = Frame::single(f->readImage(hdu));
+            shown = hdu;
         }
     } catch (const RemoteError&) {
         throw;
@@ -604,10 +611,27 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
     showFrame(name, std::move(frame), true, true, true);
     Target& t = *find(name);
     t.file = file.string();
+    t.fileHdu = shown;
     emitRegions(name);
     for (const TargetSummary& s : targets())
         if (s.name == name) return s;
     throw RemoteError(RemoteError::Code::Internal, "the opened target vanished");
+}
+
+HduListing TargetStore::listHdus(const std::string& path) {
+    const std::filesystem::path file = resolveInRoots(path);
+    if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + path);
+    HduListing out;
+    out.path = file.string();
+    try {
+        std::unique_ptr<io::ImageFile> f = io::openImageFile(file.string());
+        out.hdus = f->hdus();
+        out.mosaic = io::mosaicHdus(*f);
+    } catch (const std::exception& e) {
+        const std::string what = e.what();
+        throw badRequest(what.find(file.string()) != std::string::npos ? what : "cannot open " + path + ": " + what);
+    }
+    return out;
 }
 
 Frame TargetStore::queryFrame(const FrameQuery& query) {

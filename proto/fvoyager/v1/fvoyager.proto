@@ -377,6 +377,38 @@ message OpenFileRequest {
                                 // frame if there are several (DETSEC, else a grid), else the default image
 }
 
+// A file's entries (FITS HDUs, HDF5 datasets, MAT variables, an .npy
+// array), as the viewer's HDU list shows them. Reply: hdus.
+message ListHdusRequest {
+  string path = 1;
+}
+
+message HduInfo {
+  enum Kind {
+    IMAGE = 0;
+    ASCII_TABLE = 1;
+    BINARY_TABLE = 2;
+    OTHER = 3;
+  }
+  int32 index = 1;              // 0-based, as open_file's hdu
+  Kind kind = 2;
+  string ext_name = 3;          // EXTNAME, dataset path or variable name
+  int32 bitpix = 4;             // FITS images: stored BITPIX
+  int32 equiv_bitpix = 5;       // FITS images: after BSCALE/BZERO
+  repeated int64 axes = 6;      // NAXISn order: x first
+  bool compressed = 7;
+  string pixel_type = 8;        // other formats: e.g. "float32"
+  string kind_name = 9;         // other formats: e.g. "dataset"
+  int64 table_rows = 10;        // -1: not a table
+  int32 table_columns = 11;
+}
+
+message HduList {
+  string path = 1;              // resolved
+  repeated HduInfo hdus = 2;
+  repeated int32 mosaic = 3;    // the entries open_file without hdu places as one frame (< 2: none)
+}
+
 message Request {
   string key = 1;               // auth key from the connection file
   uint64 id = 2;                // echoed in the reply
@@ -404,6 +436,7 @@ message Request {
     GetAreaStatsRequest get_area_stats = 30; // reply: roi_stats
     ListFilesRequest list_files = 31;        // reply: files
     OpenFileRequest open_file = 32;          // reply: targets
+    ListHdusRequest list_hdus = 33;          // reply: hdus
   }
 }
 
@@ -433,6 +466,7 @@ message TargetInfo {
   string layout = 3;
   bool displayed = 4;
   string source = 5;            // "remote"; "file" (a viewer's file); "file:<path>" (opened on a server)
+  optional int32 hdu = 6;       // "file:<path>": the entry shown; unset: several as one frame
 }
 
 message TargetList {
@@ -483,6 +517,7 @@ message Reply {
     ProfileReply profile = 22;
     RasterReply raster = 23;
     FileList files = 24;
+    HduList hdus = 25;
   }
 }
 

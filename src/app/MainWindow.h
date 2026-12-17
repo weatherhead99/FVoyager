@@ -14,6 +14,7 @@
 #include <QSet>
 #include <QString>
 
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
@@ -139,6 +140,21 @@ private:
     void refreshMirrors();
     /// Closes the mirrors of a connection that is going away.
     void closeMirrors(ServerConnection* connection);
+    // A mirror of a file opened on a server lists the file's entries in the
+    // HDU list; picking one reopens the target on the server with only that
+    // entry, and Show All HDUs as Mosaic goes back to all of them.
+    struct Mirror;
+    /// The mirror on screen, or null (none, or the window shows the file).
+    Mirror* displayedMirror();
+    /// Asks the server (in the background) which file and entry the mirror
+    /// shows, and the file's entries if not known yet.
+    void fetchMirrorFile(const QString& name);
+    /// Fills and shows the HDU list for the mirror on screen, or hides it.
+    void showMirrorHdus();
+    /// HDU list selection for the mirror on screen.
+    void selectMirrorHdu(int hdu);
+    /// Reopens the mirror's file on its server: `hdu` only, or unset: all.
+    void reopenMirror(const QString& name, std::optional<int> hdu);
 
     // The open file stays open while remote targets are shown, listed first
     // in the Remote Targets panel; picking it there shows it again as it was.
@@ -215,6 +231,12 @@ private:
     struct Mirror {
         QPointer<ServerConnection> connection;
         std::string target;   // name on the server
+        // Opened from a file on the server (source "file:<path>"):
+        std::string file;                                 // its path there; empty otherwise
+        std::optional<int> hdu;                           // the entry shown; unset: several
+        std::shared_ptr<const remote::HduListing> hdus;   // the file's entries, once fetched
+        bool reopening = false;                           // a reopenMirror is under way
+        std::uint64_t fetches = 0;                        // fetchMirrorFile calls: only the latest applies
     };
     std::map<QString, Mirror> mirrors_;   // by local target name
     QSet<QString> staleMirrors_;          // updated on their servers, refetch pending

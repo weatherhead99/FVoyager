@@ -11,6 +11,7 @@
 #include "fv/core/Region.h"
 #include "fv/core/Roi.h"
 #include "fv/core/export.h"
+#include "fv/core/io/ImageFile.h"
 
 #include <diplib.h>
 
@@ -62,7 +63,8 @@ struct TargetSummary {
     std::vector<std::string> layers;
     std::string layout;
     bool displayed = false;
-    std::string source;          ///< "remote", "file"
+    std::string source;          ///< "remote", "file", "file:<path>" (opened on a server)
+    std::optional<int> hdu;      ///< "file:<path>": the entry shown; unset: several as one frame
 };
 
 struct DisplayCommand {
@@ -161,6 +163,13 @@ struct OpenFileCommand {
     std::string path;
     std::string target;          ///< empty = the file's name
     std::optional<int> hdu;      ///< unset: all image HDUs as one frame if several, else the default
+};
+
+/// A file's entries on the server's disk (list_hdus).
+struct HduListing {
+    std::string path;                        ///< resolved
+    std::vector<io::ImageFileEntry> hdus;
+    std::vector<int> mosaic;                 ///< what openFile without an hdu places as one frame (< 2: none)
 };
 
 /// A viewer's state of a target's layers, sent with each analysis so the
@@ -268,6 +277,8 @@ public:
     virtual FileListing listFiles(const std::string& path);
     /// Reads the file into a target (source "file:<path>"); again: reloads.
     virtual TargetSummary openFile(const OpenFileCommand& command);
+    /// The file's entries (HDUs, datasets, variables), as the HDU list shows them.
+    virtual HduListing listHdus(const std::string& path);
 };
 
 } // namespace fv::remote

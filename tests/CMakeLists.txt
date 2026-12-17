@@ -66,7 +66,7 @@ add_test(NAME core.mosaic COMMAND test_mosaic)
 # Uses ZeroMQ directly for raw-protocol checks, but never the generated
 # Protobuf code (fvcore already contains it; see src/core/remote/ProtoConvert.h).
 add_executable(test_remote test_remote.cpp testing.h)
-target_link_libraries(test_remote PRIVATE fv::core fv::cppzmq fv::warnings)
+target_link_libraries(test_remote PRIVATE fv::core fv::cppzmq fv::hdf5 fv::warnings)
 add_test(NAME core.remote COMMAND test_remote)
 
 # fv::ui::LatestTask (analyses of a server's target off the GUI thread).

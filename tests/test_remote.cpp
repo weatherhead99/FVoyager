@@ -10,6 +10,7 @@
 #include "fv/core/remote/RemoteTileSource.h"
 #include "fv/core/remote/TargetStore.h"
 
+#include <hdf5.h>
 #include <zmq.hpp>
 #include <zmq_addon.hpp>
 
@@ -1364,6 +1365,96 @@ void writeNpy(const fs::path& path, int rows, int columns, float offset = 0) {
     }
 }
 
+/// An HDF5 file with two 2 x 3 float images (/a, /b: values +0, +100) and
+/// a 1-D dataset (/v).
+void writeHdf5(const fs::path& path) {
+    const hid_t f = H5Fcreate(path.string().c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    FV_CHECK(f >= 0);
+    const auto write = [f](const char* name, std::vector<hsize_t> dims, float offset) {
+        const hid_t space = H5Screate_simple(static_cast<int>(dims.size()), dims.data(), nullptr);
+        const hid_t d = H5Dcreate2(f, name, H5T_IEEE_F32LE, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+        hsize_t n = 1;
+        for (hsize_t k : dims) n *= k;
+        std::vector<float> v(n);
+        for (hsize_t i = 0; i < n; ++i) v[i] = offset + static_cast<float>(i);
+        FV_CHECK(H5Dwrite(d, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, v.data()) >= 0);
+        H5Dclose(d);
+        H5Sclose(space);
+    };
+    write("a", {2, 3}, 0);
+    write("b", {2, 3}, 100);
+    write("v", {5}, 0);
+    H5Fclose(f);
+}
+
+void testFileHdus() {
+    const fs::path dir = tempDir("hdus");
+    const fs::path root = dir / "data";
+    fs::create_directories(root);
+    const fs::path h5 = root / "pair.h5";
+    writeHdf5(h5);
+    writeNpy(root / "one.npy", 3, 4);
+
+    TargetStore none;
+    FV_CHECK(errorCode([&] { none.listHdus(h5.string()); }) == RemoteError::Code::Unsupported);
+
+    TargetStore store;
+    store.setFileRoots({root});
+    const HduListing l = store.listHdus(h5.string());
+    FV_CHECK(l.path == fs::canonical(h5).string());
+    int a = -1, b = -1, v = -1;
+    for (const io::ImageFileEntry& e : l.hdus) {
+        if (e.extName == "/a") a = e.index;
+        if (e.extName == "/b") b = e.index;
+        if (e.extName == "/v") v = e.index;
+    }
+    FV_CHECK(a >= 0 && b >= 0 && v >= 0);
+    FV_CHECK(l.hdus[static_cast<std::size_t>(a)].axes == (std::vector<long long>{3, 2}));
+    FV_CHECK((l.mosaic == std::vector<int>{std::min(a, b), std::max(a, b)}));   // the 2-D images only
+    const HduListing single = store.listHdus((root / "one.npy").string());
+    FV_CHECK(single.hdus.size() == 1 && single.mosaic.size() == 1);
+    FV_CHECK(errorCode([&] { store.listHdus((dir / "outside.h5").string()); }) == RemoteError::Code::NotFound);
+    FV_CHECK(errorCode([&] { store.listHdus(root.string()); }) == RemoteError::Code::BadRequest);
+
+    // Both images as one frame; then each on its own, under the same name;
+    // then the frame again.
+    TargetSummary s = store.openFile({h5.string(), "", {}});
+    FV_CHECK(s.name == "pair.h5" && s.layers.size() == 2 && !s.hdu);
+    s = store.openFile({h5.string(), "pair.h5", b});
+    FV_CHECK(s.name == "pair.h5" && s.layers.size() == 1 && s.hdu == b && store.all().size() == 1);
+    const Layer& only = store.find("pair.h5")->frame.layers()[0];
+    FV_CHECK(only.width() == 3 && only.height() == 2 && store.find("pair.h5")->fileHdu == b);
+    s = store.openFile({h5.string(), "pair.h5", {}});
+    FV_CHECK(s.layers.size() == 2 && !s.hdu);
+    FV_CHECK(store.openFile({(root / "one.npy").string(), "", {}}).hdu == 0);   // one image: that entry
+    FV_CHECK(errorCode([&] { store.openFile({h5.string(), "pair.h5", 9}); }) == RemoteError::Code::BadRequest);
+    // A script showing into the file's target: no longer the file's.
+    store.show({"pair.h5", {layer("x", ramp(2, 2, 0))}, "", false, false});
+    for (const TargetSummary& t : store.targets())
+        if (t.name == "pair.h5") FV_CHECK(t.source == "remote" && !t.hdu);
+
+    // Over the wire.
+    ServerOptions options;
+    options.runtimeDir = dir / "runtime";
+    RemoteServer server(store, {}, options);
+    RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
+    const HduListing w = client.listHdus(h5.string());
+    FV_CHECK(w.hdus.size() == l.hdus.size() && w.mosaic == l.mosaic);
+    for (std::size_t i = 0; i < w.hdus.size(); ++i) {
+        FV_CHECK(w.hdus[i].index == l.hdus[i].index && w.hdus[i].extName == l.hdus[i].extName);
+        FV_CHECK(w.hdus[i].axes == l.hdus[i].axes && w.hdus[i].kind == l.hdus[i].kind);
+        FV_CHECK(w.hdus[i].describe() == l.hdus[i].describe());
+    }
+    FV_CHECK(client.openFile({h5.string(), "wire", a}).hdu == a);
+    bool listed = false;
+    for (const TargetSummary& t : client.targets())
+        if (t.name == "wire") listed = t.hdu == a && t.source == "file:" + fs::canonical(h5).string();
+    FV_CHECK(listed);
+    FV_CHECK(errorCode([&] { client.listHdus(dir.string()); }) == RemoteError::Code::BadRequest);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 void testFiles() {
     const fs::path dir = tempDir("files");
     const fs::path root = dir / "data";
@@ -1472,5 +1563,6 @@ int main() {
     fv::test::run("remote frame", testRemoteFrame);
     fv::test::run("remote analyses", testRemoteAnalyses);
     fv::test::run("files", testFiles);
+    fv::test::run("file entries", testFileHdus);
     return fv::test::report();
 }

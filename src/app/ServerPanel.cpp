@@ -37,9 +37,11 @@ constexpr int kTargetRole = Qt::UserRole + 1;      // children: target name
 constexpr int kJobRole = Qt::UserRole + 2;         // top-level items still connecting: ServerJob*
 constexpr int kKindRole = Qt::UserRole + 3;        // file browser items: Kind
 constexpr int kPathRole = Qt::UserRole + 4;        // directories and files: path on the server
-constexpr int kLoadedRole = Qt::UserRole + 5;      // directories: listed (or being listed)
+constexpr int kLoadedRole = Qt::UserRole + 5;      // directories, files: listed (or being listed)
+constexpr int kHduRole = Qt::UserRole + 6;         // a file's entries: index
+constexpr int kOpeningRole = Qt::UserRole + 7;     // files, entries: being opened
 
-enum Kind { Files = 1, Directory, File };
+enum Kind { Files = 1, Directory, File, Hdu };
 
 QString humanSize(std::uint64_t bytes) {
     const char* units[] = {"B", "KB", "MB", "GB", "TB"};
@@ -204,7 +206,8 @@ ServerPanel::ServerPanel(QWidget* parent) : QWidget(parent) {
         disconnect_->setEnabled(item != nullptr);
     });
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
-        if (item->data(0, kKindRole).toInt() == File) {
+        const int kind = item->data(0, kKindRole).toInt();
+        if (kind == File || kind == Hdu) {
             openFile(item);
             return;
         }
@@ -212,8 +215,9 @@ ServerPanel::ServerPanel(QWidget* parent) : QWidget(parent) {
         if (ServerConnection* c = connectionOf(item); c && !target.isEmpty()) emit targetActivated(c, target);
     });
     connect(tree_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) {
-        if (item->data(0, kKindRole).toInt() == Directory && !item->data(0, kLoadedRole).toBool())
-            loadDirectory(item);
+        if (item->data(0, kLoadedRole).toBool()) return;
+        if (item->data(0, kKindRole).toInt() == Directory) loadDirectory(item);
+        else if (item->data(0, kKindRole).toInt() == File) loadHdus(item);
     });
 }
 
@@ -364,7 +368,9 @@ void ServerPanel::fillDirectory(ServerConnection* connection, const QString& pat
         file->setData(0, kKindRole, File);
         file->setData(0, kPathRole, full);
         file->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
-        file->setToolTip(0, tr("%1\nModified %2\nDouble-click to open it on the server")
+        file->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);   // its entries
+        file->setToolTip(0, tr("%1\nModified %2\nDouble-click to open it on the server; expand it to "
+                               "open one of its HDUs")
                                 .arg(full, QDateTime::fromSecsSinceEpoch(f.modified).toString(
                                                QStringLiteral("yyyy-MM-dd HH:mm"))));
     }
@@ -378,37 +384,102 @@ void ServerPanel::fillDirectory(ServerConnection* connection, const QString& pat
     }
 }
 
+std::vector<QTreeWidgetItem*> ServerPanel::fileItems(ServerConnection* connection, int kind, const QString& path,
+                                                     int hdu) const {
+    std::vector<QTreeWidgetItem*> out;
+    std::vector<QTreeWidgetItem*> stack;
+    if (QTreeWidgetItem* files = filesItem(connection)) stack.push_back(files);
+    while (!stack.empty()) {
+        QTreeWidgetItem* it = stack.back();
+        stack.pop_back();
+        if (it->data(0, kKindRole).toInt() == kind && it->data(0, kPathRole).toString() == path &&
+            (kind != Hdu || it->data(0, kHduRole).toInt() == hdu))
+            out.push_back(it);
+        for (int i = 0; i < it->childCount(); ++i) stack.push_back(it->child(i));
+    }
+    return out;
+}
+
+void ServerPanel::loadHdus(QTreeWidgetItem* item) {
+    ServerConnection* c = connectionOf(item);
+    if (!c) return;
+    item->setData(0, kLoadedRole, true);
+    qDeleteAll(item->takeChildren());
+    auto* loading = new QTreeWidgetItem(item, {tr("Reading…")});
+    loading->setDisabled(true);
+    const QString path = item->data(0, kPathRole).toString();
+    c->inBackground(this, std::chrono::seconds(30),
+                    [this, c = QPointer<ServerConnection>(c), path](remote::RemoteClient& client) -> std::function<void()> {
+                        remote::HduListing listing;
+                        QString error;
+                        try {
+                            listing = client.listHdus(path.toStdString());
+                        } catch (const std::exception& e) {
+                            error = QString::fromStdString(e.what()).section(QLatin1Char('\n'), 0, 0);
+                        }
+                        return [this, c, path, listing = std::move(listing), error] {
+                            if (c) fillHdus(c, path, listing, error);
+                        };
+                    });
+}
+
+void ServerPanel::fillHdus(ServerConnection* connection, const QString& path, const remote::HduListing& listing,
+                           const QString& error) {
+    for (QTreeWidgetItem* item : fileItems(connection, File, path)) {
+        qDeleteAll(item->takeChildren());
+        if (!error.isEmpty()) {
+            auto* e = new QTreeWidgetItem(item, {tr("(%1)").arg(error)});
+            e->setDisabled(true);
+            item->setData(0, kLoadedRole, false);   // try again on the next expand
+            continue;
+        }
+        for (const io::ImageFileEntry& entry : listing.hdus) {
+            auto* h = new QTreeWidgetItem(item, {QString::fromStdString(entry.describe())});
+            h->setData(0, kKindRole, Hdu);
+            h->setData(0, kPathRole, path);
+            h->setData(0, kHduRole, entry.index);
+            if (entry.hasImageData()) {
+                h->setToolTip(0, tr("Double-click to open only this entry on the server"));
+            } else {
+                h->setForeground(0, palette().brush(QPalette::Disabled, QPalette::Text));
+                h->setToolTip(0, entry.isTable() ? tr("A table: not shown from a server yet") : tr("No image data"));
+            }
+        }
+        if (listing.hdus.empty()) {
+            auto* empty = new QTreeWidgetItem(item, {tr("(no entries)")});
+            empty->setDisabled(true);
+        }
+    }
+}
+
 void ServerPanel::openFile(QTreeWidgetItem* item) {
     ServerConnection* c = connectionOf(item);
-    if (!c || item->data(0, kLoadedRole).toBool()) return;   // already opening
+    if (!c || item->data(0, kOpeningRole).toBool()) return;   // already opening
+    const int kind = item->data(0, kKindRole).toInt();
     const QString path = item->data(0, kPathRole).toString();
     const QString name = item->text(0);
-    item->setData(0, kLoadedRole, true);
+    std::optional<int> hdu;
+    if (kind == Hdu) hdu = item->data(0, kHduRole).toInt();
+    item->setData(0, kOpeningRole, true);
     item->setText(0, tr("%1 (opening…)").arg(name));
     // Reading a big file on the server takes a while: a generous timeout,
-    // on a connection of its own (tiles keep coming meanwhile).
+    // on a connection of its own (tiles keep coming meanwhile). An entry
+    // opens under the file's name, so it replaces the file's other view.
     c->inBackground(this, std::chrono::minutes(2),
-                    [this, c = QPointer<ServerConnection>(c), path, name](remote::RemoteClient& client)
+                    [this, c = QPointer<ServerConnection>(c), kind, path, hdu, name](remote::RemoteClient& client)
                         -> std::function<void()> {
                         QString target, error;
                         try {
-                            target = QString::fromStdString(client.openFile({path.toStdString(), "", {}}).name);
+                            target = QString::fromStdString(client.openFile({path.toStdString(), "", hdu}).name);
                         } catch (const std::exception& e) {
                             error = QString::fromStdString(e.what());
                         }
-                        return [this, c, path, name, target, error] {
+                        return [this, c, kind, path, hdu, name, target, error] {
                             if (!c) return;
                             // Find the item again (the tree may have changed) and restore it.
-                            std::vector<QTreeWidgetItem*> stack;
-                            if (QTreeWidgetItem* files = filesItem(c)) stack.push_back(files);
-                            while (!stack.empty()) {
-                                QTreeWidgetItem* it = stack.back();
-                                stack.pop_back();
-                                if (it->data(0, kKindRole).toInt() == File && it->data(0, kPathRole).toString() == path) {
-                                    it->setText(0, name);
-                                    it->setData(0, kLoadedRole, false);
-                                }
-                                for (int i = 0; i < it->childCount(); ++i) stack.push_back(it->child(i));
+                            for (QTreeWidgetItem* it : fileItems(c, kind, path, hdu.value_or(-1))) {
+                                it->setText(0, name);
+                                it->setData(0, kOpeningRole, false);
                             }
                             if (!error.isEmpty()) {
                                 // The first line says it; the reader's details (cfitsio's

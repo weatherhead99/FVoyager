@@ -315,6 +315,12 @@ TargetSummary RemoteClient::openFile(const OpenFileCommand& command) {
     return fromPb(r.targets().targets(0));
 }
 
+HduListing RemoteClient::listHdus(const std::string& path) {
+    fvpb::Request req;
+    req.mutable_list_hdus()->set_path(path);
+    return fromPb(impl_->call(req).hdus());
+}
+
 PluginResult RemoteClient::callPlugin(const std::string& plugin, const std::string& method,
                                       const std::string& paramsJson) {
     fvpb::Request req;

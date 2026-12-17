@@ -41,6 +41,7 @@ struct Target {
     std::vector<Region> rois;               ///< ROIs (source "roi"), kept across updates
     std::optional<ViewCommand> pendingView; ///< set while not on screen; applied when shown
     std::string file;                       ///< opened from this file (openFile); empty otherwise
+    std::optional<int> fileHdu;             ///< the file's entry shown; unset: several as one frame
 };
 
 class FV_CORE_EXPORT TargetStore : public RemoteApi {
@@ -154,6 +155,7 @@ public:
     FileListing listFiles(const std::string& path) override;
     /// Reads on the calling thread (the server's: other requests wait).
     TargetSummary openFile(const OpenFileCommand& command) override;
+    HduListing listHdus(const std::string& path) override;
 
 protected:
     /// The target a request names: `name`, or the displayed one if empty.

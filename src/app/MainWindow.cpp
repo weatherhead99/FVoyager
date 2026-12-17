@@ -11,6 +11,7 @@
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/core/FrameServer.h"
+#include "fv/core/remote/RemoteClient.h"
 #include "fv/core/Roi.h"
 #include "fv/ui/BuildInfo.h"
 #include "fv/ui/CanvasView.h"
@@ -55,6 +56,7 @@
 #include <QStyle>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -570,6 +572,10 @@ bool MainWindow::showHdu(int hdu) {
 }
 
 void MainWindow::selectHdu(int hdu) {
+    if (!fileShown()) {   // a server file's entries
+        selectMirrorHdu(hdu);
+        return;
+    }
     if (!fileShown() || hdu < 0 || hdu >= static_cast<int>(file_->hdus().size())) return;
     if (mosaicMode_) return;   // the HDU list is hidden in mosaic mode
     if (hdu == displayedHdu_) {   // back from a header-only HDU: restore the image's header
@@ -670,7 +676,17 @@ bool MainWindow::showMosaic() {
 }
 
 void MainWindow::toggleMosaic(bool mosaic) {
-    if (!fileShown() || mosaic == mosaicMode_) {
+    if (!fileShown()) {
+        const Mirror* m = displayedMirror();
+        if (m && m->hdus && mosaic == m->hdu.has_value()) {
+            const QString name = QString::fromStdString(remote_->displayedTarget()->name);
+            // Back to one entry: the first of the mosaic.
+            reopenMirror(name, mosaic ? std::nullopt : std::optional<int>(m->hdus->mosaic.front()));
+        }
+        updateModeActions();
+        return;
+    }
+    if (mosaic == mosaicMode_) {
         updateModeActions();
         return;
     }
@@ -700,6 +716,15 @@ void MainWindow::showLayerHeader(std::size_t layer) {
 
 void MainWindow::updateModeActions() {
     if (!mosaicAction_) return;   // menus not created yet
+    if (!fileShown()) {
+        const Mirror* m = displayedMirror();
+        const bool entries = m && m->hdus && !m->reopening;
+        mosaicAction_->setEnabled(entries && m->hdus->mosaic.size() >= 2);
+        mosaicAction_->setChecked(entries && m->hdus->mosaic.size() >= 2 && !m->hdu);
+        nextHduAction_->setEnabled(entries && m->hdu.has_value());
+        previousHduAction_->setEnabled(entries && m->hdu.has_value());
+        return;
+    }
     const bool canMosaic = fileShown() && io::mosaicHdus(*file_).size() >= 2;
     mosaicAction_->setEnabled(canMosaic);
     mosaicAction_->setChecked(fileShown() && mosaicMode_);
@@ -708,7 +733,14 @@ void MainWindow::updateModeActions() {
 }
 
 void MainWindow::stepHdu(int step) {
-    if (!fileShown() || mosaicMode_) return;
+    if (!fileShown()) {
+        const Mirror* m = displayedMirror();
+        if (!m || !m->hdus || !m->hdu || m->reopening) return;
+        const int hdu = hduList_->nextImageHdu(*m->hdu, step);
+        if (hdu >= 0 && hdu != *m->hdu) selectMirrorHdu(hdu);
+        return;
+    }
+    if (mosaicMode_) return;
     const int hdu = hduList_->nextImageHdu(displayedHdu_, step);
     if (hdu >= 0 && hdu != displayedHdu_) showHdu(hdu);
 }
@@ -923,6 +955,10 @@ void MainWindow::clearView() {
     roiPanel_->setRois({}, {});
     layerPanel_->clear();
     layerDock_->hide();
+    if (!fileShown()) {   // a server file's entries were listed
+        hduList_->clearHdus();
+        hduDock_->hide();
+    }
     setWindowTitle(QStringLiteral("FVoyager"));
 }
 
@@ -963,6 +999,7 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
     }
     header_->setMetadata(frame.layers().front().metadata());
     showRemoteRegions();
+    showMirrorHdus();
     updateModeActions();
 
     if (newTarget) updateTargetList();   // the bold mark moves
@@ -1296,8 +1333,10 @@ void MainWindow::openServerTarget(ServerConnection* connection, const QString& t
         statusBar()->showMessage(tr("%1 has no image layers").arg(name), 8000);
         return;
     }
-    mirrors_[name] = {connection, target.toStdString()};
+    Mirror& m = mirrors_[name];
+    if (m.connection != connection || m.target != target.toStdString()) m = Mirror{connection, target.toStdString(), {}, {}, {}, false, 0};
     remote_->showFrame(name, std::move(frame), /*display=*/true);
+    fetchMirrorFile(name);
 }
 
 void MainWindow::serverTargetChanged(ServerConnection* connection, const QString& target,
@@ -1334,6 +1373,7 @@ void MainWindow::refreshMirrors() {
         try {
             fv::Frame frame = it->second.connection->frame(it->second.target);
             if (!frame.empty()) remote_->showFrame(name, std::move(frame), /*display=*/false);
+            fetchMirrorFile(name);   // which entry it shows now
         } catch (const std::exception& e) {
             statusBar()->showMessage(tr("Could not update %1: %2").arg(name, QString::fromLocal8Bit(e.what())), 8000);
         }
@@ -1350,6 +1390,127 @@ void MainWindow::closeMirrors(ServerConnection* connection) {
         it = mirrors_.erase(it);
         remote_->closeTarget(name);
     }
+}
+
+MainWindow::Mirror* MainWindow::displayedMirror() {
+    if (fileShown()) return nullptr;
+    const remote::Target* t = remote_->displayedTarget();
+    if (!t) return nullptr;
+    const auto it = mirrors_.find(QString::fromStdString(t->name));
+    return it == mirrors_.end() ? nullptr : &it->second;
+}
+
+void MainWindow::fetchMirrorFile(const QString& name) {
+    const auto it = mirrors_.find(name);
+    if (it == mirrors_.end() || !it->second.connection) return;
+    Mirror& m = it->second;
+    const std::uint64_t fetch = ++m.fetches;
+    m.connection->inBackground(
+        this, std::chrono::seconds(20),
+        [this, name, fetch, target = m.target, known = m.hdus](remote::RemoteClient& client) -> std::function<void()> {
+            std::string file;
+            std::optional<int> hdu;
+            std::shared_ptr<const remote::HduListing> hdus;
+            try {
+                for (const remote::TargetSummary& t : client.targets())
+                    if (t.name == target && t.source.starts_with("file:")) {
+                        file = t.source.substr(5);
+                        hdu = t.hdu;
+                    }
+                if (!file.empty())
+                    hdus = known && known->path == file ? known
+                                                        : std::make_shared<const remote::HduListing>(client.listHdus(file));
+            } catch (const std::exception&) {
+                return {};   // an older server, or not answering: keep what is known
+            }
+            return [this, name, fetch, file, hdu, hdus] {
+                const auto found = mirrors_.find(name);
+                if (found == mirrors_.end() || found->second.fetches != fetch) return;   // gone, or a newer fetch
+                Mirror& mirror = found->second;
+                mirror.file = file;
+                if (!mirror.reopening) mirror.hdu = hdu;   // else reopenMirror's answer sets it
+                mirror.hdus = hdus;
+                if (displayedMirror() == &mirror) {
+                    showMirrorHdus();
+                    updateModeActions();
+                }
+            };
+        });
+}
+
+void MainWindow::showMirrorHdus() {
+    if (fileShown()) return;   // the file's own list
+    const Mirror* m = displayedMirror();
+    if (!m || !m->hdus || m->hdus->hdus.size() < 2) {
+        hduList_->clearHdus();
+        hduDock_->hide();
+        return;
+    }
+    hduList_->setHdus(m->hdus->hdus);
+    hduList_->setDisplayedHdu(m->hdu.value_or(-1));
+    if (!m->hdu) {   // all of them, as one frame: none selected
+        const QSignalBlocker blocker(hduList_);
+        hduList_->setCurrentItem(nullptr);
+        hduList_->clearSelection();
+    }
+    hduDock_->show();
+}
+
+void MainWindow::selectMirrorHdu(int hdu) {
+    Mirror* m = displayedMirror();
+    if (!m || !m->hdus || m->reopening || m->hdu == hdu) return;
+    const auto& entries = m->hdus->hdus;
+    const auto e = std::find_if(entries.begin(), entries.end(), [hdu](const io::ImageFileEntry& x) { return x.index == hdu; });
+    if (e == entries.end()) return;
+    if (!e->hasImageData()) {
+        statusBar()->showMessage(e->isTable() ? tr("HDU %1 is a table of %L2 rows; a server file's tables are not shown yet")
+                                                    .arg(hdu)
+                                                    .arg(e->tableRows)
+                                              : tr("HDU %1 has no image data").arg(hdu),
+                                 5000);
+        return;
+    }
+    reopenMirror(QString::fromStdString(remote_->displayedTarget()->name), hdu);
+}
+
+void MainWindow::reopenMirror(const QString& name, std::optional<int> hdu) {
+    const auto it = mirrors_.find(name);
+    if (it == mirrors_.end() || !it->second.connection || it->second.file.empty() || it->second.reopening) return;
+    Mirror& m = it->second;
+    m.reopening = true;
+    updateModeActions();
+    statusBar()->showMessage(tr("Opening %1 of %2 on its server…").arg(hdu ? tr("HDU %1").arg(*hdu) : tr("all HDUs"), name));
+    const remote::OpenFileCommand command{m.file, m.target, hdu};
+    // Reading a big file takes a while; the new geometry arrives with the
+    // server's update event (refreshMirrors).
+    m.connection->inBackground(
+        this, std::chrono::minutes(2), [this, name, command](remote::RemoteClient& client) -> std::function<void()> {
+            QString error;
+            std::optional<int> shown;
+            try {
+                shown = client.openFile(command).hdu;
+            } catch (const std::exception& e) {
+                error = QString::fromLocal8Bit(e.what());
+            }
+            return [this, name, error, shown] {
+                const auto found = mirrors_.find(name);
+                if (found == mirrors_.end()) return;
+                Mirror& mirror = found->second;
+                mirror.reopening = false;
+                if (error.isEmpty()) {
+                    mirror.hdu = shown;
+                    statusBar()->clearMessage();
+                } else {
+                    statusBar()->clearMessage();
+                    QMessageBox box(QMessageBox::Warning, tr("Open on the server"),
+                                    error.section(QLatin1Char('\n'), 0, 0), QMessageBox::Ok, this);
+                    if (error.contains(QLatin1Char('\n'))) box.setDetailedText(error);
+                    box.exec();
+                }
+                if (displayedMirror() == &mirror) showMirrorHdus();   // the bold mark, or the selection back
+                updateModeActions();
+            };
+        });
 }
 
 void MainWindow::showAbout() {

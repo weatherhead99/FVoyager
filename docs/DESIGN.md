@@ -1094,6 +1094,17 @@ tests/
   "Files" branch per server, lists a directory when first expanded and
   opens a file on double-click. Tested in `test_remote`; not yet tried in
   the GUI against a remote host.
+- A server file's entries: `list_hdus` returns a file's entries (FITS
+  HDUs, HDF5 datasets, MAT variables) as the HDU list shows them, and which
+  of them `open_file` without an entry places as one frame; a file target's
+  `TargetInfo.hdu` says which entry it shows (unset: several). In the
+  Servers dock a file expands to its entries, and double-clicking one opens
+  only that entry. A mirror of a file target lists the file's entries in
+  the HDU list (bold: the one shown; none selected for the mosaic):
+  picking an image entry, Next/Previous HDU, or Show All HDUs as Mosaic
+  reopen the target on the server under the same name, and the update
+  event brings the new geometry. Tables and header-only entries are listed
+  but not shown (no header request yet). Not yet tried in the GUI.
 - Not done yet: reopening a dropped tunnel, `get_pixel`, Python access to
   tiles, to the analysis requests and to the file requests (the committed
   `fvoyager_pb2.py` predates the pull and analysis messages: host protoc

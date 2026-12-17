@@ -83,6 +83,7 @@ public:
     // Files on the server's disk (fvoyager-server --root).
     FileListing listFiles(const std::string& path = {});
     TargetSummary openFile(const OpenFileCommand& command);
+    HduListing listHdus(const std::string& path);
 
     /// Starts receiving events (call before the changes of interest; a
     /// fresh subscription needs a moment to connect).

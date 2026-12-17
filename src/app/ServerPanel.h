@@ -83,6 +83,13 @@ private:
                        const QString& error);
     /// Opens a file item on the server and shows it.
     void openFile(QTreeWidgetItem* item);
+    /// Lists a file item's entries (HDUs, datasets) under it, when first expanded.
+    void loadHdus(QTreeWidgetItem* item);
+    void fillHdus(ServerConnection* connection, const QString& path, const remote::HduListing& listing,
+                  const QString& error);
+    /// The file browser's items of `kind` at `path` (and, for entries, `hdu`).
+    std::vector<QTreeWidgetItem*> fileItems(ServerConnection* connection, int kind, const QString& path,
+                                            int hdu = -1) const;
     QTreeWidgetItem* filesItem(ServerConnection* connection) const;
     void disconnectSelected();
     ServerConnection* connectionOf(QTreeWidgetItem* item) const;
