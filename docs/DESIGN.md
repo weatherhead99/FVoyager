@@ -1127,6 +1127,20 @@ tests/
   a server from the viewer when none is running; interactive SSH
   authentication (passwords, OTP) via `SSH_ASKPASS`; Windows hosts as
   servers.
+- Zarr (later): keep the ZMQ protocol for control, events and server-side
+  analyses (Zarr has no RPC and no change notifications), but add a
+  read-only HTTP endpoint that presents each server target as a virtual
+  OME-Zarr store: one array per pyramid level (`multiscales` metadata),
+  chunks built lazily from the existing pyramid, through the same SSH
+  tunnel. That gives Python (`zarr`, `xarray`, `dask`) and other tools
+  (napari, neuroglancer) access to server tiles without our client code.
+  Frame geometry (`toFrame`, mosaics, crops) goes in attributes and only
+  our viewer understands it. Costs: an HTTP server and Zarr v3 metadata on
+  the server, codecs (zstd/blosc), and auth over the tunnel. Meanwhile,
+  keep the pyramid's level and tile addressing compatible with OME-Zarr
+  (unchecked so far). Separately, Zarr as an input format (local and
+  `--root` files) that reads an existing multiscale pyramid rather than
+  building one.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; non-rectangular ROIs; ship the Python client on PyPI.
   The SSH tunnel (`connect(ssh=...)`) is untested so far (no SSH server in
