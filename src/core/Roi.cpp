@@ -1,5 +1,6 @@
 #include "fv/core/Roi.h"
 
+#include "fv/core/FrameServer.h"
 #include "fv/core/ImagePlane.h"
 
 #include <algorithm>
@@ -53,6 +54,7 @@ PixelRect layerPixelsInside(const Layer& layer, const Region& rect) {
 }
 
 RoiStats roiStats(const Frame& frame, const Region& roi, std::size_t plane) {
+    if (const std::shared_ptr<FrameServer> server = frameServer(frame)) return server->stats(frame, roi, plane);
     RoiStats stats;
     std::vector<double> values;
     for (const Layer& layer : frame.layers()) {

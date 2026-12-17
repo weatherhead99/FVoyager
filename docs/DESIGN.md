@@ -13,7 +13,9 @@ SpaceNavigator); trimming by regions is in the core. Milestone 5 (the
 headless server) is under way: the resolution pyramid, with tiles computed
 in the background, pulling geometry and tiles over the remote API
 (`get_geometry`, `get_tiles`, `RemoteTileSource`), and the viewer side
-(File ▸ Connect to Server…, the SSH tunnel, the Servers dock) are written;
+(File ▸ Connect to Server…, the SSH tunnel, the Servers dock) are written,
+and histograms, line profiles, cut-outs (for the FFT) and ROI statistics
+of a server's target are computed on the server;
 `fvoyager-server` itself is not yet (any viewer or the test server serves). On Windows, commit e277ef0 builds with MSVC
 and passes ctest (checked 2026-12-17); large files in the GUI and the
 Python client have not been tried there yet. Open items are listed at the
@@ -1020,8 +1022,8 @@ tests/
 - Viewer side: `fv::Layer` has an optional `remote` (`fv::RemotePixels`:
   sizes, header, the rectangle its tiles cover, and a new tile source per
   caller and plane) instead of a document; `Frame` bounds, hit tests and
-  plane counts count such layers, and what needs local pixels (ROI
-  statistics, profiles, `TargetStore::data`) skips them. A server's target
+  plane counts count such layers; `TargetStore::data` skips them, and the
+  analyses go to the server (below). A server's target
   is shown as a remote target of the window's own store named
   `host:server/target` (`local:` on this computer) through
   `TargetStore::showFrame`, so the Remote Targets list, switching, views,
@@ -1032,8 +1034,8 @@ tests/
   keep the fetched tiles: sources are kept while the layer's pixels and
   plane are the same). Histograms and auto levels use the coarsest level
   (one tile, through a second source so the canvas's requests do not
-  cancel it): a mean level, so the histogram is narrower than the data's
-  until `get_histogram` exists. Auto levels computed before it arrives are
+  cancel it): a mean level, so the display panel's histogram is narrower
+  than the data's (the Histogram plugin's is exact). Auto levels computed before it arrives are
   redone when it does, unless levels were set meanwhile. The cursor readout
   shows values from level-0 tiles once they are loaded (zoomed in), else
   "… (zoom in for values)".
@@ -1053,12 +1055,38 @@ tests/
   grid mosaic, a cube's planes, an update on the server (redrawn with the
   view and levels kept), a target closed there, Disconnect, and the server
   killed while shown (coarser tiles stay, then "not answering"). The SSH
-  path is not tried yet: ssh to localhost was refused here (host key
-  mismatch).
+  path works against a real headless host (checked by the user,
+  2026-12-17).
+- Remote analyses: the viewer has only tiles of a server's layers, so
+  `frameHistogram` (the Histogram plugin's computation, now in the core),
+  `lineProfile`, `frameRaster` and `roiStats` hand a frame with remote
+  layers to its `fv::FrameServer` (`RemotePixels::server()`); plugins and
+  the ROI panel call them as before. The requests (`get_histogram`,
+  `get_profile`, `get_raster`, `get_area_stats`) carry a `FrameQuery`:
+  target, plane, area and one `LayerState` (name, visible, crop) per layer
+  with pixels, so the viewer's hidden layers and trims apply on the server.
+  `TargetStore` copies the frame, applies the states (`BadRequest` if the
+  names or count differ: the target changed) and runs the same core
+  functions, so results are identical to local ones (`test_remote`
+  compares them). Rasters are `<f8` and refused above 8 M pixels (64 MB):
+  the FFT of a whole 8000 × 6000 image says so, its view or an ROI works.
+  The viewer sends them through `remote::RemoteQueries`, a third
+  connection per server (20 s timeout, one request at a time from any
+  thread); after a timeout further requests fail at once for 5 s, so a
+  dead server does not block the window on every redraw. They run on the
+  caller's thread (the GUI's, for the plugins): each costs a round trip,
+  so live ROI statistics while dragging are left out for remote targets
+  (they update when the drag ends), while cut lines still update as they
+  are dragged. Errors (an old server's `UNSUPPORTED`, a timeout) show in
+  the plugin's status line and the status bar. Checked in the GUI against
+  the test server: a 48 M pixel histogram, a 7200-sample profile across
+  the image, the FFT of a mosaic, and ROI statistics across two layers.
 - Not done yet: `fvoyager-server` (`--root`, opening files on the server),
   reopening a dropped tunnel, browsing the server's files in the dock,
-  `get_histogram`, `get_profile`, `get_pixel`, Python access to tiles, and
-  connecting without blocking the window.
+  `get_pixel`, Python access to tiles and to the analysis requests (the
+  committed `fvoyager_pb2.py` predates the pull and analysis messages:
+  host protoc is 36.2, it was generated with 29.3), running analyses off
+  the GUI thread, and connecting without blocking the window.
 
 ## 12. Open items
 
@@ -1077,6 +1105,11 @@ tests/
   BIASSEC; parallel and serial overscan together (2-D bias); sigma
   clipping within each row; spline models; running off the GUI thread for
   large mosaics; overscan as a processing-graph node.
+- FFT: Welch's method (averaged periodograms of overlapping, windowed
+  segments) for lower-noise power spectra. Computed on the server for a
+  remote target, it sends only the averaged spectrum (one segment's size)
+  instead of a raster of the whole area (`get_raster`, up to 64 MB), so it
+  also lifts the 8 M pixel limit on remote FFTs.
 
 - Headless server: compressing tiles in transit (lz4 or zstd, negotiated
   in Hello; until then `ssh -C`); a disk cache for pyramid levels; starting

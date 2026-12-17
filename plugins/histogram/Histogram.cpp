@@ -358,40 +358,29 @@ void Panel::recompute() {
     if (frame.empty()) r.error = tr("no image");
 
     if (r.error.isEmpty()) {
-        const std::vector<double> values = fv::frameValues(frame, r.plane, area);
-        switch (settings_.range) {
-        case RangeMode::Data:
-            if (!values.empty()) {
-                const auto [mn, mx] = std::minmax_element(values.begin(), values.end());
-                r.low = *mn;
-                r.high = *mx;
-            }
-            break;
-        case RangeMode::Levels:
-            r.low = host_.imageView()->displaySettings().levels.low;
-            r.high = host_.imageView()->displaySettings().levels.high;
-            break;
-        case RangeMode::Manual:
-            r.low = settings_.low;
-            r.high = settings_.high;
-            break;
+        fv::HistogramSpec spec;
+        if (settings_.range == RangeMode::Levels) {
+            spec.low = host_.imageView()->displaySettings().levels.low;
+            spec.high = host_.imageView()->displaySettings().levels.high;
+        } else if (settings_.range == RangeMode::Manual) {
+            spec.low = settings_.low;
+            spec.high = settings_.high;
         }
-        if (r.low > r.high) std::swap(r.low, r.high);
-        if (r.low == r.high) {   // constant data: one bin around the value
-            r.low -= 0.5;
-            r.high += 0.5;
+        spec.bins.rule = settings_.binRule;
+        spec.bins.count = static_cast<std::size_t>(std::max(settings_.bins, 1));
+        spec.bins.width = settings_.binWidth;
+        spec.bins.entropyM = settings_.entropyM;
+        spec.cumulative = settings_.cumulative;
+        try {   // a target on a server: computed there, and that can fail
+            fv::FrameHistogram h = fv::frameHistogram(frame, r.plane, area, spec);
+            r.low = h.low;
+            r.high = h.high;
+            r.widened = h.widened;
+            r.histogram = std::move(h.histogram);
+            if (r.histogram.total == 0) r.error = tr("no valid pixels");
+        } catch (const std::exception& e) {
+            r.error = QString::fromStdString(e.what());
         }
-        if (values.empty()) r.error = tr("no valid pixels");
-        fv::BinChoice choice;
-        choice.rule = settings_.binRule;
-        choice.count = static_cast<std::size_t>(std::max(settings_.bins, 1));
-        choice.width = settings_.binWidth;
-        choice.entropyM = settings_.entropyM;
-        const fv::Binning b = fv::chooseBinning(values, r.low, r.high, choice);
-        r.low = b.low;   // integer and width bins may extend the range to whole bins
-        r.high = b.high;
-        r.widened = b.widened;
-        r.histogram = fv::valueHistogram(values, r.low, r.high, b.bins, settings_.cumulative);
     }
     result_ = std::move(r);
     syncControls();

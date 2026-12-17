@@ -132,8 +132,10 @@ void Model::select(int index) {
     emit selectionChanged(index);
 }
 
-void Model::setProfile(int index, fv::LineProfile profile) {
-    if (line(index)) lines_[static_cast<std::size_t>(index)].profile = std::move(profile);
+void Model::setProfile(int index, fv::LineProfile profile, QString error) {
+    if (!line(index)) return;
+    lines_[static_cast<std::size_t>(index)].profile = std::move(profile);
+    lines_[static_cast<std::size_t>(index)].error = std::move(error);
 }
 
 // --- Tool ------------------------------------------------------------------
@@ -509,6 +511,10 @@ void Panel::updatePlot() {
                                      : tr("Click a line to select it."));
         return;
     }
+    if (!l->error.isEmpty()) {
+        info_->setText(tr("%1: %2").arg(l->name, l->error));
+        return;
+    }
     std::size_t valid = 0;
     for (std::uint32_t c : l->profile.count) valid += c > 0 ? 1 : 0;
     info_->setText(tr("%1: (%2, %3) → (%4, %5), length %6 px, %7 samples (%8 with data), width %9 px (%10)")
@@ -622,9 +628,16 @@ void Plugin::computeProfiles() {
     const fv::Frame& frame = host_->frame();
     for (int i = 0; i < static_cast<int>(model_.lines().size()); ++i) {
         const CutLine& l = *model_.line(i);
-        model_.setProfile(i, frame.empty() ? fv::LineProfile{}
-                                           : fv::lineProfile(frame, host_->plane(), l.p0.x(), l.p0.y(), l.p1.x(),
-                                                             l.p1.y(), l.width, l.reduce));
+        if (frame.empty()) {
+            model_.setProfile(i, {});
+            continue;
+        }
+        try {   // a target on a server: sampled there, and that can fail
+            model_.setProfile(i, fv::lineProfile(frame, host_->plane(), l.p0.x(), l.p0.y(), l.p1.x(), l.p1.y(),
+                                                 l.width, l.reduce));
+        } catch (const std::exception& e) {
+            model_.setProfile(i, {}, QString::fromStdString(e.what()));
+        }
     }
     emit model_.profilesChanged();
     publishSeries();

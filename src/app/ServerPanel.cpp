@@ -202,12 +202,12 @@ bool ServerPanel::connectToServer() {
         if (e != remote::TargetEvent::Updated) refresh(raw);   // added, removed: the list changes
         emit serverTargetChanged(raw, target, e);
     });
-    connect(raw, &ServerConnection::healthChanged, this, [this, raw](const QString& error) {
+    connect(raw, &ServerConnection::healthChanged, this, [this, raw](const QString& problem) {
         QTreeWidgetItem* it = itemOf(raw);
         if (!it || it->foreground(0).color() == Qt::red) return;   // lost for good
-        it->setText(0, error.isEmpty() ? raw->label() : tr("%1 (not answering)").arg(raw->label()));
-        it->setForeground(0, error.isEmpty() ? QBrush() : QBrush(QColor(0xcc, 0x66, 0x00)));
-        if (!error.isEmpty()) it->setToolTip(0, error);
+        it->setText(0, problem.isEmpty() ? raw->label() : tr("%1 (not answering)").arg(raw->label()));
+        it->setForeground(0, problem.isEmpty() ? QBrush() : QBrush(QColor(0xcc, 0x66, 0x00)));
+        if (!problem.isEmpty()) it->setToolTip(0, problem);
     });
     connect(raw, &ServerConnection::lost, this, [this, raw](const QString& why) {
         if (QTreeWidgetItem* it = itemOf(raw)) {

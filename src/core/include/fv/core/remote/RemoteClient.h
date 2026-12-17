@@ -74,6 +74,12 @@ public:
     std::vector<LayerInfo> geometry(const std::string& target = {});
     /// The tiles in the reply's order (the order asked for).
     std::vector<TileData> tiles(const TilesCommand& command);
+    // Analyses computed by the server (RemoteApi::histogram etc.).
+    FrameHistogram histogram(const FrameQuery& query, const HistogramSpec& spec);
+    LineProfile profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width = 1.0,
+                        ProfileReduce reduce = ProfileReduce::Mean);
+    FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0);
+    RoiStats areaStats(const FrameQuery& query, const Region& roi);
 
     /// Starts receiving events (call before the changes of interest; a
     /// fresh subscription needs a moment to connect).

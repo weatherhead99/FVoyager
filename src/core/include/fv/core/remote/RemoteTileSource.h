@@ -4,6 +4,7 @@
 // layer that lives on another host as it draws a local pyramid.
 
 #include "fv/core/Frame.h"
+#include "fv/core/FrameServer.h"
 #include "fv/core/TileSource.h"
 #include "fv/core/export.h"
 #include "fv/core/remote/ConnectionFile.h"
@@ -13,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace fv::remote {
@@ -75,13 +77,63 @@ private:
     std::vector<std::pair<std::size_t, std::size_t>> sizes_;
 };
 
+class RemoteClient;
+
+/// Analyses asked of one server over a connection of their own, one at a
+/// time from any thread. After a request times out, the next ones fail at
+/// once for a few seconds instead of each blocking the caller again.
+class FV_CORE_EXPORT RemoteQueries {
+public:
+    static constexpr std::chrono::seconds kFailFast{5};
+
+    explicit RemoteQueries(ConnectionInfo info, std::chrono::milliseconds timeout = std::chrono::seconds(30));
+    ~RemoteQueries();
+    RemoteQueries(const RemoteQueries&) = delete;
+    RemoteQueries& operator=(const RemoteQueries&) = delete;
+
+    FrameHistogram histogram(const FrameQuery& query, const HistogramSpec& spec);
+    LineProfile profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width,
+                        ProfileReduce reduce);
+    FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0);
+    RoiStats areaStats(const FrameQuery& query, const Region& roi);
+
+private:
+    template <typename Fn>
+    auto call(Fn fn);
+
+    ConnectionInfo info_;
+    std::chrono::milliseconds timeout_;
+    std::mutex mutex_;
+    std::unique_ptr<RemoteClient> client_;
+    std::chrono::steady_clock::time_point failedAt_{};
+    std::string failure_;
+};
+
+/// A FrameServer for frames of one target on a server: each analysis sends
+/// the frame's layer states with it (frameQuery).
+class FV_CORE_EXPORT RemoteFrameServer : public FrameServer {
+public:
+    RemoteFrameServer(std::shared_ptr<RemoteQueries> queries, std::string target);
+
+    FrameHistogram histogram(const Frame& frame, std::size_t plane, const std::optional<Region>& area,
+                             const HistogramSpec& spec) override;
+    LineProfile profile(const Frame& frame, std::size_t plane, double x0, double y0, double x1, double y1, double width,
+                        ProfileReduce reduce) override;
+    FrameRaster raster(const Frame& frame, std::size_t plane, const std::optional<Region>& area) override;
+    RoiStats stats(const Frame& frame, const Region& roi, std::size_t plane) override;
+
+private:
+    std::shared_ptr<RemoteQueries> queries_;
+    std::string target_;
+};
+
 /// A server's layer as a Layer::remote: its geometry, and a fresh
 /// RemoteTileSource for each caller and plane.
 class FV_CORE_EXPORT RemoteLayerPixels : public RemotePixels {
 public:
     /// `server` names the server in displayName(), e.g. "cluster".
     RemoteLayerPixels(std::shared_ptr<TileFetcher> fetcher, std::string server, std::string target, LayerInfo layer,
-                      std::string downsample = {});
+                      std::string downsample = {}, std::shared_ptr<FrameServer> frameServer = nullptr);
 
     std::size_t width() const override { return layer_.width; }
     std::size_t height() const override { return layer_.height; }
@@ -90,18 +142,22 @@ public:
     std::string displayName() const override;
     PixelRect tiledPixels() const override { return layer_.shown; }
     std::shared_ptr<const TileSource> tiles(std::size_t plane) const override;
+    std::shared_ptr<FrameServer> server() const override { return frameServer_; }
 
     const LayerInfo& layer() const { return layer_; }
 
     /// A layer for a frame: name, placement, crop and these pixels.
+    /// `frameServer` answers analyses of frames of these layers (null:
+    /// none, the analyses skip them).
     static Layer makeLayer(std::shared_ptr<TileFetcher> fetcher, const std::string& server, const std::string& target,
-                           const LayerInfo& layer);
+                           const LayerInfo& layer, std::shared_ptr<FrameServer> frameServer = nullptr);
 
 private:
     std::shared_ptr<TileFetcher> fetcher_;
     std::string server_, target_;
     LayerInfo layer_;
     std::string downsample_;
+    std::shared_ptr<FrameServer> frameServer_;
 };
 
 } // namespace fv::remote

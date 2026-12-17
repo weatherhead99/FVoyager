@@ -108,6 +108,28 @@ FV_CORE_EXPORT double differentialEntropy(std::vector<double> values);
 FV_CORE_EXPORT const char* binRuleName(BinRule rule);
 FV_CORE_EXPORT std::optional<BinRule> binRuleFromName(const std::string& name);
 
+/// What frameHistogram computes: the range (the data's min/max where
+/// unset) and the bins.
+struct HistogramSpec {
+    std::optional<double> low;
+    std::optional<double> high;
+    BinChoice bins;
+    bool cumulative = false;
+};
+
+/// A histogram of a frame's values with the range it ended up covering.
+struct FrameHistogram {
+    double low = 0.0;          ///< after ordering, widening a constant range by ±0.5 and binning
+    double high = 0.0;
+    bool widened = false;      ///< Binning::widened
+    ValueHistogram histogram;  ///< histogram.total == 0: no valid pixels
+};
+
+/// frameValues -> range -> chooseBinning -> valueHistogram. For remote
+/// layers the server computes it (fv/core/FrameServer.h).
+FV_CORE_EXPORT FrameHistogram frameHistogram(const Frame& frame, std::size_t plane,
+                                             const std::optional<Region>& area, const HistogramSpec& spec);
+
 enum class ProfileReduce { Mean, Median };
 
 /// Values along a straight line in frame coordinates.

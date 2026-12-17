@@ -5,6 +5,7 @@
 // implementation; the application extends it to drive the window.
 
 #include "fv/core/Display.h"
+#include "fv/core/FrameServer.h"
 #include "fv/core/Geometry.h"
 #include "fv/core/Metadata.h"
 #include "fv/core/Region.h"
@@ -138,6 +139,30 @@ struct TilesCommand {
     std::string downsample;            ///< empty = "mean"
 };
 
+/// A viewer's state of a target's layers, sent with each analysis so the
+/// server's answer matches what the viewer shows.
+struct LayerState {
+    std::string name;                ///< checked against the server's layer at this index
+    bool visible = true;
+    std::optional<PixelRect> crop;   ///< unset: the whole image
+};
+
+/// What an analysis covers (docs/DESIGN.md §8, Headless server).
+struct FrameQuery {
+    std::string target;              ///< empty = what the window shows
+    std::size_t plane = 0;
+    std::vector<LayerState> layers;  ///< empty = as stored; else one per layer, in frame order
+    std::optional<Region> area;      ///< frame coordinates; unset = everything
+};
+
+/// The query for `frame` as the viewer has it: its layers' names,
+/// visibility and crops.
+FV_CORE_EXPORT FrameQuery frameQuery(std::string target, const Frame& frame, std::size_t plane,
+                                     std::optional<Region> area = std::nullopt);
+
+/// Largest raster (GetRaster) a server sends: 64 MB of doubles.
+inline constexpr std::size_t kMaxRasterPixels = std::size_t{1} << 23;
+
 /// One tile: 2-D, level 0 in the layer's type, higher levels float32 with
 /// NaN for no data. Edge tiles are smaller than the tile size.
 struct FV_CORE_NO_EXPORT TileData {
@@ -198,6 +223,19 @@ public:
     /// The tiles asked for, in that order. BadRequest for more than
     /// TilesCommand::kMaxTiles, an unknown method, or tiles outside the level.
     virtual std::vector<TileData> tiles(const TilesCommand& command);
+
+    // Analyses of a target as a viewer shows it (fv/core/FrameServer.h).
+    // NotFound for an unknown target, BadRequest for a plane it lacks or
+    // layer states that do not match its layers. The defaults throw
+    // Unsupported.
+    virtual FrameHistogram histogram(const FrameQuery& query, const HistogramSpec& spec);
+    virtual LineProfile profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width,
+                                ProfileReduce reduce);
+    /// BadRequest if it would hold more than `maxPixels` (capped at
+    /// kMaxRasterPixels; 0 = that).
+    virtual FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0);
+    /// roiStats for a rectangle that need not be stored.
+    virtual RoiStats areaStats(const FrameQuery& query, const Region& roi);
 };
 
 } // namespace fv::remote

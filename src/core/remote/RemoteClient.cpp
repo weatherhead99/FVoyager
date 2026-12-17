@@ -5,6 +5,8 @@
 
 #include <zmq_addon.hpp>
 
+#include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <string>
@@ -250,6 +252,50 @@ std::vector<TileData> RemoteClient::tiles(const TilesCommand& c) {
     std::vector<zmq::message_t> buffers;
     const fvpb::Reply r = impl_->call(req, {}, &buffers);
     return decodeTiles(r.tiles(), buffers, 0);
+}
+
+FrameHistogram RemoteClient::histogram(const FrameQuery& query, const HistogramSpec& spec) {
+    fvpb::Request req;
+    fvpb::GetHistogramRequest* h = req.mutable_get_histogram();
+    toPb(query, h->mutable_query());
+    if (spec.low) h->set_low(*spec.low);
+    if (spec.high) h->set_high(*spec.high);
+    h->set_rule(binRuleName(spec.bins.rule));
+    h->set_count(static_cast<std::uint32_t>(std::min<std::size_t>(spec.bins.count, UINT32_MAX)));
+    h->set_width(spec.bins.width);
+    h->set_entropy_m(spec.bins.entropyM);
+    h->set_cumulative(spec.cumulative);
+    return fromPb(impl_->call(req).histogram());
+}
+
+LineProfile RemoteClient::profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width,
+                                  ProfileReduce reduce) {
+    fvpb::Request req;
+    fvpb::GetProfileRequest* p = req.mutable_get_profile();
+    toPb(query, p->mutable_query());
+    p->set_x0(x0);
+    p->set_y0(y0);
+    p->set_x1(x1);
+    p->set_y1(y1);
+    p->set_width(width);
+    p->set_reduce(reduce == ProfileReduce::Median ? "median" : "mean");
+    return fromPb(impl_->call(req).profile());
+}
+
+FrameRaster RemoteClient::raster(const FrameQuery& query, std::size_t maxPixels) {
+    fvpb::Request req;
+    toPb(query, req.mutable_get_raster()->mutable_query());
+    req.mutable_get_raster()->set_max_pixels(maxPixels);
+    std::vector<zmq::message_t> buffers;
+    const fvpb::Reply r = impl_->call(req, {}, &buffers);
+    return decodeRaster(r.raster(), buffers, 0);
+}
+
+RoiStats RemoteClient::areaStats(const FrameQuery& query, const Region& roi) {
+    fvpb::Request req;
+    toPb(query, req.mutable_get_area_stats()->mutable_query());
+    toPb(roi, req.mutable_get_area_stats()->mutable_roi());
+    return fromPb(impl_->call(req).roi_stats());
 }
 
 PluginResult RemoteClient::callPlugin(const std::string& plugin, const std::string& method,

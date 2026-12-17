@@ -58,6 +58,17 @@ void encodeTiles(std::size_t level, const std::vector<TileData>& tiles, fvpb::Ti
 std::vector<TileData> decodeTiles(const fvpb::TilesReply& reply, std::vector<zmq::message_t>& frames,
                                   std::size_t first);
 
+void toPb(const FrameQuery& query, fvpb::FrameQuery* out);
+/// Throws RemoteError(BadRequest) for a bad crop or area.
+FrameQuery fromPb(const fvpb::FrameQuery& query);
+void toPb(const FrameHistogram& histogram, fvpb::HistogramReply* out);
+FrameHistogram fromPb(const fvpb::HistogramReply& reply);
+void toPb(const LineProfile& profile, fvpb::ProfileReply* out);
+/// Throws RemoteError(BadRequest) if the columns differ in length.
+LineProfile fromPb(const fvpb::ProfileReply& reply);
+void encodeRaster(const FrameRaster& raster, fvpb::RasterReply* out, std::vector<zmq::message_t>& buffers);
+FrameRaster decodeRaster(const fvpb::RasterReply& reply, std::vector<zmq::message_t>& frames, std::size_t first);
+
 zmq::message_t serialize(const google::protobuf::MessageLite& message);
 
 } // namespace fv::remote::detail

@@ -488,6 +488,70 @@ std::vector<LayerInfo> TargetStore::geometry(const std::string& target) {
     return out;
 }
 
+Frame TargetStore::queryFrame(const FrameQuery& query) {
+    const Frame& source = pullFrame(query.target);
+    Frame frame;
+    frame.setLayoutName(source.layoutName());
+    for (const Layer& l : source.layers())
+        if (l.document) frame.layers().push_back(l);
+    if (!query.layers.empty()) {
+        if (query.layers.size() != frame.layers().size())
+            throw badRequest("the target has " + std::to_string(frame.layers().size()) + " layer(s), the query " +
+                             std::to_string(query.layers.size()) + " (did it change?)");
+        for (std::size_t i = 0; i < query.layers.size(); ++i) {
+            const LayerState& s = query.layers[i];
+            Layer& l = frame.layers()[i];
+            if (s.name != l.name)
+                throw badRequest("layer " + std::to_string(i) + " is \"" + l.name + "\", not \"" + s.name +
+                                 "\" (did the target change?)");
+            l.visible = s.visible;
+            l.crop = s.crop;
+        }
+    }
+    checkFramePlane(frame, query.plane);
+    return frame;
+}
+
+FrameHistogram TargetStore::histogram(const FrameQuery& query, const HistogramSpec& spec) {
+    return fv::frameHistogram(queryFrame(query), query.plane, query.area, spec);
+}
+
+LineProfile TargetStore::profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width,
+                                 ProfileReduce reduce) {
+    for (double v : {x0, y0, x1, y1, width})
+        if (!std::isfinite(v)) throw badRequest("line ends and width must be finite");
+    // lineProfile samples length + 1 points, each `width` wide.
+    if (std::hypot(x1 - x0, y1 - y0) > 1e7 || width > 1e4) throw badRequest("line too long or too wide");
+    return fv::lineProfile(queryFrame(query), query.plane, x0, y0, x1, y1, width, reduce);
+}
+
+FrameRaster TargetStore::raster(const FrameQuery& query, std::size_t maxPixels) {
+    const Frame frame = queryFrame(query);
+    const std::size_t limit = maxPixels == 0 ? kMaxRasterPixels : std::min(maxPixels, kMaxRasterPixels);
+    // The raster's size, as frameRaster works it out, before making it.
+    const Bounds b = frame.bounds();
+    if (b.valid) {
+        double xMin = b.xMin, xMax = b.xMax, yMin = b.yMin, yMax = b.yMax;
+        if (query.area) {
+            xMin = std::max(xMin, query.area->xMin);
+            xMax = std::min(xMax, query.area->xMax);
+            yMin = std::max(yMin, query.area->yMin);
+            yMax = std::min(yMax, query.area->yMax);
+        }
+        const double w = std::floor(xMax + 1e-9) - std::ceil(xMin - 1e-9) + 1.0;
+        const double h = std::floor(yMax + 1e-9) - std::ceil(yMin - 1e-9) + 1.0;
+        if (w > 0.0 && h > 0.0 && w * h > static_cast<double>(limit))
+            throw badRequest("the area holds " + std::to_string(static_cast<long long>(w)) + " x " +
+                             std::to_string(static_cast<long long>(h)) + " pixels; at most " + std::to_string(limit) +
+                             " are sent");
+    }
+    return fv::frameRaster(frame, query.plane, query.area);
+}
+
+RoiStats TargetStore::areaStats(const FrameQuery& query, const Region& roi) {
+    return fv::roiStats(queryFrame(query), roi, query.plane);
+}
+
 void TargetStore::prunePyramids() {
     if (pyramids_.empty()) return;
     std::vector<const ImageDocument*> live;

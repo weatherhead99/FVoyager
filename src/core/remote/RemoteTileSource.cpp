@@ -261,10 +261,73 @@ void RemoteTileSource::request(std::vector<TileIndex> tiles, std::function<void(
     s.wake.notify_all();
 }
 
+RemoteQueries::RemoteQueries(ConnectionInfo info, std::chrono::milliseconds timeout)
+    : info_(std::move(info)), timeout_(timeout) {}
+
+RemoteQueries::~RemoteQueries() = default;
+
+template <typename Fn>
+auto RemoteQueries::call(Fn fn) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto start = std::chrono::steady_clock::now();
+    if (!failure_.empty() && start - failedAt_ < kFailFast)
+        throw RemoteError(RemoteError::Code::Internal, failure_);
+    failure_.clear();
+    // DEALER sockets skip late replies, so one client survives timeouts.
+    if (!client_) client_ = std::make_unique<RemoteClient>(info_, timeout_);
+    try {
+        return fn(*client_);
+    } catch (const RemoteError& e) {
+        if (e.code() == RemoteError::Code::Internal && std::chrono::steady_clock::now() - start >= timeout_) {
+            failure_ = e.what();
+            failedAt_ = std::chrono::steady_clock::now();
+        }
+        throw;
+    }
+}
+
+FrameHistogram RemoteQueries::histogram(const FrameQuery& query, const HistogramSpec& spec) {
+    return call([&](RemoteClient& c) { return c.histogram(query, spec); });
+}
+
+LineProfile RemoteQueries::profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width,
+                                   ProfileReduce reduce) {
+    return call([&](RemoteClient& c) { return c.profile(query, x0, y0, x1, y1, width, reduce); });
+}
+
+FrameRaster RemoteQueries::raster(const FrameQuery& query, std::size_t maxPixels) {
+    return call([&](RemoteClient& c) { return c.raster(query, maxPixels); });
+}
+
+RoiStats RemoteQueries::areaStats(const FrameQuery& query, const Region& roi) {
+    return call([&](RemoteClient& c) { return c.areaStats(query, roi); });
+}
+
+RemoteFrameServer::RemoteFrameServer(std::shared_ptr<RemoteQueries> queries, std::string target)
+    : queries_(std::move(queries)), target_(std::move(target)) {}
+
+FrameHistogram RemoteFrameServer::histogram(const Frame& frame, std::size_t plane, const std::optional<Region>& area,
+                                            const HistogramSpec& spec) {
+    return queries_->histogram(frameQuery(target_, frame, plane, area), spec);
+}
+
+LineProfile RemoteFrameServer::profile(const Frame& frame, std::size_t plane, double x0, double y0, double x1,
+                                       double y1, double width, ProfileReduce reduce) {
+    return queries_->profile(frameQuery(target_, frame, plane), x0, y0, x1, y1, width, reduce);
+}
+
+FrameRaster RemoteFrameServer::raster(const Frame& frame, std::size_t plane, const std::optional<Region>& area) {
+    return queries_->raster(frameQuery(target_, frame, plane, area));
+}
+
+RoiStats RemoteFrameServer::stats(const Frame& frame, const Region& roi, std::size_t plane) {
+    return queries_->areaStats(frameQuery(target_, frame, plane), roi);
+}
+
 RemoteLayerPixels::RemoteLayerPixels(std::shared_ptr<TileFetcher> fetcher, std::string server, std::string target,
-                                     LayerInfo layer, std::string downsample)
+                                     LayerInfo layer, std::string downsample, std::shared_ptr<FrameServer> frameServer)
     : fetcher_(std::move(fetcher)), server_(std::move(server)), target_(std::move(target)), layer_(std::move(layer)),
-      downsample_(std::move(downsample)) {}
+      downsample_(std::move(downsample)), frameServer_(std::move(frameServer)) {}
 
 std::string RemoteLayerPixels::displayName() const {
     std::string name = server_ + ":" + target_;
@@ -277,12 +340,14 @@ std::shared_ptr<const TileSource> RemoteLayerPixels::tiles(std::size_t plane) co
 }
 
 Layer RemoteLayerPixels::makeLayer(std::shared_ptr<TileFetcher> fetcher, const std::string& server,
-                                   const std::string& target, const LayerInfo& layer) {
+                                   const std::string& target, const LayerInfo& layer,
+                                   std::shared_ptr<FrameServer> frameServer) {
     Layer out;
     out.name = layer.name;
     out.toFrame = layer.toFrame;
     out.crop = layer.crop;
-    out.remote = std::make_shared<const RemoteLayerPixels>(std::move(fetcher), server, target, layer);
+    out.remote = std::make_shared<const RemoteLayerPixels>(std::move(fetcher), server, target, layer, std::string{},
+                                                           std::move(frameServer));
     return out;
 }
 

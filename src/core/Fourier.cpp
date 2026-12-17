@@ -1,5 +1,6 @@
 #include "fv/core/Fourier.h"
 
+#include "fv/core/FrameServer.h"
 #include "fv/core/ImagePlane.h"
 
 #include <diplib/generation.h>
@@ -55,6 +56,7 @@ void applyWindow(dip::Image& image, FftWindow window) {
 } // namespace
 
 FrameRaster frameRaster(const Frame& frame, std::size_t plane, const std::optional<Region>& area) {
+    if (const std::shared_ptr<FrameServer> server = frameServer(frame)) return server->raster(frame, plane, area);
     FrameRaster r;
     const Bounds b = frame.bounds();
     if (!b.valid) return r;

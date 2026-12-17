@@ -29,6 +29,31 @@ std::vector<TileData> RemoteApi::tiles(const TilesCommand&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server does not serve tiles");
 }
 
+FrameHistogram RemoteApi::histogram(const FrameQuery&, const HistogramSpec&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server does not compute histograms");
+}
+
+LineProfile RemoteApi::profile(const FrameQuery&, double, double, double, double, double, ProfileReduce) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server does not compute profiles");
+}
+
+FrameRaster RemoteApi::raster(const FrameQuery&, std::size_t) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server does not send rasters");
+}
+
+RoiStats RemoteApi::areaStats(const FrameQuery&, const Region&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server does not compute area statistics");
+}
+
+FrameQuery frameQuery(std::string target, const Frame& frame, std::size_t plane, std::optional<Region> area) {
+    FrameQuery q;
+    q.target = std::move(target);
+    q.plane = plane;
+    q.area = std::move(area);
+    for (const Layer& layer : frame.layers()) q.layers.push_back(LayerState{layer.name, layer.visible, layer.crop});
+    return q;
+}
+
 using namespace detail;
 
 namespace {
@@ -513,6 +538,44 @@ void RemoteServer::Impl::handleCommand() {
             });
             break;
         }
+        case fvpb::Request::kGetHistogram:
+            hostCall(env, id, [a, h = req.get_histogram()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                HistogramSpec spec;
+                if (h.has_low()) spec.low = h.low();
+                if (h.has_high()) spec.high = h.high();
+                if (!h.rule().empty()) {
+                    const std::optional<BinRule> rule = binRuleFromName(h.rule());
+                    if (!rule) throw RemoteError(RemoteError::Code::BadRequest, "unknown bin rule \"" + h.rule() + "\"");
+                    spec.bins.rule = *rule;
+                }
+                spec.bins.count = std::max<std::size_t>(h.count(), 1);
+                if (h.width() > 0.0) spec.bins.width = h.width();
+                spec.bins.entropyM = h.entropy_m() > 0.0 ? h.entropy_m() : kDefaultEntropyM;
+                spec.cumulative = h.cumulative();
+                toPb(a->histogram(fromPb(h.query()), spec), r.mutable_histogram());
+            });
+            break;
+        case fvpb::Request::kGetProfile:
+            hostCall(env, id, [a, p = req.get_profile()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                ProfileReduce reduce = ProfileReduce::Mean;
+                if (p.reduce() == "median") reduce = ProfileReduce::Median;
+                else if (!p.reduce().empty() && p.reduce() != "mean")
+                    throw RemoteError(RemoteError::Code::BadRequest, "unknown reduction \"" + p.reduce() + "\"");
+                toPb(a->profile(fromPb(p.query()), p.x0(), p.y0(), p.x1(), p.y1(), p.width() > 0.0 ? p.width() : 1.0,
+                                reduce),
+                     r.mutable_profile());
+            });
+            break;
+        case fvpb::Request::kGetRaster:
+            hostCall(env, id, [a, g = req.get_raster()](fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
+                encodeRaster(a->raster(fromPb(g.query()), g.max_pixels()), r.mutable_raster(), buffers);
+            });
+            break;
+        case fvpb::Request::kGetAreaStats:
+            hostCall(env, id, [a, g = req.get_area_stats()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                toPb(a->areaStats(fromPb(g.query()), fromPb(g.roi())), r.mutable_roi_stats());
+            });
+            break;
         case fvpb::Request::BODY_NOT_SET:
         default:
             sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "unknown request"));

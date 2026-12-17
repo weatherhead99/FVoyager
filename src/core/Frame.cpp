@@ -1,5 +1,7 @@
 #include "fv/core/Frame.h"
 
+#include "fv/core/FrameServer.h"
+
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -52,6 +54,15 @@ std::string SourceRef::displayName() const {
 }
 
 RemotePixels::~RemotePixels() = default;
+
+FrameServer::~FrameServer() = default;
+
+std::shared_ptr<FrameServer> frameServer(const Frame& frame) {
+    for (const Layer& layer : frame.layers())
+        if (layer.remote)
+            if (std::shared_ptr<FrameServer> server = layer.remote->server()) return server;
+    return nullptr;
+}
 
 const Metadata& Layer::metadata() const {
     static const Metadata none;

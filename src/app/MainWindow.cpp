@@ -10,6 +10,7 @@
 #include "fv/core/io/ImageFile.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
+#include "fv/core/FrameServer.h"
 #include "fv/core/Roi.h"
 #include "fv/ui/BuildInfo.h"
 #include "fv/ui/CanvasView.h"
@@ -205,7 +206,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                      .arg(w)
                                      .arg(h),
                                  3000);
-        if (!roi.name.empty() && w * h <= 4'000'000)   // live statistics while it is cheap
+        // Live statistics while they are cheap: not from a server (a round
+        // trip per mouse move); those update when the drag ends.
+        if (!roi.name.empty() && w * h <= 4'000'000 && !fv::frameServer(imageView_->frame()))
             roiPanel_->updateRoi(roi, fv::roiStats(imageView_->frame(), roi, imageView_->plane()));
     });
     connect(canvas, &ui::CanvasView::roiSelected, roiPanel_, &ui::RoiPanel::selectRoi);
@@ -1075,7 +1078,16 @@ void MainWindow::updateRoiStats() {
     const std::vector<fv::Region> rois = remote_->currentRois();
     std::vector<fv::RoiStats> stats;
     stats.reserve(rois.size());
-    for (const fv::Region& roi : rois) stats.push_back(fv::roiStats(imageView_->frame(), roi, imageView_->plane()));
+    QString error;
+    for (const fv::Region& roi : rois) {
+        try {   // a target on a server: computed there, and that can fail
+            stats.push_back(fv::roiStats(imageView_->frame(), roi, imageView_->plane()));
+        } catch (const std::exception& e) {
+            stats.emplace_back();
+            if (error.isEmpty()) error = QString::fromStdString(e.what());
+        }
+    }
+    if (!error.isEmpty()) statusBar()->showMessage(tr("ROI statistics: %1").arg(error), 10000);
     roiPanel_->setRois(rois, stats);
     // Keep the selection only if that ROI still exists.
     ui::CanvasView* canvas = imageView_->canvas();

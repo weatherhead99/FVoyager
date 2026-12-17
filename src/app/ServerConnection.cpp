@@ -175,6 +175,7 @@ ServerConnection::ServerConnection(QString host, remote::ConnectionInfo info, re
     // 20 s: room for a server computing coarse tiles, but a dead one is
     // reported (healthChanged) without a long wait.
     fetcher_ = std::make_shared<remote::TileFetcher>(local_, std::size_t{256} << 20, std::chrono::seconds(20));
+    queries_ = std::make_shared<remote::RemoteQueries>(local_, std::chrono::seconds(20));
     poll_ = new QTimer(this);
     connect(poll_, &QTimer::timeout, this, &ServerConnection::pollEvents);
     poll_->start(200);
@@ -197,8 +198,9 @@ std::vector<remote::TargetSummary> ServerConnection::targets() { return client_-
 fv::Frame ServerConnection::frame(const std::string& target) {
     fv::Frame out;
     const std::string server = label().toStdString();
+    const auto analyses = std::make_shared<remote::RemoteFrameServer>(queries_, target);
     for (const remote::LayerInfo& layer : client_->geometry(target))
-        out.layers().push_back(remote::RemoteLayerPixels::makeLayer(fetcher_, server, target, layer));
+        out.layers().push_back(remote::RemoteLayerPixels::makeLayer(fetcher_, server, target, layer, analyses));
     out.setLayoutName("remote");
     return out;
 }

@@ -1241,6 +1241,111 @@ void testRemoteFrame() {
     if (v.valid()) FV_CHECK_NEAR(static_cast<const float*>(v.data)[3 * v.strideY + 2], (10 + 2) + 10.0 * 3, 0);
 }
 
+bool sameValues(const std::vector<double>& a, const std::vector<double>& b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+        if (!(a[i] == b[i] || (std::isnan(a[i]) && std::isnan(b[i])))) return false;
+    return true;
+}
+
+void testRemoteAnalyses() {
+    const fs::path dir = tempDir("ranalyses");
+    TargetStore server;
+    ServerOptions options;
+    options.runtimeDir = dir;
+    RemoteServer running(server, {}, options);
+    RemoteClient client(running.connection(), std::chrono::milliseconds(5000));
+    LayerData a = layer("a", ramp(300, 200));
+    a.crop = PixelRect{10, 289, 0, 199};
+    client.show({"m", {a, layer("b", ramp(100, 200))}, "grid", false, false});
+
+    // The viewer's frame of remote layers, with analyses done by the server.
+    auto fetcher = std::make_shared<TileFetcher>(running.connection());
+    auto queries = std::make_shared<RemoteQueries>(running.connection(), std::chrono::milliseconds(5000));
+    auto analyses = std::make_shared<RemoteFrameServer>(queries, "m");
+    Frame remote;
+    for (const LayerInfo& info : client.geometry("m"))
+        remote.layers().push_back(RemoteLayerPixels::makeLayer(fetcher, "local:test", "m", info, analyses));
+    FV_CHECK(frameServer(remote) == analyses);
+    // The same frame with its pixels, as the server has it.
+    Frame local = server.find("m")->frame;
+    FV_CHECK(!frameServer(local));
+
+    const auto check = [&](const std::string& what) {
+        const int before = fv::test::failureCount();
+        HistogramSpec spec;
+        spec.bins.rule = BinRule::Count;
+        spec.bins.count = 37;
+        const FrameHistogram hr = frameHistogram(remote, 0, std::nullopt, spec);
+        const FrameHistogram hl = frameHistogram(local, 0, std::nullopt, spec);
+        FV_CHECK(hr.histogram.total > 0 && hr.histogram.total == hl.histogram.total);
+        FV_CHECK(hr.low == hl.low && hr.high == hl.high && hr.histogram.counts == hl.histogram.counts);
+        FV_CHECK(hr.histogram.edges == hl.histogram.edges);
+        const Region area = Region::pixelRect("area", 5, 120, 30, 90);
+        spec.low = 100;
+        spec.high = 900;
+        spec.cumulative = true;
+        const FrameHistogram ar = frameHistogram(remote, 0, area, spec);
+        const FrameHistogram al = frameHistogram(local, 0, area, spec);
+        FV_CHECK(ar.histogram.total == al.histogram.total && ar.histogram.counts == al.histogram.counts);
+        FV_CHECK(ar.histogram.below == al.histogram.below && ar.histogram.cumulative && ar.low == 100);
+
+        const LineProfile pr = lineProfile(remote, 0, 2, 3, 350, 150, 3, ProfileReduce::Median);
+        const LineProfile pl = lineProfile(local, 0, 2, 3, 350, 150, 3, ProfileReduce::Median);
+        FV_CHECK(pr.value.size() > 300 && sameValues(pr.value, pl.value) && pr.count == pl.count);
+        FV_CHECK(pr.distance == pl.distance && pr.x == pl.x && pr.y == pl.y);
+
+        const FrameRaster rr = frameRaster(remote, 0, area);
+        const FrameRaster rl = frameRaster(local, 0, area);
+        FV_CHECK(rr.x0 == rl.x0 && rr.y0 == rl.y0 && rr.valid == rl.valid && rr.valid > 0);
+        FV_CHECK(rr.image.IsForged() && rr.image.Sizes() == rl.image.Sizes() &&
+                 rr.image.DataType() == dip::DT_DFLOAT && rr.image.Stride(1) == static_cast<dip::sint>(rr.image.Size(0)));
+        if (rr.image.IsForged() && rr.image.Sizes() == rl.image.Sizes()) {
+            const auto* x = static_cast<const double*>(rr.image.Origin());
+            const auto* y = static_cast<const double*>(rl.image.Origin());
+            const std::size_t n = rr.image.NumberOfPixels();
+            FV_CHECK(sameValues(std::vector<double>(x, x + n), std::vector<double>(y, y + n)));
+        }
+
+        const RoiStats sr = roiStats(remote, area, 0);
+        const RoiStats sl = roiStats(local, area, 0);
+        FV_CHECK(sr.count == sl.count && sr.pixels == sl.pixels && sr.mean == sl.mean && sr.median == sl.median);
+        if (fv::test::failureCount() > before) std::cerr << "  (in: " << what << ")\n";
+    };
+    check("as stored");
+
+    // The viewer's trims and hidden layers apply on the server.
+    for (Frame* f : {&remote, &local}) {
+        f->layers()[0].crop = PixelRect{40, 200, 20, 150};
+        f->layers()[1].visible = false;
+    }
+    check("trimmed, b hidden");
+    FV_CHECK(frameHistogram(remote, 0, std::nullopt, {}).histogram.total == 161 * 131);
+
+    // Mismatches and limits are the server's errors.
+    FV_CHECK_THROWS(frameRaster(remote, 1), RemoteError);   // one plane
+    FrameQuery q = frameQuery("m", remote, 0);
+    FV_CHECK(errorCode([&] { client.raster(q, 100); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(client.raster(q, 161 * 131).valid == 161 * 131);
+    q.layers[1].name = "x";
+    FV_CHECK(errorCode([&] { client.histogram(q, {}); }) == RemoteError::Code::BadRequest);
+    q.layers.pop_back();
+    FV_CHECK(errorCode([&] { client.areaStats(q, Region::pixelRect("r", 0, 1, 0, 1)); }) ==
+             RemoteError::Code::BadRequest);
+    q.layers.clear();   // as stored
+    FV_CHECK(client.histogram(q, {}).histogram.total == 280 * 200 + 100 * 200);
+    q.target = "nope";
+    FV_CHECK(errorCode([&] { client.profile(q, 0, 0, 5, 5); }) == RemoteError::Code::NotFound);
+
+    // A server without analyses (an older one) says so.
+    struct Plain : TargetStore {
+        FrameHistogram histogram(const FrameQuery& query, const HistogramSpec& spec) override {
+            return RemoteApi::histogram(query, spec);
+        }
+    } plain;
+    FV_CHECK(errorCode([&] { plain.histogram({}, {}); }) == RemoteError::Code::Unsupported);
+}
+
 int main() {
     fv::test::run("typestr", testTypestr);
     fv::test::run("decode contiguous (zero-copy)", testDecodeContiguousSharesBuffer);
@@ -1262,5 +1367,6 @@ int main() {
     fv::test::run("tiles from the store", testTilesFromStore);
     fv::test::run("tiles over the server", testTilesOverServer);
     fv::test::run("remote frame", testRemoteFrame);
+    fv::test::run("remote analyses", testRemoteAnalyses);
     return fv::test::report();
 }

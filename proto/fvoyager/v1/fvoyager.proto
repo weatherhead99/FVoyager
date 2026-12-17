@@ -258,6 +258,91 @@ message TilesReply {
   repeated ArrayHeader arrays = 3;
 }
 
+// --- analyses of a frame (docs/DESIGN.md §8, Headless server) -----------------
+//
+// A viewer browsing a server's target computes nothing from tiles: it asks
+// the server, passing its own view of the target's layers (visibility and
+// trims), so the answer matches what it shows.
+
+message LayerState {
+  string name = 1;              // must match the server's layer at this index
+  bool visible = 2;
+  PixelRect crop = 3;           // unset: the whole image
+}
+
+message FrameQuery {
+  string target = 1;            // empty = what the window shows
+  uint32 plane = 2;
+  repeated LayerState layers = 3;   // empty = the layers as stored; else one per layer
+  Region area = 4;              // unset: everything (histogram, raster)
+}
+
+// Reply: HistogramReply. The range is the valid values' min/max unless
+// given; a constant range grows by ±0.5; integer/width bins may move it.
+message GetHistogramRequest {
+  FrameQuery query = 1;
+  optional double low = 2;
+  optional double high = 3;
+  string rule = 4;              // "fd", "scott", ..., "integer", "count", "width"; "" = "fd"
+  uint32 count = 5;             // for "count"
+  double width = 6;             // for "width"
+  double entropy_m = 7;         // for "entropy"; 0 = default
+  bool cumulative = 8;
+}
+
+message HistogramReply {
+  double low = 1;
+  double high = 2;
+  bool widened = 3;
+  repeated double edges = 4;    // counts + 1
+  repeated double counts = 5;
+  uint64 below = 6;
+  uint64 above = 7;
+  uint64 total = 8;             // valid values; 0 = none
+  bool cumulative = 9;
+}
+
+// Reply: ProfileReply. Samples at unit steps along the line, each reducing
+// `width` points across it (rounded down to odd).
+message GetProfileRequest {
+  FrameQuery query = 1;         // area is ignored
+  double x0 = 2;
+  double y0 = 3;
+  double x1 = 4;
+  double y1 = 5;
+  double width = 6;             // 0 = 1
+  string reduce = 7;            // "mean" (default) or "median"
+}
+
+message ProfileReply {
+  repeated double distance = 1;
+  repeated double x = 2;
+  repeated double y = 3;
+  repeated double value = 4;    // NaN where no valid pixel
+  repeated uint32 count = 5;
+}
+
+// Reply: RasterReply. The visible layers' pixels on the frame grid in the
+// area, topmost layer winning, NaN where none: what an FFT needs.
+message GetRasterRequest {
+  FrameQuery query = 1;
+  uint64 max_pixels = 2;        // refuse (BAD_REQUEST) a larger raster; 0 = the server's limit
+}
+
+message RasterReply {
+  int64 x0 = 1;                 // frame coordinates of array element [0, 0]
+  int64 y0 = 2;
+  uint64 valid = 3;             // pixels with data
+  ArrayHeader array = 4;        // "<f8", (rows, columns), origin lower; absent if empty
+}
+
+// Reply: roi_stats. Like GetRoiStatsRequest for a rectangle not stored on
+// the server.
+message GetAreaStatsRequest {
+  FrameQuery query = 1;
+  Region roi = 2;
+}
+
 message Request {
   string key = 1;               // auth key from the connection file
   uint64 id = 2;                // echoed in the reply
@@ -279,6 +364,10 @@ message Request {
     CallPluginRequest call_plugin = 24;    // reply: plugin
     GetGeometryRequest get_geometry = 25;  // reply: geometry
     GetTilesRequest get_tiles = 26;        // reply: tiles
+    GetHistogramRequest get_histogram = 27;  // reply: histogram
+    GetProfileRequest get_profile = 28;      // reply: profile
+    GetRasterRequest get_raster = 29;        // reply: raster
+    GetAreaStatsRequest get_area_stats = 30; // reply: roi_stats
   }
 }
 
@@ -354,6 +443,9 @@ message Reply {
     PluginReply plugin = 18;
     GeometryReply geometry = 19;
     TilesReply tiles = 20;
+    HistogramReply histogram = 21;
+    ProfileReply profile = 22;
+    RasterReply raster = 23;
   }
 }
 

@@ -133,6 +133,14 @@ public:
     /// and method while the layer's data is in a target or the window's
     /// frame; their tiles share the tile cache (Pyramid::setCacheBudget).
     std::vector<TileData> tiles(const TilesCommand& command) override;
+    /// Analyses run on the calling thread over a copy of the frame with the
+    /// query's layer states applied. Layer indices count the layers with
+    /// pixels, as geometry() lists them.
+    FrameHistogram histogram(const FrameQuery& query, const HistogramSpec& spec) override;
+    LineProfile profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width,
+                        ProfileReduce reduce) override;
+    FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0) override;
+    RoiStats areaStats(const FrameQuery& query, const Region& roi) override;
 
 protected:
     /// The target a request names: `name`, or the displayed one if empty.
@@ -164,6 +172,9 @@ private:
 
     /// The frame a pull request names (a target or the window's frame).
     const Frame& pullFrame(const std::string& target);
+    /// pullFrame's layers with pixels, with the query's layer states, and
+    /// its plane checked.
+    Frame queryFrame(const FrameQuery& query);
     std::shared_ptr<const Pyramid> pyramidFor(const Layer& layer, std::size_t plane,
                                               std::shared_ptr<const Downsampler> method);
     /// Drops pyramids of documents no target or window frame holds any more.

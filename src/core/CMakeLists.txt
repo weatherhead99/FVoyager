@@ -20,6 +20,7 @@ add_library(fvcore SHARED
   include/fv/core/Trim.h
   include/fv/core/Analysis.h
   include/fv/core/Fourier.h
+  include/fv/core/FrameServer.h
   include/fv/core/Overscan.h
   include/fv/core/Pyramid.h
   include/fv/core/TileSource.h

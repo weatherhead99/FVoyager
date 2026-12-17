@@ -22,6 +22,7 @@ class QTimer;
 namespace fv::remote {
 class RemoteClient;
 class TileFetcher;
+class RemoteQueries;
 } // namespace fv::remote
 
 namespace fv::app {
@@ -75,6 +76,7 @@ private:
     QProcess* ssh_ = nullptr;
     std::unique_ptr<remote::RemoteClient> client_;   // GUI thread: targets, geometry, events
     std::shared_ptr<remote::TileFetcher> fetcher_;   // its own thread and connection
+    std::shared_ptr<remote::RemoteQueries> queries_;   // analyses (histograms, profiles...): another connection
     QTimer* poll_ = nullptr;
     QString lastError_;
 };

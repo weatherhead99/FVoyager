@@ -25,6 +25,7 @@ struct FV_CORE_EXPORT SourceRef {
 };
 
 class TileSource;
+class FrameServer;
 
 /// Pixels that live elsewhere (a layer pulled from a server, docs/DESIGN.md
 /// §8): sizes, header and tiles, but no ImageDocument to read them from.
@@ -43,6 +44,9 @@ public:
     /// A new tile source for a plane, over tiledPixels() (each caller gets
     /// its own, so their requests do not replace each other's).
     virtual std::shared_ptr<const TileSource> tiles(std::size_t plane) const = 0;
+    /// Computes analyses of frames of these pixels where they live
+    /// (fv/core/FrameServer.h); null if nothing does.
+    virtual std::shared_ptr<FrameServer> server() const { return nullptr; }
 };
 
 struct FV_CORE_EXPORT Layer {

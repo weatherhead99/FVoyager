@@ -42,6 +42,7 @@ struct CutLine {
     bool onImage = true;                             ///< drawn on the image (and editable there)
     bool inPlot = true;                              ///< its profile is plotted
     fv::LineProfile profile;                         ///< filled by the plugin
+    QString error;                                   ///< why the profile is empty (e.g. a server's error)
 };
 
 class Model : public QObject {
@@ -59,7 +60,7 @@ public:
     void remove(int index);
     void clear();
     void select(int index);   ///< -1: none
-    void setProfile(int index, fv::LineProfile profile);
+    void setProfile(int index, fv::LineProfile profile, QString error = {});
 
 signals:
     /// Lines were added, removed or edited (profiles need recomputing).

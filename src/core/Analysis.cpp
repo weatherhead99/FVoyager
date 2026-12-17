@@ -1,5 +1,6 @@
 #include "fv/core/Analysis.h"
 
+#include "fv/core/FrameServer.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Roi.h"
 
@@ -370,8 +371,36 @@ std::optional<BinRule> binRuleFromName(const std::string& name) {
     return std::nullopt;
 }
 
+FrameHistogram frameHistogram(const Frame& frame, std::size_t plane, const std::optional<Region>& area,
+                              const HistogramSpec& spec) {
+    if (const std::shared_ptr<FrameServer> server = frameServer(frame))
+        return server->histogram(frame, plane, area, spec);
+    FrameHistogram out;
+    const std::vector<double> values = frameValues(frame, plane, area);
+    if (!values.empty()) {
+        const auto [mn, mx] = std::minmax_element(values.begin(), values.end());
+        out.low = *mn;
+        out.high = *mx;
+    }
+    if (spec.low) out.low = *spec.low;
+    if (spec.high) out.high = *spec.high;
+    if (out.low > out.high) std::swap(out.low, out.high);
+    if (out.low == out.high) {   // constant data: one bin around the value
+        out.low -= 0.5;
+        out.high += 0.5;
+    }
+    const Binning b = chooseBinning(values, out.low, out.high, spec.bins);
+    out.low = b.low;   // integer and width bins may extend the range to whole bins
+    out.high = b.high;
+    out.widened = b.widened;
+    out.histogram = valueHistogram(values, out.low, out.high, b.bins, spec.cumulative);
+    return out;
+}
+
 LineProfile lineProfile(const Frame& frame, std::size_t plane, double x0, double y0, double x1, double y1,
                         double width, ProfileReduce reduce) {
+    if (const std::shared_ptr<FrameServer> server = frameServer(frame))
+        return server->profile(frame, plane, x0, y0, x1, y1, width, reduce);
     LineProfile out;
     // One plane view per layer, made on first use.
     std::vector<std::optional<PlaneView>> views(frame.layers().size());

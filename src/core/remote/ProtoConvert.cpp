@@ -1,6 +1,7 @@
 #include "ProtoConvert.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -330,6 +331,127 @@ std::vector<TileData> decodeTiles(const fvpb::TilesReply& reply, std::vector<zmq
         tiles.push_back(TileData{a.tx(), a.ty(), std::move(arrays[i].image)});
     }
     return tiles;
+}
+
+void toPb(const FrameQuery& q, fvpb::FrameQuery* out) {
+    out->set_target(q.target);
+    out->set_plane(static_cast<std::uint32_t>(q.plane));
+    for (const LayerState& l : q.layers) {
+        fvpb::LayerState* s = out->add_layers();
+        s->set_name(l.name);
+        s->set_visible(l.visible);
+        if (l.crop) {
+            fvpb::PixelRect* c = s->mutable_crop();
+            c->set_x0(l.crop->x0);
+            c->set_x1(l.crop->x1);
+            c->set_y0(l.crop->y0);
+            c->set_y1(l.crop->y1);
+        }
+    }
+    if (q.area) toPb(*q.area, out->mutable_area());
+}
+
+FrameQuery fromPb(const fvpb::FrameQuery& in) {
+    FrameQuery q;
+    q.target = in.target();
+    q.plane = in.plane();
+    for (const fvpb::LayerState& s : in.layers()) {
+        LayerState l{s.name(), s.visible(), std::nullopt};
+        if (s.has_crop()) {
+            const fvpb::PixelRect& c = s.crop();
+            l.crop = PixelRect{c.x0(), c.x1(), c.y0(), c.y1()};
+        }
+        q.layers.push_back(std::move(l));
+    }
+    if (in.has_area()) {
+        q.area = fromPb(in.area());
+        const Region& a = *q.area;
+        if (!(std::isfinite(a.xMin) && std::isfinite(a.xMax) && std::isfinite(a.yMin) && std::isfinite(a.yMax)) ||
+            a.xMin > a.xMax || a.yMin > a.yMax)
+            throw RemoteError(RemoteError::Code::BadRequest, "bad area");
+    }
+    return q;
+}
+
+void toPb(const FrameHistogram& h, fvpb::HistogramReply* out) {
+    out->set_low(h.low);
+    out->set_high(h.high);
+    out->set_widened(h.widened);
+    out->mutable_edges()->Add(h.histogram.edges.begin(), h.histogram.edges.end());
+    out->mutable_counts()->Add(h.histogram.counts.begin(), h.histogram.counts.end());
+    out->set_below(h.histogram.below);
+    out->set_above(h.histogram.above);
+    out->set_total(h.histogram.total);
+    out->set_cumulative(h.histogram.cumulative);
+}
+
+FrameHistogram fromPb(const fvpb::HistogramReply& in) {
+    FrameHistogram h;
+    h.low = in.low();
+    h.high = in.high();
+    h.widened = in.widened();
+    h.histogram.edges.assign(in.edges().begin(), in.edges().end());
+    h.histogram.counts.assign(in.counts().begin(), in.counts().end());
+    if (!h.histogram.counts.empty() && h.histogram.edges.size() != h.histogram.counts.size() + 1)
+        throw RemoteError(RemoteError::Code::BadRequest, "histogram edges and counts do not match");
+    h.histogram.below = in.below();
+    h.histogram.above = in.above();
+    h.histogram.total = in.total();
+    h.histogram.cumulative = in.cumulative();
+    return h;
+}
+
+void toPb(const LineProfile& p, fvpb::ProfileReply* out) {
+    out->mutable_distance()->Add(p.distance.begin(), p.distance.end());
+    out->mutable_x()->Add(p.x.begin(), p.x.end());
+    out->mutable_y()->Add(p.y.begin(), p.y.end());
+    out->mutable_value()->Add(p.value.begin(), p.value.end());
+    out->mutable_count()->Add(p.count.begin(), p.count.end());
+}
+
+LineProfile fromPb(const fvpb::ProfileReply& in) {
+    LineProfile p;
+    p.distance.assign(in.distance().begin(), in.distance().end());
+    p.x.assign(in.x().begin(), in.x().end());
+    p.y.assign(in.y().begin(), in.y().end());
+    p.value.assign(in.value().begin(), in.value().end());
+    p.count.assign(in.count().begin(), in.count().end());
+    const std::size_t n = p.distance.size();
+    if (p.x.size() != n || p.y.size() != n || p.value.size() != n || p.count.size() != n)
+        throw RemoteError(RemoteError::Code::BadRequest, "profile columns differ in length");
+    return p;
+}
+
+void encodeRaster(const FrameRaster& raster, fvpb::RasterReply* out, std::vector<zmq::message_t>& buffers) {
+    out->set_x0(raster.x0);
+    out->set_y0(raster.y0);
+    out->set_valid(raster.valid);
+    if (!raster.image.IsForged()) return;
+    google::protobuf::RepeatedPtrField<fvpb::ArrayHeader> headers;
+    encodeLayers({LayerData{{}, raster.image, {}, std::nullopt, std::nullopt}}, &headers, buffers);
+    out->mutable_array()->Swap(&headers[0]);
+}
+
+FrameRaster decodeRaster(const fvpb::RasterReply& in, std::vector<zmq::message_t>& frames, std::size_t first) {
+    FrameRaster r;
+    r.x0 = in.x0();
+    r.y0 = in.y0();
+    r.valid = in.valid();
+    if (!in.has_array()) return r;
+    google::protobuf::RepeatedPtrField<fvpb::ArrayHeader> headers;
+    *headers.Add() = in.array();
+    std::vector<LayerData> arrays = decodeLayers(headers, frames, first);
+    dip::Image image = std::move(arrays.at(0).image);
+    if (image.Dimensionality() != 2 || image.TensorElements() != 1)
+        throw RemoteError(RemoteError::Code::BadRequest, "raster is not a 2-D array");
+    if (image.DataType() != dip::DT_DFLOAT || image.Stride(0) != 1 ||
+        image.Stride(1) != static_cast<dip::sint>(image.Size(0))) {   // frameRaster's layout
+        dip::Image copy({image.Size(0), image.Size(1)}, 1, dip::DT_DFLOAT);
+        copy.Copy(image);
+        image = std::move(copy);
+    }
+    r.image = std::move(image);
+    return r;
 }
 
 zmq::message_t serialize(const google::protobuf::MessageLite& message) {
