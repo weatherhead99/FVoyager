@@ -403,7 +403,7 @@ void ImageView::render(bool resetView) {
                                  static_cast<std::size_t>(shown.width()), static_cast<std::size_t>(shown.height()));
                 lp = {std::make_shared<const fv::Pyramid>(part, layer.document), shown};
             }
-            out.pyramid = lp.pyramid;
+            out.source = lp.pyramid;
             out.origin = QPoint(static_cast<int>(shown.x0), static_cast<int>(shown.y0));
             out.settings = settings_;
             if (perLayerLevels_ && i < layerLevels_.size()) out.settings.levels = layerLevels_[i];

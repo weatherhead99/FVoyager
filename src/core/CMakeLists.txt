@@ -22,6 +22,7 @@ add_library(fvcore SHARED
   include/fv/core/Fourier.h
   include/fv/core/Overscan.h
   include/fv/core/Pyramid.h
+  include/fv/core/TileSource.h
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h

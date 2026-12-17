@@ -240,10 +240,10 @@ Pipeline per layer: 2-D slice → levels (min/max, percentile, z-scale, manual)
   colour map re-colours only the tiles on screen and never rebuilds or
   refetches the pyramid. A layer's pyramid covers only its shown part
   (its crop: DATASEC, *Show Only*, *Trim Off*), so coarse pixels at a crop
-  edge never average in what is cut off, such as overscan. Local layers
-  read their pyramid directly; a `TileSource` interface in front of it,
-  so that `fvoyager-server` tiles can stand in, comes with the rest of
-  milestone 5.
+  edge never average in what is cut off, such as overscan. The canvas
+  reads tiles through `fv::TileSource` (`readyTile` never waits; `request`
+  asks for the rest, which arrive later), so `fvoyager-server` tiles can
+  stand in for the local pyramid in milestone 5.
 - **Downsampling is a choice, not a constant.** A `Downsampler` makes
   level n+1 (or a tile of it) from level n, is named, takes parameters,
   and is found in a registry, so plugins can add methods. Pyramids are
@@ -926,7 +926,22 @@ tests/
   (recursively; a `Downsampler` gets the finer pixels with its margin, NaN
   outside the image) and kept in one process-wide LRU cache for all
   pyramids (512 MB by default, `Pyramid::setCacheBudget`). Evicted tiles
-  are recomputed. Thread-safe; nothing runs in the background yet.
+  are recomputed. Thread-safe.
+- Background computation: `Pyramid` is the first `TileSource`. Requested
+  tiles go to one detached pool of worker threads for all pyramids (cores
+  − 1, 1 to 8); each `request` replaces that pyramid's queued jobs (so one
+  pyramid serves one canvas item), jobs hold a weak pointer and are skipped
+  once the image is gone, and `onReady` runs on the worker. A tile of
+  level n computes the level n − 1 tiles under it on the same worker if
+  they are missing, so different tiles of a view are built in parallel.
+  The cache and pool are never destroyed, so workers can still be busy as
+  the process exits.
+- `ImageLayerItem::draw` (GUI thread) never computes a tile: it colours
+  the ready tiles of the wanted level, draws the nearest coarser ready
+  tile under each missing one, and requests the missing ones nearest the
+  middle of the view first (an empty request cancels once all are there).
+  Arrivals are posted to the GUI thread and coalesced into one replot per
+  30 ms. View ▸ Show Pyramid Tiles outlines missing tiles dashed, with “…”.
 - `ImageView` keeps one pyramid per layer for the current plane, built on
   the first render from the layer's shown part and rebuilt when the crop or
   plane changes. `CanvasLayer` carries the pyramid, its origin in the
@@ -949,7 +964,10 @@ tests/
   2048² test image (zone plate, one-pixel checkerboard, hot pixels) and
   zooms through its four levels.
 - Timings for a 12000 × 12000 float32 plane (Xvfb): the first fitted view
-  computes the coarse levels in its paint, 0.36 s; later paints 2–6 ms; a
+  computed the coarse levels in its paint, 0.36 s, before they moved to
+  the workers; now no paint takes more than ≈ 16 ms, and a 16000² plane
+  (256 Mpix) is complete at level 4 within ≈ 1 s of being sent from
+  Python, the transfer included. Later paints take 2–6 ms; a
   level change paints in 2.5 ms instead of re-colouring 144 Mpix (≈ 0.4 s
   before). With the sidebar histograms read from a decimated level (factor
   8 here, 2.25 Mpixel), a whole level change takes ≈ 25 ms instead of
@@ -991,9 +1009,9 @@ tests/
   the default per platform.
 - Bundled CPython source on Windows (Conan `cpython` recipe vs the official
   embeddable distribution).
-- Pyramid: compute tiles in background threads and draw the next coarser
-  level until they arrive (the first zoomed-out paint of a full ZTF mosaic
-  would otherwise block for seconds); an exact (every-pixel) histogram on
+- Pyramid: building the first overview of a very large image could be
+  spread over the workers further (one coarse tile is still built by one
+  worker); an exact (every-pixel) histogram on
   demand, and doing the same sampling in the Histogram plugin; the `median`,
   `decimate`, `max` and `wavelet` downsamplers and the choice of method in
   the View menu and `set_view(downsample=...)`.

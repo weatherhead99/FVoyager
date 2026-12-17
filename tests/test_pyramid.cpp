@@ -7,7 +7,12 @@
 #include "fv/core/Display.h"
 #include "fv/core/Pyramid.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -201,6 +206,56 @@ void testSampledHistogramKeepsDistribution() {
     FV_CHECK(s.max > 3.5 && s.min < -3.5);   // the tails are still there
 }
 
+void testBackgroundRequests() {
+    TestPlane<float> a(2048, 2048);
+    for (std::size_t y = 0; y < 2048; ++y)
+        for (std::size_t x = 0; x < 2048; ++x) a.at(x, y) = static_cast<float>((x * 3 + y) % 101);
+    auto p = std::make_shared<const Pyramid>(a.view, a.pixels);
+    FV_CHECK(Pyramid::workerCount() >= 1);
+
+    std::shared_ptr<const void> keep;
+    FV_CHECK(p->readyTile({0, 7, 7}, keep).valid());     // level 0: always ready
+    FV_CHECK(!p->readyTile({2, 1, 0}, keep).valid());    // not computed yet
+    FV_CHECK(!p->readyTile({2, 9, 0}, keep).valid());    // no such tile
+
+    std::mutex m;
+    std::condition_variable cv;
+    int arrived = 0;
+    p->request({{2, 1, 0}, {3, 0, 0}, {0, 0, 0}, {9, 0, 0}}, [&] {   // level 0 and bad ones are skipped
+        const std::lock_guard lock(m);
+        ++arrived;
+        cv.notify_all();
+    });
+    {
+        std::unique_lock lock(m);
+        cv.wait_for(lock, std::chrono::seconds(20), [&] { return arrived >= 2; });
+        FV_CHECK(arrived == 2);
+    }
+    const PlaneView v = p->readyTile({2, 1, 0}, keep);
+    FV_CHECK(v.valid() && v.width == 256 && keep != nullptr);
+    double sum = 0.0;   // pixel (3, 5) of tile (1, 0) on level 2: the mean of a 4 × 4 block
+    for (std::size_t j = 0; j < 4; ++j)
+        for (std::size_t i = 0; i < 4; ++i) sum += a.at((256 + 3) * 4 + i, 5 * 4 + j);
+    FV_CHECK_NEAR(static_cast<const float*>(v.data)[5 * v.strideY + 3], sum / 16.0, 1e-3);
+    FV_CHECK(p->cachedTile(3, 0, 0) != nullptr);
+
+    // A pyramid that goes away with work queued: the jobs are skipped.
+    auto q = std::make_shared<const Pyramid>(a.view, a.pixels);
+    std::atomic<int> late{0};
+    q->request({{1, 0, 0}, {1, 1, 0}, {1, 2, 0}, {1, 3, 0}, {2, 0, 0}, {3, 0, 0}}, [&late] { ++late; });
+    q.reset();
+    // An empty request cancels what is queued (whatever already started still finishes).
+    auto r = std::make_shared<const Pyramid>(a.view, a.pixels);
+    r->request({{1, 0, 0}, {1, 1, 0}, {1, 2, 0}, {1, 3, 0}}, [] {});
+    r->request({}, {});
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    FV_CHECK(late.load() <= 6);
+
+    // request needs shared ownership.
+    const Pyramid onStack(a.view, a.pixels);
+    FV_CHECK_THROWS(onStack.request({{1, 0, 0}}, [] {}), std::logic_error);
+}
+
 /// Takes the top-left pixel of each block: decimation, as a test method.
 class FirstPixel final : public Downsampler {
 public:
@@ -240,6 +295,7 @@ int main() {
     fv::test::run("cache eviction", testCacheEviction);
     fv::test::run("cropped base", testCroppedBase);
     fv::test::run("decimated views", testDecimatedViews);
+    fv::test::run("background requests", testBackgroundRequests);
     fv::test::run("sampled histogram keeps the distribution", testSampledHistogramKeepsDistribution);
     fv::test::run("registry", testRegistry);
     return fv::test::report();

@@ -111,7 +111,7 @@ void CanvasView::setLayers(const std::vector<CanvasLayer>& layers, bool resetVie
     for (std::size_t i = 0; i < layers.size(); ++i) {
         ImageLayerItem* item = layers_[i];
         item->setZ(static_cast<double>(i) * 1e-3);   // below the regions (z = 10), in order
-        item->setSource(layers[i].pyramid, layers[i].origin, layers[i].settings);
+        item->setSource(layers[i].source, layers[i].origin, layers[i].settings);
         item->setPlacement(layers[i].toFrame, layers[i].clip);
         item->setVisible(layers[i].visible);
     }

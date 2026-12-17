@@ -5,16 +5,20 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
+#include <deque>
 #include <limits>
 #include <list>
 #include <map>
 #include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 
 namespace fv {
 
 Downsampler::~Downsampler() = default;
+TileSource::~TileSource() = default;
 
 namespace {
 
@@ -82,8 +86,9 @@ struct TileKeyHash {
 class TileCache {
 public:
     static TileCache& instance() {
-        static TileCache cache;
-        return cache;
+        // Never destroyed: worker threads may still use it while the process exits.
+        static TileCache* cache = new TileCache;
+        return *cache;
     }
 
     std::shared_ptr<const PyramidTile> find(const TileKey& key) {
@@ -157,6 +162,71 @@ private:
 
 std::atomic<std::uint64_t> nextPyramidId{1};
 
+// --- Worker pool computing requested tiles -----------------------------------
+
+class TileWorkers {
+public:
+    struct Job {
+        std::weak_ptr<const Pyramid> pyramid;
+        std::uint64_t owner;   // the pyramid's id: its queued jobs are replaced together
+        TileIndex index;
+        std::shared_ptr<const std::function<void()>> onReady;
+    };
+
+    static TileWorkers& instance() {
+        // Never destroyed (threads are detached and simply stop with the process).
+        static TileWorkers* workers = new TileWorkers;
+        return *workers;
+    }
+
+    std::size_t count() const { return count_; }
+
+    /// Drops `owner`'s queued jobs and queues `jobs` after the others.
+    void replace(std::uint64_t owner, std::vector<Job> jobs) {
+        {
+            const std::lock_guard lock(mutex_);
+            std::erase_if(queue_, [&](const Job& j) { return j.owner == owner; });
+            for (Job& j : jobs) queue_.push_back(std::move(j));
+        }
+        wake_.notify_all();
+    }
+
+private:
+    TileWorkers() {
+        const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+        count_ = std::clamp<std::size_t>(cores > 1 ? cores - 1 : 1, 1, 8);
+        for (std::size_t i = 0; i < count_; ++i) std::thread([this] { run(); }).detach();
+    }
+
+    void run() {
+        for (;;) {
+            Job job;
+            {
+                std::unique_lock lock(mutex_);
+                wake_.wait(lock, [this] { return !queue_.empty(); });
+                job = std::move(queue_.front());
+                queue_.pop_front();
+            }
+            const auto pyramid = job.pyramid.lock();
+            if (!pyramid) continue;   // the image went away
+            try {
+                if (!pyramid->cachedTile(job.index.level, job.index.tx, job.index.ty)) {
+                    pyramid->tile(job.index.level, job.index.tx, job.index.ty);
+                }
+                if (job.onReady && *job.onReady) (*job.onReady)();
+            } catch (...) {
+                // A tile that cannot be computed is left missing; the
+                // coarser level stays on screen.
+            }
+        }
+    }
+
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::deque<Job> queue_;
+    std::size_t count_ = 1;
+};
+
 } // namespace
 
 std::shared_ptr<const Downsampler> meanDownsampler() {
@@ -211,6 +281,40 @@ void Pyramid::setCacheBudget(std::size_t bytes) {
 
 std::size_t Pyramid::cacheBudget() {
     return TileCache::instance().budget();
+}
+
+std::size_t Pyramid::workerCount() {
+    return TileWorkers::instance().count();
+}
+
+std::shared_ptr<const PyramidTile> Pyramid::cachedTile(std::size_t level, std::size_t tx, std::size_t ty) const {
+    if (level == 0 || level >= levelCount()) return nullptr;
+    return TileCache::instance().find(TileKey{id_, level, tx, ty});
+}
+
+PlaneView Pyramid::readyTile(const TileIndex& index, std::shared_ptr<const void>& keep) const {
+    keep.reset();
+    if (index.level >= levelCount() || index.tx >= tilesX(index.level) || index.ty >= tilesY(index.level))
+        return {};
+    if (index.level == 0) return cropView(base_, index.tx * kTileSize, index.ty * kTileSize, kTileSize, kTileSize);
+    auto t = cachedTile(index.level, index.tx, index.ty);
+    if (!t) return {};
+    const PlaneView view = t->view();
+    keep = std::move(t);
+    return view;
+}
+
+void Pyramid::request(std::vector<TileIndex> tiles, std::function<void()> onReady) const {
+    const std::weak_ptr<const Pyramid> self = weak_from_this();
+    if (self.expired()) throw std::logic_error("Pyramid::request: the pyramid must be owned by a shared_ptr");
+    auto callback = std::make_shared<const std::function<void()>>(std::move(onReady));
+    std::vector<TileWorkers::Job> jobs;
+    jobs.reserve(tiles.size());
+    for (const TileIndex& t : tiles) {
+        if (t.level == 0 || t.level >= levelCount() || t.tx >= tilesX(t.level) || t.ty >= tilesY(t.level)) continue;
+        jobs.push_back({self, id_, t, callback});
+    }
+    TileWorkers::instance().replace(id_, std::move(jobs));
 }
 
 PlaneView Pyramid::tileView(std::size_t level, std::size_t tx, std::size_t ty,

@@ -9,6 +9,7 @@
 // (§4 lists what each is for), as further Downsamplers in the registry.
 
 #include "fv/core/ImagePlane.h"
+#include "fv/core/TileSource.h"
 #include "fv/core/export.h"
 
 #include <cstddef>
@@ -66,13 +67,13 @@ struct FV_CORE_NO_EXPORT PyramidTile {
     }
 };
 
-/// The pyramid of one plane. Tiles of levels ≥ 1 are computed on first use
-/// from the level below (recursively) and kept in a process-wide cache with
-/// a memory budget, so evicted tiles are simply recomputed. Thread-safe.
-class FV_CORE_EXPORT Pyramid {
+/// The pyramid of one plane. Tiles of levels ≥ 1 are computed from the
+/// level below (recursively), either when asked for directly (`tile`) or on
+/// a shared pool of worker threads (`request`), and kept in a process-wide
+/// cache with a memory budget, so evicted tiles are simply recomputed.
+/// Thread-safe. `request` needs the pyramid to be owned by a shared_ptr.
+class FV_CORE_EXPORT Pyramid : public TileSource, public std::enable_shared_from_this<Pyramid> {
 public:
-    static constexpr std::size_t kTileSize = 256;
-
     /// `keep` owns the plane's data and is held for the pyramid's lifetime.
     Pyramid(const PlaneView& base, std::shared_ptr<const void> keep,
             std::shared_ptr<const Downsampler> method = meanDownsampler());
@@ -83,15 +84,14 @@ public:
     const PlaneView& base() const { return base_; }
     const Downsampler& method() const { return *method_; }
 
-    /// Number of levels, at least 1; the last fits in one tile.
-    std::size_t levelCount() const { return sizes_.size(); }
-    std::size_t width(std::size_t level) const { return sizes_.at(level).first; }
-    std::size_t height(std::size_t level) const { return sizes_.at(level).second; }
-    std::size_t tilesX(std::size_t level) const { return (width(level) + kTileSize - 1) / kTileSize; }
-    std::size_t tilesY(std::size_t level) const { return (height(level) + kTileSize - 1) / kTileSize; }
+    std::size_t levelCount() const override { return sizes_.size(); }
+    std::size_t width(std::size_t level) const override { return sizes_.at(level).first; }
+    std::size_t height(std::size_t level) const override { return sizes_.at(level).second; }
 
-    /// Level pixels per side covered by one pixel of `level` (2^level).
-    static std::size_t scale(std::size_t level) { return std::size_t{1} << level; }
+    /// Level 0 is always ready; higher levels once computed (and cached).
+    PlaneView readyTile(const TileIndex& index, std::shared_ptr<const void>& keep) const override;
+    /// Computes the tiles on the worker pool, in the order given.
+    void request(std::vector<TileIndex> tiles, std::function<void()> onReady) const override;
 
     /// A view of tile (tx, ty) of `level`. Level 0 views the base plane
     /// directly (native type, its blank value); higher levels are float32
@@ -99,8 +99,14 @@ public:
     PlaneView tileView(std::size_t level, std::size_t tx, std::size_t ty,
                        std::shared_ptr<const PyramidTile>& keep) const;
 
-    /// Tile (tx, ty) of a level ≥ 1, computing it if needed.
+    /// Tile (tx, ty) of a level ≥ 1, computing it if needed (on this thread).
     std::shared_ptr<const PyramidTile> tile(std::size_t level, std::size_t tx, std::size_t ty) const;
+    /// Tile (tx, ty) of a level ≥ 1 if it is in the cache, else nullptr.
+    std::shared_ptr<const PyramidTile> cachedTile(std::size_t level, std::size_t tx, std::size_t ty) const;
+
+    /// Worker threads computing requested tiles, for all pyramids (default:
+    /// one fewer than the processor cores, 1 to 8).
+    static std::size_t workerCount();
 
     /// Memory budget for computed tiles of all pyramids together (bytes).
     static void setCacheBudget(std::size_t bytes);
