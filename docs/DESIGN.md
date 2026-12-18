@@ -668,6 +668,66 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   Python: `call_plugin("archon", "get"|"set"|"split")` → `Viewer.archon`,
   `archon_split`. Not yet: the Archon's raw sample format, and the
   DAQ-side files where taps are already separate HDUs.
+- **Planned: Image Math** (not started). Quick arithmetic on images already
+  open, without Python: the user types a numpy-like expression over
+  operands (other targets or layers) and gets a new target, e.g. `A**2`,
+  `A - dark`, `where(A > 6e4, nan, A)`, or `A - mean(A, axis=1)` (subtract
+  each row's mean). Decided against: the embedded interpreter (too heavy
+  for arithmetic, and it points at a separate console window), translating
+  the expression into whole-image DIPlib calls (a temporary image per
+  operation and a full parser of our own), muparser (smaller and
+  per-pixel only; ExprTk is richer and generally faster) and xtensor (its
+  fusion happens at C++ compile time, so a run-time expression would still
+  need our own parser and temporaries; its element type is fixed at
+  compile time; less threading than DIPlib — worth revisiting for
+  hand-written processing code, milestone 11). The design:
+  - **Element-wise kernel: [ExprTk](https://www.partow.net/programming/exprtk/)**
+    (MIT, single header). The expression compiles once and runs in one
+    pass over the output pixels with no full-size temporaries; rows are
+    split across threads, one compiled copy per thread (ExprTk objects
+    are not shared between threads). ExprTk's slow compile stays inside
+    this plugin's translation unit. Its scalar language comes for free:
+    `sqrt`, `log`, `abs`, `clamp`, comparisons, `if`, user functions we
+    register.
+  - **Reductions hoisted by a pre-pass.** ExprTk works pixel by pixel, so
+    a pre-pass over its lexer finds calls to known reductions (`mean`,
+    `median`, `percentile`, `sum`, `min`, `max`, and NaN-skipping
+    `nan…` forms) with an `axis=` argument. Their arguments are
+    evaluated first — recursively, so `mean(A**2, axis=1)` works — and
+    reduced with DIPlib projections (multithreaded; a mask skips NaN).
+    Each call is replaced by a placeholder variable (`__r0`, …) bound to
+    the small result: H × 1, 1 × W or a scalar.
+  - **numpy broadcasting.** Every operand, including the reduction
+    results, is bound as a scalar ExprTk variable and set for each output
+    pixel through numpy-style strides, stride 0 along a broadcast
+    dimension. Shapes are compared from the right; size 1 or a missing
+    dimension stretches; planes of a cube are a third dimension. A shape
+    that does not broadcast is an error naming both shapes.
+  - **numpy-like surface.** The pre-pass rewrites what differs: `**` →
+    `^`, `&` `|` `~` → `and` `or` `not`, `where(c, a, b)` → `if(c, a,
+    b)`, `nan`/`inf` constants, and the named arguments of the
+    reductions it handles itself. ExprTk's error positions map back to
+    what the user typed.
+  - **Axes** follow numpy (`axis=1` reduces along each row, one value per
+    row; `axis=0` one value per column), with `axis="x"`/`"y"` aliases,
+    since DIPlib's x/y order is the reverse of numpy's.
+  - **Mosaics** run per layer, layers matched by name; a single-layer
+    operand or a number applies to every layer, so `A - mean(A, axis=1)`
+    on a split Archon frame removes each tap's own row means. Placement,
+    orientation and headers carry over, so CCD Regions, ROIs and the
+    other per-layer tools keep working on the result.
+  - **Output:** a target (default `math`), float32 by default (float64 as
+    an option), computed in double; integer images are converted on read;
+    NaN means no data, as elsewhere. Optionally recomputed when an operand
+    changes, so `A - dark` follows a live stream from Python.
+  - **Panel and Python:** an expression field with history, operand slots
+    and the output name; `viewer.math("A**2", A="archon")` through
+    `call_plugin`. The same expression could later become a processing
+    graph node (milestone 11), and a "Python (numpy)" mode could be added
+    if the embedded interpreter (milestone 8) arrives.
+  - **Open choices:** operand slots `A`, `B`, … versus target names used
+    directly in the expression (`archon**2 - dark`); header values such as
+    `A.EXPTIME` from the start or later.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).
@@ -1002,7 +1062,9 @@ layout descriptions and instrument plugins (milestone 6).
   (multi-plane overloads in Display.h); per-layer auto levels are an option,
   and dragging the shared levels switches it off.
 - Regions in a mosaic are grouped by name in the Regions dock (one row
-  toggles e.g. every DATASEC). Regions of hidden layers stay visible.
+  toggles e.g. every DATASEC). Regions that belong to a layer (header
+  sections, CCD regions, Archon tap outlines) hide with it; ROIs and other
+  frame-wide regions stay.
 - All of a file's HDUs are read up front (no `FitsFileCache` yet); lazy and
   background loading come with milestone 7.
 - Checked against the LSST E2V test file: 16 segments tile 4096 × 4004
@@ -1277,6 +1339,8 @@ layout descriptions and instrument plugins (milestone 6).
   way for plugins to save settings between runs (SpaceNavigator and CCD
   Regions save theirs in QSettings themselves, FFT one option; the
   others save nothing).
+- Image Math plugin (designed in §7, not started): operand slots versus
+  target names in expressions; header values (`A.EXPTIME`) now or later.
 - Tables: sorting (needs a whole column and a row permutation), row
   filters (expressions), column-vs-column plots, structured NumPy `.npy`
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
