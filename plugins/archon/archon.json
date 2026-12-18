@@ -1,0 +1,7 @@
+{
+  "id": "archon",
+  "name": "Archon",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Splits a frame saved by the Archon GUI into one layer per tap (CCD output), using the TAPLINE, PIXELCOUNT, LINECOUNT, FRAMEMODE and SAMPLEMODE keys of the Archon configuration (.acf); rescales HDR frames to 16-bit units. Python access."
+}

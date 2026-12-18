@@ -6,15 +6,17 @@
 //
 // The serial register runs along x (rows are read out pixel by pixel along
 // x), or along y when the file stores the detector transposed
-// (serialAlongY). The readout corner is the corner of the image, as
-// displayed (y up, FITS pixel (1, 1) at the bottom left), where the
-// amplifier is. Counting from that corner, along the serial direction:
+// (serialAlongY). The readout corner is the corner of the image, in its
+// own pixels (y up, FITS pixel (1, 1) at the bottom left), where the
+// amplifier is; a layer flipped or turned on the canvas shows it elsewhere
+// (shownCorner). Counting from that corner, along the serial direction:
 // serial prescan, image columns, then serial overscan (whatever is left);
 // along the parallel direction: parallel prescan, image rows, then parallel
 // overscan. Serial regions span the image rows, parallel regions the image
 // columns; the corners where both overscans meet are in neither. "Columns"
 // and "rows" are the detector's: along y, the image columns run along y.
 
+#include "fv/core/Geometry.h"
 #include "fv/core/Region.h"
 
 #include <optional>
@@ -30,6 +32,13 @@ enum class Corner { BottomLeft, BottomRight, TopLeft, TopRight };
 /// "lower-left" etc. and the initials ("bl").
 std::string cornerName(Corner corner);
 std::optional<Corner> parseCorner(std::string_view text);
+
+/// Where the corner `own` of a layer's own pixels appears on the canvas
+/// through the layer's placement: flips and quarter turns move it. A
+/// placement that is not axis-aligned keeps it.
+Corner shownCorner(Corner own, const fv::Affine2D& toFrame);
+/// The corner of the layer's own pixels that appears at `shown`.
+Corner ownCorner(Corner shown, const fv::Affine2D& toFrame);
 
 /// The detector, in physical (unbinned) pixels. With binning, each count is
 /// divided by the factor of the image axis it runs along, rounded down.

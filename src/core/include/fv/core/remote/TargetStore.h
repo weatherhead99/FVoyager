@@ -131,6 +131,18 @@ public:
     /// see it as an update); throws NotFound.
     Region setRoiStyle(const std::string& target, const std::string& name, const RegionStyle& style);
     void removeRoi(const std::string& target, const std::string& name) override;
+    /// What copyRoiToAll did (or would do): the images that got the ROI,
+    /// by target name ("" for an unnamed window file), and those of them
+    /// whose own ROI of that name was elsewhere and was replaced.
+    struct RoiCopy {
+        std::vector<std::string> copied;
+        std::vector<std::string> replaced;
+    };
+    /// Copies the ROI `name` of `from` (a target, or "" for what is shown)
+    /// to every other target and to the window's file, at the same frame
+    /// coordinates and with the same style, replacing ROIs of that name;
+    /// with dryRun, only reports. Throws NotFound.
+    RoiCopy copyRoiToAll(const std::string& from, const std::string& name, bool dryRun = false);
     std::vector<LayerData> roiData(const std::string& target, const std::string& roi,
                                    std::optional<std::size_t> plane = std::nullopt) override;
     RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane) override;

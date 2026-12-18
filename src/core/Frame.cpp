@@ -78,6 +78,30 @@ Bounds Layer::frameBounds() const {
     return mapBounds(toFrame, pixelEdges(shownPixels()));
 }
 
+// --- orientation ---------------------------------------------------------------
+
+Affine2D orientationStep(Orientation step) {
+    switch (step) {
+    case Orientation::FlipHorizontal: return {-1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+    case Orientation::FlipVertical: return {1.0, 0.0, 0.0, -1.0, 0.0, 0.0};
+    case Orientation::RotateLeft: return {0.0, -1.0, 1.0, 0.0, 0.0, 0.0};    // (x, y) -> (-y, x), y up
+    case Orientation::RotateRight: return {0.0, 1.0, -1.0, 0.0, 0.0, 0.0};   // (x, y) -> (y, -x)
+    }
+    return {};
+}
+
+void orientLayer(Layer& layer, const Affine2D& linear) {
+    const PixelRect whole{0, static_cast<long long>(layer.width()) - 1, 0, static_cast<long long>(layer.height()) - 1};
+    const Bounds before = mapBounds(layer.toFrame, pixelEdges(whole));
+    Affine2D turned = linear * layer.toFrame;
+    const Bounds after = mapBounds(turned, pixelEdges(whole));
+    if (before.valid && after.valid) {
+        turned.tx += before.xMin - after.xMin;
+        turned.ty += before.yMin - after.yMin;
+    }
+    layer.toFrame = turned;
+}
+
 // --- Frame -------------------------------------------------------------------------
 
 Frame Frame::single(std::shared_ptr<ImageDocument> document) {

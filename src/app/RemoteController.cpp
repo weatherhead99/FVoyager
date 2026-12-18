@@ -162,6 +162,10 @@ void RemoteController::removeRoi(const QString& name) {
     store_->removeRoi("", name.toStdString());
 }
 
+remote::TargetStore::RoiCopy RemoteController::copyRoiToAll(const QString& name, bool dryRun) {
+    return store_->copyRoiToAll("", name.toStdString(), dryRun);
+}
+
 void RemoteController::clearFileRois() {
     store_->clearFileRois();
 }

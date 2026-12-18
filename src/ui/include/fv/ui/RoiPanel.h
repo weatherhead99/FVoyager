@@ -40,6 +40,9 @@ signals:
     void colorRequested(const QString& name, const QColor& color);
     /// Right-click ▸ Line Style / Line Width / Fill: the ROI's new style.
     void styleRequested(const QString& name, const fv::RegionStyle& style);
+    /// Right-click ▸ Copy to All Images: put the ROI (all if `name` is
+    /// empty) on every other open image at the same place.
+    void copyToAllRequested(const QString& name);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override;

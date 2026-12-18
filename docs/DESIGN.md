@@ -9,7 +9,8 @@ editable node graphs.
 Status: milestones 1–4 written (milestone 4 except CURVE), most of the
 HDF5 loader (milestone 9) and the plugin SDK with its first plugins
 (milestone 10: histogram, cut lines, FFT, tables, overscan,
-SpaceNavigator, CCD regions); trimming by regions is in the core. Milestone 5 (the
+SpaceNavigator, CCD regions, Archon); trimming by regions and layer
+flips and quarter turns are in the core. Milestone 5 (the
 headless server) is under way: the resolution pyramid, with tiles computed
 in the background, pulling geometry and tiles over the remote API
 (`get_geometry`, `get_tiles`, `RemoteTileSource`), and the viewer side
@@ -220,11 +221,31 @@ switched by the user.
   HDUs as mosaic" from simple mode): grouping + placement as above, one
   frame with many layers. A mosaic definition (sources + transforms) can be
   saved as JSON and reopened; the remote API will create the same thing.
-- From mosaic mode, double-clicking a layer opens that HDU in simple mode.
+- From mosaic mode, double-clicking a layer opens that HDU in simple mode;
+  in a target's mosaic (no HDUs to open) it shows that layer alone.
 
 **Mosaic UI.**
 - Layers dock: tree of file → HDU with visibility checkboxes and the layout
-  in use.
+  in use. Right-click ▸ Show Only Selected Layers / Show All Layers sets
+  every layer's visibility at once (`ImageView::setLayersVisible`, which
+  fits the view); with exactly one layer visible in a mosaic not browsed
+  by HDU (a target, a file in mosaic mode), Next/Previous Image HDU step
+  through the layers (`MainWindow::stepsLayers`). `refreshRegions` drops
+  regions tagged with a hidden layer (`Region::layer`), so header
+  sections, CCD regions and Archon taps go with their layers. Right-click also flips or turns the selected layers (View ▸
+  Orientation does the same for a single image): `fv::orientLayer`
+  (`fv/core/Frame.h`) applies a flip or quarter turn to `toFrame`,
+  keeping the lower-left corner of the layer's whole image in place, so
+  pixel centres stay on whole frame coordinates and a step and its
+  inverse give back the same placement. `ImageView` keeps the turns per
+  layer name and applies them to every frame it is given (`setFrame`,
+  `updateFrame`; a frame handed back as shown, e.g. with new crops, is not
+  turned twice), so other HDUs of a layout and target updates keep them
+  until Reset Orientation. `layerTurn(i)` maps the given placement to the
+  shown one; `MainWindow::refreshRegions` maps header sections of a layer
+  through it (ROIs and client regions stay; plugin regions are computed
+  from the turned frame). The turns live in the window only: targets and
+  the remote API keep the placements they were given.
 - Header panel: header of the layer under the cursor or selected in the
   Layers dock.
 - Cursor readout: file, HDU, pixel within that HDU (0-based and FITS) and
@@ -357,7 +378,10 @@ Modelled on `pg.ImageView` / `pg.show()`:
   panel. ROI styles live with the ROI in the store
   (`TargetStore::setRoiStyle` replaces one; `setRoi` — moves, Python —
   keeps the colour, line style, width and fill where it is given the
-  defaults). On the wire: `Region.line_style`, `line_width`, `fill_rgba`.
+  defaults). ROI panel ▸ Copy to All Images: `TargetStore::copyRoiToAll`
+  copies one ROI, unchanged in frame coordinates, to every other target
+  and the window's file, replacing ROIs of that name; a dry run first
+  lists those that were elsewhere so the window can ask. On the wire: `Region.line_style`, `line_width`, `fill_rgba`.
 - **Planned: data-space colour strip.** A thin strip along the value axis
   of the data histogram showing colour(v) = colormap(stretch(norm(v))), so
   the data histogram also shows the effective mapping including the stretch
@@ -474,8 +498,8 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   (`plots/navigation` in QSettings).
 - **Bundled plugins** (`plugins/`, `fv_add_plugin()` in
   `cmake/FVPlugins.cmake`, `FV_BUILD_PLUGINS`): *cutline*, *histogram*,
-  *fft*, *table*, *overscan*, *spacenav* and *ccdregions*, written against
-  the SDK only. Measurements live in fvcore
+  *fft*, *table*, *overscan*, *spacenav*, *ccdregions* and *archon*,
+  written against the SDK only. Measurements live in fvcore
   (`fv/core/Analysis.h`: `frameValues`, `valueHistogram`, `autoBinCount`,
   `lineProfile`; `fv/core/Fourier.h`: `frameRaster` resamples a frame or an
   area of it onto the frame pixel grid, `fft2D`/`fft1D` wrap DIPlib's FFT
@@ -568,7 +592,9 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   the bottom-right and top-left corners exchanged — and the sections are
   swapped back. The panel
   computes this per layer of the frame shown (corner per layer name,
-  default one for all), on `dataChanged` and setting changes, and hands
+  default one for all, in each layer's own pixels; the table shows and
+  takes each layer's corner as it appears on the canvas, mapped through
+  `toFrame` by `shownCorner`/`ownCorner`), on `dataChanged` and setting changes, and hands
   the regions — in frame coordinates, `layer` set for mosaics, source
   "ccd" — to the window with `PluginHost::setPluginRegions("ccdregions",
   …)`, only when they changed. The host API: plugins own lists of regions
@@ -578,6 +604,56 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `roisChanged`; `PluginHost::pluginRegions()` reads them all back.
   Settings persist in QSettings (`plugins/ccdregions`). Python:
   `call_plugin("ccdregions", "get"|"set")` → `Viewer.ccd_regions`.
+- **Archon plugin** (`plugins/archon`): splits a frame saved by the Archon
+  GUI (all taps of the controller in one image, no header saying where)
+  into one layer per tap, from the controller configuration. The core is
+  plain C++ (`ArchonConfig.h`, no Qt or DIPlib; `tests/test_archon.cpp`):
+  `parseAcf` reads the INI file (keys upper-cased, quotes and whitespace
+  stripped, lines before a section header count as [CONFIG] so pasted
+  lines work); `readConfig` takes `TAPLINES`/`TAPLINEn` (`ADnd`, n 1–16,
+  or `AMnd`, n 1–72; d = L or R: each line starts at the left or right
+  edge of the tap's block; gain, offset), `PIXELCOUNT`, `LINECOUNT`,
+  `FRAMEMODE` (0 top, 1 bottom, 2 split) and `SAMPLEMODE` (1 = HDR) from
+  [CONFIG] only — the [MODE_*] sections are camerad's, which the Archon
+  GUI does not use. `frameLayout` puts the taps side by side in tap order,
+  `PIXELCOUNT` wide. "Top" is the top of the frame as shown (the last FITS
+  row): top mode writes each tap's first line there and works down,
+  bottom mode starts at FITS row 1, and split mode puts the first half of
+  the taps (rounded up) in an upper row filled from the top down and the
+  rest in a lower row filled from row 1 up — on DEIMOS, TAPLINE0 (AM37L)
+  is the top-left block, as the instrument team confirmed. (An earlier
+  version had the rows the other way round: the frames cannot tell, since
+  both halves start at the outer edges and taps of the same direction
+  look alike.) Checked on frames of a real DEIMOS detector taken with this
+  configuration (16-bit and HDR): split into taps in readout order, all 16
+  show the same profile — 50 prescan pixels, 1024 image columns, 20
+  overscan pixels — which a wrong L/R assignment would mirror for half of
+  them. Top and bottom modes follow the same reading of "top" but have not
+  been seen in a file yet. `checkFrame`
+  compares the frame's size and pixel type with the configuration; a size
+  mismatch is refused, a type mismatch noted. `extractBlock` copies a tap
+  out in readout order (pixel (0, 0) read first), and `placement` puts it
+  back where it was (flips in `toFrame`) or, with *Flip taps to readout
+  order*, unflipped in the same block. Since every tap's own pixels start
+  with the first pixel read, CCD Regions with corner bottom-left fits all
+  taps in both modes, with no hand-off between the plugins. HDR words
+  (`SAMPLEMODE` = 1; 32-bit unsigned, a 16-bit quotient and the remainder
+  scaled to a 16-bit fraction, as STA describes it) become float32 in
+  16-bit units, word / 65536 (checked on an HDR file: the low halves spread
+  evenly over 0–65535 and the values have smooth noise with no steps at
+  whole numbers; on the real HDR frame the bias levels equal the 16-bit
+  frame's). The panel (`Archon.cpp`) shows the configuration's taps,
+  splits the image shown (or the frame split last while its result is
+  shown) into the target `archon` (layout "explicit"; headers `ARCHTAP`,
+  `TAPINDEX`, `TAPGAIN`, `TAPOFFS`, `TAPBLOCK`, `TAPFLIPX`/`Y`, `ARCHHDR`,
+  `ARCHSRC`) and redoes the split when an option changes. *Show taps as
+  regions* sends one region per tap (owner and source "archon"): each
+  layer of the split target through its `toFrame`, or each tap block of a
+  single frame of the configuration's size, which trims like any region. Settings and
+  the last configuration text persist in QSettings (`plugins/archon`).
+  Python: `call_plugin("archon", "get"|"set"|"split")` → `Viewer.archon`,
+  `archon_split`. Not yet: the Archon's raw sample format, and the
+  DAQ-side files where taps are already separate HDUs.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).
@@ -804,7 +880,7 @@ src/core/             fvcore: document, frame, pyramid, render, io, remote API
 src/ui/               fvui: canvas, histogram/LUT, gradient, plugin SDK
 src/app/              main window, server connections, application entry point
 src/server/           fvoyager-server (headless, fvcore only)
-plugins/              cutline, histogram, fft, table, overscan, spacenav, ccdregions
+plugins/              cutline, histogram, fft, table, overscan, spacenav, ccdregions, archon
 python/src/fvoyager/  Python client package (tests, tools, examples beside it)
 tests/                ctest tests, fvoyager-test-server
 ```
@@ -863,7 +939,7 @@ layout descriptions and instrument plugins (milestone 6).
    remain.)*
 10. Plugin SDK; histogram and cut-line plugins. *(Started early, after
    milestone 4: SDK, loader, cut lines and histogram written, then the
-   FFT, Table, Overscan, SpaceNavigator and CCD Regions plugins; see §7. Instrument,
+   FFT, Table, Overscan, SpaceNavigator, CCD Regions and Archon plugins; see §7. Instrument,
    layout and processor plugin kinds follow with milestones 6 and 11.)*
 11. Processing graph core + executor; node editor UI. Overscan
    subtraction becomes a node here.
@@ -1194,6 +1270,16 @@ layout descriptions and instrument plugins (milestone 6).
   does not move the HDU list selection.
 - Trimming: from Python (a target's trim steps); saving trimmed data;
   remembering steps between runs.
+- Layer orientation: from Python and in the remote API (today the turns
+  live in the window only); remembering them between runs.
+- Archon: the GUI's `.raw` frames — checked on sample files: the same
+  pixels and row order as its FITS files, little-endian unsigned (16-bit,
+  or 32-bit HDR words), no header; the size is only in the file name
+  (`name_WxH_N.raw`) and the bit depth follows from the file size — and
+  its raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
+  samples); camerad's [MODE_*]
+  sections; files from the downstream DAQ (taps as separate HDUs, HDR
+  already float32).
 - Overscan: pixel-based overscan detection when the header has no
   BIASSEC; parallel and serial overscan together (2-D bias); sigma
   clipping within each row; spline models; running off the GUI thread for

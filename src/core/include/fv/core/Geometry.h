@@ -32,6 +32,12 @@ struct Affine2D {
     /// True if axes stay axis-aligned (flips, scales, offsets, 90° steps).
     bool axisAligned() const { return (b == 0.0 && c == 0.0) || (a == 0.0 && d == 0.0); }
 
+    /// The composition p ∘ q: q first, then p.
+    friend Affine2D operator*(const Affine2D& p, const Affine2D& q) {
+        return {p.a * q.a + p.b * q.c, p.a * q.b + p.b * q.d, p.c * q.a + p.d * q.c, p.c * q.b + p.d * q.d,
+                p.a * q.tx + p.b * q.ty + p.tx, p.c * q.tx + p.d * q.ty + p.ty};
+    }
+
     friend bool operator==(const Affine2D&, const Affine2D&) = default;
 };
 

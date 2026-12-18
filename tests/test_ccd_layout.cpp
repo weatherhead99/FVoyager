@@ -144,6 +144,24 @@ void testCornerNames() {
     FV_CHECK(!parseCorner("middle"));
 }
 
+void testShownCorners() {
+    const fv::Affine2D identity;
+    const fv::Affine2D flipX{-1, 0, 0, 1, 1093, 0};
+    const fv::Affine2D flipY{1, 0, 0, -1, 0, 8247};
+    const fv::Affine2D left{0, -1, 1, 0, 0, 0};   // quarter turn anticlockwise
+    for (Corner c : {Corner::BottomLeft, Corner::BottomRight, Corner::TopLeft, Corner::TopRight}) {
+        FV_CHECK(shownCorner(c, identity) == c);
+        for (const fv::Affine2D& m : {identity, flipX, flipY, left})
+            FV_CHECK(ownCorner(shownCorner(c, m), m) == c);
+    }
+    FV_CHECK(shownCorner(Corner::BottomLeft, flipX) == Corner::BottomRight);
+    FV_CHECK(shownCorner(Corner::BottomLeft, flipY) == Corner::TopLeft);
+    FV_CHECK(shownCorner(Corner::BottomLeft, flipX * flipY) == Corner::TopRight);
+    // (x, y) -> (-y, x): the bottom-left corner turns to the bottom right.
+    FV_CHECK(shownCorner(Corner::BottomLeft, left) == Corner::BottomRight);
+    FV_CHECK(shownCorner(Corner::BottomRight, left) == Corner::TopRight);
+}
+
 } // namespace
 
 int main() {
@@ -155,5 +173,6 @@ int main() {
     fv::test::run("sizes that do not fit", testErrors);
     fv::test::run("regions", testRegions);
     fv::test::run("corner names", testCornerNames);
+    fv::test::run("corners as shown", testShownCorners);
     return fv::test::report();
 }

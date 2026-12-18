@@ -146,6 +146,7 @@ private:
     struct Mirror;
     /// The mirror on screen, or null (none, or the window shows the file).
     Mirror* displayedMirror();
+    const Mirror* displayedMirror() const;
     /// Asks the server (in the background) which file and entry the mirror
     /// shows, and the file's entries if not known yet.
     void fetchMirrorFile(const QString& name);
@@ -179,6 +180,18 @@ private:
     /// Regions of what is shown (header sections, remote regions, ROIs) to
     /// the Regions dock and canvas; then the ROI statistics.
     void refreshRegions();
+    /// Flips or turns layers of what is shown (Layers dock, View ▸ Orientation).
+    void orientLayers(const std::vector<std::size_t>& layers, fv::Orientation step);
+    /// What View ▸ Orientation acts on: the selected layers of a mosaic, else the image.
+    std::vector<std::size_t> orientationTargets() const;
+    /// Shows these layers of a mosaic and hides the rest, fitting the view.
+    void showOnlyLayers(const std::vector<std::size_t>& layers);
+    void showAllLayers();
+    /// The one visible layer of a mosaic whose other layers are hidden.
+    std::optional<std::size_t> soleVisibleLayer() const;
+    /// Next/Previous steps through layers rather than HDUs: a mosaic not
+    /// browsed by HDU (a target, a file in mosaic mode) showing one layer.
+    bool stepsLayers() const;
     /// Re-applies trims_ to what is shown (Regions ▸ Show Only / Trim Off);
     /// `userAction`: fit the view and report what could not be trimmed.
     void applyTrims(bool userAction);
@@ -186,6 +199,8 @@ private:
     void updateRoiStats();
     void storeRoi(const fv::Region& roi);
     void removeRois(const QString& name);   ///< empty: all
+    /// Copies the ROI `name` (empty: all) of what is shown to every other image.
+    void copyRoisToAll(const QString& name);
     void convertToRois(const std::vector<fv::Region>& regions);
     void renameRoi(const QString& name, const QString& newName);
     void setRoiColor(const QString& name, const QColor& color);

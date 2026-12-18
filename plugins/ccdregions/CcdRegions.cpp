@@ -99,15 +99,17 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
                                "rows at the bottom or top, and the image columns run along y"));
     corner_ = new QComboBox;
     fillCorners(corner_);
-    corner_->setToolTip(tr("Where the amplifier is, on the image as shown (y up); sets every layer"));
+    corner_->setToolTip(tr("Where the amplifier is in each layer's own pixels (y up, FITS pixel 1,1 at the\n"
+                           "bottom left); sets every layer. A layer flipped or turned on the canvas shows\n"
+                           "it elsewhere: the table gives each layer's corner as shown."));
 
     table_ = new QTableWidget(0, 4);
-    table_->setHorizontalHeaderLabels({tr("Layer"), tr("Size"), tr("Readout corner"), tr("Overscan")});
+    table_->setHorizontalHeaderLabels({tr("Layer"), tr("Size"), tr("Corner as shown"), tr("Overscan")});
     table_->horizontalHeader()->setStretchLastSection(true);
     table_->verticalHeader()->hide();
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table_->setSelectionMode(QAbstractItemView::NoSelection);
-    table_->setToolTip(tr("Each layer's readout corner and the overscan left over"));
+    table_->setToolTip(tr("Each layer's readout corner, on the canvas as shown, and the overscan left over"));
 
     info_ = new QLabel;
     info_->setWordWrap(true);
@@ -211,6 +213,8 @@ void Panel::recompute() {
         l.width = (long long)layer.width();
         l.height = (long long)layer.height();
         l.corner = cornerFor(l.name);
+        l.toFrame = layer.toFrame;
+        l.shown = shownCorner(l.corner, layer.toFrame);
         l.layout = computeLayout(settings_.geometry, l.width, l.height, l.corner);
         if (settings_.enabled && l.layout.error.empty()) {
             for (fv::Region r : layoutRegions(l.layout, mosaic ? int(i) : -1)) {
@@ -246,7 +250,8 @@ void Panel::updateTable() {
                 for (int r = 0; r < table_->rowCount(); ++r) {
                     if (table_->cellWidget(r, 2) != box || std::size_t(r) >= layers_.size()) continue;
                     Settings s = settings_;
-                    const Corner c = static_cast<Corner>(box->currentData().toInt());
+                    const Corner c = ownCorner(static_cast<Corner>(box->currentData().toInt()),
+                                               layers_[std::size_t(r)].toFrame);
                     if (c == s.corner) s.corners.remove(layers_[std::size_t(r)].name);
                     else s.corners[layers_[std::size_t(r)].name] = c;
                     setSettings(s);
@@ -256,7 +261,7 @@ void Panel::updateTable() {
         }
         {
             const QSignalBlocker blocker(box);
-            box->setCurrentIndex(box->findData(int(l.corner)));
+            box->setCurrentIndex(box->findData(int(l.shown)));
         }
         QString result;
         if (!l.layout.error.empty()) {
@@ -380,6 +385,7 @@ QJsonObject Panel::stateJson() const {
                       {"width", l.width},
                       {"height", l.height},
                       {"corner", cornerKey(l.corner)},
+                      {"shown_corner", cornerKey(l.shown)},
                       {"error", QString::fromStdString(l.layout.error)}};
         if (l.layout.error.empty()) {
             x["serial_overscan"] = l.layout.serialOverscan;

@@ -59,6 +59,7 @@
 #include <chrono>
 #include <cmath>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -113,7 +114,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     layerDock_->setWidget(layerPanel_);
     addDockWidget(Qt::LeftDockWidgetArea, layerDock_);
     layerDock_->hide();
-    connect(layerPanel_, &ui::LayerPanel::layerVisibilityChanged, imageView_, &ui::ImageView::setLayerVisible);
+    connect(layerPanel_, &ui::LayerPanel::layerVisibilityChanged, this, [this](std::size_t layer, bool visible) {
+        imageView_->setLayerVisible(layer, visible);
+        updateModeActions();
+        refreshRegions();
+    });
+    connect(layerPanel_, &ui::LayerPanel::showOnlyRequested, this, &MainWindow::showOnlyLayers);
+    connect(layerPanel_, &ui::LayerPanel::showAllRequested, this, &MainWindow::showAllLayers);
     connect(layerPanel_, &ui::LayerPanel::perLayerLevelsToggled, imageView_, &ui::ImageView::setPerLayerLevels);
     connect(imageView_, &ui::ImageView::perLayerLevelsChanged, layerPanel_, &ui::LayerPanel::setPerLayerLevels);
     connect(layerPanel_, &ui::LayerPanel::layerSelected, this, &MainWindow::showLayerHeader);
@@ -122,10 +129,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         layerPanel_->selectLayer(layer);
         showLayerHeader(layer);
     });
+    connect(layerPanel_, &ui::LayerPanel::orientRequested, this, &MainWindow::orientLayers);
+    connect(layerPanel_, &ui::LayerPanel::resetOrientationRequested, this,
+            [this](const std::vector<std::size_t>& layers) {
+                imageView_->resetOrientation(layers);
+                refreshRegions();
+            });
     connect(layerPanel_, &ui::LayerPanel::layerActivated, this, [this](std::size_t layer) {
-        // Open that layer's HDU on its own (simple mode).
+        // A file's layer: open its HDU on its own (simple mode). Any other
+        // mosaic (a target): show that layer alone.
         const auto& layers = imageView_->frame().layers();
-        if (fileShown() && layer < layers.size()) showHdu(layers[layer].source.hdu);
+        if (layer >= layers.size()) return;
+        if (fileShown()) showHdu(layers[layer].source.hdu);
+        else if (multiLayer()) showOnlyLayers({layer});
     });
 
     // Remote targets: arrays shown from Python (docs/DESIGN.md §8).
@@ -221,6 +237,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(roiPanel_, &ui::RoiPanel::roiSelected, canvas, &ui::CanvasView::selectRoi);
     connect(roiPanel_, &ui::RoiPanel::deleteRequested, this, &MainWindow::removeRois);
     connect(roiPanel_, &ui::RoiPanel::deleteAllRequested, this, [this] { removeRois(QString()); });
+    connect(roiPanel_, &ui::RoiPanel::copyToAllRequested, this, &MainWindow::copyRoisToAll);
     connect(roiPanel_, &ui::RoiPanel::renameRequested, this, &MainWindow::renameRoi);
     connect(roiPanel_, &ui::RoiPanel::colorRequested, this, &MainWindow::setRoiColor);
     connect(roiPanel_, &ui::RoiPanel::styleRequested, this, &MainWindow::setRoiStyle);
@@ -392,6 +409,21 @@ void MainWindow::createMenus() {
     connect(showTiles, &QAction::toggled, this, [this](bool on) {
         ui::ImageLayerItem::setShowTiles(on);
         imageView_->canvas()->replot();
+    });
+    QMenu* orientation = view->addMenu(tr("&Orientation"));
+    orientation->setToolTipsVisible(true);
+    orientation->setToolTip(tr("Flip or turn the image, or the layers selected in the Layers dock"));
+    const auto addTurn = [this, orientation](const QString& text, fv::Orientation step) {
+        orientation->addAction(text, this, [this, step] { orientLayers(orientationTargets(), step); });
+    };
+    addTurn(tr("Flip &Horizontally"), fv::Orientation::FlipHorizontal);
+    addTurn(tr("Flip &Vertically"), fv::Orientation::FlipVertical);
+    addTurn(tr("Rotate 90° &Left"), fv::Orientation::RotateLeft);
+    addTurn(tr("Rotate 90° &Right"), fv::Orientation::RotateRight);
+    orientation->addSeparator();
+    orientation->addAction(tr("Re&set Orientation"), this, [this] {
+        imageView_->resetOrientation(orientationTargets());
+        refreshRegions();
     });
     view->addSeparator();
     mosaicAction_ = view->addAction(tr("Show All HDUs as &Mosaic"));
@@ -733,18 +765,31 @@ void MainWindow::updateModeActions() {
         const bool entries = m && m->hdus && !m->reopening;
         mosaicAction_->setEnabled(entries && m->hdus->mosaic.size() >= 2);
         mosaicAction_->setChecked(entries && m->hdus->mosaic.size() >= 2 && !m->hdu);
-        nextHduAction_->setEnabled(entries && m->hdu.has_value());
-        previousHduAction_->setEnabled(entries && m->hdu.has_value());
+        const bool step = (entries && m->hdu.has_value()) || stepsLayers();
+        nextHduAction_->setEnabled(step);
+        previousHduAction_->setEnabled(step);
         return;
     }
     const bool canMosaic = fileShown() && io::mosaicHdus(*file_).size() >= 2;
     mosaicAction_->setEnabled(canMosaic);
     mosaicAction_->setChecked(fileShown() && mosaicMode_);
-    nextHduAction_->setEnabled(fileShown() && !mosaicMode_);
-    previousHduAction_->setEnabled(fileShown() && !mosaicMode_);
+    const bool step = (fileShown() && !mosaicMode_) || stepsLayers();
+    nextHduAction_->setEnabled(step);
+    previousHduAction_->setEnabled(step);
 }
 
 void MainWindow::stepHdu(int step) {
+    if (stepsLayers()) {
+        // One layer of a mosaic on its own: show the next or previous one.
+        const std::size_t count = imageView_->frame().layers().size();
+        const std::size_t layer = *soleVisibleLayer();
+        if ((step < 0 && layer == 0) || (step > 0 && layer + 1 >= count)) return;
+        const std::size_t next = step < 0 ? layer - 1 : layer + 1;
+        showOnlyLayers({next});
+        layerPanel_->selectLayer(next);
+        showLayerHeader(next);
+        return;
+    }
     if (!fileShown()) {
         const Mirror* m = displayedMirror();
         if (!m || !m->hdus || !m->hdu || m->reopening) return;
@@ -1039,6 +1084,56 @@ void MainWindow::showRemoteRegions() {
     refreshRegions();
 }
 
+std::vector<std::size_t> MainWindow::orientationTargets() const {
+    if (multiLayer()) return layerPanel_->selectedLayers();
+    if (imageView_->frame().empty()) return {};
+    return {0};
+}
+
+void MainWindow::showOnlyLayers(const std::vector<std::size_t>& layers) {
+    const std::size_t count = imageView_->frame().layers().size();
+    std::vector<bool> visible(count, false);
+    for (std::size_t layer : layers)
+        if (layer < count) visible[layer] = true;
+    if (std::find(visible.begin(), visible.end(), true) == visible.end()) return;
+    imageView_->setLayersVisible(visible, /*fit=*/true);
+    layerPanel_->setVisibilities(visible);
+    updateModeActions();
+    refreshRegions();
+}
+
+void MainWindow::showAllLayers() {
+    const std::vector<bool> visible(imageView_->frame().layers().size(), true);
+    imageView_->setLayersVisible(visible, /*fit=*/true);
+    layerPanel_->setVisibilities(visible);
+    updateModeActions();
+    refreshRegions();
+}
+
+std::optional<std::size_t> MainWindow::soleVisibleLayer() const {
+    if (!multiLayer()) return std::nullopt;
+    std::optional<std::size_t> sole;
+    const auto& layers = imageView_->frame().layers();
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        if (!layers[i].visible) continue;
+        if (sole) return std::nullopt;
+        sole = i;
+    }
+    return sole;
+}
+
+bool MainWindow::stepsLayers() const {
+    if (!soleVisibleLayer()) return false;
+    if (fileShown()) return mosaicMode_;
+    const Mirror* m = displayedMirror();
+    return !(m && m->hdu);
+}
+
+void MainWindow::orientLayers(const std::vector<std::size_t>& layers, fv::Orientation step) {
+    imageView_->orientLayers(layers, step);
+    refreshRegions();   // header sections follow their layers
+}
+
 void MainWindow::refreshRegions() {
     std::vector<fv::Region> regions;
     std::vector<io::UnreadableSection> unreadable;
@@ -1051,8 +1146,26 @@ void MainWindow::refreshRegions() {
         regions = remote_->displayedRegions();
         unreadable = io::frameUnreadableSections(t->frame);
     }
+    // Header sections are placed with the layers as given; turned layers
+    // take theirs along. ROIs and client regions are the frame's own, and
+    // plugin regions are computed from the turned layers already.
+    const fv::Frame& shown = imageView_->frame();
+    for (fv::Region& r : regions) {
+        if (r.source == "roi") continue;
+        const int layer = r.layer >= 0 ? r.layer : shown.layers().size() == 1 && r.source == "header" ? 0 : -1;
+        if (layer < 0) continue;
+        const fv::Affine2D turn = imageView_->layerTurn(static_cast<std::size_t>(layer));
+        if (turn != fv::Affine2D{}) r = fv::transformed(std::move(r), turn);
+    }
     if (fileShown() || remote_->displayedTarget())
         for (const auto& [owner, added] : pluginRegions_) regions.insert(regions.end(), added.begin(), added.end());
+    // Regions of a hidden mosaic layer (its header sections, CCD regions,
+    // Archon taps) go with it.
+    if (shown.layers().size() > 1)
+        std::erase_if(regions, [&](const fv::Region& r) {
+            return r.layer >= 0 && static_cast<std::size_t>(r.layer) < shown.layers().size() &&
+                   !shown.layers()[static_cast<std::size_t>(r.layer)].visible;
+        });
     regionList_->setUnreadableSections(std::move(unreadable));
     regionList_->setRegions(std::move(regions));   // -> canvas
     if (!regionList_->regions().empty()) regionDock_->show();
@@ -1206,6 +1319,45 @@ void MainWindow::removeRois(const QString& name) {
         statusBar()->showMessage(QString::fromStdString(e.what()), 5000);
     }
     refreshRegions();
+}
+
+void MainWindow::copyRoisToAll(const QString& name) {
+    std::vector<QString> names;
+    if (!name.isEmpty()) names.push_back(name);
+    else
+        for (const fv::Region& r : remote_->currentRois()) names.push_back(QString::fromStdString(r.name));
+    if (names.empty()) return;
+    const auto where = [this](const std::string& image) {
+        return image.empty() && file_ ? QFileInfo(QFile::decodeName(QByteArray::fromStdString(file_->path()))).fileName()
+                                     : QString::fromStdString(image);
+    };
+    try {
+        // Ask before moving ROIs of the same name that other images placed elsewhere.
+        std::set<QString> images;
+        QStringList replaced;
+        for (const QString& n : names) {
+            const auto dry = remote_->copyRoiToAll(n, /*dryRun=*/true);
+            for (const std::string& image : dry.copied) images.insert(where(image));
+            for (const std::string& image : dry.replaced) replaced << tr("%1 in %2").arg(n, where(image));
+        }
+        if (images.empty()) {
+            statusBar()->showMessage(tr("No other image is open to copy to."), 5000);
+            return;
+        }
+        if (!replaced.isEmpty() &&
+            QMessageBox::question(this, tr("Copy ROIs"),
+                                  tr("These ROIs of the same name are elsewhere and will be moved:\n%1\n\nCopy anyway?")
+                                      .arg(replaced.join(QStringLiteral("\n")))) != QMessageBox::Yes)
+            return;
+        for (const QString& n : names) remote_->copyRoiToAll(n, /*dryRun=*/false);
+        QStringList list;
+        for (const QString& image : images) list << image;
+        statusBar()->showMessage(names.size() == 1 ? tr("Copied ROI %1 to %2.").arg(names.front(), list.join(QStringLiteral(", ")))
+                                                   : tr("Copied %1 ROIs to %2.").arg(names.size()).arg(list.join(QStringLiteral(", "))),
+                                 8000);
+    } catch (const remote::RemoteError& e) {
+        statusBar()->showMessage(tr("ROIs not copied: %1").arg(QString::fromStdString(e.what())), 8000);
+    }
 }
 
 void MainWindow::convertToRois(const std::vector<fv::Region>& regions) {
@@ -1424,6 +1576,10 @@ MainWindow::Mirror* MainWindow::displayedMirror() {
     if (!t) return nullptr;
     const auto it = mirrors_.find(QString::fromStdString(t->name));
     return it == mirrors_.end() ? nullptr : &it->second;
+}
+
+const MainWindow::Mirror* MainWindow::displayedMirror() const {
+    return const_cast<MainWindow*>(this)->displayedMirror();
 }
 
 void MainWindow::fetchMirrorFile(const QString& name) {

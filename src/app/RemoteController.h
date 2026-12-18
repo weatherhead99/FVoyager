@@ -47,6 +47,9 @@ public:
     fv::Region setRoiStyle(const QString& name, const fv::RegionStyle& style);
     /// Removes the ROI `name`, or all if empty; throws remote::RemoteError.
     void removeRoi(const QString& name);
+    /// Copies the ROI `name` of what is shown to every other image (targets
+    /// and the file); see TargetStore::copyRoiToAll. Throws remote::RemoteError.
+    remote::TargetStore::RoiCopy copyRoiToAll(const QString& name, bool dryRun);
     void clearFileRois();
 
     /// The window now shows a file: remote updates no longer take over the

@@ -304,6 +304,27 @@ void TargetStore::removeRoi(const std::string& target, const std::string& name) 
     emitRegions(owner.eventName);
 }
 
+TargetStore::RoiCopy TargetStore::copyRoiToAll(const std::string& from, const std::string& name, bool dryRun) {
+    const RoiOwner owner = roiOwner(from);
+    const Region roi = findRoi(*owner.rois, name);
+    RoiCopy out;
+    const auto copyTo = [&](std::vector<Region>& list, const std::string& where) {
+        if (&list == owner.rois) return;
+        const auto it = std::find_if(list.begin(), list.end(), [&](const Region& r) { return r.name == name; });
+        if (it != list.end() && (it->xMin != roi.xMin || it->xMax != roi.xMax || it->yMin != roi.yMin || it->yMax != roi.yMax))
+            out.replaced.push_back(where);
+        out.copied.push_back(where);
+        if (dryRun) return;
+        if (it != list.end()) *it = roi;
+        else list.push_back(roi);
+        emitRegions(where);
+    };
+    for (Target& t : targets_) copyTo(t.rois, t.name);
+    if (windowFrameSource_)
+        if (const auto w = windowFrameSource_(); w && w->frame && !w->frame->empty()) copyTo(fileRois_, w->name);
+    return out;
+}
+
 std::vector<LayerData> TargetStore::roiData(const std::string& target, const std::string& roi,
                                             std::optional<std::size_t> plane) {
     const RoiOwner owner = roiOwner(target);

@@ -12,7 +12,9 @@
 #include <QString>
 #include <QWidget>
 
+#include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 class QLabel;
@@ -76,6 +78,21 @@ public:
     void updateFrame(fv::Frame frame, bool resetLevels = false);
 
     void setLayerVisible(std::size_t layer, bool visible);
+    /// Sets every layer's visibility at once (missing entries keep theirs)
+    /// and fits the view to the visible layers if fit is true.
+    void setLayersVisible(const std::vector<bool>& visible, bool fit);
+
+    /// Turns layers on the canvas (flips, quarter turns; fv::orientLayer).
+    /// The turns are kept per layer name and applied to every frame shown
+    /// later (other HDUs of a mosaic, updates of a target) until reset.
+    /// Emits dataChanged.
+    void orientLayers(const std::vector<std::size_t>& layers, fv::Orientation step);
+    /// Undoes the turns of these layers.
+    void resetOrientation(const std::vector<std::size_t>& layers);
+    /// The map from layer `layer`'s placement as given (setFrame,
+    /// updateFrame) to the one shown; identity if it is not turned. Things
+    /// placed with the given placement (header regions) map through it.
+    fv::Affine2D layerTurn(std::size_t layer) const;
 
     // Display settings set from outside the panel (remote API); the panel
     // follows. Manual levels end per-layer levels.
@@ -134,7 +151,15 @@ private:
     QSlider* planeSlider_ = nullptr;
     QLabel* planeLabel_ = nullptr;
 
+    /// Applies the kept turns to a frame about to be shown. `update`: it
+    /// replaces frame_ (updateFrame), so layers handed back as shown (e.g.
+    /// with new crops) are not turned twice.
+    void applyTurns(fv::Frame& frame, bool update);
+    static std::string turnKey(const fv::Layer& layer, std::size_t index);
+
     fv::Frame frame_;
+    std::map<std::string, fv::Affine2D> turns_;   // linear part, per turnKey
+    std::vector<fv::Affine2D> givenToFrame_;      // per layer, before turning
     std::vector<fv::PlaneView> views_;   // one per layer, current plane
     // One per layer: the current plane's tiles, built on first render. Local
     // layers: a pyramid of the shown part (crop); remote layers: their tile

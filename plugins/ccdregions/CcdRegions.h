@@ -42,7 +42,9 @@ struct Settings {
 struct LayerLayout {
     QString name;
     long long width = 0, height = 0;
-    Corner corner = Corner::BottomLeft;
+    Corner corner = Corner::BottomLeft;   ///< in the layer's own pixels
+    Corner shown = Corner::BottomLeft;    ///< the same corner on the canvas
+    fv::Affine2D toFrame;
     Layout layout;
 };
 

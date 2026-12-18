@@ -76,6 +76,21 @@ struct FV_CORE_EXPORT Layer {
     Bounds frameBounds() const;
 };
 
+/// A change of a layer's orientation on the canvas, in frame coordinates
+/// (y up): mirror left–right or top–bottom, or a quarter turn
+/// anticlockwise (left) or clockwise (right).
+enum class Orientation { FlipHorizontal, FlipVertical, RotateLeft, RotateRight };
+
+/// The linear map of one step (no translation).
+FV_CORE_EXPORT Affine2D orientationStep(Orientation step);
+
+/// Applies `linear` (flips and quarter turns, no translation) to the
+/// layer's placement in frame coordinates, keeping the lower-left corner of
+/// the layer's whole image (not only its crop) where it was. Pixel centres
+/// on whole frame coordinates stay on them, so a step followed by its
+/// inverse gives back exactly the placement it started from.
+FV_CORE_EXPORT void orientLayer(Layer& layer, const Affine2D& linear);
+
 class FV_CORE_EXPORT Frame {
 public:
     Frame() = default;

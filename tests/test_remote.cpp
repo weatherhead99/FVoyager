@@ -897,6 +897,28 @@ void testRois() {
     FV_CHECK_NEAR(store.roiStats("raw", "roi1", 0).mean, 1.0, 1e-12);
     store.clearFileRois();
     FV_CHECK(store.rois("raw").empty());
+
+    // Copy an ROI to every image: other targets and the file get it at the
+    // same frame coordinates; a same-named ROI elsewhere is replaced (and
+    // reported), one already there is not.
+    store.show({"t", {layer("", ramp(6, 4))}, "", false, false});   // "t" displayed
+    Region shared = Region::pixelRect("shared", 1, 2, 1, 2);
+    shared.style.color = Rgba{255, 0, 255, 255};
+    store.setRoi("t", shared);
+    store.setRoi("m", Region::pixelRect("shared", 0, 0, 0, 0));
+    const TargetStore::RoiCopy dry = store.copyRoiToAll("t", "shared", /*dryRun=*/true);
+    FV_CHECK(dry.copied.size() == 2 && dry.replaced.size() == 1 && dry.replaced[0] == "m");
+    FV_CHECK(store.rois("m").back().xMin == -0.5);   // a dry run changes nothing
+    regionEvents.clear();
+    const TargetStore::RoiCopy copy = store.copyRoiToAll("", "shared");
+    FV_CHECK(copy.copied == dry.copied && regionEvents.size() == 2);
+    for (const std::string& where : {std::string("m"), std::string("raw")}) {
+        const auto rois = store.rois(where);
+        const auto it = std::find_if(rois.begin(), rois.end(), [](const Region& x) { return x.name == "shared"; });
+        FV_CHECK(it != rois.end() && it->xMin == 0.5 && it->yMax == 2.5 && it->style.color == shared.style.color);
+    }
+    FV_CHECK(store.copyRoiToAll("t", "shared", true).replaced.empty());   // all in place now
+    FV_CHECK_THROWS(store.copyRoiToAll("t", "nope"), RemoteError);
 }
 
 void testWindowFrame() {

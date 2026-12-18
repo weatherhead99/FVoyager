@@ -59,9 +59,22 @@ fvoyager --list-plugins                        # which plugins load (and why not
   flipped as needed); files without them are laid out as a grid. The
   **Layers** panel (Ctrl+L) shows the layout used and has a checkbox per
   layer; select a layer, or click it on the image, to see its header, and
-  double-click it to open that HDU on its own. Levels are shared across
+  double-click it to open that HDU on its own. Right-click ▸ *Show Only
+  Selected Layers* hides the others (and *Show All Layers* brings them
+  back); with one layer shown, View ▸ Next/Previous Image HDU
+  (Ctrl+PgDn/PgUp) steps through the layers. For a mosaic that is not a
+  file's, such as a split Archon frame, double-clicking a layer shows it
+  alone. A hidden layer's regions (header sections, CCD regions, Archon
+  taps) are hidden with it. Levels are shared across
   layers unless *Auto levels per layer* is ticked. The status bar names the
   layer under the cursor. Ctrl+M again returns to single-HDU view.
+- **Orientation:** right-click layers in the Layers panel (select several
+  with Ctrl or Shift), or use View ▸ Orientation for a single image, to
+  *Flip Horizontally*, *Flip Vertically* or *Rotate 90° Left/Right*. A layer
+  turns about the lower-left corner of its box; its header sections go
+  with it, and the cursor readout still gives the layer's own pixels. The
+  turns are kept per layer name for the session — other HDUs of the same
+  layout and updates of a target keep them — until *Reset Orientation*.
 - **Canvas:** left-drag pans, the wheel zooms about the cursor, double-click
   (or Ctrl+0) fits the image. The status bar shows the pixel under the cursor
   as 0-based indices and 1-based FITS coordinates. The **Navigation** radio
@@ -113,7 +126,13 @@ fvoyager --list-plugins                        # which plugins load (and why not
   its colour (also from the Regions panel). Python sees the colour and
   style (`roi.set_style(line_style="dotted", fill=True, opacity=0.3)`;
   moving an ROI keeps them). ROIs belong to the target or file
-  shown and are dropped when another file is opened.
+  shown and are dropped when another file is opened. Right-click ▸ *Copy
+  to All Images* (or *Copy All ROIs to All Images*) puts an ROI on every
+  other open image — the file and each target, such as the
+  overscan-corrected one — at the same place, so switching between them
+  keeps it there; ROIs of the same name are replaced, after asking if
+  they were somewhere else. It is a copy: moving it later moves only the
+  one on the image shown.
 - **Cut lines** (plugin): press **L** (Tools ▸ Draw Cut Line) and drag to
   draw a line; hold **Ctrl** to keep it horizontal or vertical. Ends snap to
   pixel centres. The **Cut Lines** panel plots the values along every line
@@ -179,8 +198,11 @@ fvoyager --list-plugins                        # which plugins load (and why not
   columns × rows) and the *Binning* along the image's x and y (counts are
   physical pixels, divided by the binning), which way the *Serial
   register* runs — along x, or along y for files that store the detector
-  transposed — and the *Readout corner* — where the amplifier is on the
-  image as shown; a mosaic's layers each get a corner in the table.
+  transposed — and the *Readout corner* — where the amplifier is in the
+  image's own pixels (FITS pixel 1,1 at the bottom left); a mosaic's
+  layers each get a corner in the table, which gives it as it appears on
+  the canvas, so a layer flipped or turned shows it moved (and choosing
+  one there means the corner as shown).
   Whatever is left of each layer is the serial and parallel overscan.
   The *image area*, *serial prescan*, *serial overscan*, *parallel
   prescan* and *parallel overscan* join the region list like header
@@ -189,6 +211,32 @@ fvoyager --list-plugins                        # which plugins load (and why not
   when the header has no DATASEC or BIASSEC. The settings are remembered.
   Python: `viewer.ccd_regions(serial_prescan=50, columns=2048, rows=4096,
   corner="bottom-right")`.
+- **Archon** (plugin; Tools ▸ Archon Taps): splits a frame saved by the
+  Archon GUI — one image of all CCD outputs, with nothing in the header
+  saying where they are — into one layer per tap. *Open .acf…* (or
+  *Paste…* the [CONFIG] lines) of the configuration the frame was taken
+  with; the panel lists its taps (`TAPLINEn`: channel, which way each line
+  is read, gain and offset) and the frame they make (`PIXELCOUNT` ×
+  `LINECOUNT` per tap, side by side in tap order; `FRAMEMODE` 2 puts the
+  first half of the taps in an upper row, filled from the top down, and
+  the second half in a lower row, filled from the bottom up). Show the
+  frame on its own and press *Split Image*: the target **archon** gets a
+  layer per tap, named after it (e.g. `AM37L`), each holding the tap's
+  pixels in readout order (pixel (0, 0) read first) with the tap's
+  details in its header (`ARCHTAP`, `TAPGAIN`, `TAPOFFS`, `TAPBLOCK`, …).
+  The layers are placed where the taps were, so the detectors look as
+  recorded, or with *Flip taps to readout order* unflipped in the same
+  places. Either way, CCD Regions with readout corner *Bottom left* finds
+  every tap's prescan and overscan (its table shows where that corner
+  ends up for each tap), and the Overscan panel then corrects each tap.
+  *Show taps as regions* outlines every tap: the layers of the split
+  result, or the tap blocks of an unsplit frame of the configuration's
+  size, where Regions ▸ *Show Only* views a single tap. HDR frames (`SAMPLEMODE` = 1: 32-bit words of a 16-bit value
+  and a 16-bit fraction) are rescaled to 16-bit units as float32 unless
+  *Rescale HDR* is unticked. A frame whose size does not match the
+  configuration is refused. Only [CONFIG] is read (the Archon GUI ignores
+  the [MODE_*] sections, which are camerad's). Python:
+  `viewer.archon(acf="deimos.acf", regions=True)`, `viewer.archon_split()`.
 - **SpaceNavigator** (plugin): a 3Dconnexion 6-DoF mouse pans and zooms.
   On Linux and macOS it goes through
   [spacenavd](http://spacenav.sourceforge.net) — no libspnav or X11
@@ -513,7 +561,7 @@ src/ui/       fvui — Qwt canvas and widgets
 src/app/      fvoyager executable
 src/server/   fvoyager-server, the headless server (no GUI)
 plugins/      bundled plugins (cut lines, histogram, FFT, tables, overscan,
-              SpaceNavigator, CCD regions), loaded at run time
+              SpaceNavigator, CCD regions, Archon), loaded at run time
 python/       fvoyager Python client package (+ its tests)
 tests/        ctest tests
 docs/         Design document

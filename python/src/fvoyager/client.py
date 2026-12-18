@@ -1143,6 +1143,40 @@ class Viewer:
         result, _ = self.call_plugin("ccdregions", "set" if settings else "get", **settings)
         return result
 
+    def archon(self, **settings: Any) -> Dict[str, Any]:
+        """The Archon panel: the controller configuration used to split
+        frames saved by the Archon GUI into one layer per tap. Settings, if
+        given, change the panel first:
+
+        acf            path of an .acf file (on the viewer's computer)
+        config         configuration text instead: an .acf, or its
+                       [CONFIG] lines
+        readout_order  True: flip every tap so its first pixel read is at
+                       the lower left of its block; False (default): show
+                       the taps where they are in the frame
+        hdr            rescale HDR frames (SAMPLEMODE = 1) to 16-bit units
+                       as float32 (default True)
+        regions        outline every tap as a region (source "archon"): the
+                       layers of the split result, or the tap blocks of an
+                       unsplit frame the configuration fits (default False)
+
+        Changing readout_order or hdr redoes a split still shown. Returns
+        the options, the configuration (pixel_count, line_count,
+        frame_mode, sample_mode, frame_width, frame_height), the taps
+        (name, channel, right_to_left, gain, offset and the tap's block in
+        the frame: x0, y0, width, height, flip_x, flip_y, section) and the
+        status of the last split."""
+        result, _ = self.call_plugin("archon", "set" if settings else "get", **settings)
+        return result
+
+    def archon_split(self) -> Dict[str, Any]:
+        """Splits the image shown into the target "archon", one layer per
+        tap named after it (e.g. "AM37L"), each tap's pixels in readout
+        order. Raises if no configuration is set or the image does not
+        have the size it gives. Returns the same as archon()."""
+        result, _ = self.call_plugin("archon", "split")
+        return result
+
     def table(
         self,
         columns: Union[None, str, Sequence[Union[str, int]]] = None,

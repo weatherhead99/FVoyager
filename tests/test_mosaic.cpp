@@ -121,6 +121,52 @@ std::shared_ptr<ImageDocument> ramp(std::size_t w, std::size_t h, std::uint16_t 
     return std::make_shared<ImageDocument>(img);
 }
 
+void testOrientLayer() {
+    // A 20 x 10 layer placed at frame x = 100 (pixel centres on integers).
+    Layer layer;
+    layer.document = ramp(20, 10, 0);
+    layer.toFrame = Affine2D::translation(100.0, 50.0);
+    const Affine2D start = layer.toFrame;
+    const Bounds b0 = layer.frameBounds();
+
+    // Composition: p * q applies q first.
+    const Affine2D shift = Affine2D::translation(1.0, 2.0);
+    FV_CHECK((shift * orientationStep(Orientation::FlipHorizontal)).apply(3.0, 4.0) == std::make_pair(-2.0, 6.0));
+
+    // Flips keep the box and mirror the pixels within it.
+    orientLayer(layer, orientationStep(Orientation::FlipHorizontal));
+    Bounds b = layer.frameBounds();
+    FV_CHECK(b.xMin == b0.xMin && b.xMax == b0.xMax && b.yMin == b0.yMin && b.yMax == b0.yMax);
+    FV_CHECK(layer.toFrame.apply(0.0, 0.0) == std::make_pair(119.0, 50.0));   // pixel 0 at the right end
+    orientLayer(layer, orientationStep(Orientation::FlipHorizontal));
+    FV_CHECK(layer.toFrame == start);
+
+    // A quarter turn left: 10 wide, 20 high, lower-left corner kept, and
+    // pixel (0, 0) (bottom left) goes to the bottom right.
+    orientLayer(layer, orientationStep(Orientation::RotateLeft));
+    b = layer.frameBounds();
+    FV_CHECK(b.xMin == b0.xMin && b.yMin == b0.yMin && b.xMax == b0.xMin + 10.0 && b.yMax == b0.yMin + 20.0);
+    FV_CHECK(layer.toFrame.apply(0.0, 0.0) == std::make_pair(109.0, 50.0));
+    FV_CHECK(layer.toFrame.apply(19.0, 0.0) == std::make_pair(109.0, 69.0));   // x now runs up
+    // ... and back.
+    orientLayer(layer, orientationStep(Orientation::RotateRight));
+    FV_CHECK(layer.toFrame == start);
+
+    // Four turns, or two flips and a half turn, are the identity.
+    for (int i = 0; i < 4; ++i) orientLayer(layer, orientationStep(Orientation::RotateRight));
+    FV_CHECK(layer.toFrame == start);
+    orientLayer(layer, orientationStep(Orientation::FlipHorizontal));
+    orientLayer(layer, orientationStep(Orientation::FlipVertical));
+    orientLayer(layer, orientationStep(Orientation::RotateLeft));
+    orientLayer(layer, orientationStep(Orientation::RotateLeft));
+    FV_CHECK(layer.toFrame == start);
+
+    // The whole image is the anchor, not the crop.
+    layer.crop = PixelRect{5, 19, 0, 9};
+    orientLayer(layer, orientationStep(Orientation::FlipHorizontal));
+    FV_CHECK(layer.toFrame.apply(0.0, 0.0) == std::make_pair(119.0, 50.0));
+}
+
 void testFrameHitTest() {
     // Two 20 x 10 layers; DATASEC [3:18,1:10]; side by side via DETSEC.
     Frame frame;
@@ -244,6 +290,7 @@ int main() {
     test::run("affine maps and bounds", testAffine);
     test::run("DETSEC layout", testDetsecLayout);
     test::run("grid layout", testGridLayout);
+    test::run("layer orientation", testOrientLayer);
     test::run("frame hit test", testFrameHitTest);
     test::run("multi-plane statistics", testMultiPlaneStats);
     test::run("FITS mosaic", testFitsMosaic);

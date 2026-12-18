@@ -43,6 +43,12 @@ target_include_directories(test_ccd_layout PRIVATE ${PROJECT_SOURCE_DIR}/plugins
 target_link_libraries(test_ccd_layout PRIVATE fv::core fv::warnings)
 add_test(NAME plugins.ccd_layout COMMAND test_ccd_layout)
 
+# Archon plugin: .acf parsing, tap lines, the frame layout and tap extraction.
+add_executable(test_archon test_archon.cpp testing.h ${PROJECT_SOURCE_DIR}/plugins/archon/ArchonConfig.cpp)
+target_include_directories(test_archon PRIVATE ${PROJECT_SOURCE_DIR}/plugins/archon)
+target_link_libraries(test_archon PRIVATE fv::warnings)
+add_test(NAME plugins.archon COMMAND test_archon)
+
 # FITS reading; links CFITSIO directly to write its own test files.
 add_executable(test_fits test_fits.cpp testing.h)
 target_link_libraries(test_fits PRIVATE fv::core fv::cfitsio fv::warnings)

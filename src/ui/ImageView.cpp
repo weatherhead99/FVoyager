@@ -190,7 +190,66 @@ std::shared_ptr<fv::ImageDocument> ImageView::document() const {
     return frame_.layers().size() == 1 ? frame_.layers().front().document : nullptr;
 }
 
+std::string ImageView::turnKey(const fv::Layer& layer, std::size_t index) {
+    return layer.name.empty() ? "#" + std::to_string(index) : layer.name;
+}
+
+void ImageView::applyTurns(fv::Frame& frame, bool update) {
+    std::vector<fv::Affine2D> given;
+    for (std::size_t i = 0; i < frame.layers().size(); ++i) {
+        fv::Layer& layer = frame.layers()[i];
+        // Handed back as shown (e.g. trims changing only crops): already turned.
+        if (update && i < frame_.layers().size() && i < givenToFrame_.size() && frame_.layers()[i].name == layer.name &&
+            frame_.layers()[i].toFrame == layer.toFrame) {
+            given.push_back(givenToFrame_[i]);
+            continue;
+        }
+        given.push_back(layer.toFrame);
+        if (const auto it = turns_.find(turnKey(layer, i)); it != turns_.end()) fv::orientLayer(layer, it->second);
+    }
+    givenToFrame_ = std::move(given);
+}
+
+void ImageView::orientLayers(const std::vector<std::size_t>& layers, fv::Orientation step) {
+    const fv::Affine2D m = fv::orientationStep(step);
+    bool changed = false;
+    for (std::size_t i : layers) {
+        if (i >= frame_.layers().size()) continue;
+        fv::Layer& layer = frame_.layers()[i];
+        const std::string key = turnKey(layer, i);
+        const auto it = turns_.find(key);
+        const fv::Affine2D total = m * (it != turns_.end() ? it->second : fv::Affine2D{});
+        if (total == fv::Affine2D{}) turns_.erase(key);
+        else turns_[key] = total;
+        fv::orientLayer(layer, m);
+        changed = true;
+    }
+    if (!changed) return;
+    render(/*resetView=*/false);
+    emit dataChanged();
+}
+
+void ImageView::resetOrientation(const std::vector<std::size_t>& layers) {
+    bool changed = false;
+    for (std::size_t i : layers) {
+        if (i >= frame_.layers().size() || i >= givenToFrame_.size()) continue;
+        turns_.erase(turnKey(frame_.layers()[i], i));
+        if (frame_.layers()[i].toFrame == givenToFrame_[i]) continue;
+        frame_.layers()[i].toFrame = givenToFrame_[i];
+        changed = true;
+    }
+    if (!changed) return;
+    render(/*resetView=*/false);
+    emit dataChanged();
+}
+
+fv::Affine2D ImageView::layerTurn(std::size_t layer) const {
+    if (layer >= frame_.layers().size() || layer >= givenToFrame_.size()) return {};
+    return frame_.layers()[layer].toFrame * givenToFrame_[layer].inverse();
+}
+
 void ImageView::setFrame(fv::Frame frame, bool resetView) {
+    applyTurns(frame, /*update=*/false);
     frame_ = std::move(frame);
     plane_ = 0;
     views_.clear();
@@ -220,6 +279,7 @@ void ImageView::updateFrame(fv::Frame frame, bool resetLevels) {
         setFrame(std::move(frame), /*resetView=*/true);
         return;
     }
+    applyTurns(frame, /*update=*/true);
     frame_ = std::move(frame);
     const std::size_t planes = frame_.planeCount();
     if (plane_ >= planes) plane_ = 0;
@@ -272,6 +332,23 @@ void ImageView::setLayerVisible(std::size_t layer, bool visible) {
     stretchedDirty_ = true;
     render(/*resetView=*/false);
     emit dataChanged();
+}
+
+void ImageView::setLayersVisible(const std::vector<bool>& visible, bool fit) {
+    bool changed = false;
+    auto& layers = frame_.layers();
+    for (std::size_t i = 0; i < layers.size() && i < visible.size(); ++i) {
+        if (layers[i].visible == visible[i]) continue;
+        layers[i].visible = visible[i];
+        changed = true;
+    }
+    if (!changed && !fit) return;
+    if (changed) {
+        updateHistogram();
+        stretchedDirty_ = true;
+    }
+    render(/*resetView=*/fit);
+    if (changed) emit dataChanged();
 }
 
 void ImageView::setPerLayerLevels(bool enabled) {

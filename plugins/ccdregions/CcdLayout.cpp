@@ -17,6 +17,22 @@ std::string cornerName(Corner corner) {
     return "bottom-left";
 }
 
+Corner shownCorner(Corner own, const fv::Affine2D& toFrame) {
+    if (!toFrame.axisAligned() || !toFrame.invertible()) return own;
+    // The corner as a direction from the image centre, through the linear part.
+    const double sx = own == Corner::BottomLeft || own == Corner::TopLeft ? -1.0 : 1.0;
+    const double sy = own == Corner::BottomLeft || own == Corner::BottomRight ? -1.0 : 1.0;
+    const bool left = toFrame.a * sx + toFrame.b * sy < 0.0;
+    const bool bottom = toFrame.c * sx + toFrame.d * sy < 0.0;
+    return bottom ? (left ? Corner::BottomLeft : Corner::BottomRight) : (left ? Corner::TopLeft : Corner::TopRight);
+}
+
+Corner ownCorner(Corner shown, const fv::Affine2D& toFrame) {
+    for (Corner c : {Corner::BottomLeft, Corner::BottomRight, Corner::TopLeft, Corner::TopRight})
+        if (shownCorner(c, toFrame) == shown) return c;
+    return shown;
+}
+
 std::optional<Corner> parseCorner(std::string_view text) {
     std::string t;
     for (char c : text)
