@@ -154,6 +154,10 @@ fv::Region RemoteController::setRoi(const fv::Region& roi) {
     return store_->setRoi("", roi);
 }
 
+fv::Region RemoteController::setRoiStyle(const QString& name, const fv::RegionStyle& style) {
+    return store_->setRoiStyle("", name.toStdString(), style);
+}
+
 void RemoteController::removeRoi(const QString& name) {
     store_->removeRoi("", name.toStdString());
 }

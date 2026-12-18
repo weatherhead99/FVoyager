@@ -264,10 +264,31 @@ Region TargetStore::setRoi(const std::string& target, Region roi) {
     const auto it = std::find_if(list.begin(), list.end(), [&](const Region& r) { return r.name == roi.name; });
     // The default region colour means "not chosen": keep the ROI's, or use the ROI default.
     if (roi.style.color == RegionStyle{}.color) roi.style.color = it != list.end() ? it->style.color : roiStyle().color;
+    // Likewise the default line style and width and no fill (a move, or a
+    // client that does not set them), unless setRoiStyle replaces the style.
+    if (it != list.end() && !replaceStyle_) {
+        if (roi.style.line == LineStyle::Default) roi.style.line = it->style.line;
+        if (roi.style.lineWidth <= 0.0) roi.style.lineWidth = it->style.lineWidth;
+        if (roi.style.fill == Rgba{0, 0, 0, 0}) roi.style.fill = it->style.fill;
+    }
     if (it != list.end()) *it = roi;
     else list.push_back(roi);
     emitRegions(owner.eventName);
     return roi;
+}
+
+Region TargetStore::setRoiStyle(const std::string& target, const std::string& name, const RegionStyle& style) {
+    Region roi = findRoi(*roiOwner(target).rois, name);
+    roi.style = style;
+    replaceStyle_ = true;
+    try {
+        Region stored = setRoi(target, std::move(roi));
+        replaceStyle_ = false;
+        return stored;
+    } catch (...) {
+        replaceStyle_ = false;
+        throw;
+    }
 }
 
 void TargetStore::removeRoi(const std::string& target, const std::string& name) {

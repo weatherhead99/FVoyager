@@ -207,6 +207,29 @@ def test_rois(viewer):
     assert t.rois() == []
 
 
+def test_roi_style(viewer):
+    t = viewer.show(np.zeros((6, 8), dtype=np.float32), "roistyle")
+    r = t.add_roi(1, 3, 2, 4, line_style="dotted", line_width=3, fill=True, opacity=0.5)
+    reg = r.region()
+    assert (reg.line_style, reg.line_width) == ("dotted", 3.0)
+    assert reg.fill == (255, 200, 0, 128)  # the ROI colour, half opaque
+    # A move keeps the style; set_style changes only what it is given.
+    r.move_to(0, 1, 0, 1)
+    assert r.region().line_style == "dotted" and r.region().fill == (255, 200, 0, 128)
+    r.set_style(fill=(0, 0, 255), line_style="dash-dot")
+    reg = r.region()
+    assert reg.fill == (0, 0, 255, 128) and reg.line_style == "dash-dot" and reg.line_width == 3.0
+    r.set_style(opacity=0.1)
+    assert r.region().fill == (0, 0, 255, 26)
+    r.set_style(fill=False, line_style="solid")
+    reg = r.region()
+    assert reg.fill is None and reg.line_style == "solid"
+    with pytest.raises(ValueError):
+        r.set_style(line_style="wavy")
+    with pytest.raises(ValueError):
+        r.set_style(opacity=2)
+
+
 def test_roi_across_layers(viewer):
     a = fv.Layer(np.full((4, 4), 1.0), name="A", transform=fv.translation(0, 0))
     b = fv.Layer(np.full((4, 4), 2.0), name="B", transform=fv.translation(4, 0))

@@ -13,6 +13,7 @@
 #include <QStringList>
 
 #include "fv/core/Roi.h"
+#include "fv/ui/RegionStyleMenu.h"
 
 #include <algorithm>
 #include <utility>
@@ -23,16 +24,7 @@ namespace {
 
 enum Column { Name, Description, Source, ColumnCount };
 
-QIcon swatch(const fv::Region& region) {
-    QPixmap pixmap(14, 14);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    QPen pen(QColor(region.style.color.r, region.style.color.g, region.style.color.b), 2.0,
-             region.style.dashed ? Qt::DashLine : Qt::SolidLine);
-    painter.setPen(pen);
-    painter.drawRect(QRectF(1.5, 1.5, 11, 11));
-    return QIcon(pixmap);
-}
+QIcon swatch(const fv::Region& region) { return regionSwatch(region.style); }
 
 constexpr int kMaxTooltipLines = 20;
 
@@ -64,13 +56,13 @@ RegionList::RegionList(QWidget* parent) : QTreeWidget(parent) {
 
 void RegionList::setRegions(std::vector<fv::Region> regions) {
     regions_ = std::move(regions);
-    originalColors_.clear();
+    originalStyles_.clear();
     for (fv::Region& r : regions_) {
         const auto chosen = chosenVisibility_.find(r.name);
         if (chosen != chosenVisibility_.end()) r.visible = chosen->second;
-        originalColors_.push_back(r.style.color);
+        originalStyles_.push_back(r.style);
     }
-    applyColors();
+    applyStyles();
     rebuild();
     emit regionsChanged(regions_);
 }
@@ -190,13 +182,38 @@ void RegionList::setAllVisible(bool visible) {
     emit regionsChanged(regions_);
 }
 
-void RegionList::applyColors() {
+void RegionList::applyStyles() {
     for (std::size_t i = 0; i < regions_.size(); ++i) {
         fv::Region& r = regions_[i];
         if (r.source == fv::kRoiSource) continue;
-        const auto chosen = chosenColor_.find(r.name);
-        r.style.color = chosen != chosenColor_.end() ? chosen->second : originalColors_[i];
+        r.style = originalStyles_[i];
+        const auto chosen = chosenStyle_.find(r.name);
+        if (chosen == chosenStyle_.end()) continue;
+        const StyleChoice& c = chosen->second;
+        if (c.color) r.style.color = *c.color;
+        if (c.line) r.style.line = *c.line;
+        if (c.lineWidth) r.style.lineWidth = *c.lineWidth;
+        if (c.fill) r.style.fill = *c.fill;
     }
+}
+
+void RegionList::chooseStyle(std::size_t row, const fv::RegionStyle& current, const fv::RegionStyle& style) {
+    if (row >= names_.size()) return;
+    const std::string name = names_[row];
+    const auto first = std::find_if(regions_.begin(), regions_.end(), [&](const fv::Region& r) { return r.name == name; });
+    if (first == regions_.end()) return;
+    if (first->source == fv::kRoiSource) {
+        emit roiStyleRequested(QString::fromStdString(name), style);
+        return;
+    }
+    StyleChoice& c = chosenStyle_[name];
+    if (!(style.color == current.color)) c.color = style.color;
+    if (style.line != current.line) c.line = style.line;
+    if (style.lineWidth != current.lineWidth) c.lineWidth = style.lineWidth;
+    if (!(style.fill == current.fill)) c.fill = style.fill;
+    applyStyles();
+    rebuild();
+    emit regionsChanged(regions_);
 }
 
 void RegionList::chooseColor(std::size_t row) {
@@ -212,16 +229,16 @@ void RegionList::chooseColor(std::size_t row) {
         emit roiColorRequested(QString::fromStdString(name), color);
         return;
     }
-    chosenColor_[name] = fv::Rgba{static_cast<std::uint8_t>(color.red()), static_cast<std::uint8_t>(color.green()),
-                                  static_cast<std::uint8_t>(color.blue()), 255};
-    applyColors();
+    chosenStyle_[name].color = fv::Rgba{static_cast<std::uint8_t>(color.red()), static_cast<std::uint8_t>(color.green()),
+                                        static_cast<std::uint8_t>(color.blue()), 255};
+    applyStyles();
     rebuild();
     emit regionsChanged(regions_);
 }
 
-void RegionList::resetColor(const std::string& name) {
-    chosenColor_.erase(name);
-    applyColors();
+void RegionList::resetStyle(const std::string& name) {
+    chosenStyle_.erase(name);
+    applyStyles();
     rebuild();
     emit regionsChanged(regions_);
 }
@@ -248,8 +265,16 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
         if (rowRegions.empty()) convert->setToolTip(tr("Already an ROI"));
         menu.addAction(tr("Colour…"), this, [this, row] { chooseColor(row); });
         const std::string name = rowName.toStdString();
-        if (chosenColor_.count(name))
-            menu.addAction(tr("Default Colour"), this, [this, name] { resetColor(name); });
+        const auto first =
+            std::find_if(regions_.begin(), regions_.end(), [&](const fv::Region& r) { return r.name == name; });
+        if (first != regions_.end()) {
+            const fv::RegionStyle current = first->style;
+            addRegionStyleMenus(
+                menu, current, [this, row, current](const fv::RegionStyle& s) { chooseStyle(row, current, s); }, this);
+        }
+        if (chosenStyle_.count(name))
+            menu.addAction(tr("Default Style"), this, [this, name] { resetStyle(name); })
+                ->setToolTip(tr("Back to the region's own colour, line and no fill"));
         menu.addSeparator();
         // Trimming: regions drawn in another frame (dashed) do not say which pixels to keep.
         bool inFrame = false;

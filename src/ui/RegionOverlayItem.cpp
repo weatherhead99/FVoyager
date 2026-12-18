@@ -1,5 +1,7 @@
 #include "fv/ui/RegionOverlayItem.h"
 
+#include "fv/ui/RegionStyleMenu.h"
+
 #include <QFontMetrics>
 #include <QPainter>
 #include <qwt_scale_map.h>
@@ -49,6 +51,14 @@ void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const Q
     painter->setFont(font);
     const QFontMetrics metrics(font);
 
+    // Fills first, so no shading covers another region's outline or label.
+    for (const fv::Region& region : regions_) {
+        if (!region.visible || region.shape != fv::RegionShape::Rectangle || !region.style.filled()) continue;
+        const QRectF data(region.xMin, region.yMin, region.width(), region.height());
+        const QRectF screen = QwtScaleMap::transform(xMap, yMap, data).normalized().intersected(canvasRect);
+        if (!screen.isEmpty()) painter->fillRect(screen, regionBrush(region.style));
+    }
+
     for (const fv::Region& region : regions_) {
         if (!region.visible || region.shape != fv::RegionShape::Rectangle) continue;
         const QRectF data(region.xMin, region.yMin, region.width(), region.height());
@@ -57,16 +67,16 @@ void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const Q
 
         const QColor colour = toQColor(region.style.color);
         const bool isSelected = !selected_.empty() && region.name == selected_ && region.source == "roi";
-        QPen pen(colour, isSelected ? region.style.lineWidth + 1.0 : region.style.lineWidth,
-                 region.style.dashed ? Qt::DashLine : Qt::SolidLine);
-        pen.setCosmetic(true);
-        painter->setPen(pen);
+        painter->setPen(regionPen(region.style, isSelected ? 1.0 : 0.0));
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(screen);
         if (isSelected) {   // handles: corners and edge midpoints
             constexpr double h = 3.0;
             const double xs[] = {screen.left(), screen.center().x(), screen.right()};
             const double ys[] = {screen.top(), screen.center().y(), screen.bottom()};
+            QPen handlePen(colour, 1.0);
+            handlePen.setCosmetic(true);
+            painter->setPen(handlePen);   // solid, whatever the outline's style
             painter->setBrush(colour);
             for (double x : xs)
                 for (double y : ys)

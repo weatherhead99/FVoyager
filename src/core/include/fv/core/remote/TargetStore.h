@@ -124,7 +124,12 @@ public:
     void closeTarget(const std::string& target) override;
     ViewState view(const std::string& target) override;
     void setView(const ViewCommand& command) override;
+    /// Creates or moves an ROI. An existing ROI keeps its colour, line style,
+    /// width and fill where `roi` has the defaults (green, Default, 0, none).
     Region setRoi(const std::string& target, Region roi) override;
+    /// Replaces the style of the ROI `name` (through setRoi, so overrides
+    /// see it as an update); throws NotFound.
+    Region setRoiStyle(const std::string& target, const std::string& name, const RegionStyle& style);
     void removeRoi(const std::string& target, const std::string& name) override;
     std::vector<LayerData> roiData(const std::string& target, const std::string& roi,
                                    std::optional<std::size_t> plane = std::nullopt) override;
@@ -176,6 +181,7 @@ protected:
     static const Region& findRoi(const std::vector<Region>& rois, const std::string& name);
 
 private:
+    bool replaceStyle_ = false;   // inside setRoiStyle
     std::vector<Target> targets_;
     std::string displayed_;
     Listener listener_;

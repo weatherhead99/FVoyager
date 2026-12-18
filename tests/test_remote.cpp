@@ -613,8 +613,13 @@ void testServer() {
     roi.xMax = 1.4;
     roi.yMin = -0.5;
     roi.yMax = 0.5;
+    roi.style.line = LineStyle::Dotted;   // the style travels too
+    roi.style.lineWidth = 3.0;
+    roi.style.fill = Rgba{10, 20, 30, 64};
     const Region stored = client.setRoi("", roi);
     FV_CHECK(stored.name == "roi1" && stored.source == "roi" && stored.xMin == -0.5 && stored.xMax == 1.5);
+    FV_CHECK(stored.style.line == LineStyle::Dotted && stored.style.lineWidth == 3.0 &&
+             stored.style.fill == (Rgba{10, 20, 30, 64}));
     ev = client.nextEvent(std::chrono::milliseconds(2000));
     FV_CHECK(ev && ev->kind == RemoteEvent::Kind::Regions && ev->target == "mosaic");
     regions = client.regions("mosaic");
@@ -832,6 +837,19 @@ void testRois() {
     FV_CHECK(store.setRoi("", moved).style.color == roiStyle().color);
     moved.style.color = Rgba{255, 0, 255, 255};
     FV_CHECK(store.setRoi("", moved).style.color == moved.style.color);
+    // Likewise line style, width and fill: a move keeps them, setRoiStyle
+    // replaces the whole style (back to the defaults, too).
+    RegionStyle styled = moved.style;
+    styled.line = LineStyle::DashDot;
+    styled.lineWidth = 4.0;
+    styled.fill = Rgba{1, 2, 3, 128};
+    FV_CHECK(store.setRoiStyle("", "roi1", styled).style.fill == styled.fill);
+    Region again = store.setRoi("", Region::pixelRect("roi1", 1, 1, 0, 0));
+    FV_CHECK(again.xMin == 0.5 && again.style.line == LineStyle::DashDot && again.style.lineWidth == 4.0 &&
+             again.style.fill == styled.fill && again.style.color == moved.style.color);
+    again = store.setRoiStyle("", "roi1", moved.style);
+    FV_CHECK(again.style.line == LineStyle::Default && again.style.lineWidth == 0.0 && !again.style.filled());
+    FV_CHECK_THROWS(store.setRoiStyle("", "nope", styled), RemoteError);
     FV_CHECK(store.setRoi("", Region::pixelRect("", 0, 0, 0, 0)).name == "roi2");
     FV_CHECK(store.rois("").size() == 3);
     Region circle = Region::pixelRect("c", 0, 1, 0, 1);

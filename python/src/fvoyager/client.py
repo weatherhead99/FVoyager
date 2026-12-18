@@ -70,10 +70,30 @@ class FVoyagerError(Exception):
         self.message = message
 
 
+_LINE_STYLES = {"": "", "default": "", "solid": "solid", "dashed": "dashed", "dash": "dashed",
+                "dotted": "dotted", "dot": "dotted", "dash-dot": "dash-dot", "dashdot": "dash-dot"}
+
+
+def _line_style(name: str) -> str:
+    """The protocol's name for a line style; ValueError if unknown."""
+    key = (name or "").strip().lower().replace("_", "-").replace(" ", "-")
+    if key not in _LINE_STYLES:
+        raise ValueError(f"line_style must be solid, dashed, dotted or dash-dot, not {name!r}")
+    return _LINE_STYLES[key]
+
+
 @dataclass
 class Region:
     """A rectangle in frame coordinates (pixel centres at integers, so pixel
-    (i, j) covers [i - 0.5, i + 0.5] x [j - 0.5, j + 0.5])."""
+    (i, j) covers [i - 0.5, i + 0.5] x [j - 0.5, j + 0.5]).
+
+    Style: `color` of the outline; `line_style` "solid", "dashed",
+    "dotted" or "dash-dot" ("" = default: dashed if `dashed`, which marks a
+    region in another coordinate frame, else solid); `line_width` in screen
+    pixels (0 = default); `fill` (r, g, b, a) shades the inside, `a` being
+    the opacity (None = no fill). Updating an ROI keeps its line style,
+    width and fill where these are left at their defaults; to remove a fill,
+    give one with a = 0."""
 
     name: str
     x_min: float
@@ -86,6 +106,9 @@ class Region:
     color: Tuple[int, int, int, int] = (0, 255, 0, 255)
     visible: bool = True
     dashed: bool = False
+    line_style: str = ""
+    line_width: float = 0.0
+    fill: Optional[Tuple[int, int, int, int]] = None
 
     @property
     def bounds(self) -> Tuple[float, float, float, float]:
@@ -127,11 +150,19 @@ class Region:
         out.rgba = (r << 24) | (g << 16) | (b << 8) | a
         out.visible = self.visible
         out.dashed = self.dashed
+        out.line_style = _line_style(self.line_style)
+        out.line_width = float(self.line_width)
+        if self.fill is not None:
+            fr, fg, fb, fa = (int(v) & 0xFF for v in self.fill)
+            # A fill with no opacity says "remove it"; 0 itself would mean "keep".
+            out.fill_rgba = ((fr << 24) | (fg << 16) | (fb << 8) | fa) or 0x00000100
 
     @classmethod
     def _from_pb(cls, r: "pb.Region") -> "Region":
         v = r.rgba
         color = ((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF)
+        f = r.fill_rgba
+        fill = ((f >> 24) & 0xFF, (f >> 16) & 0xFF, (f >> 8) & 0xFF, f & 0xFF) if f & 0xFF else None
         return cls(
             name=r.name,
             x_min=r.x_min,
@@ -144,6 +175,9 @@ class Region:
             color=color,
             visible=r.visible,
             dashed=r.dashed,
+            line_style=r.line_style,
+            line_width=r.line_width,
+            fill=fill,
         )
 
 
@@ -1573,14 +1607,36 @@ class Target:
         return Roi(self, reply.regions.regions[0].name)
 
     def add_roi(
-        self, x0: int, x1: int, y0: int, y1: int, name: str = "", color: Optional[Tuple[int, int, int, int]] = None
+        self,
+        x0: int,
+        x1: int,
+        y0: int,
+        y1: int,
+        name: str = "",
+        color: Optional[Tuple[int, ...]] = None,
+        *,
+        line_style: Optional[str] = None,
+        line_width: Optional[float] = None,
+        fill: Union[None, bool, Tuple[int, ...]] = None,
+        opacity: Optional[float] = None,
     ) -> "Roi":
         """ROI over pixels [x0, x1] x [y0, y1] (0-based, inclusive; y = 0 is the
-        bottom row as shown). Same name as an existing ROI: moves it."""
+        bottom row as shown). Same name as an existing ROI: moves it, keeping
+        its colour and style unless given. Style as in Roi.set_style()."""
         region = Region.from_pixels(name, x0, x1, y0, y1, source="roi")
         if color is not None:
-            region.color = tuple(color)  # type: ignore[assignment]
-        return self.set_roi(region)
+            region.color = _rgba(color)
+        if line_style is not None:
+            region.line_style = _line_style(line_style) or "solid"
+        if line_width is not None:
+            if not line_width > 0:
+                raise ValueError("line_width must be > 0")
+            region.line_width = float(line_width)
+        roi = self.set_roi(region)
+        if fill is not None or opacity is not None:
+            # After storing, so "the outline's colour" is the ROI's actual one.
+            roi.set_style(fill=True if fill is None else fill, opacity=opacity)
+        return roi
 
     def remove_roi(self, name: str) -> None:
         if not name:
@@ -1674,11 +1730,66 @@ class Roi:
         return RoiStats._from_pb(reply.roi_stats)
 
     def move_to(self, x0: int, x1: int, y0: int, y1: int) -> "Roi":
-        """New pixel range [x0, x1] x [y0, y1], keeping name and colour."""
+        """New pixel range [x0, x1] x [y0, y1], keeping name, colour and style."""
         return self.target.add_roi(x0, x1, y0, y1, name=self.name)
+
+    def set_style(
+        self,
+        color: Optional[Tuple[int, ...]] = None,
+        line_style: Optional[str] = None,
+        line_width: Optional[float] = None,
+        fill: Union[None, bool, Tuple[int, ...]] = None,
+        opacity: Optional[float] = None,
+    ) -> "Roi":
+        """Changes how the ROI is drawn; arguments left as None stay as
+        they are. `line_style` "solid", "dashed", "dotted" or "dash-dot";
+        `line_width` in screen pixels; `fill` an (r, g, b) or (r, g, b, a)
+        colour, True for the outline's colour, or False for none; `opacity`
+        (0 to 1) of the fill (default 0.25 when a fill is first set)."""
+        region = self.region()
+        if color is not None:
+            region.color = _rgba(color)
+        if line_style is not None:
+            region.line_style = _line_style(line_style) or "solid"
+        if line_width is not None:
+            if not line_width > 0:
+                raise ValueError("line_width must be > 0")
+            region.line_width = float(line_width)
+        region.fill = _fill(region, fill, opacity)
+        return self.target.set_roi(region)
 
     def remove(self) -> None:
         self.target.remove_roi(self.name)
+
+
+def _rgba(color: Sequence[int], alpha: int = 255) -> Tuple[int, int, int, int]:
+    c = [int(v) for v in color]
+    if len(c) == 3:
+        c.append(alpha)
+    if len(c) != 4 or not all(0 <= v <= 255 for v in c):
+        raise ValueError("a colour is (r, g, b) or (r, g, b, a) with values 0-255")
+    return (c[0], c[1], c[2], c[3])
+
+
+def _fill(
+    region: Region, fill: Union[None, bool, Sequence[int]], opacity: Optional[float]
+) -> Optional[Tuple[int, int, int, int]]:
+    """The fill for set_style/add_roi: None keeps `region.fill`; False
+    removes it (alpha 0); True is the outline colour."""
+    if opacity is not None and not 0 <= opacity <= 1:
+        raise ValueError("opacity must be between 0 and 1")
+    alpha = None if opacity is None else int(round(opacity * 255))
+    if fill is False:
+        return (0, 0, 0, 0)
+    if fill is None:
+        if region.fill is None or alpha is None:
+            return region.fill if alpha is None else (*region.color[:3], alpha)
+        return (*region.fill[:3], alpha)
+    base = region.color[:3] if fill is True else _rgba(fill)[:3]
+    if alpha is None:
+        given = _rgba(fill)[3] if fill is not True and len(fill) == 4 else None
+        alpha = given if given is not None else (region.fill[3] if region.fill else 64)
+    return (base[0], base[1], base[2], alpha)
 
 
 def _plane(plane: int) -> int:

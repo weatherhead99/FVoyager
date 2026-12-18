@@ -72,8 +72,11 @@ fvoyager --list-plugins                        # which plugins load (and why not
   numpy-style `[2:4105:1,51:1074:1]`) are listed greyed out; hover over
   them for the reason they are not drawn. Your choices are kept when
   switching HDUs; right-click for Show all / Hide all. Double-click a row
-  (or right-click ▸ *Colour…*) to change its colour; the choice is kept by
-  name across HDUs (*Default Colour* undoes it). Right-click a
+  (or right-click ▸ *Colour…*) to change its colour; right-click ▸ *Line
+  Style* (solid, dashed, dotted, dash-dot), *Line Width* and *Fill* (none,
+  the line's colour or any colour, with an *Opacity*) style its outline
+  and shade it. Choices are kept by name across HDUs (*Default Style*
+  undoes them); ROIs keep theirs with the ROI. Right-click a
   row ▸ *Convert to ROI* to measure that section in the **ROIs** panel (and
   from Python). In a mosaic a row
   holds one section per layer and becomes one ROI each (`DATASEC_1`,
@@ -99,9 +102,12 @@ fvoyager --list-plugins                        # which plugins load (and why not
   (View ▸ ROIs, Ctrl+Shift+R) lists each ROI's position, size and
   statistics of the visible layers on the current plane (N, mean, median,
   std, MAD, min, max, sum; NaN and BLANK pixels are skipped), updating live
-  while you drag. Right-click a row to rename, recolour, delete or copy it
-  (copied as tab-separated text), or to delete all; double-click its name
-  to change its colour (also from the Regions panel). Python sees the colour. ROIs belong to the target or file
+  while you drag. Right-click a row to rename, recolour, restyle (line
+  style, width, fill and opacity), delete or copy it (copied as
+  tab-separated text), or to delete all; double-click its name to change
+  its colour (also from the Regions panel). Python sees the colour and
+  style (`roi.set_style(line_style="dotted", fill=True, opacity=0.3)`;
+  moving an ROI keeps them). ROIs belong to the target or file
   shown and are dropped when another file is opened.
 - **Cut lines** (plugin): press **L** (Tools ▸ Draw Cut Line) and drag to
   draw a line; hold **Ctrl** to keep it horizontal or vertical. Ends snap to

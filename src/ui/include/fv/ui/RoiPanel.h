@@ -7,6 +7,7 @@
 #include <QColor>
 #include <QWidget>
 
+#include <map>
 #include <vector>
 
 class QTableWidget;
@@ -16,7 +17,7 @@ namespace fv::ui {
 /// Table of ROIs with their geometry and statistics (one row each): name,
 /// pixel ranges, size, valid-pixel count, mean, median, standard deviation, median absolute deviation,
 /// minimum, maximum and sum. Selecting a row selects the ROI; right-click to
-/// rename, recolour, delete or copy (double-click the name for the colour); Delete removes the selected ROI.
+/// rename, recolour, restyle (line, fill), delete or copy (double-click the name for the colour); Delete removes the selected ROI.
 class FV_UI_EXPORT RoiPanel : public QWidget {
     Q_OBJECT
 
@@ -37,6 +38,8 @@ signals:
     void deleteAllRequested();
     void renameRequested(const QString& name, const QString& newName);
     void colorRequested(const QString& name, const QColor& color);
+    /// Right-click ▸ Line Style / Line Width / Fill: the ROI's new style.
+    void styleRequested(const QString& name, const fv::RegionStyle& style);
 
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
@@ -50,6 +53,7 @@ private:
     void chooseColor(int row);
 
     QTableWidget* table_ = nullptr;
+    std::map<QString, fv::RegionStyle> styles_;   // by ROI name, for the style menus
 };
 
 } // namespace fv::ui

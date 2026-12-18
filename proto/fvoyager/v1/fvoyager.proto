@@ -87,7 +87,13 @@ message Region {
   double y_max = 8;
   uint32 rgba = 9;              // 0xRRGGBBAA; 0 = default colour
   bool visible = 10;
-  bool dashed = 11;
+  bool dashed = 11;             // in another coordinate frame (drawn dashed by default)
+  // Outline: "solid", "dashed", "dotted", "dash-dot"; "" = default (dashed
+  // if `dashed`, else solid). Width in screen pixels; 0 = default. Updating
+  // an ROI keeps its line style, width and fill where these are unset.
+  string line_style = 12;
+  double line_width = 13;
+  uint32 fill_rgba = 14;        // 0xRRGGBBAA shading inside, alpha = opacity; 0 = none
 }
 
 // --- requests -----------------------------------------------------------------

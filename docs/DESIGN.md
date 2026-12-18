@@ -340,6 +340,19 @@ Modelled on `pg.ImageView` / `pg.show()`:
   (ds9 .reg). Drawn by `RegionOverlayItem` above the image layer; listed in
   the Regions dock (`RegionList`), which remembers visibility by name across
   HDUs. DETSEC also drives mosaic placement (milestone 3).
+  `RegionStyle`: outline colour, `LineStyle` (Default = dashed if
+  `dashed`, else solid; Solid, Dashed, Dotted, DashDot), `lineWidth`
+  (0 = 1.5 px), and `fill` (RGBA; alpha is the opacity, 0 = none, drawn
+  under all outlines). `dashed` keeps its own meaning — "in another
+  coordinate frame", which also rules out trimming — so a dash pattern the
+  user picks never changes what a region can be used for. The right-click
+  Line Style / Line Width / Fill menus (`fv::ui::addRegionStyleMenus`) are
+  shared by the Regions dock, which keeps the choices by name as overrides
+  of each region's own style (*Default Style* drops them), and the ROI
+  panel. ROI styles live with the ROI in the store
+  (`TargetStore::setRoiStyle` replaces one; `setRoi` — moves, Python —
+  keeps the colour, line style, width and fill where it is given the
+  defaults). On the wire: `Region.line_style`, `line_width`, `fill_rgba`.
 - **Planned: data-space colour strip.** A thin strip along the value axis
   of the data histogram showing colour(v) = colormap(stretch(norm(v))), so
   the data histogram also shows the effective mapping including the stretch

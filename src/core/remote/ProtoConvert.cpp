@@ -62,6 +62,10 @@ void toPb(const Region& r, fvpb::Region* out) {
     out->set_rgba((std::uint32_t{c.r} << 24) | (std::uint32_t{c.g} << 16) | (std::uint32_t{c.b} << 8) | c.a);
     out->set_visible(r.visible);
     out->set_dashed(r.style.dashed);
+    if (r.style.line != LineStyle::Default) out->set_line_style(lineStyleName(r.style.line));
+    out->set_line_width(r.style.lineWidth);
+    const Rgba f = r.style.fill;
+    out->set_fill_rgba((std::uint32_t{f.r} << 24) | (std::uint32_t{f.g} << 16) | (std::uint32_t{f.b} << 8) | f.a);
 }
 
 void toPb(const RoiStats& s, fvpb::RoiStats* out) {
@@ -136,6 +140,11 @@ Region fromPb(const fvpb::Region& in) {
     }
     r.visible = in.visible();
     r.style.dashed = in.dashed();
+    r.style.line = parseLineStyle(in.line_style()).value_or(LineStyle::Default);   // clients check the names
+    if (std::isfinite(in.line_width()) && in.line_width() > 0.0) r.style.lineWidth = std::min(in.line_width(), 50.0);
+    const std::uint32_t f = in.fill_rgba();
+    r.style.fill = Rgba{static_cast<std::uint8_t>(f >> 24), static_cast<std::uint8_t>(f >> 16),
+                        static_cast<std::uint8_t>(f >> 8), static_cast<std::uint8_t>(f)};
     return r;
 }
 

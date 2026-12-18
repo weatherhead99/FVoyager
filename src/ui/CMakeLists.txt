@@ -14,6 +14,7 @@ add_library(fvui SHARED
   include/fv/ui/MetadataTable.h
   include/fv/ui/RegionList.h
   include/fv/ui/RegionOverlayItem.h
+  include/fv/ui/RegionStyleMenu.h
   include/fv/ui/RoiPanel.h
   include/fv/ui/PlotNavigator.h
   include/fv/ui/plugin/CanvasTool.h
@@ -32,6 +33,7 @@ add_library(fvui SHARED
   MetadataTable.cpp
   RegionList.cpp
   RegionOverlayItem.cpp
+  RegionStyleMenu.cpp
   RoiPanel.cpp
   PlotNavigator.cpp
   plugin/CanvasTool.cpp

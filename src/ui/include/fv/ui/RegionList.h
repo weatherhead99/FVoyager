@@ -9,6 +9,7 @@
 #include <QTreeWidget>
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -24,10 +25,12 @@ namespace fv::ui {
 /// *SEC keywords that look like sections but cannot be read (non-standard
 /// syntax) are listed greyed out below, with the reason in their tooltip.
 ///
-/// Visibility and colours the user chooses (right-click ▸ Colour…, or
-/// double-click a row) are remembered by name, so switching to another HDU
-/// or mosaic with the same keywords keeps them. ROI colours are not kept
-/// here: they are asked for with roiColorRequested (they live with the ROI).
+/// Visibility, colours and styles the user chooses (right-click ▸ Colour…,
+/// Line Style, Line Width, Fill; or double-click a row for the colour) are
+/// remembered by name, so switching to another HDU or mosaic with the same
+/// keywords keeps them. ROI colours and styles are not kept here: they are
+/// asked for with roiColorRequested / roiStyleRequested (they live with the
+/// ROI).
 ///
 /// Right-click ▸ Show Only / Trim Off asks to trim what is shown by a row's
 /// regions (trimRequested); rows in use say so, and Undo Trimming undoes
@@ -54,6 +57,8 @@ signals:
     void convertToRoisRequested(const std::vector<fv::Region>& regions);
     /// The user picked a colour for the ROI of that name.
     void roiColorRequested(const QString& name, const QColor& color);
+    /// The user picked a line style, width or fill for the ROI of that name.
+    void roiStyleRequested(const QString& name, const fv::RegionStyle& style);
     /// Right-click ▸ Show Only / Trim Off on a row (again: undo that step).
     void trimRequested(const QString& name, fv::TrimMode mode);
     /// Right-click ▸ Undo Trimming.
@@ -68,15 +73,26 @@ private:
     void setAllVisible(bool visible);
     /// Asks for a colour for the row's regions (ROIs: roiColorRequested).
     void chooseColor(std::size_t row);
-    void resetColor(const std::string& name);
-    void applyColors();
+    /// Applies a style picked for the row (ROIs: roiStyleRequested),
+    /// remembering what differs from `current`.
+    void chooseStyle(std::size_t row, const fv::RegionStyle& current, const fv::RegionStyle& style);
+    void resetStyle(const std::string& name);
+    void applyStyles();
+
+    /// What the user chose for a name; unset parts keep each region's own.
+    struct StyleChoice {
+        std::optional<fv::Rgba> color;
+        std::optional<fv::LineStyle> line;
+        std::optional<double> lineWidth;
+        std::optional<fv::Rgba> fill;
+    };
 
     std::vector<fv::Region> regions_;
     std::vector<fv::io::UnreadableSection> unreadable_;
     std::vector<std::string> names_;                 // one per row, first-seen order
     std::map<std::string, bool> chosenVisibility_;   // by region name
-    std::map<std::string, fv::Rgba> chosenColor_;    // by region name (not ROIs)
-    std::vector<fv::Rgba> originalColors_;           // as given, per region
+    std::map<std::string, StyleChoice> chosenStyle_;   // by region name (not ROIs)
+    std::vector<fv::RegionStyle> originalStyles_;      // as given, per region
     std::vector<fv::Trim> trims_;
 };
 

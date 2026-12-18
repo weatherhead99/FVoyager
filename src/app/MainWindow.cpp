@@ -105,6 +105,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         applyTrims(true);
     });
     connect(regionList_, &ui::RegionList::roiColorRequested, this, &MainWindow::setRoiColor);
+    connect(regionList_, &ui::RegionList::roiStyleRequested, this, &MainWindow::setRoiStyle);
 
     layerPanel_ = new ui::LayerPanel(this);
     layerDock_ = new QDockWidget(tr("Layers"), this);
@@ -222,6 +223,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(roiPanel_, &ui::RoiPanel::deleteAllRequested, this, [this] { removeRois(QString()); });
     connect(roiPanel_, &ui::RoiPanel::renameRequested, this, &MainWindow::renameRoi);
     connect(roiPanel_, &ui::RoiPanel::colorRequested, this, &MainWindow::setRoiColor);
+    connect(roiPanel_, &ui::RoiPanel::styleRequested, this, &MainWindow::setRoiStyle);
     connect(imageView_, &ui::ImageView::dataChanged, this, &MainWindow::updateRoiStats);
 
     statusBar()->addPermanentWidget(createNavigationSelector());
@@ -1255,6 +1257,18 @@ void MainWindow::setRoiColor(const QString& name, const QColor& color) {
         refreshRegions();
         return;
     }
+}
+
+void MainWindow::setRoiStyle(const QString& name, const fv::RegionStyle& style) {
+    fv::RegionStyle s = style;
+    // As in setRoiColor: pure green would read as "the ROI default".
+    if (s.color == fv::RegionStyle{}.color) s.color.r = 1;
+    try {
+        remote_->setRoiStyle(name, s);   // Python sees the style too
+    } catch (const remote::RemoteError& e) {
+        statusBar()->showMessage(QString::fromStdString(e.what()), 5000);
+    }
+    refreshRegions();
 }
 
 void MainWindow::renameRoi(const QString& name, const QString& newName) {

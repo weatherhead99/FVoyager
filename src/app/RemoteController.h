@@ -43,6 +43,8 @@ public:
     std::vector<fv::Region> currentRois() const;   ///< empty if nothing is shown
     /// Creates (empty name) or updates an ROI; throws remote::RemoteError.
     fv::Region setRoi(const fv::Region& roi);
+    /// Replaces the style of the ROI `name` (line, width, fill, colour).
+    fv::Region setRoiStyle(const QString& name, const fv::RegionStyle& style);
     /// Removes the ROI `name`, or all if empty; throws remote::RemoteError.
     void removeRoi(const QString& name);
     void clearFileRois();

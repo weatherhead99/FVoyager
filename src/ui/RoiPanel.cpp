@@ -1,5 +1,7 @@
 #include "fv/ui/RoiPanel.h"
 
+#include "fv/ui/RegionStyleMenu.h"
+
 #include <QApplication>
 #include <QClipboard>
 #include <QColorDialog>
@@ -30,14 +32,7 @@ QString number(double v) {
     return std::isnan(v) ? QStringLiteral("—") : QString::number(v, 'g', 7);
 }
 
-QIcon swatch(const fv::Region& roi) {
-    QPixmap pixmap(12, 12);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setPen(QPen(QColor(roi.style.color.r, roi.style.color.g, roi.style.color.b), 2.0));
-    painter.drawRect(QRectF(1, 1, 10, 10));
-    return QIcon(pixmap);
-}
+QIcon swatch(const fv::Region& roi) { return regionSwatch(roi.style, 12); }
 
 } // namespace
 
@@ -75,6 +70,7 @@ int RoiPanel::count() const {
 void RoiPanel::setRois(const std::vector<fv::Region>& rois, const std::vector<fv::RoiStats>& stats) {
     const QString selected = selectedName();
     const QSignalBlocker blocker(table_);
+    styles_.clear();
     table_->setRowCount(static_cast<int>(rois.size()));
     for (std::size_t i = 0; i < rois.size(); ++i)
         fillRow(static_cast<int>(i), rois[i], i < stats.size() ? stats[i] : fv::RoiStats{});
@@ -98,6 +94,7 @@ void RoiPanel::selectRoi(const QString& name) {
 }
 
 void RoiPanel::fillRow(int row, const fv::Region& roi, const fv::RoiStats& stats) {
+    styles_[QString::fromStdString(roi.name)] = roi.style;
     // Whole pixels covered (ROI edges are at half integers).
     const long long x0 = std::llround(roi.xMin + 0.5), x1 = std::llround(roi.xMax - 0.5);
     const long long y0 = std::llround(roi.yMin + 0.5), y1 = std::llround(roi.yMax - 0.5);
@@ -181,6 +178,9 @@ void RoiPanel::contextMenuEvent(QContextMenuEvent* event) {
         if (ok && !newName.isEmpty() && newName != name) emit renameRequested(name, newName);
     });
     QAction* colour = menu.addAction(tr("Colour…"), this, [this, name] { chooseColor(rowOf(name)); });
+    if (const auto style = styles_.find(name); !name.isEmpty() && style != styles_.end())
+        addRegionStyleMenus(
+            menu, style->second, [this, name](const fv::RegionStyle& s) { emit styleRequested(name, s); }, this);
     QAction* remove = menu.addAction(tr("Delete"), this, [this, name] { emit deleteRequested(name); });
     QAction* copy = menu.addAction(tr("Copy Row"), this, [this] { copyRows(false); });
     for (QAction* a : {rename, colour, remove, copy}) a->setEnabled(!name.isEmpty());

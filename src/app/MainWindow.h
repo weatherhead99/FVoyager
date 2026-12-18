@@ -189,6 +189,7 @@ private:
     void convertToRois(const std::vector<fv::Region>& regions);
     void renameRoi(const QString& name, const QString& newName);
     void setRoiColor(const QString& name, const QColor& color);
+    void setRoiStyle(const QString& name, const fv::RegionStyle& style);
     bool multiLayer() const;
 
     ui::ImageView* imageView_ = nullptr;

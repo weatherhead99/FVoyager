@@ -5,7 +5,9 @@
 #include "fv/core/ColorMap.h"
 #include "fv/core/export.h"
 
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fv {
@@ -15,11 +17,33 @@ enum class RegionShape {
     // Later: Polygon, Circle, Line (cut lines), Point.
 };
 
+/// The outline's dash pattern. Default: dashed for regions in another
+/// frame (RegionStyle::dashed), else solid.
+enum class LineStyle { Default, Solid, Dashed, Dotted, DashDot };
+
+/// "default", "solid", "dashed", "dotted", "dash-dot" (the remote API's
+/// names); parseLineStyle also accepts "" (default), "dash", "dot" and
+/// "dashdot".
+FV_CORE_EXPORT const char* lineStyleName(LineStyle style);
+FV_CORE_EXPORT std::optional<LineStyle> parseLineStyle(std::string_view name);
+
 struct RegionStyle {
+    static constexpr double kDefaultLineWidth = 1.5;
+
     Rgba color{0, 255, 0, 255};
-    double lineWidth = 1.5;   ///< screen pixels (cosmetic)
+    double lineWidth = 0.0;   ///< screen pixels (cosmetic); 0: the default width
+    LineStyle line = LineStyle::Default;
+    /// Drawn in another coordinate frame (e.g. DETSEC): dashed by default,
+    /// and not usable for trimming.
     bool dashed = false;
     bool showLabel = true;
+    Rgba fill{0, 0, 0, 0};    ///< shading inside; alpha is the opacity (0: none)
+
+    double effectiveLineWidth() const { return lineWidth > 0.0 ? lineWidth : kDefaultLineWidth; }
+    LineStyle effectiveLine() const {
+        return line != LineStyle::Default ? line : dashed ? LineStyle::Dashed : LineStyle::Solid;
+    }
+    bool filled() const { return fill.a > 0; }
 };
 
 /// One region in image data coordinates: pixel centres at integers, pixel
