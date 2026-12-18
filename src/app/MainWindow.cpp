@@ -261,6 +261,16 @@ void MainWindow::loadPlugins() {
         toolsBar_->addAction(action);
     };
     backend.rois = [this] { return remote_->currentRois(); };
+    backend.setPluginRegions = [this](const QString& owner, std::vector<fv::Region> regions) {
+        if (regions.empty()) pluginRegions_.erase(owner);
+        else pluginRegions_[owner] = std::move(regions);
+        refreshRegions();
+    };
+    backend.pluginRegions = [this] {
+        std::vector<fv::Region> all;
+        for (const auto& [owner, regions] : pluginRegions_) all.insert(all.end(), regions.begin(), regions.end());
+        return all;
+    };
     backend.displayName = [this] { return shownName(); };
     backend.showTarget = [this](remote::ShowCommand command) { remote_->showTarget(std::move(command)); };
     backend.setTargetDisplay = [this](const remote::DisplayCommand& command) { remote_->setTargetDisplay(command); };
@@ -1039,6 +1049,8 @@ void MainWindow::refreshRegions() {
         regions = remote_->displayedRegions();
         unreadable = io::frameUnreadableSections(t->frame);
     }
+    if (fileShown() || remote_->displayedTarget())
+        for (const auto& [owner, added] : pluginRegions_) regions.insert(regions.end(), added.begin(), added.end());
     regionList_->setUnreadableSections(std::move(unreadable));
     regionList_->setRegions(std::move(regions));   // -> canvas
     if (!regionList_->regions().empty()) regionDock_->show();

@@ -29,6 +29,9 @@ const fv::Frame& PluginHost::frame() const { return view_->frame(); }
 std::size_t PluginHost::plane() const { return view_->plane(); }
 QRectF PluginHost::viewRect() const { return view_->canvas()->viewRect(); }
 std::vector<fv::Region> PluginHost::rois() const { return backend_.rois ? backend_.rois() : std::vector<fv::Region>{}; }
+std::vector<fv::Region> PluginHost::pluginRegions() const {
+    return backend_.pluginRegions ? backend_.pluginRegions() : std::vector<fv::Region>{};
+}
 QString PluginHost::displayName() const { return backend_.displayName ? backend_.displayName() : QString(); }
 QWidget* PluginHost::window() const { return view_->window(); }
 io::ImageFile* PluginHost::file() const { return backend_.file ? backend_.file() : nullptr; }
@@ -52,6 +55,10 @@ void PluginHost::addCanvasTool(CanvasTool* tool) { view_->canvas()->addTool(tool
 
 void PluginHost::addRemoteMethod(const QString& plugin, const QString& method, RemoteMethod function) {
     methods_[{plugin.toStdString(), method.toStdString()}] = std::move(function);
+}
+
+void PluginHost::setPluginRegions(const QString& owner, std::vector<fv::Region> regions) {
+    if (backend_.setPluginRegions) backend_.setPluginRegions(owner, std::move(regions));
 }
 
 void PluginHost::showTarget(remote::ShowCommand command) {

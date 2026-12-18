@@ -213,6 +213,8 @@ private:
     ui::PluginHost* pluginHost_ = nullptr;
     std::unique_ptr<ui::PluginManager> pluginManager_;
     std::vector<fv::Region> baseRegions_;   // the file's header/frame sections
+    // Regions plugins add to what is shown, by plugin (PluginHost::setPluginRegions).
+    std::map<QString, std::vector<fv::Region>> pluginRegions_;
     // Trimming by regions, kept while browsing HDUs, mosaics and targets.
     std::vector<fv::Trim> trims_;
     // Crops of the layers shown before trimming, by document or remote pixels

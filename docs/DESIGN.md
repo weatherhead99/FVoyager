@@ -532,7 +532,28 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   not feed back. Its overscan profile is the `overscan:profile` series.
   Python: `call_plugin("overscan", "get"|"show")` → `Viewer.overscan`,
   `show_overscan`; arrays `corrected/<i>`, `model/<i>`, `lines/<i>`,
-  `measured/<i>`, `rejected/<i>` per layer.
+  `measured/<i>`, `rejected/<i>` per layer. Its "auto" region is the
+  header's BIASSEC, else the CCD Regions plugin's "BIASSEC (CCD)", else
+  another overscan-like header section; "region:<name>" picks any region
+  a plugin added, and "DATASEC (CCD)" stands in for a missing DATASEC.
+- **CCD Regions plugin** (`plugins/ccdregions`): the layout is plain C++
+  (`CcdLayout.h`, unit-tested in `tests/test_ccd_layout.cpp`): from the
+  serial/parallel prescan, image columns × rows and binning (physical
+  pixels, divided and rounded down) and the readout corner, count from
+  that corner along x (serial prescan, image, serial overscan = the rest)
+  and y (parallel prescan, image, parallel overscan = the rest); serial
+  regions span the image rows, parallel ones the image columns. The panel
+  computes this per layer of the frame shown (corner per layer name,
+  default one for all), on `dataChanged` and setting changes, and hands
+  the regions — in frame coordinates, `layer` set for mosaics, source
+  "ccd" — to the window with `PluginHost::setPluginRegions("ccdregions",
+  …)`, only when they changed. The host API: plugins own lists of regions
+  per owner name; `MainWindow::refreshRegions` appends them to the header
+  sections and ROIs of whatever is shown (files and targets), so trims and
+  the region list treat them like header sections, and emits
+  `roisChanged`; `PluginHost::pluginRegions()` reads them all back.
+  Settings persist in QSettings (`plugins/ccdregions`). Python:
+  `call_plugin("ccdregions", "get"|"set")` → `Viewer.ccd_regions`.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).

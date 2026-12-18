@@ -268,7 +268,7 @@ class Overscan:
     (plugin "overscan"): one entry per layer of the image shown."""
 
     layers: List[OverscanLayer]
-    region: str             # the setting: "auto", "header:<KEYWORD>" or "roi:<name>"
+    region: str             # the setting: "auto", "header:<KEYWORD>", "region:<name>" or "roi:<name>"
     region_used: str        # "auto" resolved, e.g. "header:BIASSEC"
     method: str             # "constant", "line" or "polynomial"
     statistic: str          # "median" or "mean"
@@ -1051,9 +1051,12 @@ class Viewer:
         of the image shown, layer by layer. Settings, if given, change the
         panel first:
 
-        region      "auto" (the header's BIASSEC, else another overscan
+        region      "auto" (the header's BIASSEC, else the CCD Regions
+                    panel's "BIASSEC (CCD)", else another overscan
                     section), a header keyword ("BIASSEC" or
-                    "header:BIASSEC"), or an ROI ("roi1" or "roi:roi1")
+                    "header:BIASSEC"), a plugin region ("BIASSEC (CCD)"
+                    or "region:serial overscan"), or an ROI ("roi1" or
+                    "roi:roi1")
         method      "constant" (one value), "line" (one per row or
                     column; "row" / "column" also set the axis) or
                     "polynomial" (a Chebyshev fit to the per-line values)
@@ -1075,6 +1078,31 @@ class Viewer:
         the Overscan panel with the profile and model."""
         result, data = self.call_plugin("overscan", "show", **settings)
         return Overscan._from_reply(result, data)
+
+    def ccd_regions(self, **settings: Any) -> Dict[str, Any]:
+        """The CCD Regions panel's readout layout of each layer shown, as
+        regions in the viewer's region list. Settings, if given, change the
+        panel first and turn the regions on (unless enabled=False):
+
+        serial_prescan    columns read out before the image columns
+        parallel_prescan  rows read out before the image rows
+        columns, rows     the light-sensitive image size
+        binning           an integer, or [x, y]; the counts above are
+                          physical pixels, divided by it (rounded down)
+        corner            the readout corner of every layer, as shown:
+                          "bottom-left", "bottom-right", "top-left" or
+                          "top-right"
+        corners           {layer name: corner} for some layers of a mosaic
+        enabled           show the regions (default True when setting)
+
+        The overscans are whatever is left of each layer. Returns the
+        settings and, per layer, its size, corner, error (if the sizes do
+        not fit), serial_overscan, parallel_overscan, sections ({name:
+        {x0, x1, y0, y1, section}}, 0-based inclusive pixels and the FITS
+        section) and the datasec / biassec equivalents. The Overscan panel
+        uses "BIASSEC (CCD)" when the header has no BIASSEC."""
+        result, _ = self.call_plugin("ccdregions", "set" if settings else "get", **settings)
+        return result
 
     def table(
         self,

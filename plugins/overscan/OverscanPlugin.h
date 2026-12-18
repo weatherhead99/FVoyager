@@ -38,8 +38,9 @@ namespace fv::plugins::overscan {
 inline const QString kTarget = QStringLiteral("overscan.corrected");
 
 struct Settings {
-    /// "auto" (BIASSEC, else another overscan-like header section),
-    /// "header:<KEYWORD>" or "roi:<name>".
+    /// "auto" (the header's BIASSEC, else a plugin's "BIASSEC (CCD)", else
+    /// another overscan-like header section), "header:<KEYWORD>",
+    /// "region:<name>" (a region a plugin added) or "roi:<name>".
     QString region = QStringLiteral("auto");
     fv::OverscanOptions options;
     bool autoUpdate = true;
@@ -109,6 +110,7 @@ private:
     QString sourceTitle_;
     std::size_t sourcePlane_ = 0;
     std::vector<fv::Region> sourceRois_;   // ROIs belong to what is shown
+    std::vector<fv::Region> sourceRegions_;   // regions plugins added (CCD Regions)
 
     QComboBox* region_ = nullptr;
     QComboBox* method_ = nullptr;

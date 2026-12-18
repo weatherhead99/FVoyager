@@ -58,6 +58,9 @@ public:
         std::function<void(QDockWidget*, Qt::DockWidgetArea)> addDock;   ///< place it, list it in View
         std::function<void(QAction*)> addToolAction;                      ///< Tools menu + toolbar
         std::function<std::vector<fv::Region>()> rois;                    ///< ROIs of what is shown
+        /// Regions plugins add to what is shown (listed with the header's).
+        std::function<void(const QString& owner, std::vector<fv::Region>)> setPluginRegions;
+        std::function<std::vector<fv::Region>()> pluginRegions;
         std::function<QString()> displayName;                             ///< e.g. "ccd.fits[2]", target name
         // Remote targets (fv.frame(name) in Python); unset: not available.
         std::function<void(remote::ShowCommand)> showTarget;
@@ -80,6 +83,8 @@ public:
     /// The visible area of the canvas in frame coordinates.
     QRectF viewRect() const;
     std::vector<fv::Region> rois() const;
+    /// Regions plugins added (setPluginRegions), all owners.
+    std::vector<fv::Region> pluginRegions() const;
     QString displayName() const;
     /// Parent for dialogs.
     QWidget* window() const;
@@ -101,6 +106,13 @@ public:
     void addCanvasTool(CanvasTool* tool);
     /// Python: viewer.call_plugin(plugin, method, **params).
     void addRemoteMethod(const QString& plugin, const QString& method, RemoteMethod function);
+
+    // --- regions ------------------------------------------------------------
+    /// Replaces the regions `owner` (the plugin's id) adds to what is shown:
+    /// listed in the Regions dock with the header's sections, drawn, and
+    /// usable for trims. They belong to the window, not to an image: update
+    /// or clear them when dataChanged(). roisChanged() follows.
+    void setPluginRegions(const QString& owner, std::vector<fv::Region> regions);
 
     // --- targets: images shown in the main window and reachable from Python ---
     /// Creates or updates a target. With display false (the usual for
@@ -147,6 +159,7 @@ signals:
     /// Levels, stretch or colour map may have changed (the image was redrawn).
     void displayChanged();
     void viewChanged();
+    /// ROIs or other regions (header sections, plugin regions) changed.
     void roisChanged();
     void cursorMoved(QPointF frame);
     void cursorLeft();

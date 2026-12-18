@@ -147,9 +147,10 @@ fvoyager --list-plugins                        # which plugins load (and why not
   its *Navigation* choice in the status bar. It follows the data, ROI or line as they change (*Auto update*).
 - **Overscan** (plugin): press **O** (Tools ▸ Overscan). Subtracts the
   bias measured in the overscan from every layer of the image shown. The
-  overscan is *Detected* from each layer's header (BIASSEC, else another
-  overscan-like `*SEC` section), a header section picked by name, or an
-  ROI drawn over it. *One value*, *Per row/column*, or *Polynomial* (a
+  overscan is *Detected* from each layer's header (BIASSEC, else the CCD
+  Regions panel's *BIASSEC (CCD)*, else another overscan-like `*SEC`
+  section), a header section or CCD region picked by name, or an ROI
+  drawn over it. *One value*, *Per row/column*, or *Polynomial* (a
   Chebyshev fit of the chosen *Degree* to the per-row values, leaving out
   rows more than *Clip* robust σ off the fit); *Median* or *Mean*. *Skip*
   ignores that many overscan columns (rows, for a per-column model) next
@@ -161,6 +162,20 @@ fvoyager --list-plugins                        # which plugins load (and why not
   `overscan.corrected` (*Show Corrected*), placed like the original and
   with BIASSUB/BIASLVL added to its headers. The profile is also a data
   series for the FFT panel.
+- **CCD Regions** (plugin; Tools ▸ CCD Regions): regions for a CCD's
+  readout layout when the header has no (or wrong) sections. Give the
+  serial and parallel *Prescan*, the *Image area* (light-sensitive
+  columns × rows) and the *Binning* (counts are physical pixels, divided
+  by the binning), and the *Readout corner* — where the amplifier is on
+  the image as shown; a mosaic's layers each get a corner in the table.
+  Whatever is left of each layer is the serial and parallel overscan.
+  The *image area*, *serial prescan*, *serial overscan*, *parallel
+  prescan* and *parallel overscan* join the region list like header
+  sections (*Show Only*, *Trim Off*), with *DATASEC (CCD)* and *BIASSEC
+  (CCD)* equivalents (hidden at first), which the Overscan panel uses
+  when the header has no DATASEC or BIASSEC. The settings are remembered.
+  Python: `viewer.ccd_regions(serial_prescan=50, columns=2048, rows=4096,
+  corner="bottom-right")`.
 - **SpaceNavigator** (plugin): a 3Dconnexion 6-DoF mouse pans and zooms.
   On Linux and macOS it goes through
   [spacenavd](http://spacenav.sourceforge.net) — no libspnav or X11
