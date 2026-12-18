@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=64", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "fvoyager"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Python client for the FVoyager image viewer"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -19,6 +19,15 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest"]
+
+# The version comes from git tags (vX.Y.Z) of the whole repository; after a
+# tag: X.Y.Z.postN+g<hash> (the viewer's cmake/FVGitVersion.cmake matches).
+[tool.setuptools_scm]
+root = ".."
+version_scheme = "post-release"
+local_scheme = "node-and-date"
+version_file = "src/fvoyager/_version.py"
+fallback_version = "0.0.0"
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -3,4 +3,6 @@
 #define FV_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
 #define FV_VERSION_MINOR @PROJECT_VERSION_MINOR@
 #define FV_VERSION_PATCH @PROJECT_VERSION_PATCH@
-#define FV_VERSION_STRING "@PROJECT_VERSION@"
+// The full version from git (cmake/FVGitVersion.cmake), e.g. "0.1.0" on a
+// tag or "0.1.0.post3+gabc1234" after it; the same as the Python package's.
+#define FV_VERSION_STRING "@FV_VERSION@"

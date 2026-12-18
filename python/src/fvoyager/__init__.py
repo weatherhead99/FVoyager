@@ -56,7 +56,15 @@ from .client import (
 )
 from .connection import ConnectionInfo, list_viewers, runtime_dir
 
-__version__ = "0.1.0"
+try:  # written by setuptools-scm at install time, from git tags
+    from ._version import version as __version__
+except ImportError:  # pragma: no cover - running from a bare source tree
+    try:
+        from importlib.metadata import version as _version
+
+        __version__ = _version("fvoyager")
+    except Exception:
+        __version__ = "0.0.0"
 
 __all__ = [
     "ConnectionInfo",

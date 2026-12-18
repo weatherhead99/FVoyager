@@ -17,11 +17,11 @@ import os
 
 from conan import ConanFile
 from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
+from conan.tools.scm import Git
 
 
 class FVoyagerRecipe(ConanFile):
     name = "fvoyager"
-    version = "0.1.0"
     package_type = "application"
     settings = "os", "compiler", "build_type", "arch"
     generators = "VirtualRunEnv"
@@ -37,6 +37,14 @@ class FVoyagerRecipe(ConanFile):
         "hdf5/*:enable_cxx": True,
         "cpython/*:shared" : True
     }
+
+    def set_version(self):
+        # The last git tag (vX.Y.Z); CMake works out the full version itself.
+        try:
+            tag = Git(self, self.recipe_folder).run("describe --tags --abbrev=0 --match *[0-9]*")
+            self.version = tag.strip().lstrip("vV") or "0.0.0"
+        except Exception:
+            self.version = "0.0.0"
 
     def requirements(self):
         # force=True: Qwt's recipe may default to a different Qt; everything

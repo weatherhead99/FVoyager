@@ -1,0 +1,3 @@
+# `git archive` fills in .git_archival.txt, so a source tarball still knows
+# its version (setuptools-scm, cmake/FVGitVersion.cmake).
+.git_archival.txt  export-subst

@@ -1,7 +1,14 @@
 cmake_minimum_required(VERSION 3.25)
 
+# The version comes from git tags (vX.Y.Z), as for the Python package:
+# FV_VERSION is the full string (e.g. 0.1.0.post3+gabc1234), the project
+# version its X.Y.Z. See cmake/FVGitVersion.cmake.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/FVGitVersion.cmake")
+fv_version_from_git("${CMAKE_CURRENT_LIST_DIR}")
+message(STATUS "FVoyager version ${FV_VERSION}")
+
 project(FVoyager
-  VERSION 0.1.0
+  VERSION ${FV_VERSION_NUMERIC}
   DESCRIPTION "Scientific image viewer for FITS, HDF5 and live data"
   LANGUAGES C CXX)   # C is required by FindHDF5
 

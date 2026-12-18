@@ -561,6 +561,18 @@ found. From PowerShell (the script is under `build\generators` or
 . .\build\Release\generators\conanrun.ps1; ctest --preset conan-release
 ```
 
+## Versions
+
+Versions come from git tags: tag a release `vX.Y.Z` (`git tag -a v0.2.0
+-m "FVoyager 0.2.0"`). The viewer (`cmake/FVGitVersion.cmake`, at
+configure time) and the Python package (setuptools-scm, at install time)
+then both report `X.Y.Z` on that commit, `X.Y.Z.postN+g<hash>` N commits
+after it, with `.dYYYYMMDD` added for uncommitted changes. Before the first
+tag the version is `0.0.postN+g<hash>`. A `git archive` tarball keeps its
+version in `.git_archival.txt`; `-DFV_VERSION=…` overrides it for
+packaging. A shallow clone without tags gets `0.0.post…`: fetch the tags
+(`git fetch --tags`, or `fetch-depth: 0` in CI).
+
 ## Layout
 
 ```

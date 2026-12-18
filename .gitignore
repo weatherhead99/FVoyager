@@ -16,5 +16,6 @@ CMakeUserPresets.json
 # Python
 __pycache__/
 *.egg-info/
+python/src/fvoyager/_version.py
 .venv/
 */uv.lock

@@ -27,6 +27,12 @@ jobs:
             protobuf-devel python3-devel
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags, for the version (cmake/FVGitVersion.cmake)
+
+      # The checkout belongs to another user than the container's root.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Configure
         run: cmake --preset linux-release
@@ -45,6 +51,8 @@ jobs:
       CONAN_HOME: C:\c
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags, for the version (cmake/FVGitVersion.cmake)
 
       - uses: actions/setup-python@v5
         with:
