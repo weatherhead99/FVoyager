@@ -89,8 +89,14 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
         (*b)->setRange(1, 64);
         (*b)->setPrefix(QStringLiteral("× "));
     }
-    binX_->setToolTip(tr("Serial (x) binning"));
-    binY_->setToolTip(tr("Parallel (y) binning"));
+    binX_->setToolTip(tr("Binning along the image's x axis (CCDSUM's first value)"));
+    binY_->setToolTip(tr("Binning along the image's y axis"));
+    serialAxis_ = new QComboBox;
+    serialAxis_->addItem(tr("Along x (rows)"), false);
+    serialAxis_->addItem(tr("Along y (columns)"), true);
+    serialAxis_->setToolTip(tr("Which image axis the serial register runs along. Along y when the file "
+                               "stores the detector transposed: the serial prescan and overscan are then "
+                               "rows at the bottom or top, and the image columns run along y"));
     corner_ = new QComboBox;
     fillCorners(corner_);
     corner_->setToolTip(tr("Where the amplifier is, on the image as shown (y up); sets every layer"));
@@ -129,6 +135,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     form->addRow(tr("Prescan"), prescan);
     form->addRow(tr("Image area"), image);
     form->addRow(tr("Binning"), binning);
+    form->addRow(tr("Serial register"), serialAxis_);
     form->addRow(tr("Readout corner"), corner_);
 
     auto* layout = new QVBoxLayout(this);
@@ -144,6 +151,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     connect(enabled_, &QCheckBox::toggled, this, &Panel::readControls);
     for (QSpinBox* s : {serialPrescan_, parallelPrescan_, columns_, rows_, binX_, binY_})
         connect(s, &QSpinBox::valueChanged, this, &Panel::readControls);
+    connect(serialAxis_, &QComboBox::activated, this, &Panel::readControls);
     connect(corner_, &QComboBox::activated, this, [this] {
         Settings s = settings_;
         s.corner = static_cast<Corner>(corner_->currentData().toInt());
@@ -165,12 +173,13 @@ void Panel::readControls() {
     s.geometry.rows = rows_->value();
     s.geometry.binX = binX_->value();
     s.geometry.binY = binY_->value();
+    s.geometry.serialAlongY = serialAxis_->currentData().toBool();
     setSettings(s);
 }
 
 void Panel::syncControls() {
     const QSignalBlocker b1(enabled_), b2(serialPrescan_), b3(parallelPrescan_), b4(columns_), b5(rows_), b6(binX_),
-        b7(binY_), b8(corner_);
+        b7(binY_), b8(corner_), b9(serialAxis_);
     const Geometry& g = settings_.geometry;
     enabled_->setChecked(settings_.enabled);
     serialPrescan_->setValue(int(g.serialPrescan));
@@ -179,6 +188,7 @@ void Panel::syncControls() {
     rows_->setValue(int(g.rows));
     binX_->setValue(g.binX);
     binY_->setValue(g.binY);
+    serialAxis_->setCurrentIndex(g.serialAlongY ? 1 : 0);
     corner_->setCurrentIndex(corner_->findData(int(settings_.corner)));
 }
 
@@ -277,6 +287,7 @@ void Panel::save() const {
     s.setValue("rows", g.rows);
     s.setValue("binX", g.binX);
     s.setValue("binY", g.binY);
+    s.setValue("serialAxis", g.serialAlongY ? "y" : "x");
     s.setValue("corner", cornerKey(settings_.corner));
     QVariantMap corners;
     for (auto it = settings_.corners.begin(); it != settings_.corners.end(); ++it) corners[it.key()] = cornerKey(it.value());
@@ -294,6 +305,7 @@ void Panel::load() {
     g.rows = std::max(0LL, s.value("rows", 0).toLongLong());
     g.binX = std::max(1, s.value("binX", 1).toInt());
     g.binY = std::max(1, s.value("binY", 1).toInt());
+    g.serialAlongY = s.value("serialAxis", "x").toString() == "y";
     settings_.corner = parseCorner(s.value("corner").toString().toStdString()).value_or(Corner::BottomLeft);
     const QVariantMap corners = s.value("corners").toMap();
     for (auto it = corners.begin(); it != corners.end(); ++it)
@@ -339,6 +351,10 @@ void Panel::applyJson(const QJsonObject& p) {
                 bad("'binning' must be an integer or [x, y]");
             }
             if (s.geometry.binX > 64 || s.geometry.binY > 64) bad("'binning' must be at most 64");
+        } else if (key == "serial_axis") {
+            const QString axis = v.toString().toLower();
+            if (!v.isString() || (axis != "x" && axis != "y")) bad("'serial_axis' must be \"x\" or \"y\"");
+            s.geometry.serialAlongY = axis == "y";
         } else if (key == "corner") {
             s.corner = corner(v, key);
             s.corners.clear();
@@ -387,6 +403,7 @@ QJsonObject Panel::stateJson() const {
             {"columns", g.columns},
             {"rows", g.rows},
             {"binning", QJsonArray{g.binX, g.binY}},
+            {"serial_axis", g.serialAlongY ? "y" : "x"},
             {"corner", cornerKey(settings_.corner)},
             {"corners", corners},
             {"layers", layers}};

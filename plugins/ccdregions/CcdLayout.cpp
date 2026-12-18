@@ -39,30 +39,36 @@ const Section* Layout::find(std::string_view name) const {
     return nullptr;
 }
 
-Layout computeLayout(const Geometry& g, long long width, long long height, Corner corner) {
+namespace {
+
+/// The corner where a corner lands when x and y are swapped.
+Corner transposed(Corner c) {
+    switch (c) {
+    case Corner::BottomRight: return Corner::TopLeft;
+    case Corner::TopLeft: return Corner::BottomRight;
+    default: return c;
+    }
+}
+
+/// The layout with the serial register along x; binSerial / binParallel are
+/// the binning along x and y of this (possibly transposed) image.
+Layout serialAlongX(const Geometry& g, int binSerial, int binParallel, long long width, long long height,
+                    Corner corner, char serialAxis, char parallelAxis) {
     Layout out;
-    if (g.binX < 1 || g.binY < 1) {
-        out.error = "binning must be at least 1";
-        return out;
-    }
-    if (g.serialPrescan < 0 || g.parallelPrescan < 0 || g.columns < 0 || g.rows < 0) {
-        out.error = "sizes must not be negative";
-        return out;
-    }
-    const long long sp = g.serialPrescan / g.binX, pp = g.parallelPrescan / g.binY;
-    const long long nc = g.columns / g.binX, nr = g.rows / g.binY;
+    const long long sp = g.serialPrescan / binSerial, pp = g.parallelPrescan / binParallel;
+    const long long nc = g.columns / binSerial, nr = g.rows / binParallel;
     if (nc < 1 || nr < 1) {
         out.error = "set the image columns and rows";
         return out;
     }
     if (sp + nc > width) {
-        out.error = "prescan + columns (" + std::to_string(sp + nc) + ") are wider than the image (" +
-                    std::to_string(width) + ")";
+        out.error = "serial prescan + columns (" + std::to_string(sp + nc) + ") do not fit the image's " +
+                    std::to_string(width) + " pixels along " + serialAxis;
         return out;
     }
     if (pp + nr > height) {
-        out.error = "prescan + rows (" + std::to_string(pp + nr) + ") are taller than the image (" +
-                    std::to_string(height) + ")";
+        out.error = "parallel prescan + rows (" + std::to_string(pp + nr) + ") do not fit the image's " +
+                    std::to_string(height) + " pixels along " + parallelAxis;
         return out;
     }
     out.serialOverscan = width - sp - nc;
@@ -85,6 +91,28 @@ Layout computeLayout(const Geometry& g, long long width, long long height, Corne
     add("serial overscan", imageX1 + 1, width - 1, imageY0, imageY1);
     add("parallel prescan", imageX0, imageX1, 0, pp - 1);
     add("parallel overscan", imageX0, imageX1, imageY1 + 1, height - 1);
+    return out;
+}
+
+} // namespace
+
+Layout computeLayout(const Geometry& g, long long width, long long height, Corner corner) {
+    Layout out;
+    if (g.binX < 1 || g.binY < 1) {
+        out.error = "binning must be at least 1";
+        return out;
+    }
+    if (g.serialPrescan < 0 || g.parallelPrescan < 0 || g.columns < 0 || g.rows < 0) {
+        out.error = "sizes must not be negative";
+        return out;
+    }
+    if (!g.serialAlongY) return serialAlongX(g, g.binX, g.binY, width, height, corner, 'x', 'y');
+    // Serial along y: lay out the transposed image, then swap x and y back.
+    out = serialAlongX(g, g.binY, g.binX, height, width, transposed(corner), 'y', 'x');
+    for (Section& s : out.sections) {
+        std::swap(s.x0, s.y0);
+        std::swap(s.x1, s.y1);
+    }
     return out;
 }
 

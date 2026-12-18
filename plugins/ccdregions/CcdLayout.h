@@ -5,12 +5,15 @@
 // unit-tested on its own (tests/test_ccd_layout.cpp).
 //
 // The serial register runs along x (rows are read out pixel by pixel along
-// x); the readout corner is the corner of the image, as displayed (y up,
-// FITS pixel (1, 1) at the bottom left), where the amplifier is. Counting
-// from that corner, along x: serial prescan, image columns, then serial
-// overscan (whatever is left); along y: parallel prescan, image rows, then
-// parallel overscan. Serial regions span the image rows, parallel regions
-// the image columns; the corners where both overscans meet are in neither.
+// x), or along y when the file stores the detector transposed
+// (serialAlongY). The readout corner is the corner of the image, as
+// displayed (y up, FITS pixel (1, 1) at the bottom left), where the
+// amplifier is. Counting from that corner, along the serial direction:
+// serial prescan, image columns, then serial overscan (whatever is left);
+// along the parallel direction: parallel prescan, image rows, then parallel
+// overscan. Serial regions span the image rows, parallel regions the image
+// columns; the corners where both overscans meet are in neither. "Columns"
+// and "rows" are the detector's: along y, the image columns run along y.
 
 #include "fv/core/Region.h"
 
@@ -29,14 +32,15 @@ std::string cornerName(Corner corner);
 std::optional<Corner> parseCorner(std::string_view text);
 
 /// The detector, in physical (unbinned) pixels. With binning, each count is
-/// divided by its axis's factor, rounded down.
+/// divided by the factor of the image axis it runs along, rounded down.
 struct Geometry {
-    long long serialPrescan = 0;     ///< columns before the image, along x
-    long long parallelPrescan = 0;   ///< rows before the image, along y
-    long long columns = 0;           ///< image columns
+    long long serialPrescan = 0;     ///< columns before the image, along the serial register
+    long long parallelPrescan = 0;   ///< rows before the image, along the parallel direction
+    long long columns = 0;           ///< image columns (along the serial register)
     long long rows = 0;              ///< image rows
-    int binX = 1;                    ///< serial (x) binning
-    int binY = 1;                    ///< parallel (y) binning
+    int binX = 1;                    ///< binning along the image's x axis (as CCDSUM's first value)
+    int binY = 1;                    ///< binning along y
+    bool serialAlongY = false;       ///< the serial register runs along y (the file is transposed)
     friend bool operator==(const Geometry&, const Geometry&) = default;
 };
 

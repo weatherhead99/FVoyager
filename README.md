@@ -165,9 +165,11 @@ fvoyager --list-plugins                        # which plugins load (and why not
 - **CCD Regions** (plugin; Tools ▸ CCD Regions): regions for a CCD's
   readout layout when the header has no (or wrong) sections. Give the
   serial and parallel *Prescan*, the *Image area* (light-sensitive
-  columns × rows) and the *Binning* (counts are physical pixels, divided
-  by the binning), and the *Readout corner* — where the amplifier is on
-  the image as shown; a mosaic's layers each get a corner in the table.
+  columns × rows) and the *Binning* along the image's x and y (counts are
+  physical pixels, divided by the binning), which way the *Serial
+  register* runs — along x, or along y for files that store the detector
+  transposed — and the *Readout corner* — where the amplifier is on the
+  image as shown; a mosaic's layers each get a corner in the table.
   Whatever is left of each layer is the serial and parallel overscan.
   The *image area*, *serial prescan*, *serial overscan*, *parallel
   prescan* and *parallel overscan* join the region list like header

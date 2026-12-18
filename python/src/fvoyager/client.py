@@ -1086,9 +1086,14 @@ class Viewer:
 
         serial_prescan    columns read out before the image columns
         parallel_prescan  rows read out before the image rows
-        columns, rows     the light-sensitive image size
-        binning           an integer, or [x, y]; the counts above are
-                          physical pixels, divided by it (rounded down)
+        columns, rows     the light-sensitive image size (columns run
+                          along the serial register)
+        binning           an integer, or [x, y] along the image's axes
+                          (as CCDSUM); the counts above are physical
+                          pixels, divided by it (rounded down)
+        serial_axis       "x" (default) or "y": the image axis the serial
+                          register runs along; "y" for files that store
+                          the detector transposed
         corner            the readout corner of every layer, as shown:
                           "bottom-left", "bottom-right", "top-left" or
                           "top-right"

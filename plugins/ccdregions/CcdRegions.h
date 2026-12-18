@@ -81,6 +81,7 @@ private:
     QSpinBox* binX_ = nullptr;
     QSpinBox* binY_ = nullptr;
     QComboBox* corner_ = nullptr;
+    QComboBox* serialAxis_ = nullptr;
     QTableWidget* table_ = nullptr;
     QLabel* info_ = nullptr;
 };

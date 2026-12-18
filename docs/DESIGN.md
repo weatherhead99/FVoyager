@@ -538,11 +538,16 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   a plugin added, and "DATASEC (CCD)" stands in for a missing DATASEC.
 - **CCD Regions plugin** (`plugins/ccdregions`): the layout is plain C++
   (`CcdLayout.h`, unit-tested in `tests/test_ccd_layout.cpp`): from the
-  serial/parallel prescan, image columns × rows and binning (physical
-  pixels, divided and rounded down) and the readout corner, count from
+  serial/parallel prescan, image columns × rows and binning along the
+  image's x and y (physical pixels, divided and rounded down) and the
+  readout corner, count from
   that corner along x (serial prescan, image, serial overscan = the rest)
   and y (parallel prescan, image, parallel overscan = the rest); serial
-  regions span the image rows, parallel ones the image columns. The panel
+  regions span the image rows, parallel ones the image columns. With the
+  serial register along y (`serialAlongY`, `serial_axis="y"`) the same is
+  done on the transposed image — width and height, x/y binning swapped,
+  the bottom-right and top-left corners exchanged — and the sections are
+  swapped back. The panel
   computes this per layer of the frame shown (corner per layer name,
   default one for all), on `dataChanged` and setting changes, and hands
   the regions — in frame coordinates, `layer` set for mosaics, source

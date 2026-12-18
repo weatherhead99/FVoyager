@@ -69,6 +69,40 @@ void testBinning() {
     FV_CHECK(odd.parallelOverscan == 0 && odd.find("parallel overscan") == nullptr);
 }
 
+void testSerialAlongY() {
+    // The 2098 x 4100 amplifier stored transposed: 4100 x 2098, the serial
+    // register along y.
+    Geometry g{50, 4, 2000, 4000, 1, 1};
+    g.serialAlongY = true;
+    Layout l = computeLayout(g, 4100, 2098, Corner::BottomLeft);
+    FV_CHECK(l.error.empty());
+    FV_CHECK(l.serialOverscan == 48 && l.parallelOverscan == 96);
+    FV_CHECK(*l.find("serial prescan") == sec("serial prescan", 4, 4003, 0, 49));
+    FV_CHECK(*l.find("image area") == sec("image area", 4, 4003, 50, 2049));
+    FV_CHECK(*l.find("serial overscan") == sec("serial overscan", 4, 4003, 2050, 2097));
+    FV_CHECK(*l.find("parallel prescan") == sec("parallel prescan", 0, 3, 50, 2049));
+    FV_CHECK(*l.find("parallel overscan") == sec("parallel overscan", 4004, 4099, 50, 2049));
+    // Corners stay corners of the image as shown: bottom right puts the
+    // parallel prescan at the right edge and the serial prescan at the bottom.
+    l = computeLayout(g, 4100, 2098, Corner::BottomRight);
+    FV_CHECK(*l.find("serial prescan") == sec("serial prescan", 96, 4095, 0, 49));
+    FV_CHECK(*l.find("parallel prescan") == sec("parallel prescan", 4096, 4099, 50, 2049));
+    l = computeLayout(g, 4100, 2098, Corner::TopLeft);
+    FV_CHECK(*l.find("serial prescan") == sec("serial prescan", 4, 4003, 2048, 2097));
+    FV_CHECK(*l.find("serial overscan") == sec("serial overscan", 4, 4003, 0, 47));
+    // Binning stays with the image axes: x 4, y 2 bins the serial (y) counts by 2.
+    g.binX = 4;
+    g.binY = 2;
+    l = computeLayout(g, 1025, 1049, Corner::BottomLeft);
+    FV_CHECK(l.error.empty());
+    FV_CHECK(*l.find("image area") == sec("image area", 1, 1000, 25, 1024));
+    // Not fitting names the axis.
+    g = {50, 0, 2000, 4000, 1, 1};
+    g.serialAlongY = true;
+    l = computeLayout(g, 4100, 2000, Corner::BottomLeft);
+    FV_CHECK(l.error.find("along y") != std::string::npos);
+}
+
 void testErrors() {
     FV_CHECK(!computeLayout({50, 0, 2000, 4000, 1, 1}, 2000, 4100, Corner::BottomLeft).error.empty());   // too wide
     FV_CHECK(!computeLayout({0, 10, 2000, 4095, 1, 1}, 2048, 4100, Corner::BottomLeft).error.empty());  // too tall
@@ -117,6 +151,7 @@ int main() {
     fv::test::run("all sections and FITS strings", testFits);
     fv::test::run("readout corners", testCorners);
     fv::test::run("binning", testBinning);
+    fv::test::run("serial register along y", testSerialAlongY);
     fv::test::run("sizes that do not fit", testErrors);
     fv::test::run("regions", testRegions);
     fv::test::run("corner names", testCornerNames);
