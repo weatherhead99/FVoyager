@@ -1110,10 +1110,16 @@ tests/
   reopen the target on the server under the same name, and the update
   event brings the new geometry. Tables and header-only entries are listed
   but not shown (no header request yet). Not yet tried in the GUI.
-- Not done yet: reopening a dropped tunnel, `get_pixel`, Python access to
-  tiles, to the analysis requests and to the file requests (the
-  regenerated `fvoyager_pb2.py` has their messages; the client does not
-  use them yet).
+- Python client: `Viewer.list_files`, `list_hdus` and `open_file`;
+  `Target.geometry` (`LayerGeometry` with the pyramid's level sizes,
+  `fv.level_sizes`, the same halving as `TileSource::levelSizes`),
+  `tiles` (batches of 64 per request) and `pyramid_level` (a whole level
+  as one array, e.g. an overview); `Target.histogram`, `profile`, `raster`
+  and `area_stats` send a `FrameQuery` (`visible=[names]` hides the other
+  layers; areas are a `Region`, an `Roi` or pixels). `TargetInfo.hdu` is
+  passed on. `fvoyager-test-server --root DIR` serves files to the tests
+  (`python/tests/test_server_access.py`).
+- Not done yet: reopening a dropped tunnel, `get_pixel`.
 
 ## 12. Open items
 

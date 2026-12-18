@@ -13,14 +13,32 @@
     v.frame("cube").data(plane=3)            # one plane of a cube
     h = v.histogram(source="roi1", bins=200)  # the Histogram panel's data
     t = v.table(["RA", "DEC"], stop=1000)    # columns of the table in the Table panel
+
+On a fvoyager-server, pixels stay where they are and the server computes:
+
+    s = fv.connect(ssh="me@cluster")         # a server (or viewer) on another host
+    s.list_files("/data/night1")             # browse its --root directories
+    t = s.open_file("/data/night1/ztf.fits") # a target, pixels left on the server
+    t.geometry().layer().levels              # pyramid level sizes
+    overview = t.pyramid_level(4)            # a downsampled image of it
+    t.histogram(bins="fd"), t.area_stats((0, 99, 0, 99))
+    t.profile((0, 0), (500, 300)), t.raster((0, 255, 0, 255)).data
 """
 
 from .arrays import Layer, translation
 from .client import (
     Event,
+    FileEntry,
+    FileList,
     FVoyagerError,
+    Geometry,
+    HduInfo,
+    HduList,
     Histogram,
+    LayerGeometry,
     PluginInfo,
+    Profile,
+    Raster,
     Region,
     Roi,
     RoiStats,
@@ -34,6 +52,7 @@ from .client import (
     View,
     Viewer,
     connect,
+    level_sizes,
 )
 from .connection import ConnectionInfo, list_viewers, runtime_dir
 
@@ -42,10 +61,18 @@ __version__ = "0.1.0"
 __all__ = [
     "ConnectionInfo",
     "Event",
+    "FileEntry",
+    "FileList",
     "FVoyagerError",
+    "Geometry",
+    "HduInfo",
+    "HduList",
     "Histogram",
     "Layer",
+    "LayerGeometry",
     "PluginInfo",
+    "Profile",
+    "Raster",
     "Region",
     "Roi",
     "RoiStats",
@@ -59,6 +86,7 @@ __all__ = [
     "View",
     "Viewer",
     "connect",
+    "level_sizes",
     "list_viewers",
     "runtime_dir",
     "translation",

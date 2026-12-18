@@ -31,6 +31,15 @@ __all__ = [
     "PluginInfo",
     "Table",
     "TableColumn",
+    "Geometry",
+    "LayerGeometry",
+    "Profile",
+    "Raster",
+    "FileEntry",
+    "FileList",
+    "HduInfo",
+    "HduList",
+    "level_sizes",
     "Viewer",
     "Target",
     "connect",
@@ -194,9 +203,10 @@ class View:
 @dataclass
 class Histogram:
     """The histogram plotted in the viewer's Histogram panel (plugin
-    "histogram"). `counts[i]` is the number of values in
-    [edges[i], edges[i+1]) (the last bin includes its upper edge); with
-    `cumulative`, the running total including `below`."""
+    "histogram", Viewer.histogram()), or computed by a server for a target
+    (Target.histogram(): `source` is "image" or "area"). `counts[i]` is the
+    number of values in [edges[i], edges[i+1]) (the last bin includes its
+    upper edge); with `cumulative`, the running total including `below`."""
 
     edges: np.ndarray
     counts: np.ndarray
@@ -504,11 +514,21 @@ class PluginInfo:
 
 @dataclass
 class TargetInfo:
+    """`source` is "remote" (shown from a script), "file" (a file the viewer
+    opened) or "file:<path>" (opened on a server with Viewer.open_file());
+    for the last, `hdu` is the entry shown (None: several as one frame)."""
+
     name: str
     layers: List[str] = field(default_factory=list)
     layout: str = ""
     displayed: bool = False
     source: str = ""
+    hdu: Optional[int] = None
+
+    @classmethod
+    def _from_pb(cls, t: "pb.TargetInfo") -> "TargetInfo":
+        hdu = int(t.hdu) if t.HasField("hdu") else None
+        return cls(t.name, list(t.layers), t.layout, t.displayed, t.source, hdu)
 
 
 @dataclass
@@ -518,6 +538,205 @@ class Event:
 
     kind: str
     target: str
+
+
+# --- pulling from a server: geometry and tiles (docs/DESIGN.md §8) ------------
+
+
+def level_sizes(width: int, height: int, tile_size: int = 256) -> List[Tuple[int, int]]:
+    """(width, height) of each pyramid level: level 0 is full resolution and
+    each level halves the one below, rounding up, until one tile holds it."""
+    sizes = [(int(width), int(height))]
+    w, h = sizes[0]
+    while max(w, h) > tile_size:
+        w, h = (w + 1) // 2, (h + 1) // 2
+        sizes.append((w, h))
+    return sizes
+
+
+@dataclass
+class LayerGeometry:
+    """A layer of a target without its pixels (Target.geometry()). `shape`
+    and `dtype` are those of the displayed values (the modulus for complex
+    data). The pyramid's tiles cover `shown`, the pixels drawn (the crop
+    clipped to the image): (x0, x1, y0, y1), 0-based and inclusive."""
+
+    name: str
+    shape: Tuple[int, ...]
+    dtype: np.dtype
+    metadata: List[Tuple[str, str, str]]
+    transform: Transform
+    crop: Optional[PixelRect]
+    shown: PixelRect
+    blank: Optional[float]   # no-data value of level-0 tiles, if any
+    tile_size: int
+
+    @property
+    def planes(self) -> int:
+        return int(self.shape[0]) if len(self.shape) == 3 else 1
+
+    @property
+    def levels(self) -> List[Tuple[int, int]]:
+        """(width, height) of each pyramid level over `shown`."""
+        x0, x1, y0, y1 = self.shown
+        return level_sizes(x1 - x0 + 1, y1 - y0 + 1, self.tile_size)
+
+    def tile_grid(self, level: int) -> Tuple[int, int]:
+        """(columns, rows) of tiles at `level`."""
+        w, h = self.levels[level]
+        return (-(-w // self.tile_size), -(-h // self.tile_size))
+
+    @classmethod
+    def _from_pb(cls, g: "pb.LayerGeometry", tile_size: int) -> "LayerGeometry":
+        h = g.header
+        t = h.transform
+        crop = (h.crop.x0, h.crop.x1, h.crop.y0, h.crop.y1) if h.HasField("crop") else None
+        s = g.shown
+        return cls(
+            name=h.name,
+            shape=tuple(int(n) for n in h.shape),
+            dtype=np.dtype(h.dtype),
+            metadata=[(m.key, m.value, m.comment) for m in h.metadata],
+            transform=(t.a, t.b, t.c, t.d, t.tx, t.ty),
+            crop=crop,
+            shown=(s.x0, s.x1, s.y0, s.y1),
+            blank=g.blank if g.HasField("blank") else None,
+            tile_size=int(tile_size),
+        )
+
+
+@dataclass
+class Geometry:
+    """The layers of a target as a server describes them, for pulling tiles."""
+
+    tile_size: int
+    layers: List[LayerGeometry]
+
+    def layer(self, name: str = "") -> LayerGeometry:
+        """The layer `name`; empty: the only one."""
+        if not name:
+            if len(self.layers) != 1:
+                raise ValueError(f"the target has {len(self.layers)} layers: name one of "
+                                 f"{[l.name for l in self.layers]}")
+            return self.layers[0]
+        for l in self.layers:
+            if l.name == name:
+                return l
+        raise FVoyagerError("not_found", f"no layer named {name!r}")
+
+
+# --- analyses computed by the server ------------------------------------------
+
+
+@dataclass
+class Profile:
+    """Values sampled at unit steps along a line (Target.profile()): `x`, `y`
+    are frame coordinates, `distance` from the start; `value` reduces
+    `count` valid pixels across the line (NaN where there are none)."""
+
+    distance: np.ndarray
+    x: np.ndarray
+    y: np.ndarray
+    value: np.ndarray
+    count: np.ndarray
+
+
+@dataclass
+class Raster:
+    """The visible layers' pixels resampled on the frame's pixel grid
+    (Target.raster()), the topmost layer winning, NaN where none: float64,
+    row 0 at the bottom. Element [0, 0] is frame pixel (x0, y0)."""
+
+    data: np.ndarray
+    x0: int
+    y0: int
+    valid: int   # pixels with data
+
+
+# --- files on a server's disk (fvoyager-server --root) ------------------------
+
+
+@dataclass
+class FileEntry:
+    name: str        # in the directory; the full path for a root
+    directory: bool
+    size: int        # bytes (files)
+    modified: int    # seconds since the epoch
+
+
+@dataclass
+class FileList:
+    """A directory on the server (Viewer.list_files()): directories first,
+    then files, by name, dot-files left out. `path` is resolved ("" for the
+    list of roots); `parent` is "" at a root."""
+
+    path: str
+    parent: str
+    entries: List[FileEntry]
+    roots: List[str]
+    truncated: bool   # more entries than were sent
+
+    def __iter__(self):
+        return iter(self.entries)
+
+
+_HDU_KINDS = {
+    pb.HduInfo.IMAGE: "image",
+    pb.HduInfo.ASCII_TABLE: "ascii_table",
+    pb.HduInfo.BINARY_TABLE: "binary_table",
+    pb.HduInfo.OTHER: "other",
+}
+
+
+@dataclass
+class HduInfo:
+    """An entry of a file (Viewer.list_hdus()): a FITS HDU, an HDF5 dataset,
+    a MAT variable or an .npy array. `index` is what open_file(hdu=...)
+    takes; `axes` are in FITS order (x first)."""
+
+    index: int
+    kind: str          # "image", "ascii_table", "binary_table" or "other"
+    ext_name: str      # EXTNAME, dataset path or variable name
+    axes: List[int]
+    bitpix: int = 0          # FITS images: as stored
+    equiv_bitpix: int = 0    # FITS images: after BSCALE/BZERO
+    compressed: bool = False
+    pixel_type: str = ""     # other formats, e.g. "float32"
+    kind_name: str = ""      # other formats, e.g. "dataset"
+    table_rows: Optional[int] = None
+    table_columns: int = 0
+
+    @classmethod
+    def _from_pb(cls, h: "pb.HduInfo") -> "HduInfo":
+        return cls(
+            index=int(h.index),
+            kind=_HDU_KINDS.get(h.kind, "other"),
+            ext_name=h.ext_name,
+            axes=[int(n) for n in h.axes],
+            bitpix=int(h.bitpix),
+            equiv_bitpix=int(h.equiv_bitpix),
+            compressed=h.compressed,
+            pixel_type=h.pixel_type,
+            kind_name=h.kind_name,
+            table_rows=int(h.table_rows) if h.table_rows >= 0 else None,
+            table_columns=int(h.table_columns),
+        )
+
+
+@dataclass
+class HduList:
+    """A file's entries; `mosaic` lists those open_file() without `hdu`
+    places as one frame (empty if fewer than two)."""
+
+    path: str
+    hdus: List[HduInfo]
+    mosaic: List[int]
+
+    def __iter__(self):
+        return iter(self.hdus)
+
+
+AreaLike = Union[Region, "Roi", Tuple[int, int, int, int]]
 
 
 ArrayLike = Any
@@ -676,9 +895,7 @@ class Viewer:
         request = pb.Request()
         request.list_targets.SetInParent()
         reply, _ = self._call(request)
-        return [
-            TargetInfo(t.name, list(t.layers), t.layout, t.displayed, t.source) for t in reply.targets.targets
-        ]
+        return [TargetInfo._from_pb(t) for t in reply.targets.targets]
 
     def frame(self, name: str = "") -> "Target":
         """A handle on target `name`. Empty: whatever the window shows, a
@@ -686,6 +903,44 @@ class Viewer:
         viewer (Remote Targets ▸ Set Python Name…) is reachable by that name.
         Files are read-only: data(), layers() and regions()."""
         return Target(self, name)
+
+    # --- files on a server's disk (fvoyager-server --root) ----------------------
+
+    def list_files(self, path: Union[str, Path] = "") -> FileList:
+        """A directory under the server's roots; "" lists the roots. Only
+        fvoyager-server started with roots answers (others: "unsupported");
+        paths outside the roots are refused ("bad_request")."""
+        request = pb.Request()
+        request.list_files.path = str(path)
+        reply, _ = self._call(request)
+        f = reply.files
+        entries = [FileEntry(e.name, e.directory, int(e.size), int(e.modified)) for e in f.entries]
+        return FileList(f.path, f.parent, entries, list(f.roots), f.truncated)
+
+    def list_hdus(self, path: Union[str, Path]) -> HduList:
+        """A file's entries (FITS HDUs, HDF5 datasets, MAT variables), as the
+        viewer's HDU list shows them."""
+        request = pb.Request()
+        request.list_hdus.path = str(path)
+        reply, _ = self._call(request)
+        h = reply.hdus
+        return HduList(h.path, [HduInfo._from_pb(x) for x in h.hdus], [int(i) for i in h.mosaic])
+
+    def open_file(self, path: Union[str, Path], name: str = "", hdu: Optional[int] = None) -> "Target":
+        """Opens a file on the server (FITS, HDF5, MAT, .npy) as a target,
+        named `name` (default: the file's name); opening it again reloads
+        it. `hdu`: that entry (see list_hdus()); None: all image HDUs as one
+        frame if there are several (by DETSEC, else a grid), else the
+        default image. Pixels stay on the server: use the target's tiles(),
+        histogram(), raster() etc., or data() to fetch them all."""
+        request = pb.Request()
+        o = request.open_file
+        o.path = str(path)
+        o.target = name
+        if hdu is not None:
+            o.hdu = int(hdu)
+        reply, _ = self._call(request)
+        return Target(self, reply.targets.targets[0].name)
 
     # --- plugins ------------------------------------------------------------------
 
@@ -1049,6 +1304,220 @@ class Target:
         request.close_target.target = self.name
         self.viewer._call(request)
 
+    # --- tiles (pulling from a server) ----------------------------------------------
+
+    _MAX_TILES = 64   # per get_tiles request
+
+    def geometry(self) -> Geometry:
+        """The layers' shapes, dtypes, metadata and placement, and the
+        pyramid's tile size, without pixels."""
+        request = pb.Request()
+        request.get_geometry.target = self.name
+        reply, _ = self.viewer._call(request)
+        g = reply.geometry
+        return Geometry(int(g.tile_size), [LayerGeometry._from_pb(l, g.tile_size) for l in g.layers])
+
+    def tiles(
+        self,
+        level: int,
+        tiles: Sequence[Tuple[int, int]],
+        *,
+        layer: str = "",
+        plane: int = 0,
+        downsample: str = "mean",
+    ) -> Dict[Tuple[int, int], np.ndarray]:
+        """Tiles of a layer's resolution pyramid, {(tx, ty): array}. Level 0
+        is full resolution, in the layer's dtype; each higher level halves
+        the one below (float32, NaN for no data). Tile (tx, ty) starts at
+        (tx, ty) * tile_size of its level, row 0 at the bottom; edge tiles
+        are smaller. Pixels are those of geometry().layer(...).shown."""
+        out: Dict[Tuple[int, int], np.ndarray] = {}
+        wanted = [(int(tx), int(ty)) for tx, ty in tiles]
+        for start in range(0, len(wanted), self._MAX_TILES):
+            request = pb.Request()
+            t = request.get_tiles
+            t.target = self.name
+            t.layer = layer
+            t.plane = _plane(plane)
+            t.level = int(level)
+            t.downsample = "" if downsample == "mean" else downsample
+            for tx, ty in wanted[start:start + self._MAX_TILES]:
+                t.tiles.add(tx=tx, ty=ty)
+            reply, frames = self.viewer._call(request)
+            headers = reply.tiles.arrays
+            if len(frames) != len(headers) or len(headers) != len(reply.tiles.tiles):
+                raise FVoyagerError("internal", "reply has a different number of tiles and buffers")
+            for address, h, f in zip(reply.tiles.tiles, headers, frames):
+                out[(int(address.tx), int(address.ty))] = arrays.decode(h, f.buffer).data
+        return out
+
+    def pyramid_level(self, level: int, *, layer: str = "", plane: int = 0, downsample: str = "mean") -> np.ndarray:
+        """A whole pyramid level of a layer as one array (row 0 at the
+        bottom): e.g. a coarse overview of an image too large to fetch,
+        level=len(geometry().layer().levels) - 1 being the smallest."""
+        g = self.geometry().layer(layer)
+        levels = g.levels
+        if not 0 <= level < len(levels):
+            raise ValueError(f"level must be in 0..{len(levels) - 1}")
+        w, h = levels[level]
+        nx, ny = g.tile_grid(level)
+        dtype = g.dtype.newbyteorder("=") if level == 0 else np.dtype(np.float32)
+        out = np.empty((h, w), dtype=dtype)
+        got = self.tiles(level, [(tx, ty) for ty in range(ny) for tx in range(nx)],
+                         layer=g.name, plane=plane, downsample=downsample)
+        ts = g.tile_size
+        for (tx, ty), tile in got.items():
+            out[ty * ts:ty * ts + tile.shape[0], tx * ts:tx * ts + tile.shape[1]] = tile
+        return out
+
+    # --- analyses computed by the server ----------------------------------------
+    #
+    # These run where the pixels are, so they suit targets opened on a
+    # fvoyager-server (open_file()). `visible` names the layers counted
+    # (default: all); `plane` is the cube plane.
+
+    def _query(self, q: "pb.FrameQuery", plane: int, visible: Optional[Sequence[str]],
+               area: Optional[AreaLike] = None) -> None:
+        q.target = self.name
+        q.plane = _plane(plane)
+        if area is not None:
+            _area_region(area)._to_pb(q.area)
+        if visible is not None:
+            names = self.info().layers
+            wanted = set(visible)
+            unknown = wanted - set(names)
+            if unknown:
+                raise ValueError(f"no layers named {sorted(unknown)}; the target has {names}")
+            for name in names:
+                q.layers.add(name=name, visible=name in wanted)
+
+    def histogram(
+        self,
+        bins: Union[int, str] = "fd",
+        *,
+        bin_width: Optional[float] = None,
+        entropy_m: Optional[float] = None,
+        low: Optional[float] = None,
+        high: Optional[float] = None,
+        cumulative: bool = False,
+        area: Optional[AreaLike] = None,
+        plane: int = 0,
+        visible: Optional[Sequence[str]] = None,
+    ) -> Histogram:
+        """Histogram of the valid pixels (NaN and blank left out), computed
+        by the server. `bins`: a count or a rule ("fd"/"auto", "scott",
+        "doane", "entropy", "sturges", "rice", "sqrt", "integer");
+        `bin_width` fixed-width bins instead. The range is the data's
+        min/max unless `low`/`high` are given. `area`: a Region, an Roi or
+        pixels (x0, x1, y0, y1); default the whole frame."""
+        request = pb.Request()
+        r = request.get_histogram
+        self._query(r.query, plane, visible, area)
+        if bin_width is not None:
+            r.rule, r.width = "width", float(bin_width)
+        elif isinstance(bins, (int, np.integer)):
+            r.rule, r.count = "count", int(bins)
+        else:
+            r.rule = "" if bins in ("fd", "auto") else str(bins)
+        if entropy_m is not None:
+            r.entropy_m = float(entropy_m)
+        if low is not None:
+            r.low = float(low)
+        if high is not None:
+            r.high = float(high)
+        r.cumulative = cumulative
+        reply, _ = self.viewer._call(request)
+        h = reply.histogram
+        return Histogram(
+            edges=np.asarray(h.edges, dtype=np.float64),
+            counts=np.asarray(h.counts, dtype=np.float64),
+            source="image" if area is None else "area",
+            target=self.name,
+            plane=int(plane),
+            low=h.low,
+            high=h.high,
+            range="data" if low is None and high is None else "manual",
+            log=False,
+            cumulative=h.cumulative,
+            below=int(h.below),
+            above=int(h.above),
+            total=int(h.total),
+            bin_rule=r.rule or "fd",
+            bin_width=float(bin_width) if bin_width is not None else float("nan"),
+            widened=h.widened,
+            entropy_m=float(entropy_m) if entropy_m is not None else float("nan"),
+        )
+
+    def profile(
+        self,
+        start: Tuple[float, float],
+        end: Tuple[float, float],
+        *,
+        width: float = 1.0,
+        reduce: str = "mean",
+        plane: int = 0,
+        visible: Optional[Sequence[str]] = None,
+    ) -> Profile:
+        """Values along the line from `start` to `end` (frame coordinates,
+        pixel centres at integers), one sample per unit step, each reducing
+        `width` points across the line ("mean" or "median")."""
+        if reduce not in ("mean", "median"):
+            raise ValueError("reduce must be 'mean' or 'median'")
+        request = pb.Request()
+        r = request.get_profile
+        self._query(r.query, plane, visible)
+        (r.x0, r.y0), (r.x1, r.y1) = (tuple(float(v) for v in start), tuple(float(v) for v in end))
+        r.width = float(width)
+        r.reduce = reduce
+        reply, _ = self.viewer._call(request)
+        p = reply.profile
+        return Profile(
+            distance=np.asarray(p.distance, dtype=np.float64),
+            x=np.asarray(p.x, dtype=np.float64),
+            y=np.asarray(p.y, dtype=np.float64),
+            value=np.asarray(p.value, dtype=np.float64),
+            count=np.asarray(p.count, dtype=np.int64),
+        )
+
+    def raster(
+        self,
+        area: Optional[AreaLike] = None,
+        *,
+        plane: int = 0,
+        visible: Optional[Sequence[str]] = None,
+        max_pixels: int = 0,
+    ) -> Raster:
+        """The visible layers' pixels on the frame grid within `area`
+        (default: everything), as float64 with NaN where no layer has data.
+        The server refuses large rasters ("bad_request"; 8 M pixels by
+        default, or `max_pixels`): use pyramid_level() for an overview."""
+        request = pb.Request()
+        r = request.get_raster
+        self._query(r.query, plane, visible, area)
+        r.max_pixels = int(max_pixels)
+        reply, frames = self.viewer._call(request)
+        x = reply.raster
+        if x.HasField("array"):
+            if len(frames) != 1:
+                raise FVoyagerError("internal", "raster reply without its buffer")
+            data = arrays.decode(x.array, frames[0].buffer).data
+        else:
+            data = np.empty((0, 0), dtype=np.float64)
+        return Raster(data, int(x.x0), int(x.y0), int(x.valid))
+
+    def area_stats(
+        self, area: AreaLike, *, plane: int = 0, visible: Optional[Sequence[str]] = None
+    ) -> RoiStats:
+        """Statistics of the valid pixels inside `area` (a Region, an Roi or
+        pixels (x0, x1, y0, y1)), as the ROI panel computes them, without
+        storing an ROI."""
+        request = pb.Request()
+        r = request.get_area_stats
+        self._query(r.query, plane, visible)
+        _area_region(area)._to_pb(r.roi)
+        reply, _ = self.viewer._call(request)
+        return RoiStats._from_pb(reply.roi_stats)
+
     # --- ROIs -------------------------------------------------------------------
 
     def rois(self) -> List[Region]:
@@ -1184,6 +1653,17 @@ def _plane(plane: int) -> int:
     if p < 0:
         raise ValueError("plane must be >= 0")
     return p
+
+
+def _area_region(area: AreaLike) -> Region:
+    if isinstance(area, Region):
+        return area
+    if isinstance(area, Roi):
+        return area.region()
+    if isinstance(area, (tuple, list)) and len(area) == 4:
+        x0, x1, y0, y1 = (int(v) for v in area)
+        return Region.from_pixels("", x0, x1, y0, y1)
+    raise TypeError("area must be a Region, an Roi or pixels (x0, x1, y0, y1)")
 
 
 def connect(
