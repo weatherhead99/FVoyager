@@ -228,15 +228,20 @@ fvoyager --list-plugins                        # which plugins load (and why not
   with; the panel lists its taps (`TAPLINEn`: channel, which way each line
   is read, gain and offset) and the frame they make (`PIXELCOUNT` ×
   `LINECOUNT` per tap, side by side in tap order; `FRAMEMODE` 2 puts the
-  first half of the taps in an upper row, filled from the top down, and
-  the second half in a lower row, filled from the bottom up). Show the
+  first half of the taps in a row from FITS row 1, filled upwards, and the
+  second half in the row above, filled from the last row down — the
+  Archon's "top" is the start of its buffer, which the Archon GUI saves as
+  FITS row 1 and draws at the top of its window). Show the
   frame on its own and press *Split Image*: the target **archon** gets a
   layer per tap, named after it (e.g. `AM37L`), each holding the tap's
   pixels in readout order (pixel (0, 0) read first) with the tap's
   details in its header (`ARCHTAP`, `TAPGAIN`, `TAPOFFS`, `TAPBLOCK`, …).
   The layers are placed where the taps were, so the detectors look as
   recorded, or with *Flip taps to readout order* unflipped in the same
-  places. Either way, CCD Regions with readout corner *Bottom left* finds
+  places. *Archon GUI orientation* turns the result upside down to match
+  the Archon GUI, which draws the first line of its buffer (FITS row 1) at
+  the top, where ds9, ginga and FVoyager draw row 1 at the bottom; only
+  the layers' placement changes, not their pixels or headers. Either way, CCD Regions with readout corner *Bottom left* finds
   every tap's prescan and overscan (its table shows where that corner
   ends up for each tap), and the Overscan panel then corrects each tap.
   *Show taps as regions* outlines every tap: the layers of the split

@@ -149,19 +149,22 @@ FrameLayout frameLayout(const ArchonConfig& config) {
     const std::size_t n = config.taps.size();
     const bool split = config.frameMode == FrameMode::Split;
     const bool twoRows = split && n > 1;
-    const std::size_t first = twoRows ? (n + 1) / 2 : n;   // taps in the first (upper) row
+    const std::size_t first = twoRows ? (n + 1) / 2 : n;   // taps in the first row (FITS rows from 1)
     for (std::size_t i = 0; i < n; ++i) {
         TapBlock b;
         b.tap = i;
-        const bool lowerRow = i >= first;
-        b.x0 = static_cast<long long>(lowerRow ? i - first : i) * config.pixelCount;
-        b.y0 = twoRows && !lowerRow ? config.lineCount : 0;
+        const bool secondHalf = i >= first;
+        b.x0 = static_cast<long long>(secondHalf ? i - first : i) * config.pixelCount;
+        b.y0 = twoRows && secondHalf ? config.lineCount : 0;
         b.width = config.pixelCount;
         b.height = config.lineCount;
         b.flipX = config.taps[i].rightToLeft;
-        // Lines are written from the top down, except in bottom mode and
-        // in the lower row of split mode.
-        b.flipY = split ? !lowerRow : config.frameMode == FrameMode::Top;
+        // The Archon's "top" is the start of its frame buffer, which the
+        // Archon GUI saves as FITS row 1 (and draws at the top of its
+        // window). Lines therefore run up from FITS row 1, except in bottom
+        // mode and in the second half of split mode, which start at the
+        // last row and work down.
+        b.flipY = split ? secondHalf : config.frameMode == FrameMode::Bottom;
         layout.blocks.push_back(b);
     }
     layout.width = static_cast<long long>(first) * config.pixelCount;
@@ -191,6 +194,12 @@ BlockPlacement placement(const TapBlock& block, bool readoutOrder) {
     p.d = flipY ? -1.0 : 1.0;
     p.tx = static_cast<double>(flipX ? block.x0 + block.width - 1 : block.x0);
     p.ty = static_cast<double>(flipY ? block.y0 + block.height - 1 : block.y0);
+    return p;
+}
+
+BlockPlacement flipFrameY(BlockPlacement p, long long frameHeight) {
+    p.d = -p.d;
+    p.ty = static_cast<double>(frameHeight - 1) - p.ty;
     return p;
 }
 

@@ -1154,13 +1154,18 @@ class Viewer:
         readout_order  True: flip every tap so its first pixel read is at
                        the lower left of its block; False (default): show
                        the taps where they are in the frame
+        archon_orientation
+                       True: turn the split result upside down to look as
+                       the Archon GUI shows frames (its buffer's first line,
+                       FITS row 1, at the top); False (default): as ds9 and
+                       ginga show them, FITS row 1 at the bottom
         hdr            rescale HDR frames (SAMPLEMODE = 1) to 16-bit units
                        as float32 (default True)
         regions        outline every tap as a region (source "archon"): the
                        layers of the split result, or the tap blocks of an
                        unsplit frame the configuration fits (default False)
 
-        Changing readout_order or hdr redoes a split still shown. Returns
+        Changing readout_order, archon_orientation or hdr redoes a split still shown. Returns
         the options, the configuration (pixel_count, line_count,
         frame_mode, sample_mode, frame_width, frame_height), the taps
         (name, channel, right_to_left, gain, offset and the tap's block in

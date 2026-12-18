@@ -74,6 +74,7 @@ private:
     QString origin_;
     std::optional<ArchonConfig> config_;
     bool readoutOrder_ = false;
+    bool archonOrientation_ = false;   ///< the split result upside down, as the Archon GUI shows frames
     bool hdr_ = true;
     bool regions_ = false;
     QString sentRegions_;   // what was sent last, to skip repeats
@@ -87,6 +88,7 @@ private:
     QLabel* summary_ = nullptr;
     QTableWidget* table_ = nullptr;
     QCheckBox* readoutOrderBox_ = nullptr;
+    QCheckBox* archonOrientationBox_ = nullptr;
     QCheckBox* hdrBox_ = nullptr;
     QCheckBox* regionsBox_ = nullptr;
     QPushButton* splitButton_ = nullptr;

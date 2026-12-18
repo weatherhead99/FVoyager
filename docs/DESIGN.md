@@ -630,15 +630,22 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `FRAMEMODE` (0 top, 1 bottom, 2 split) and `SAMPLEMODE` (1 = HDR) from
   [CONFIG] only — the [MODE_*] sections are camerad's, which the Archon
   GUI does not use. `frameLayout` puts the taps side by side in tap order,
-  `PIXELCOUNT` wide. "Top" is the top of the frame as shown (the last FITS
-  row): top mode writes each tap's first line there and works down,
-  bottom mode starts at FITS row 1, and split mode puts the first half of
-  the taps (rounded up) in an upper row filled from the top down and the
-  rest in a lower row filled from row 1 up — on DEIMOS, TAPLINE0 (AM37L)
-  is the top-left block, as the instrument team confirmed. (An earlier
-  version had the rows the other way round: the frames cannot tell, since
-  both halves start at the outer edges and taps of the same direction
-  look alike.) Checked on frames of a real DEIMOS detector taken with this
+  `PIXELCOUNT` wide. "Top" is the start of the Archon's frame buffer,
+  which the Archon GUI saves as FITS row 1 (`saveFITS` writes the buffer
+  from its start, unflipped) and draws at the top of its window (its
+  `ImageWidget` paints buffer row 0 on screen row 0). FITS viewers,
+  FVoyager included, show row 1 at the bottom, so the frame appears
+  upside down compared with the GUI. Top mode therefore writes each tap's
+  first line at FITS row 1 and works up, bottom mode starts at the last
+  row, and split mode puts the first half of the taps (rounded up) in the
+  row from FITS row 1, filled upwards, and the rest in the row above,
+  filled from the last row down. On DEIMOS, TAPLINE0 (AM37L) is the
+  top-left block as the instrument team sees it in the Archon GUI, which
+  is the bottom left in FITS. (The first version read "top" as the top of
+  a FITS display and so had every mode upside down; in split mode that
+  put the first-half taps' names on the second half's pixels. The frames
+  alone cannot tell, since both halves start at the outer edges and taps
+  of the same direction look alike: the Archon GUI's source settled it.) Checked on frames of a real DEIMOS detector taken with this
   configuration (16-bit and HDR): split into taps in readout order, all 16
   show the same profile — 50 prescan pixels, 1024 image columns, 20
   overscan pixels — which a wrong L/R assignment would mirror for half of
@@ -648,7 +655,10 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   mismatch is refused, a type mismatch noted. `extractBlock` copies a tap
   out in readout order (pixel (0, 0) read first), and `placement` puts it
   back where it was (flips in `toFrame`) or, with *Flip taps to readout
-  order*, unflipped in the same block. Since every tap's own pixels start
+  order*, unflipped in the same block; *Archon GUI orientation* then
+  composes either with a turn of the whole frame upside down
+  (`flipFrameY`: d → −d, ty → H − 1 − ty), so the result looks as the
+  Archon GUI shows it rather than as FITS viewers do. Since every tap's own pixels start
   with the first pixel read, CCD Regions with corner bottom-left fits all
   taps in both modes, with no hand-off between the plugins. HDR words
   (`SAMPLEMODE` = 1; 32-bit unsigned, a 16-bit quotient and the remainder

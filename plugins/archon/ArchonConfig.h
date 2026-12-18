@@ -15,15 +15,20 @@
 //   PIXELCOUNT     pixels per line of each tap
 //   LINECOUNT      lines of each tap
 //   FRAMEMODE      0 top: the first line goes to the top of the frame
-//                  (the last FITS row, shown at the top) and the rest
-//                  below it; 1 bottom: the first line is FITS row 1;
-//                  2 split: the first half of the taps from the top, the
-//                  second half from the bottom
+//                  buffer and the rest below it; 1 bottom: the first line
+//                  goes to the bottom of the buffer; 2 split: the first
+//                  half of the taps from the top, the second half from the
+//                  bottom. The Archon GUI saves the buffer's top line as
+//                  FITS row 1 (and draws it at the top of its window), so
+//                  in FITS terms, and as FITS viewers show it, "top" is
+//                  row 1, at the bottom: top mode runs up from row 1.
 //   SAMPLEMODE     0: 16-bit pixels; 1: HDR, 32-bit words holding a 16-bit
 //                  quotient and a 16-bit fraction (16.16 fixed point)
 // Taps sit side by side in TAPLINE order, PIXELCOUNT wide each; in split
-// mode the first half forms the upper row of blocks and the second half
-// the lower row (checked on DEIMOS: TAPLINE0, AM37L, is at the top left). The [MODE_*] sections
+// mode the first half forms the row of blocks from FITS row 1 and the
+// second half the row above it (archongui saveFITS writes the buffer from
+// its start as row 1; on DEIMOS, TAPLINE0, AM37L, is at the top left in the
+// Archon GUI, which is the bottom left in FITS). The [MODE_*] sections
 // (camerad's) are read but not used: the Archon GUI always uses [CONFIG].
 
 #include <cstddef>
@@ -79,7 +84,7 @@ struct TapBlock {
     long long x0 = 0, y0 = 0;
     long long width = 0, height = 0;
     bool flipX = false;    ///< each line starts at the block's right edge
-    bool flipY = false;    ///< the first line is the block's top row
+    bool flipY = false;    ///< the first line is the block's last FITS row (the Archon's bottom)
 };
 
 struct FrameLayout {
@@ -87,8 +92,8 @@ struct FrameLayout {
     std::vector<TapBlock> blocks;   ///< one per tap, in tap order
 };
 /// The frame a configuration produces. Split mode puts the first half of
-/// the taps (rounded up) in the upper row of blocks, filled from the top
-/// row down, and the rest in the lower row, filled from row 0 up.
+/// the taps (rounded up) in the row of blocks from FITS row 1, filled from
+/// row 1 up, and the rest in the row above, filled from the last row down.
 FrameLayout frameLayout(const ArchonConfig& config);
 
 /// Why a frame of width × height pixels of `bitsPerPixel` bits (16, 32;
@@ -105,6 +110,11 @@ struct BlockPlacement {
     double a = 1.0, d = 1.0, tx = 0.0, ty = 0.0;
 };
 BlockPlacement placement(const TapBlock& block, bool readoutOrder);
+/// The same placement in the frame turned upside down (y' = frameHeight -
+/// 1 - y): the Archon GUI's view, which draws the first line of its buffer
+/// (FITS row 1) at the top, where FITS viewers (ds9, ginga, FVoyager) draw
+/// row 1 at the bottom.
+BlockPlacement flipFrameY(BlockPlacement p, long long frameHeight);
 
 /// An HDR word in 16-bit units: the upper 16 bits are the quotient, the
 /// lower 16 the remainder scaled to a 16-bit fraction.

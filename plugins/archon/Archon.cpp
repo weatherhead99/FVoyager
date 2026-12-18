@@ -137,9 +137,16 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     readoutOrderBox_ = new QCheckBox(tr("Flip taps to readout order"));
     readoutOrderBox_->setToolTip(
         tr("Off: every tap is shown where it is in the frame, so the detectors look as recorded.\n"
-           "On: every tap is flipped so the first pixel read is at the lower left of its block.\n"
+           "On: every tap is flipped so the first pixel read is at the lower left of its block\n"
+           "(upper left with Archon GUI orientation).\n"
            "Either way each tap's own pixels start with the first pixel read: in CCD Regions,\n"
            "use the readout corner Bottom left for all of them."));
+    archonOrientationBox_ = new QCheckBox(tr("Archon GUI orientation"));
+    archonOrientationBox_->setToolTip(
+        tr("Off: the split result is shown like the frame in ds9 or ginga: FITS row 1, the first line\n"
+           "of the Archon's buffer, at the bottom.\n"
+           "On: it is turned upside down to look as the Archon GUI shows it: the buffer's first line\n"
+           "at the top. Only the view changes: each tap's pixels and header stay the same."));
     hdrBox_ = new QCheckBox(tr("Rescale HDR to 16-bit units (float32)"));
     hdrBox_->setToolTip(tr("SAMPLEMODE = 1: each 32-bit pixel holds a 16-bit value and a 16-bit fraction;\n"
                            "dividing by 65536 gives the value in 16-bit units with its fraction"));
@@ -158,6 +165,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     top->addWidget(originLabel_, 1);
     auto* options = new QHBoxLayout;
     options->addWidget(readoutOrderBox_);
+    options->addWidget(archonOrientationBox_);
     options->addWidget(hdrBox_);
     options->addWidget(regionsBox_);
     options->addStretch(1);
@@ -177,6 +185,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     connect(paste, &QPushButton::clicked, this, &Panel::pasteConfig);
     connect(splitButton_, &QPushButton::clicked, this, &Panel::splitClicked);
     connect(readoutOrderBox_, &QCheckBox::toggled, this, &Panel::optionsChanged);
+    connect(archonOrientationBox_, &QCheckBox::toggled, this, &Panel::optionsChanged);
     connect(hdrBox_, &QCheckBox::toggled, this, &Panel::optionsChanged);
     connect(regionsBox_, &QCheckBox::toggled, this, [this](bool on) {
         regions_ = on;
@@ -312,7 +321,8 @@ void Panel::split(bool resetView) {
         layer.name = names.count(tap.name) ? tap.name + "#" + std::to_string(block.tap) : tap.name;
         names.insert(layer.name);
         layer.image = extractTap(view, block, hdr);
-        const BlockPlacement p = placement(block, readoutOrder_);
+        BlockPlacement p = placement(block, readoutOrder_);
+        if (archonOrientation_) p = flipFrameY(p, layout.height);
         layer.toFrame = fv::Affine2D{p.a, 0.0, 0.0, p.d, p.tx, p.ty};
         fv::Metadata& m = layer.metadata;
         m.append({"ARCHTAP", tap.name, "Archon tap (TAPLINE" + std::to_string(block.tap) + ")"});
@@ -321,7 +331,7 @@ void Panel::split(bool resetView) {
         m.append({"TAPOFFS", std::to_string(tap.offset), "digital offset added by the Archon"});
         m.append({"TAPBLOCK", blockSection(block).toStdString(), "the tap's pixels in the frame (FITS section)"});
         m.append({"TAPFLIPX", block.flipX ? "T" : "F", "lines run right to left in the frame"});
-        m.append({"TAPFLIPY", block.flipY ? "T" : "F", "the first line is the block's top row"});
+        m.append({"TAPFLIPY", block.flipY ? "T" : "F", "the first line is the block's last FITS row"});
         m.append({"ARCHHDR", hdr ? "T" : "F", "HDR words rescaled to 16-bit units"});
         m.append({"ARCHSRC", source->displayName(), "the frame the tap was split from"});
         command.layers.push_back(std::move(layer));
@@ -331,11 +341,12 @@ void Panel::split(bool resetView) {
     source_ = source;
     sourcePlane_ = plane;
     sourceName_ = QString::fromStdString(source->displayName());
-    status_ = tr("Split %1 into %2 taps%3%4.")
+    status_ = tr("Split %1 into %2 taps%3%4%5.")
                   .arg(sourceName_)
                   .arg(layout.blocks.size())
                   .arg(hdr ? tr(", HDR rescaled to 16-bit units") : QString())
-                  .arg(readoutOrder_ ? tr(", flipped to readout order") : QString());
+                  .arg(readoutOrder_ ? tr(", flipped to readout order") : QString())
+                  .arg(archonOrientation_ ? tr(", shown as in the Archon GUI") : QString());
     for (const std::string& p : problems) status_ += tr(" Note: %1.").arg(QString::fromStdString(p));
     if (config_->hdr && hdr_ && !hdr) status_ += tr(" Not rescaled: the frame is not 32-bit unsigned.");
     updateControls();
@@ -352,6 +363,7 @@ void Panel::splitClicked() {
 
 void Panel::optionsChanged() {
     readoutOrder_ = readoutOrderBox_->isChecked();
+    archonOrientation_ = archonOrientationBox_->isChecked();
     hdr_ = hdrBox_->isChecked();
     save();
     // Redo a split that is still around, keeping the view.
@@ -361,8 +373,9 @@ void Panel::optionsChanged() {
 
 void Panel::updateControls() {
     {
-        const QSignalBlocker b1(readoutOrderBox_), b2(hdrBox_), b3(regionsBox_);
+        const QSignalBlocker b1(readoutOrderBox_), b2(hdrBox_), b3(regionsBox_), b4(archonOrientationBox_);
         readoutOrderBox_->setChecked(readoutOrder_);
+        archonOrientationBox_->setChecked(archonOrientation_);
         hdrBox_->setChecked(hdr_);
         regionsBox_->setChecked(regions_);
     }
@@ -394,7 +407,7 @@ void Panel::updateControls() {
         table_->setItem(row, 1, new QTableWidgetItem(tap.rightToLeft ? tr("right to left") : tr("left to right")));
         table_->setItem(row, 2, new QTableWidgetItem(QString::number(tap.gain, 'g', 6)));
         table_->setItem(row, 3, new QTableWidgetItem(QString::number(tap.offset)));
-        table_->setItem(row, 4, new QTableWidgetItem(blockSection(b) + (b.flipY ? tr(", from the top") : QString())));
+        table_->setItem(row, 4, new QTableWidgetItem(blockSection(b) + (b.flipY ? tr(", from the last row") : QString())));
     }
     table_->resizeColumnsToContents();
     info_->setText(status_);
@@ -406,6 +419,7 @@ void Panel::save() const {
     s.setValue("config", configText_);
     s.setValue("origin", origin_);
     s.setValue("readoutOrder", readoutOrder_);
+    s.setValue("archonOrientation", archonOrientation_);
     s.setValue("hdr", hdr_);
     s.setValue("regions", regions_);
 }
@@ -414,6 +428,7 @@ void Panel::load() {
     QSettings s;
     s.beginGroup(kSettingsGroup);
     readoutOrder_ = s.value("readoutOrder", false).toBool();
+    archonOrientation_ = s.value("archonOrientation", false).toBool();
     hdr_ = s.value("hdr", true).toBool();
     regions_ = s.value("regions", false).toBool();
     const QString text = s.value("config").toString();
@@ -432,7 +447,7 @@ void Panel::applyJson(const QJsonObject& p) {
     if (p.contains("acf") && p.contains("config")) bad(tr("give 'acf' (a path) or 'config' (text), not both"));
     for (auto it = p.begin(); it != p.end(); ++it) {
         const QString& key = it.key();
-        const bool flag = key == "readout_order" || key == "hdr" || key == "regions";
+        const bool flag = key == "readout_order" || key == "archon_orientation" || key == "hdr" || key == "regions";
         if (key != "acf" && key != "config" && !flag) bad(tr("unknown setting '%1'").arg(key));
         if ((key == "acf" || key == "config") && !it.value().isString()) bad(tr("'%1' must be a string").arg(key));
         if (flag && !it.value().isBool()) bad(tr("'%1' must be true or false").arg(key));
@@ -444,10 +459,11 @@ void Panel::applyJson(const QJsonObject& p) {
         bad(QString::fromStdString(e.what()));
     }
     if (p.contains("readout_order")) readoutOrder_ = p["readout_order"].toBool();
+    if (p.contains("archon_orientation")) archonOrientation_ = p["archon_orientation"].toBool();
     if (p.contains("hdr")) hdr_ = p["hdr"].toBool();
     if (p.contains("regions")) regions_ = p["regions"].toBool();
     save();
-    if ((p.contains("readout_order") || p.contains("hdr")) && source_ && host_.hasTarget(kTarget)) {
+    if ((p.contains("readout_order") || p.contains("archon_orientation") || p.contains("hdr")) && source_ && host_.hasTarget(kTarget)) {
         try {
             split(/*resetView=*/false);
         } catch (const std::exception& e) {
@@ -459,7 +475,8 @@ void Panel::applyJson(const QJsonObject& p) {
 }
 
 QJsonObject Panel::stateJson() const {
-    QJsonObject out{{"origin", origin_}, {"readout_order", readoutOrder_}, {"hdr", hdr_}, {"regions", regions_},
+    QJsonObject out{{"origin", origin_}, {"readout_order", readoutOrder_},
+                    {"archon_orientation", archonOrientation_}, {"hdr", hdr_}, {"regions", regions_},
                     {"status", status_},
                     {"source", sourceName_}, {"target", kTarget}};
     if (!config_) return out;
@@ -506,7 +523,8 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     };
     // Python: viewer.archon() -> the configuration, its taps and the options.
     host.addRemoteMethod(kOwner, "get", [reply](const QJsonObject&) { return reply(); });
-    // Python: viewer.archon(acf=path | config=text, readout_order=..., hdr=..., regions=...).
+    // Python: viewer.archon(acf=path | config=text, readout_order=..., archon_orientation=..., hdr=...,
+    // regions=...).
     host.addRemoteMethod(kOwner, "set", [this, reply](const QJsonObject& params) {
         panel_->applyJson(params);
         return reply();

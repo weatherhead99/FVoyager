@@ -112,14 +112,15 @@ void testFrameLayout() {
     const ArchonConfig c = readConfig(parseAcf(kDeimos));
     const FrameLayout l = frameLayout(c);
     FV_CHECK(l.width == 8 * 1094 && l.height == 2 * 4124 && l.blocks.size() == 16);
-    // Upper row: taps 0-7 (AM37L at the top left), filled from the top
-    // down; L taps start at the left, R at the right.
-    FV_CHECK(l.blocks[0].x0 == 0 && l.blocks[0].y0 == 4124 && !l.blocks[0].flipX && l.blocks[0].flipY);
-    FV_CHECK(l.blocks[1].x0 == 1094 && l.blocks[1].y0 == 4124 && l.blocks[1].flipX && l.blocks[1].flipY);
+    // First half, taps 0-7, from FITS row 1 (the start of the Archon's
+    // buffer, the top of the Archon GUI's window), filled from row 1 up:
+    // AM37L at the bottom left in FITS. L taps start at the left, R at the right.
+    FV_CHECK(l.blocks[0].x0 == 0 && l.blocks[0].y0 == 0 && !l.blocks[0].flipX && !l.blocks[0].flipY);
+    FV_CHECK(l.blocks[1].x0 == 1094 && l.blocks[1].y0 == 0 && l.blocks[1].flipX && !l.blocks[1].flipY);
     FV_CHECK(l.blocks[7].x0 == 7 * 1094 && l.blocks[7].flipX);
-    // Lower row: taps 8-15 again from the left, filled from row 0 up.
-    FV_CHECK(l.blocks[8].x0 == 0 && l.blocks[8].y0 == 0 && !l.blocks[8].flipY && !l.blocks[8].flipX);
-    FV_CHECK(l.blocks[15].x0 == 7 * 1094 && l.blocks[15].y0 == 0 && !l.blocks[15].flipY && l.blocks[15].flipX);
+    // Second half, taps 8-15, again from the left, filled from the last row down.
+    FV_CHECK(l.blocks[8].x0 == 0 && l.blocks[8].y0 == 4124 && l.blocks[8].flipY && !l.blocks[8].flipX);
+    FV_CHECK(l.blocks[15].x0 == 7 * 1094 && l.blocks[15].y0 == 4124 && l.blocks[15].flipY && l.blocks[15].flipX);
 
     FV_CHECK(checkFrame(c, l, 8752, 8248, 32).empty());
     FV_CHECK(checkFrame(c, l, 8752, 8250, 32).size() == 1);   // the example frame: another LINECOUNT
@@ -130,22 +131,22 @@ void testFrameLayout() {
     t.frameMode = FrameMode::Top;
     t.hdr = false;
     FrameLayout lt = frameLayout(t);
-    FV_CHECK(lt.width == 16 * 1094 && lt.height == 4124 && lt.blocks[15].flipY && lt.blocks[15].x0 == 15 * 1094 &&
+    FV_CHECK(lt.width == 16 * 1094 && lt.height == 4124 && !lt.blocks[15].flipY && lt.blocks[15].x0 == 15 * 1094 &&
              lt.blocks[15].y0 == 0);
     FV_CHECK(checkFrame(t, lt, 16 * 1094, 4124, 16).empty());
     FV_CHECK(checkFrame(t, lt, 16 * 1094, 4124, 32).size() == 1);
     t.frameMode = FrameMode::Bottom;
-    FV_CHECK(!frameLayout(t).blocks[0].flipY && frameLayout(t).height == 4124);
+    FV_CHECK(frameLayout(t).blocks[0].flipY && frameLayout(t).height == 4124);
 
-    // Split with an odd count: the upper row takes the extra tap.
+    // Split with an odd count: the first row takes the extra tap.
     ArchonConfig odd = c;
     odd.taps.resize(3);
     const FrameLayout lo = frameLayout(odd);
-    FV_CHECK(lo.width == 2 * 1094 && lo.height == 2 * 4124 && lo.blocks[1].y0 == 4124 && lo.blocks[2].y0 == 0 &&
+    FV_CHECK(lo.width == 2 * 1094 && lo.height == 2 * 4124 && lo.blocks[1].y0 == 0 && lo.blocks[2].y0 == 4124 &&
              lo.blocks[2].x0 == 0);
-    // One tap in split mode: a single row, filled from the top down.
+    // One tap in split mode: a single row, filled from row 1 up.
     odd.taps.resize(1);
-    FV_CHECK(frameLayout(odd).height == 4124 && frameLayout(odd).blocks[0].y0 == 0 && frameLayout(odd).blocks[0].flipY);
+    FV_CHECK(frameLayout(odd).height == 4124 && frameLayout(odd).blocks[0].y0 == 0 && !frameLayout(odd).blocks[0].flipY);
 }
 
 void testPlacement() {
@@ -165,11 +166,19 @@ void testPlacement() {
     b.flipX = b.flipY = false;
     p = placement(b, false);
     FV_CHECK(p.a == 1.0 && p.d == 1.0 && p.tx == 10.0 && p.ty == 20.0);
+    // The Archon GUI's view of a 30-row frame: rows 20-22 become rows 9-7,
+    // so the block's first line (FITS row 21) is at row 9, near the top.
+    BlockPlacement g = flipFrameY(p, 30);
+    FV_CHECK(g.a == 1.0 && g.d == -1.0 && g.tx == 10.0 && g.ty == 9.0);
+    FV_CHECK(g.d * 2.0 + g.ty == 7.0);
+    // Flipping twice gives the FITS view back.
+    g = flipFrameY(g, 30);
+    FV_CHECK(g.d == p.d && g.ty == p.ty);
 }
 
 void testExtract() {
-    // A 2-tap split frame: 3 x 2 per tap. Tap 0 "AD1R" in the upper row,
-    // tap 1 "AD2L" in the lower row. Fill the frame by simulating the
+    // A 2-tap split frame: 3 x 2 per tap. Tap 0 "AD1R" in rows 0-1, tap 1
+    // "AD2L" in rows 2-3. Fill the frame by simulating the
     // Archon's writes: pixel k of line j of a tap holds 100 * tap + 10 * j + k.
     ArchonConfig c;
     c.taps = {parseTapLine("AD1R"), parseTapLine("AD2L")};
@@ -186,10 +195,10 @@ void testExtract() {
                 const long long fy = b.y0 + (b.flipY ? b.height - 1 - j : j);
                 frame[static_cast<std::size_t>(fy * l.width + fx)] = static_cast<std::uint16_t>(100 * static_cast<long long>(b.tap) + 10 * j + k);
             }
-    // The frame as stored: tap 0 runs right to left in rows 3 (first
-    // line) and 2; tap 1 left to right in rows 0 and 1.
-    FV_CHECK(frame[3 * 3 + 0] == 2 && frame[3 * 3 + 2] == 0 && frame[2 * 3 + 0] == 12);
-    FV_CHECK(frame[0] == 100 && frame[3] == 110);
+    // The frame as stored: tap 0 runs right to left in rows 0 (first
+    // line) and 1; tap 1 left to right in rows 3 (first line) and 2.
+    FV_CHECK(frame[0] == 2 && frame[2] == 0 && frame[3] == 12);
+    FV_CHECK(frame[3 * 3 + 0] == 100 && frame[2 * 3 + 0] == 110);
 
     for (const TapBlock& b : l.blocks) {
         std::vector<std::uint16_t> out(static_cast<std::size_t>(b.width * b.height));
