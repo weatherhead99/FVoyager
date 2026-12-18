@@ -75,6 +75,16 @@ fvoyager --list-plugins                        # which plugins load (and why not
   with it, and the cursor readout still gives the layer's own pixels. The
   turns are kept per layer name for the session — other HDUs of the same
   layout and updates of a target keep them — until *Reset Orientation*.
+- **Panels:** docks on the left are tabbed along the edge, and those at
+  the bottom (header, ROIs and plugin panels) below the image. Click the
+  current tab of a dock area to fold the whole area down to its tabs and
+  give the image the room; click any of its tabs (or open one of its
+  panels from the View menu) to bring it back. View ▸ Panels folds the
+  left, bottom or right area, or *Collapse All Panels* (Ctrl+Shift+F) all
+  of them at once; a panel on its own folds to its title bar, which
+  unfolds it when clicked. *Reset Panel Layout* puts every panel back in
+  its starting place — docked, undone from floating or dragging — and
+  keeps the open ones open.
 - **Canvas:** left-drag pans, the wheel zooms about the cursor, double-click
   (or Ctrl+0) fits the image. The status bar shows the pixel under the cursor
   as 0-based indices and 1-based FITS coordinates. The **Navigation** radio

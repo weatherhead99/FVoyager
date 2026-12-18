@@ -1,5 +1,7 @@
 add_executable(fvoyager
   main.cpp
+  DockAreas.h
+  DockAreas.cpp
   MainWindow.h
   MainWindow.cpp
   RemoteController.h

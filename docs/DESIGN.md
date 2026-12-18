@@ -455,11 +455,25 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   relative to the executable: `../lib/fvoyager/plugins` (build tree and
   installs; `../lib64/…` too), `plugins` on Windows. The first plugin with
   a given id wins. Libraries are never unloaded.
+- **Dock areas** (`src/app/DockAreas.h`): the window tabs its docks by
+  area at start-up (left: tabs along the West edge; bottom: header, ROIs,
+  plugins) and snapshots `saveState()` once shown; View ▸ Panels ▸ Reset
+  Panel Layout restores that snapshot and re-shows the docks that were
+  open. `DockAreas` folds an area KDevelop-style: a click (press and
+  release without a drag) on the current tab of a dock area's tab bar —
+  the QTabBars QMainWindow makes, watched as they are polished and mapped
+  to docks by title — hides the content of every open dock there, swaps
+  the title bars of tabbed docks for empty widgets (the tab strip stands
+  in) or makes a lone dock's title vertical on the sides, and
+  `resizeDocks` shrinks the area; a click on any tab, a lone dock's title
+  or its View menu entry unfolds it at the remembered sizes. A dock shown
+  by the program into a folded area is folded too; one moved or floated
+  out is unfolded and forgotten.
 - **PluginHost** (`fv/ui/plugin/PluginHost.h`): what is shown (frame,
   plane, visible rectangle, ROIs, a display name) with signals
   (`dataChanged`, `displayChanged`, `viewChanged`, `roisChanged`,
   `cursorMoved`), and places to add things: `addDock` (listed in View,
-  tabbed with the ROIs dock at the bottom), `addToolAction` (Tools menu and
+  tabbed with the ROIs dock at the bottom or the HDU dock on the left), `addToolAction` (Tools menu and
   toolbar), `addCanvasTool`, `addRemoteMethod`. The open file and the
   entry picked in its HDU list: `file()` (an `io::ImageFile`, also while a
   remote target is shown), `selectedEntry()`, with `fileChanged` and

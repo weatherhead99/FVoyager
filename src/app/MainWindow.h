@@ -8,6 +8,7 @@
 #include "fv/core/io/FitsSections.h"
 #include "fv/core/remote/RemoteApi.h"
 
+#include <QByteArray>
 #include <QMainWindow>
 #include <QPointer>
 #include <QRectF>
@@ -57,6 +58,7 @@ struct TargetDisplay;
 
 namespace fv::app {
 
+class DockAreas;
 class RemoteController;
 class ServerConnection;
 class ServerPanel;
@@ -97,6 +99,12 @@ private:
     QWidget* createNavigationSelector();
     void showOpenDialog(bool asMosaic);
     void showAbout();
+    /// Tabs the docks together by area (left, bottom) and folds areas on
+    /// tab clicks (DockAreas); the layout reset returns to this.
+    void setupDocks();
+    /// Every dock back to its place at start-up, keeping the open ones open.
+    void resetPanelLayout();
+    void addPanelsMenu(QMenu* view);
     void showSettings();
     void applySettings();
 
@@ -246,6 +254,8 @@ private:
     RemoteController* remote_ = nullptr;
     ServerPanel* serverPanel_ = nullptr;
     QDockWidget* serverDock_ = nullptr;
+    DockAreas* dockAreas_ = nullptr;
+    QByteArray defaultLayout_;   ///< saveState() once the window is up
     struct Mirror {
         QPointer<ServerConnection> connection;
         std::string target;   // name on the server

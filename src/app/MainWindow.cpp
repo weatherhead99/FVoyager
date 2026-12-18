@@ -1,5 +1,6 @@
 #include "MainWindow.h"
 
+#include "DockAreas.h"
 #include "RemoteController.h"
 #include "ServerConnection.h"
 #include "ServerPanel.h"
@@ -35,6 +36,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QDockWidget>
+#include <QTabWidget>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
@@ -252,10 +254,78 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     settings_ = AppSettings::load();
     applySettings();
+    setupDocks();
     createMenus();
     loadPlugins();
     statusBar()->showMessage(tr("Ready"));
     resize(1280, 860);
+    // The layout to reset to: as laid out once the window is up.
+    QTimer::singleShot(0, this, [this] { defaultLayout_ = saveState(); });
+}
+
+void MainWindow::setupDocks() {
+    // Left: one group of tabs along the edge; bottom: header and ROIs
+    // (plugins join them, loadPlugins). Hidden docks keep their place in
+    // the group and come back to it when shown.
+    setTabPosition(Qt::LeftDockWidgetArea, QTabWidget::West);
+    setTabPosition(Qt::RightDockWidgetArea, QTabWidget::East);
+    for (QDockWidget* d : {layerDock_, regionDock_, targetDock_, serverDock_}) tabifyDockWidget(hduDock_, d);
+    tabifyDockWidget(headerDock_, roiDock_);
+    dockAreas_ = new DockAreas(this);
+    for (QDockWidget* d : {headerDock_, hduDock_, regionDock_, layerDock_, targetDock_, serverDock_, roiDock_})
+        dockAreas_->watch(d);
+}
+
+void MainWindow::addPanelsMenu(QMenu* view) {
+    QMenu* panels = view->addMenu(tr("Pa&nels"));
+    panels->setToolTipsVisible(true);
+    const std::pair<Qt::DockWidgetArea, QString> areas[] = {{Qt::LeftDockWidgetArea, tr("Collapse &Left Panels")},
+                                                             {Qt::BottomDockWidgetArea, tr("Collapse &Bottom Panels")},
+                                                             {Qt::RightDockWidgetArea, tr("Collapse &Right Panels")}};
+    QAction* all = panels->addAction(tr("&Collapse All Panels"));
+    all->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F));
+    all->setToolTip(tr("Fold every dock area down to its tabs for a large image; again to unfold.\n"
+                       "Clicking the current tab of a dock area folds or unfolds that area alone."));
+    connect(all, &QAction::triggered, this, [this] {
+        const Qt::DockWidgetArea every[] = {Qt::LeftDockWidgetArea, Qt::RightDockWidgetArea, Qt::TopDockWidgetArea,
+                                            Qt::BottomDockWidgetArea};
+        bool anyOpen = false;
+        for (Qt::DockWidgetArea a : every) {
+            if (dockAreas_->collapsed(a)) continue;
+            dockAreas_->setCollapsed(a, true);
+            anyOpen = anyOpen || dockAreas_->collapsed(a);
+        }
+        if (!anyOpen) dockAreas_->expandAll();   // all were folded: unfold
+    });
+    panels->addSeparator();
+    for (const auto& entry : areas) {
+        const Qt::DockWidgetArea area = entry.first;
+        QAction* action = panels->addAction(entry.second);
+        action->setCheckable(true);
+        connect(action, &QAction::triggered, this, [this, area](bool on) {
+            dockAreas_->setCollapsed(area, on);
+            if (on && !dockAreas_->collapsed(area))
+                statusBar()->showMessage(tr("No panel is open there."), 4000);
+        });
+        connect(dockAreas_, &DockAreas::collapsedChanged, action, [action, area](Qt::DockWidgetArea changed, bool on) {
+            if (changed == area) action->setChecked(on);
+        });
+        connect(panels, &QMenu::aboutToShow, action, [this, action, area] { action->setChecked(dockAreas_->collapsed(area)); });
+    }
+    panels->addSeparator();
+    QAction* reset = panels->addAction(tr("&Reset Panel Layout"), this, &MainWindow::resetPanelLayout);
+    reset->setToolTip(tr("Put every panel back where it starts (docked, tabbed by side); open panels stay open"));
+}
+
+void MainWindow::resetPanelLayout() {
+    if (defaultLayout_.isEmpty()) return;
+    dockAreas_->expandAll();
+    std::vector<QDockWidget*> open;
+    for (QDockWidget* d : findChildren<QDockWidget*>(QString(), Qt::FindDirectChildrenOnly))
+        if (d->toggleViewAction()->isChecked()) open.push_back(d);
+    restoreState(defaultLayout_);   // all docks hidden, as at start-up
+    for (QDockWidget* d : open) d->show();
+    statusBar()->showMessage(tr("Panels reset to their default places."), 4000);
 }
 
 MainWindow::~MainWindow() {
@@ -273,6 +343,8 @@ void MainWindow::loadPlugins() {
     backend.addDock = [this](QDockWidget* dock, Qt::DockWidgetArea area) {
         addDockWidget(area, dock);
         if (area == Qt::BottomDockWidgetArea) tabifyDockWidget(roiDock_, dock);
+        else if (area == Qt::LeftDockWidgetArea) tabifyDockWidget(hduDock_, dock);
+        dockAreas_->watch(dock);
         viewMenu_->addAction(dock->toggleViewAction());
     };
     backend.addToolAction = [this](QAction* action) {
@@ -425,6 +497,7 @@ void MainWindow::createMenus() {
         imageView_->resetOrientation(orientationTargets());
         refreshRegions();
     });
+    addPanelsMenu(view);
     view->addSeparator();
     mosaicAction_ = view->addAction(tr("Show All HDUs as &Mosaic"));
     mosaicAction_->setCheckable(true);
