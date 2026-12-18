@@ -17,8 +17,11 @@ Arrays are `(rows, columns)` (or `(planes, rows, columns)`), row 0 at the
 bottom unless `origin="upper"`. A `{name: array}` dict or a list of
 `fv.Layer(data, name, metadata=..., transform=..., crop=...)` makes a mosaic.
 
-`src/fvoyager/_proto/fvoyager_pb2.py` is generated; after changing the
-`.proto`, run `python tools/generate_proto.py`.
+`src/fvoyager/_proto/fvoyager_pb2.py` is generated and committed, so
+installing the client needs no protoc. After changing the `.proto`, run
+`python tools/generate_proto.py`: it uses the pinned protoc from
+grpcio-tools (through `uv` if that version is not installed), and the
+ctest `python.proto_current` fails until you do.
 
 Tests run against the C++ `fvoyager-test-server` (built with the viewer):
 `pytest tests` (set `FVOYAGER_TEST_SERVER` if it is not under `build/`).

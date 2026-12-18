@@ -78,6 +78,17 @@ add_test(NAME ui.latest_task COMMAND test_latest_task)
 add_executable(fvoyager-test-server remote_test_server.cpp)
 target_link_libraries(fvoyager-test-server PRIVATE fv::core fv::warnings)
 
+# The Python client's committed protobuf code matches the .proto (any protoc
+# version will do; see cmake/FVCheckPythonProto.cmake).
+add_test(NAME python.proto_current
+  COMMAND "${CMAKE_COMMAND}"
+          "-DPROTOC=$<TARGET_FILE:protobuf::protoc>"
+          "-DPROTO_DIR=${PROJECT_SOURCE_DIR}/proto"
+          "-DPROTO=${PROJECT_SOURCE_DIR}/proto/fvoyager/v1/fvoyager.proto"
+          "-DPB2=${PROJECT_SOURCE_DIR}/python/src/fvoyager/_proto/fvoyager_pb2.py"
+          "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/proto_current"
+          -P "${PROJECT_SOURCE_DIR}/cmake/FVCheckPythonProto.cmake")
+
 # Smoke tests of the application binary; neither needs a display.
 add_test(NAME app.version COMMAND fvoyager --version)
 add_test(NAME app.selftest COMMAND fvoyager --self-test)
