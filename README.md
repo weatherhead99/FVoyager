@@ -3,15 +3,20 @@
 Image viewer for FITS, HDF5 and live data from Python/Jupyter, built on Qt 6,
 Qwt and DIPlib. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
-Status: milestones 1–4 (up to the Python client), plus plugins. FVoyager opens FITS images
+Status: milestones 1–4 (up to the Python client), plus plugins; milestone 5
+(the headless server) mostly written. FVoyager opens FITS images
 (including multi-extension, gzip- and tile-compressed files and cubes),
 HDF5 files, MATLAB v7.3 MAT-files and NumPy `.npy` arrays,
 shows a file's HDUs side by side as a mosaic, and displays them with a
 pyqtgraph-style histogram and colour-map panel. Python scripts and Jupyter
 notebooks can show numpy arrays in a running viewer and read data and
 regions back. Rectangular ROIs can be drawn, edited and measured, in the
-viewer or from Python. Next: a headless server, so a viewer can pull data that lives on
-another host over SSH (milestone 5). `--version` and
+viewer or from Python. Large images are drawn from a resolution pyramid
+built in the background. `fvoyager-server` runs headless on the host
+where the data is; the viewer connects to it over SSH (File ▸ Connect to
+Server…) and pulls tiles for what is on screen, with histograms,
+profiles and statistics computed on the server (milestone 5; tried
+briefly on a real host). `--version` and
 `--self-test` check that every dependency is wired up.
 
 ## Using it
@@ -506,7 +511,9 @@ proto/        Remote API schema (Protobuf)
 src/core/     fvcore — data model, I/O, processing, API (no Qt Widgets)
 src/ui/       fvui — Qwt canvas and widgets
 src/app/      fvoyager executable
-plugins/      bundled plugins (cut lines, histogram, FFT, tables, overscan), loaded at run time
+src/server/   fvoyager-server, the headless server (no GUI)
+plugins/      bundled plugins (cut lines, histogram, FFT, tables, overscan,
+              SpaceNavigator, CCD regions), loaded at run time
 python/       fvoyager Python client package (+ its tests)
 tests/        ctest tests
 docs/         Design document

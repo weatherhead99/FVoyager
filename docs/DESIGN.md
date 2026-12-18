@@ -9,15 +9,16 @@ editable node graphs.
 Status: milestones 1–4 written (milestone 4 except CURVE), most of the
 HDF5 loader (milestone 9) and the plugin SDK with its first plugins
 (milestone 10: histogram, cut lines, FFT, tables, overscan,
-SpaceNavigator); trimming by regions is in the core. Milestone 5 (the
+SpaceNavigator, CCD regions); trimming by regions is in the core. Milestone 5 (the
 headless server) is under way: the resolution pyramid, with tiles computed
 in the background, pulling geometry and tiles over the remote API
 (`get_geometry`, `get_tiles`, `RemoteTileSource`), and the viewer side
 (File ▸ Connect to Server…, the SSH tunnel, the Servers dock) are written,
 and histograms, line profiles, cut-outs (for the FFT) and ROI statistics
 of a server's target are computed on the server, and `fvoyager-server`
-serves targets and the files under its `--root` directories (not yet tried
-on a remote host). On Windows, commit e277ef0 builds with MSVC
+serves targets and the files under its `--root` directories. The viewer's
+SSH tunnel to a server has been tried briefly on a real host; browsing
+files there has not. On Windows, commit e277ef0 builds with MSVC
 and passes ctest (checked 2026-12-17); large files in the GUI and the
 Python client have not been tried there yet. Open items are listed at the
 end.
@@ -60,7 +61,7 @@ end.
 ```
 
 `fvcore` has no dependency on Qt Widgets so that graph execution, I/O and the
-API server can run headless (tests, batch processing, a future server mode).
+API server can run headless (tests, batch processing, `fvoyager-server`).
 
 ## 3. Data model
 
@@ -202,9 +203,11 @@ fvcore with only instrument-neutral implementations there:
   Most instruments should need only this.
 - *Instrument plugins* (code, `ILayoutProvider`/`IExposureGrouper` in a
   shared library under `plugins/instruments/<name>/`) for anything a
-  description cannot express. Until the plugin loader (milestone 10) exists
-  they are separate static libraries registered by the app at start-up,
-  so moving them to real plugins later changes no code in them.
+  description cannot express. The plugin loader exists (§7), but
+  `PluginHost` has no call for registering layout providers or groupers
+  yet; that comes with milestone 6. Until then such code would be a
+  static library registered by the app at start-up, written so that
+  moving it to a plugin later changes no code in it.
 
 Providers are tried in order of specificity: matching instrument layout →
 DETSEC → grid. The chosen layout is shown in the Layers dock and can be
@@ -332,12 +335,14 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **Regions** (overlays): `fv::Region` (fvcore, no GUI types) is a shape in
   image data coordinates (pixel centres at integers) with name, source,
   description, style and visibility. Rectangles only for now; polygons,
-  circles, lines (cut lines) and points later. Sources: FITS header sections
+  circles and points later (cut lines are the cut-line plugin's own
+  overlay, not Regions). Sources: FITS header sections
   (`fv::io::headerSectionRegions`: every parsable `*SEC` keyword; DATASEC,
   BIASSEC, TRIMSEC on by default, DETSEC/CCDSEC/AMPSEC off and dashed since
-  they are in other frames). Later: interactive ROIs (whose shapes are
-  Regions plus handles and statistics), the remote API and region files
-  (ds9 .reg). Drawn by `RegionOverlayItem` above the image layer; listed in
+  they are in other frames), interactive ROIs (rectangular Regions with
+  source "roi", plus handles and statistics; milestone 4 notes), regions
+  added by plugins (CCD Regions, §7) and ROIs set over the remote API.
+  Later: region files (ds9 .reg). Drawn by `RegionOverlayItem` above the image layer; listed in
   the Regions dock (`RegionList`), which remembers visibility by name across
   HDUs. DETSEC also drives mosaic placement (milestone 3).
   `RegionStyle`: outline colour, `LineStyle` (Default = dashed if
@@ -469,7 +474,8 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   (`plots/navigation` in QSettings).
 - **Bundled plugins** (`plugins/`, `fv_add_plugin()` in
   `cmake/FVPlugins.cmake`, `FV_BUILD_PLUGINS`): *cutline*, *histogram*,
-  *fft* and *table*, written against the SDK only. Measurements live in fvcore
+  *fft*, *table*, *overscan*, *spacenav* and *ccdregions*, written against
+  the SDK only. Measurements live in fvcore
   (`fv/core/Analysis.h`: `frameValues`, `valueHistogram`, `autoBinCount`,
   `lineProfile`; `fv/core/Fourier.h`: `frameRaster` resamples a frame or an
   area of it onto the frame pixel grid, `fft2D`/`fft1D` wrap DIPlib's FFT
@@ -674,7 +680,8 @@ from.
   SSH runs with `BatchMode=yes`, so keys or an agent are needed. A Server
   dock lists its targets and browses its `--root` directories (default:
   home; paths are resolved and must stay inside a root). Several servers
-  at once; a dropped tunnel is reopened and the server's targets come back.
+  at once. Planned: a dropped tunnel is reopened and the server's targets
+  come back (today the dock marks the server "(disconnected)").
 - **Pulling, not copying:** a frame from a server has the full geometry up
   front (layers, `toFrame` transforms, sizes, dtype, headers: `get_geometry`;
   regions: `get_regions`), and pixels on demand:
@@ -691,14 +698,16 @@ from.
     brought forward (levels, tile addressing, downsampling); the local
     canvas draws remote tiles the same way, so big local files only need
     a local tile source in milestone 7.
-  - Whatever needs all the data is computed on the server: histograms and
-    percentiles for levels and auto levels (`get_histogram`), ROI
-    statistics (`get_roi_stats`, as now), cut-line profiles
-    (`get_profile`), and full-resolution pixel values for the cursor
-    readout when the level-0 tile is not cached (`get_pixel`, throttled).
-    Plugins that need full-resolution pixels (FFT, Table, Overscan) pull a
-    capped cut-out of what they use; running them on the server waits for
-    the processing graph.
+  - Whatever needs all the data is computed on the server: histograms
+    (`get_histogram`), ROI and area statistics (`get_area_stats`, which
+    takes the viewer's layer visibility and crops; `get_roi_stats` for
+    ROIs stored on the server), cut-line profiles (`get_profile`), and,
+    planned, full-resolution pixel values for the cursor readout when the
+    level-0 tile is not cached (`get_pixel`, throttled; until then the
+    readout asks the user to zoom in). Plugins that need full-resolution
+    pixels (FFT, Table, Overscan) pull a capped cut-out of what they use
+    (`get_raster`, at most 8 M pixels); running them on the server waits
+    for the processing graph.
   - `target_changed` events invalidate that target's tiles and refetch the
     visible ones; a stream is followed at most every 100 ms (latest wins).
 - **Security** is unchanged: loopback binds, the 0600 connection file with
@@ -784,24 +793,29 @@ v.on("regions_changed", callback)     # events, on a background thread
   DIPlib that means the distro's PyDIP package, if it has one.
 - **QtNodes:** `FetchContent` unless packaged.
 
-### Proposed repository layout
+### Repository layout
 ```
 CMakeLists.txt
 conanfile.py
-cmake/            FindQwt.cmake, helpers
-docs/             DESIGN.md
-proto/            fvoyager.proto
-src/core/         fvcore: document, frame, render, io, graph, api, python, plugin
-src/ui/           fvui: canvas, histogram/LUT, gradient, console, node editor
-src/app/          main window, application entry point
-plugins/          histogram, cutline, ztf-layout, …
-python/fvoyager/  Python client package
-tests/
+cmake/                FindQwt.cmake, FVPlugins.cmake, helpers
+docs/                 DESIGN.md
+proto/fvoyager/v1/    fvoyager.proto (remote API schema)
+src/core/             fvcore: document, frame, pyramid, render, io, remote API
+src/ui/               fvui: canvas, histogram/LUT, gradient, plugin SDK
+src/app/              main window, server connections, application entry point
+src/server/           fvoyager-server (headless, fvcore only)
+plugins/              cutline, histogram, fft, table, overscan, spacenav, ccdregions
+python/src/fvoyager/  Python client package (tests, tools, examples beside it)
+tests/                ctest tests, fvoyager-test-server
 ```
+Planned and not there yet: the processing graph and the embedded Python
+console (fvcore/fvui), a node editor, a `layouts/` directory of JSON
+layout descriptions and instrument plugins (milestone 6).
 
 ## 11. Milestones
 
 1. Build skeleton: CMake + Conan + FindQwt, empty app, CI on Linux and Windows.
+   *(Written; CI in `.github/workflows/ci.yml`.)*
 2. Core model + FITS loading + single-layer canvas with pyqtgraph-style
    histogram/gradient.
 3. Mosaics of one file: Frame/Layer model and multi-layer canvas;
@@ -821,8 +835,14 @@ tests/
    is on screen, with histograms, statistics, profiles and pixel values
    computed on the server. Brings the core of milestone 7's tile pyramid
    forward. Target: a full-resolution ZTF or DEIMOS file on a cluster,
-   browsed interactively from a laptop. *(Started: the core pyramid with
-   `mean` downsampling, and the canvas drawing from it; see the notes.)*
+   browsed interactively from a laptop. *(Mostly written: the pyramid
+   with `mean` downsampling, computed in the background; remote tiles and
+   geometry; the viewer side (Connect to Server, SSH tunnel, Servers dock);
+   histograms, profiles, cut-outs and area statistics on the server;
+   `fvoyager-server` serving targets and `--root` files, one HDU at a time
+   or as a mosaic; the same from the Python client. Left: reopening a
+   dropped tunnel, `get_pixel`, and trying the target data at full scale
+   on a remote host. See the notes.)*
 6. Multi-file mosaics: grouping/placement registry; JSON layout
    descriptions; multi-file Open Mosaic…; instrument plugin directory;
    save/load mosaic definitions. Target: DEIMOS upgrade (8 detectors × 2
@@ -843,7 +863,7 @@ tests/
    remain.)*
 10. Plugin SDK; histogram and cut-line plugins. *(Started early, after
    milestone 4: SDK, loader, cut lines and histogram written, then the
-   FFT, Table, Overscan and SpaceNavigator plugins; see §7. Instrument,
+   FFT, Table, Overscan, SpaceNavigator and CCD Regions plugins; see §7. Instrument,
    layout and processor plugin kinds follow with milestones 6 and 11.)*
 11. Processing graph core + executor; node editor UI. Overscan
    subtraction becomes a node here.
@@ -1055,7 +1075,7 @@ tests/
   coarse tiles delays other requests; moving them to the worker pool is a
   later step.
 - Remote tiles, client: `TileFetcher` is one background thread with its
-  own `RemoteClient` (60 s timeout), shared by all of a server's
+  own `RemoteClient` (the viewer sets a 20 s timeout), shared by all of a server's
   `RemoteTileSource`s, with an LRU cache (256 MB by default). It sends
   batches of up to 16 tiles of one layer and level, most wanted first, and
   calls the source's `onReady` once per batch. A failed request is kept
@@ -1091,7 +1111,7 @@ tests/
   `RemoteClient::freeLocalPort`, ready when `hello()` answers, ≤ 15 s);
   polls events every 200 ms. An updated target refetches its geometry
   (coalesced, 100 ms) and its tiles as they are drawn; a removed one closes
-  its mirror. The fetcher times out after 20 s, and the Servers dock marks
+  its mirror. When the fetcher times out, the Servers dock marks
   a server "(not answering)" until requests work again, or
   "(disconnected)" when ssh exits. Listing and connecting run as a
   `ServerJob` (the window stays responsive; the server shows as
@@ -1163,14 +1183,15 @@ tests/
 ## 12. Open items
 
 - Plugins: export the SDK as a CMake package (`find_package(FVoyager)`) for
-  out-of-tree plugins; cut-line drawing/editing from Python; plugin
-  settings saved between runs.
+  out-of-tree plugins; cut-line drawing/editing from Python; a common
+  way for plugins to save settings between runs (SpaceNavigator and CCD
+  Regions save theirs in QSettings themselves, FFT one option; the
+  others save nothing).
 - Tables: sorting (needs a whole column and a row permutation), row
   filters (expressions), column-vs-column plots, structured NumPy `.npy`
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
-
 - Trimming: from Python (a target's trim steps); saving trimmed data;
   remembering steps between runs.
 - Overscan: pixel-based overscan detection when the header has no
@@ -1182,7 +1203,6 @@ tests/
   remote target, it sends only the averaged spectrum (one segment's size)
   instead of a raster of the whole area (`get_raster`, up to 64 MB), so it
   also lifts the 8 M pixel limit on remote FFTs.
-
 - Headless server: compressing tiles in transit (lz4 or zstd, negotiated
   in Hello; until then `ssh -C`); a disk cache for pyramid levels; starting
   a server from the viewer when none is running; interactive SSH
@@ -1204,11 +1224,10 @@ tests/
   building one.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; non-rectangular ROIs; ship the Python client on PyPI.
-  The SSH tunnel (`connect(ssh=...)`) is untested so far (no SSH server in
-  the development sandbox).
+  The SSH tunnel has been tried briefly against a real host (2026-12-17)
+  and seems to work; it has had no longer use yet.
 - Data-space colour strip beside the data histogram (see §5, pyqtgraph-style
   image view): requested follow-up to the stretched histogram.
-
 - Verify the ConanCenter Qwt recipe builds against the Conan Qt; otherwise
   build Qwt via FetchContent.
 - Bundled Python on Linux: distro builds may prefer the system Python; decide
