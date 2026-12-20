@@ -219,6 +219,13 @@ endif()
 
 find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Embed)
 
+# Make pybind11 use the Python found above. Left to itself, pybind11 2.x
+# runs its own older search (FindPythonLibsNew) from `python3` on PATH,
+# which can be another version than FindPython's (it prefers the newest):
+# with python3 -> 3.13 and 3.14 installed, the build got 3.13's include
+# directory, without Python.h when only 3.14's headers are installed.
+set(PYBIND11_FINDPYTHON ON)
+
 FetchContent_Declare(pybind11
   GIT_REPOSITORY https://github.com/pybind/pybind11.git
   GIT_TAG v2.13.6
