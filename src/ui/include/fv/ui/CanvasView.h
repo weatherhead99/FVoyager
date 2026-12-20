@@ -69,6 +69,18 @@ public:
     /// Shows a rectangle saved with viewRect(); cancels a pending fit.
     void setViewRect(const QRectF& rect);
 
+    /// An axis labelled in world units: world = scale * frame + offset
+    /// (scale non-zero; negative runs the other way), with ticks at round
+    /// world values.
+    struct AxisWorld {
+        double scale = 1.0;
+        double offset = 0.0;
+        QString title;   ///< e.g. "FOCX [mm]"
+    };
+    /// Labels the axes in world units, or in pixels where unset ("x [px]").
+    /// Keeps the view.
+    void setAxesWorld(const std::optional<AxisWorld>& x, const std::optional<AxisWorld>& y);
+
     /// Regions drawn over the image (invisible ones are kept but skipped).
     void setRegions(std::vector<fv::Region> regions);
 

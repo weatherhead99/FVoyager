@@ -1,7 +1,9 @@
 #include "fv/core/World.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
 
 namespace fv {
 
@@ -107,6 +109,66 @@ std::optional<Affine2D> FrameWorld::linearMap() const {
 bool FrameWorld::axisAligned() const {
     const auto map = linearMap();
     return map && map->b == 0.0 && map->c == 0.0 && map->a != 0.0 && map->d != 0.0;
+}
+
+// --- formatting ----------------------------------------------------------------------
+
+std::string formatSexagesimal(double degrees, bool hours, int decimals) {
+    if (!std::isfinite(degrees)) return "nan";
+    decimals = std::clamp(decimals, 0, 6);
+    double v = degrees;
+    if (hours) {
+        v = std::fmod(v, 360.0);
+        if (v < 0.0) v += 360.0;
+        v /= 15.0;
+    }
+    const bool negative = v < 0.0;
+    // Work in whole units of the last digit, so rounding carries into
+    // minutes and degrees/hours.
+    const double unit = std::pow(10.0, decimals);
+    auto total = static_cast<long long>(std::llround(std::abs(v) * 3600.0 * unit));
+    if (hours) total %= static_cast<long long>(24 * 3600 * unit);   // 23:59:59.999 -> 00:00:00.00
+    const auto perSecond = static_cast<long long>(unit);
+    const long long fraction = total % perSecond;
+    long long seconds = total / perSecond;
+    const long long whole = seconds / 3600;
+    const long long minutes = (seconds / 60) % 60;
+    seconds %= 60;
+    char buffer[64];
+    if (decimals > 0)
+        std::snprintf(buffer, sizeof buffer, "%s%02lld:%02lld:%02lld.%0*lld", hours ? "" : (negative ? "-" : "+"), whole,
+                      minutes, seconds, decimals, fraction);
+    else
+        std::snprintf(buffer, sizeof buffer, "%s%02lld:%02lld:%02lld", hours ? "" : (negative ? "-" : "+"), whole,
+                      minutes, seconds);
+    return buffer;
+}
+
+std::string formatWorld(const std::vector<WorldAxisInfo>& axes, std::span<const double> world) {
+    std::string out;
+    for (std::size_t i = 0; i < world.size(); ++i) {
+        const WorldAxisInfo axis = i < axes.size() ? axes[i] : WorldAxisInfo{"axis" + std::to_string(i + 1), ""};
+        std::string upper = axis.name;
+        for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        std::string text;
+        if (upper == "RA") {
+            text = "RA " + formatSexagesimal(world[i], true, 2);
+        } else if (upper == "DEC") {
+            text = "Dec " + formatSexagesimal(world[i], false, 1);
+        } else {
+            char buffer[64];
+            const bool celestialDegrees = axis.unit == "deg" && (upper.size() == 4 && (upper.ends_with("LON") ||
+                                                                                       upper.ends_with("LAT")));
+            if (celestialDegrees)
+                std::snprintf(buffer, sizeof buffer, "%.6f", world[i]);
+            else
+                std::snprintf(buffer, sizeof buffer, "%.7g", world[i]);
+            text = axis.name + " " + buffer + (axis.unit.empty() ? "" : " " + axis.unit);
+        }
+        if (!out.empty()) out += "  ";
+        out += text;
+    }
+    return out;
 }
 
 // --- resolveWorld --------------------------------------------------------------------

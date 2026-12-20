@@ -236,7 +236,15 @@ cannot parse it, `wcsset` fails, or its matrix is singular.
   LGPL-3.0, linked as a shared library.
 
 Order of work: (1) wcslib and `fv::Wcs` (written); (2) `LinearWorld`, the
-order of sources and the frame's map (written); (3) cursor readout and axes;
+order of sources and the frame's map (written); (3) cursor readout and axes
+(written: `ImageView` resolves the world again only when the layers'
+names, headers, placements (turns included), shown pixels or the world
+settings change, emits `worldChanged`, appends `fv::formatWorld` to the
+readout, and hands an axis-aligned map to `CanvasView::setAxesWorld`,
+whose scale engine divides the *world* interval with Qwt's linear engine
+and maps the ticks back, so ticks fall on round world values; View ▸ Axes
+chooses world or pixels, saved as `view/worldAxes`; the readout's tooltip
+gives the source and notes, and notes go to the status bar);
 (4) setting it by hand, from Python and through the remote API; then
 milestone 6, whose profiles place detectors in mm.
 

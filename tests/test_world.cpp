@@ -165,9 +165,31 @@ void testBadHeader() {
     FV_CHECK(w.source() == WorldSource::Profile && w.notes().empty());
 }
 
+void testFormat() {
+    FV_CHECK(formatSexagesimal(150.0, true, 2) == "10:00:00.00");
+    FV_CHECK(formatSexagesimal(-15.0, true, 2) == "23:00:00.00");          // wrapped to 345 deg
+    FV_CHECK(formatSexagesimal(359.99999999, true, 2) == "00:00:00.00");   // rounds over midnight
+    FV_CHECK(formatSexagesimal(2.0 + 3.4 / 3600.0, false, 1) == "+02:00:03.4");
+    FV_CHECK(formatSexagesimal(-(0.5 + 59.96 / 3600.0), false, 1) == "-00:31:00.0");   // carry into minutes
+    FV_CHECK(formatSexagesimal(-89.5, false, 0) == "-89:30:00");
+
+    const std::vector<WorldAxisInfo> sky{{"RA", "deg"}, {"DEC", "deg"}};
+    const double radec[2] = {150.0, 2.0};
+    FV_CHECK(formatWorld(sky, radec) == "RA 10:00:00.00  Dec +02:00:00.0");
+    const std::vector<WorldAxisInfo> gal{{"GLON", "deg"}, {"GLAT", "deg"}};
+    const double lb[2] = {12.5, -0.25};
+    FV_CHECK(formatWorld(gal, lb) == "GLON 12.500000 deg  GLAT -0.250000 deg");
+    const std::vector<WorldAxisInfo> plane{{"FOCX", "mm"}, {"FOCY", "mm"}, {"TIME", "s"}};
+    const double xyt[3] = {0.135, 0.045, 4.0};
+    FV_CHECK(formatWorld(plane, xyt) == "FOCX 0.135 mm  FOCY 0.045 mm  TIME 4 s");
+    const double xy[2] = {1.0, 2.0};
+    FV_CHECK(formatWorld({{"x", ""}}, xy) == "x 1  axis2 2");
+}
+
 } // namespace
 
 int main() {
+    test::run("formatting world coordinates", testFormat);
     test::run("order of sources", testOrder);
     test::run("plain images", testNoHeader);
     test::run("header WCS of a flipped layer", testHeaderFlipped);

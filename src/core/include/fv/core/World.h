@@ -106,6 +106,18 @@ private:
     Affine2D frameToLayer_;   ///< header: frame -> the WCS layer's pixels
 };
 
+/// An angle in degrees as sexagesimal text: hours "hh:mm:ss.ss" (the
+/// angle wrapped to 0-360 and divided by 15) or signed degrees
+/// "+dd:mm:ss.s"; `decimals` digits of seconds, rounding carried up.
+FV_CORE_EXPORT std::string formatSexagesimal(double degrees, bool hours, int decimals);
+
+/// World coordinates for the cursor readout, one "name value" per axis:
+/// RA in hours and Dec in degrees as sexagesimal, other celestial axes
+/// (GLON, ELAT, ...) in decimal degrees, the rest with 7 significant digits
+/// and their unit, e.g. "RA 10:00:01.23  Dec +02:00:03.4" or
+/// "FOCX 0.135 mm  FOCY 0.045 mm".
+FV_CORE_EXPORT std::string formatWorld(const std::vector<WorldAxisInfo>& axes, std::span<const double> world);
+
 /// The frame's world coordinates from `settings` and its layers: set by
 /// hand, else the profile, else the layers' header WCS (description
 /// settings.headerAlt) when every layer with pixels has one and they agree

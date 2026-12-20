@@ -5,6 +5,7 @@
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Pyramid.h"
 #include "fv/core/Render.h"
+#include "fv/core/World.h"
 #include "fv/ui/export.h"
 
 #include <QColor>
@@ -111,6 +112,19 @@ public:
     const fv::DisplaySettings& displaySettings() const { return settings_; }
     CanvasView* canvas() const { return canvas_; }
 
+    /// The frame's world coordinates (docs/DESIGN.md §3), resolved from the
+    /// world settings and the layers as shown (turns included) whenever the
+    /// frame, its placements or the settings change.
+    const fv::FrameWorld& world() const { return world_; }
+    const fv::WorldSettings& worldSettings() const { return worldSettings_; }
+    /// Map set by hand or from a profile, header use and alternate. Emits
+    /// worldChanged if the result changes.
+    void setWorldSettings(const fv::WorldSettings& settings);
+    /// Label the canvas axes in world units when the world map is
+    /// axis-aligned (true, the default), or always in pixels.
+    bool worldAxes() const { return worldAxes_; }
+    void setWorldAxes(bool on);
+
 signals:
     /// Human-readable cursor position and pixel value; empty when the
     /// cursor is not over any layer.
@@ -124,6 +138,8 @@ signals:
     void dataChanged();
     /// The image was redrawn: levels, stretch or colour map may have changed.
     void displayChanged();
+    /// world() changed: another source, map or description.
+    void worldChanged();
 
 private:
     void applyBackground();
@@ -144,6 +160,10 @@ private:
     void scheduleRender();
     void render(bool resetView);
     void describePixel(QPointF position);
+    /// Resolves world_ again if the layers or settings changed since the last
+    /// time; updates the axes and emits worldChanged if it changed.
+    void updateWorld();
+    void applyWorldAxes();
 
     CanvasView* canvas_ = nullptr;
     HistogramLUTWidget* lut_ = nullptr;
@@ -158,6 +178,11 @@ private:
     static std::string turnKey(const fv::Layer& layer, std::size_t index);
 
     fv::Frame frame_;
+    fv::WorldSettings worldSettings_;
+    fv::FrameWorld world_;
+    std::string worldKey_;      // what world_ was resolved from
+    std::string axesKey_;       // what the axes were last set to
+    bool worldAxes_ = true;
     std::map<std::string, fv::Affine2D> turns_;   // linear part, per turnKey
     std::vector<fv::Affine2D> givenToFrame_;      // per layer, before turning
     std::vector<fv::PlaneView> views_;   // one per layer, current plane

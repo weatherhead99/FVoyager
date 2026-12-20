@@ -106,6 +106,9 @@ private:
     void resetPanelLayout();
     void addPanelsMenu(QMenu* view);
     void showSettings();
+    /// The world coordinates' source and notes: pixel readout tooltip and,
+    /// when there is something to say, the status bar.
+    void showWorldStatus();
     void applySettings();
 
     /// Reads and displays an image HDU of the open file. Returns false (after

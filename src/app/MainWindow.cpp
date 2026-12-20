@@ -28,6 +28,7 @@
 #include "fv/ui/plugin/PluginManager.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QButtonGroup>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -52,8 +53,10 @@
 #include <QMenu>
 #include <QMimeData>
 #include <QScopeGuard>
+#include <QSettings>
 #include <QSignalBlocker>
 #include <QStatusBar>
+#include <QStringList>
 #include <QToolBar>
 #include <QStyle>
 
@@ -251,6 +254,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     pixelInfo_ = new QLabel(this);
     statusBar()->addPermanentWidget(pixelInfo_);
     connect(imageView_, &ui::ImageView::pixelInfoChanged, pixelInfo_, &QLabel::setText);
+    connect(imageView_, &ui::ImageView::worldChanged, this, &MainWindow::showWorldStatus);
 
     settings_ = AppSettings::load();
     applySettings();
@@ -496,6 +500,24 @@ void MainWindow::createMenus() {
     orientation->addAction(tr("Re&set Orientation"), this, [this] {
         imageView_->resetOrientation(orientationTargets());
         refreshRegions();
+    });
+    QMenu* axes = view->addMenu(tr("&Axes"));
+    axes->setToolTipsVisible(true);
+    auto* axesGroup = new QActionGroup(axes);
+    QAction* worldAxes = axes->addAction(tr("&World Coordinates"));
+    worldAxes->setToolTip(tr("Label the axes in world units (e.g. mm) when the world coordinates run along them;\n"
+                             "otherwise, and for sky coordinates, they stay in pixels"));
+    QAction* pixelAxes = axes->addAction(tr("&Pixels"));
+    for (QAction* a : {worldAxes, pixelAxes}) {
+        a->setCheckable(true);
+        axesGroup->addAction(a);
+    }
+    const bool world = QSettings().value(QStringLiteral("view/worldAxes"), true).toBool();
+    (world ? worldAxes : pixelAxes)->setChecked(true);
+    imageView_->setWorldAxes(world);
+    connect(worldAxes, &QAction::toggled, this, [this](bool on) {
+        imageView_->setWorldAxes(on);
+        QSettings().setValue(QStringLiteral("view/worldAxes"), on);
     });
     addPanelsMenu(view);
     view->addSeparator();
@@ -887,6 +909,25 @@ void MainWindow::dropEvent(QDropEvent* event) {
             break;   // one file per window for now; multi-file mosaics in milestone 6
         }
     }
+}
+
+void MainWindow::showWorldStatus() {
+    const fv::FrameWorld& world = imageView_->world();
+    QStringList notes;
+    for (const std::string& n : world.notes()) notes << QString::fromStdString(n);
+    QString tip;
+    if (!world.empty()) tip = tr("World coordinates: %1").arg(QString::fromStdString(world.description()));
+    if (!notes.isEmpty()) tip += (tip.isEmpty() ? QString() : QStringLiteral("\n")) + notes.join(QStringLiteral("\n"));
+    pixelInfo_->setToolTip(tip);
+    // Say so only when there is something to say: plain images stay quiet.
+    if (!notes.isEmpty())
+        statusBar()->showMessage(world.empty() ? tr("No world coordinates: %1").arg(notes.join(QStringLiteral("; ")))
+                                               : tr("World coordinates from %1 (%2)")
+                                                     .arg(QString::fromStdString(world.description()),
+                                                          notes.join(QStringLiteral("; "))),
+                                 15000);
+    else if (!world.empty())
+        statusBar()->showMessage(tr("World coordinates from %1").arg(QString::fromStdString(world.description())), 8000);
 }
 
 void MainWindow::showSettings() {

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 namespace fv::ui {
@@ -225,6 +226,7 @@ void ImageView::orientLayers(const std::vector<std::size_t>& layers, fv::Orienta
         changed = true;
     }
     if (!changed) return;
+    updateWorld();
     render(/*resetView=*/false);
     emit dataChanged();
 }
@@ -239,6 +241,7 @@ void ImageView::resetOrientation(const std::vector<std::size_t>& layers) {
         changed = true;
     }
     if (!changed) return;
+    updateWorld();
     render(/*resetView=*/false);
     emit dataChanged();
 }
@@ -251,6 +254,7 @@ fv::Affine2D ImageView::layerTurn(std::size_t layer) const {
 void ImageView::setFrame(fv::Frame frame, bool resetView) {
     applyTurns(frame, /*update=*/false);
     frame_ = std::move(frame);
+    updateWorld();
     plane_ = 0;
     views_.clear();
     pyramids_.clear();
@@ -281,6 +285,7 @@ void ImageView::updateFrame(fv::Frame frame, bool resetLevels) {
     }
     applyTurns(frame, /*update=*/true);
     frame_ = std::move(frame);
+    updateWorld();
     const std::size_t planes = frame_.planeCount();
     if (plane_ >= planes) plane_ = 0;
     {
@@ -577,6 +582,90 @@ void ImageView::render(bool resetView) {
     emit displayChanged();
 }
 
+// --- world coordinates ----------------------------------------------------------------
+
+namespace {
+
+std::string worldKey(const fv::Frame& frame, const fv::WorldSettings& s) {
+    std::string key;
+    const auto number = [&key](double v) {
+        char buffer[32];
+        std::snprintf(buffer, sizeof buffer, "%.17g,", v);
+        key += buffer;
+    };
+    const auto linear = [&](const std::optional<fv::LinearWorld>& w) {
+        if (!w) {
+            key += "-;";
+            return;
+        }
+        for (double v : {w->scaleX, w->offsetX, w->scaleY, w->offsetY}) number(v);
+        key += w->unit + "," + w->nameX + "," + w->nameY + ";";
+    };
+    linear(s.manual);
+    linear(s.profile);
+    key += s.useHeader ? "h" : "-";
+    key += s.headerAlt;
+    key += "|";
+    for (const fv::WorldLayer& l : fv::worldLayers(frame)) {
+        key += l.name + "@";
+        char buffer[48];
+        std::snprintf(buffer, sizeof buffer, "%p:%zu:", static_cast<const void*>(l.header), l.header ? l.header->size() : 0);
+        key += buffer;
+        for (double v : {l.toFrame.a, l.toFrame.b, l.toFrame.c, l.toFrame.d, l.toFrame.tx, l.toFrame.ty}) number(v);
+        for (long long v : {l.pixels.x0, l.pixels.x1, l.pixels.y0, l.pixels.y1}) key += std::to_string(v) + ",";
+        key += ";";
+    }
+    return key;
+}
+
+} // namespace
+
+void ImageView::setWorldSettings(const fv::WorldSettings& settings) {
+    worldSettings_ = settings;
+    updateWorld();
+}
+
+void ImageView::setWorldAxes(bool on) {
+    if (worldAxes_ == on) return;
+    worldAxes_ = on;
+    applyWorldAxes();
+}
+
+void ImageView::updateWorld() {
+    std::string key = worldKey(frame_, worldSettings_);
+    if (key == worldKey_) return;
+    worldKey_ = std::move(key);
+    const std::vector<fv::WorldLayer> layers = fv::worldLayers(frame_);
+    world_ = fv::resolveWorld(layers, worldSettings_);
+    applyWorldAxes();
+    emit worldChanged();
+}
+
+void ImageView::applyWorldAxes() {
+    std::optional<CanvasView::AxisWorld> x, y;
+    if (worldAxes_ && world_.axisAligned()) {
+        const fv::Affine2D map = *world_.linearMap();
+        const std::vector<fv::WorldAxisInfo> axes = world_.axes();
+        const auto title = [&axes](std::size_t i) {
+            const fv::WorldAxisInfo& a = axes[i];
+            return a.unit.empty() ? QString::fromStdString(a.name)
+                                  : QStringLiteral("%1 [%2]").arg(QString::fromStdString(a.name), QString::fromStdString(a.unit));
+        };
+        if (axes.size() >= 2) {
+            x = CanvasView::AxisWorld{map.a, map.tx, title(0)};
+            y = CanvasView::AxisWorld{map.d, map.ty, title(1)};
+        }
+    }
+    const auto describe = [](const std::optional<CanvasView::AxisWorld>& a) {
+        return a ? QStringLiteral("%1,%2,%3;").arg(a->scale, 0, 'g', 17).arg(a->offset, 0, 'g', 17).arg(a->title)
+                 : QStringLiteral("px;");
+    };
+    const std::string key = (describe(x) + describe(y)).toStdString();
+    if (key == axesKey_) return;
+    axesKey_ = key;
+    canvas_->setAxesWorld(x, y);
+}
+
 void ImageView::describePixel(QPointF position) {
     const auto hit = frame_.hitTest(position.x(), position.y());
     if (!hit || hit->layer >= views_.size()) {
@@ -600,6 +689,8 @@ void ImageView::describePixel(QPointF position) {
                        .arg(x + 1)
                        .arg(y + 1)
                        .arg(valueText);
+    if (const auto world = world_.toWorld(position.x(), position.y(), plane_))
+        text += QStringLiteral("   ") + QString::fromStdString(fv::formatWorld(world_.axes(), *world));
     if (frame_.layers().size() > 1) {
         const fv::Layer& layer = frame_.layers()[hit->layer];
         const std::string where = layer.remote && !layer.document ? std::string() : layer.source.displayName();

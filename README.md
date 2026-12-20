@@ -79,6 +79,16 @@ fvoyager --list-plugins                        # which plugins load (and why not
   with it, and the cursor readout still gives the layer's own pixels. The
   turns are kept per layer name for the session — other HDUs of the same
   layout and updates of a target keep them — until *Reset Orientation*.
+- **World coordinates:** a FITS header's WCS (read with wcslib, if
+  FVoyager was built with it) adds world coordinates to the cursor
+  readout: RA and Dec as sexagesimal, other axes with their units (e.g.
+  `FOCX 0.135 mm`). A mosaic uses its layers' WCS only when they all have
+  one and agree to half a pixel. When the world coordinates run along the
+  axes (a linear WCS such as a focal plane in mm), the axes are labelled
+  in world units; View ▸ Axes ▸ *Pixels* keeps them in pixels. A bad or
+  inconsistent WCS is named in the status bar, and the readout's tooltip
+  says where the world coordinates came from. Setting them by hand and
+  from instrument profiles comes next.
 - **Panels:** docks on the left are tabbed along the edge, and those at
   the bottom (header, ROIs and plugin panels) below the image. Click the
   current tab of a dock area to fold the whole area down to its tabs and

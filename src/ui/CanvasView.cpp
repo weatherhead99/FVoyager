@@ -7,6 +7,7 @@
 #include "fv/core/Roi.h"
 
 #include <QKeyEvent>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QResizeEvent>
 #include <QTimer>
@@ -17,6 +18,8 @@
 #include <qwt_plot_panner.h>
 #include <qwt_plot_textlabel.h>
 #include <qwt_scale_div.h>
+#include <qwt_scale_draw.h>
+#include <qwt_scale_engine.h>
 #include <qwt_text.h>
 
 #include <algorithm>
@@ -342,6 +345,67 @@ void CanvasView::setViewRect(const QRectF& rect) {
     if (!rect.isValid()) return;
     fitPending_ = false;
     setView(rect.left(), rect.right(), rect.top(), rect.bottom());
+}
+
+namespace {
+
+/// Divides a frame-coordinate axis at round world values: the linear
+/// engine divides the world interval, and the ticks are mapped back.
+class WorldScaleEngine final : public QwtLinearScaleEngine {
+public:
+    WorldScaleEngine(double scale, double offset) : scale_(scale), offset_(offset) {}
+
+    QwtScaleDiv divideScale(double x1, double x2, int maxMajorSteps, int maxMinorSteps,
+                            double stepSize = 0.0) const override {
+        double w1 = scale_ * x1 + offset_, w2 = scale_ * x2 + offset_;
+        if (w1 > w2) std::swap(w1, w2);
+        const QwtScaleDiv world = QwtLinearScaleEngine::divideScale(w1, w2, maxMajorSteps, maxMinorSteps,
+                                                                    stepSize * std::abs(scale_));
+        QList<double> ticks[QwtScaleDiv::NTickTypes];
+        for (int type = 0; type < QwtScaleDiv::NTickTypes; ++type) {
+            for (double w : world.ticks(type)) ticks[type].append((w - offset_) / scale_);
+            std::sort(ticks[type].begin(), ticks[type].end());
+        }
+        return QwtScaleDiv(x1, x2, ticks);
+    }
+
+private:
+    double scale_, offset_;
+};
+
+/// Labels frame-coordinate ticks with their world values.
+class WorldScaleDraw final : public QwtScaleDraw {
+public:
+    WorldScaleDraw(double scale, double offset) : scale_(scale), offset_(offset) {}
+
+    QwtText label(double value) const override {
+        double w = scale_ * value + offset_;
+        if (std::abs(w) < 1e-9 * std::abs(scale_)) w = 0.0;   // round-trip noise at a zero tick
+        return QwtText(QLocale().toString(w, 'g', 10));
+    }
+
+private:
+    double scale_, offset_;
+};
+
+} // namespace
+
+void CanvasView::setAxesWorld(const std::optional<AxisWorld>& x, const std::optional<AxisWorld>& y) {
+    const QRectF view = viewRect();
+    const auto apply = [this](QwtAxisId axis, const std::optional<AxisWorld>& world, const QString& pixels) {
+        if (world && world->scale != 0.0 && std::isfinite(world->scale) && std::isfinite(world->offset)) {
+            setAxisScaleEngine(axis, new WorldScaleEngine(world->scale, world->offset));
+            setAxisScaleDraw(axis, new WorldScaleDraw(world->scale, world->offset));
+            setAxisTitle(axis, world->title);
+        } else {
+            setAxisScaleEngine(axis, new QwtLinearScaleEngine);
+            setAxisScaleDraw(axis, new QwtScaleDraw);
+            setAxisTitle(axis, pixels);
+        }
+    };
+    apply(QwtAxis::XBottom, x, tr("x [px]"));
+    apply(QwtAxis::YLeft, y, tr("y [px]"));
+    setView(view.left(), view.right(), view.top(), view.bottom());   // re-divide with the new engines
 }
 
 void CanvasView::setView(double xMin, double xMax, double yMin, double yMax, bool deferred) {
