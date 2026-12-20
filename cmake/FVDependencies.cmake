@@ -152,6 +152,37 @@ endif()
 fv_dependency_target(cfitsio CANDIDATES
   ${_fv_cfitsio_config_targets} PkgConfig::CFITSIO_PC fv_cfitsio_plain)
 
+# --- wcslib (optional) -------------------------------------------------------
+# World coordinates from FITS headers (docs/DESIGN.md §3). FV_WCSLIB: AUTO
+# (use it if found), ON (fail without it), OFF (never). Without it,
+# FV_HAVE_WCSLIB is off and headers give no WCS.
+
+set(FV_WCSLIB AUTO CACHE STRING "Use wcslib for FITS header WCS: AUTO, ON or OFF")
+set_property(CACHE FV_WCSLIB PROPERTY STRINGS AUTO ON OFF)
+set(FV_HAVE_WCSLIB OFF)
+if(NOT FV_WCSLIB STREQUAL "OFF")
+  set(_fv_wcslib_config_targets wcslib::wcslib wcslib::wcs wcslib)
+  find_package(wcslib CONFIG QUIET)
+  fv_any_target(_fv_have_wcslib ${_fv_wcslib_config_targets})
+  if(NOT _fv_have_wcslib AND PkgConfig_FOUND)
+    pkg_check_modules(WCSLIB_PC QUIET IMPORTED_TARGET wcslib)
+  endif()
+  if(NOT _fv_have_wcslib AND NOT TARGET PkgConfig::WCSLIB_PC)
+    fv_find_plain_library(fv_wcslib_plain HEADER wcslib/wcs.h NAMES wcs wcslib)
+  endif()
+  fv_any_target(_fv_found_wcslib ${_fv_wcslib_config_targets} PkgConfig::WCSLIB_PC fv_wcslib_plain)
+  if(_fv_found_wcslib)
+    fv_dependency_target(wcslib CANDIDATES
+      ${_fv_wcslib_config_targets} PkgConfig::WCSLIB_PC fv_wcslib_plain)
+    set(FV_HAVE_WCSLIB ON)
+  elseif(FV_WCSLIB STREQUAL "ON")
+    message(FATAL_ERROR "FVoyager: FV_WCSLIB=ON but wcslib was not found. Install wcslib-devel "
+                        "(openSUSE/Fedora) or wcslib-dev (Debian/Ubuntu), or set FV_WCSLIB=AUTO.")
+  else()
+    message(STATUS "FVoyager: wcslib not found; FITS headers will give no world coordinates")
+  endif()
+endif()
+
 # --- HDF5 (C and C++ APIs) ---------------------------------------------------
 
 find_package(HDF5 REQUIRED COMPONENTS C CXX)

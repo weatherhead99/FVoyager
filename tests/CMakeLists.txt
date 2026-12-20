@@ -59,6 +59,11 @@ add_executable(test_npy test_npy.cpp testing.h)
 target_link_libraries(test_npy PRIVATE fv::core fv::warnings)
 add_test(NAME core.npy COMMAND test_npy)
 
+# World coordinates from FITS headers (wcslib; without it, only the refusals).
+add_executable(test_wcs test_wcs.cpp testing.h)
+target_link_libraries(test_wcs PRIVATE fv::core fv::warnings)
+add_test(NAME core.wcs COMMAND test_wcs)
+
 # Archon GUI .raw frames; writes its own test files byte by byte.
 add_executable(test_archon_raw test_archon_raw.cpp testing.h)
 target_link_libraries(test_archon_raw PRIVATE fv::core fv::warnings)

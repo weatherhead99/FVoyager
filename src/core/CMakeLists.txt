@@ -18,6 +18,7 @@ add_library(fvcore SHARED
   include/fv/core/Roi.h
   include/fv/core/Table.h
   include/fv/core/Trim.h
+  include/fv/core/Wcs.h
   include/fv/core/Analysis.h
   include/fv/core/Fourier.h
   include/fv/core/FrameServer.h
@@ -52,6 +53,7 @@ add_library(fvcore SHARED
   Roi.cpp
   Table.cpp
   Trim.cpp
+  Wcs.cpp
   Analysis.cpp
   Fourier.cpp
   Overscan.cpp
@@ -96,6 +98,10 @@ target_link_libraries(fvcore
     fv::hdf5
     fv::cppzmq
     fv::python_embed)
+if(FV_HAVE_WCSLIB)
+  target_link_libraries(fvcore PRIVATE fv::wcslib)
+  target_compile_definitions(fvcore PRIVATE FV_HAVE_WCSLIB=1)
+endif()
 
 # Hidden by default, as on Windows: a missing FV_CORE_EXPORT then fails the
 # Linux build too, instead of only surfacing on Windows.

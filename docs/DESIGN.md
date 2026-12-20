@@ -178,6 +178,58 @@ API server can run headless (tests, batch processing, `fvoyager-server`).
 - Cursor picking: frame coordinates → topmost visible layer → detector pixel
   coordinates → value. Cut lines and ROIs may cross layers.
 
+### World coordinates
+Frame coordinates stay in *reference pixels*: ROIs snap to pixel edges, cut
+lines sample one point per frame unit and layer turns keep pixel centres on
+whole coordinates, so the canvas itself never switches to mm or degrees.
+World coordinates are a map on top of the frame, from one of these
+sources, the first that works winning:
+
+1. **Set by hand**: View ▸ World Coordinates…, or Python
+   (`show(..., world=...)`, `target.set_world(...)`).
+2. **Instrument profile** (milestone 6): detector slots in mm and each
+   detector's pixel pitch. A profile can also ignore a file's header WCS
+   or pick one of its alternates (`A`–`Z`).
+3. **Header WCS**, read with wcslib.
+4. None: pixels only.
+
+A source that fails falls through to the next, with the reason shown in
+the header panel and the status bar: a header WCS is *bad* when wcslib
+cannot parse it, `wcsset` fails, or its matrix is singular.
+
+- **Per layer:** `fv::Wcs` (`fv/core/Wcs.h`) wraps a wcslib `wcsprm`. It is
+  built from a `Metadata` header (local FITS, decompressed tile headers and
+  remote layers alike): the records are written back as 80-character
+  cards, values that read as numbers or `T`/`F` as they are and the rest
+  quoted, and handed to `wcspih`; `wcsfix` translates non-standard units;
+  `wcsset` checks the result. Each alternate is its own `Wcs`. Pixel
+  coordinates are FVoyager's (0-based, pixel (0, 0) is FITS (1, 1)); extra
+  pixel axes of a cube take the plane. Sky projections and distortions
+  work as wcslib supports them. Formats without a FITS header (HDF5,
+  `.npy`, `.raw`) never have a header WCS.
+- **Per frame:** an optional world map of frame coordinates. A single
+  image takes its layer's WCS through the placement; a mosaic takes the
+  profile's or a hand-set map (focal-plane mm), or the layers' own WCS when
+  they agree (checked at their corners; a mismatch is reported).
+  `LinearWorld` (scale and offset per axis, a unit and axis names) is what
+  profiles and manual settings produce.
+- **Display:** the cursor readout shows world coordinates whenever there
+  are any (sky coordinates as sexagesimal RA/Dec). The axes are labelled
+  in world units only when the frame's map is linear and axis-aligned (a
+  focal plane in mm); otherwise they stay in pixels (a curved coordinate
+  grid is later).
+- **Remote:** `TargetInfo` says where the world map came from; a header WCS
+  travels as its header cards, so the viewer runs wcslib itself. Regions
+  and ROIs stay in frame pixels.
+- **Dependency:** wcslib is optional at build time (`FV_HAVE_WCSLIB`);
+  without it headers give no WCS and only hand-set or profile maps work.
+  LGPL-3.0, linked as a shared library.
+
+Order of work: (1) wcslib and `fv::Wcs` (written); (2) `LinearWorld`, the
+order of sources and the frame's map; (3) cursor readout and axes;
+(4) setting it by hand, from Python and through the remote API; then
+milestone 6, whose profiles place detectors in mm.
+
 ### Mosaics: many files × many HDUs
 Mosaics routinely span several files, each with several HDUs (DEIMOS
 upgrade: 8 detectors × 2 outputs; LSST: 16 amplifier HDUs per CCD file,
@@ -962,6 +1014,11 @@ v.on("regions_changed", callback)     # events, on a background thread
   PyDIP must be built against the same DIPlib as the app: with a distro
   DIPlib that means the distro's PyDIP package, if it has one.
 - **QtNodes:** `FetchContent` unless packaged.
+- **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
+  found through pkg-config); on Windows a Conan recipe if ConanCenter has
+  one, else a CMake build of its C library (its releases include the
+  generated parser sources). Without it `FV_HAVE_WCSLIB` is off and FITS
+  headers give no world coordinates.
 
 ### Repository layout
 ```
@@ -1013,6 +1070,9 @@ layout descriptions and instrument plugins (milestone 6).
    or as a mosaic; the same from the Python client. Left: reopening a
    dropped tunnel, `get_pixel`, and trying the target data at full scale
    on a remote host. See the notes.)*
+   *Next, before milestone 6:* world coordinates (§3): header WCS through
+   wcslib, a linear map from a profile or set by hand, shown in the cursor
+   readout and on the axes.
 6. Multi-file mosaics: grouping/placement registry; JSON layout
    descriptions; multi-file Open Mosaic…; instrument plugin directory;
    save/load mosaic definitions. Target: DEIMOS upgrade (8 detectors × 2
