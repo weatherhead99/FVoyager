@@ -590,6 +590,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 return false;
             }
             // Tables only (a catalogue): the HDU list and header; plugins show the table.
+            imageView_->forgetOrientation();   // flips belong to what was shown before
             file_ = std::move(file);
             showingFile_ = true;
             fileView_ = {};
@@ -616,6 +617,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 displayedHdu_ = hdu;
                 const bool wasShowingFile = showingFile_;
                 showingFile_ = true;   // showMosaic() acts on the shown file
+                imageView_->forgetOrientation();   // flips belong to what was shown before
                 if (showMosaic()) {
                     fileView_ = {};
                     filePythonName_.clear();
@@ -638,6 +640,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         }
         auto document = file->readImage(hdu);   // read before replacing the current file
 
+        imageView_->forgetOrientation();   // flips belong to what was shown before
         file_ = std::move(file);
         showingFile_ = true;
         fileView_ = {};
@@ -1082,6 +1085,7 @@ void MainWindow::closeFile() {
     hduList_->clearHdus();
     hduDock_->hide();
     if (wasShown) {
+        imageView_->forgetOrientation();   // the file's flips go with it
         const auto& targets = remote_->store().all();
         if (!targets.empty()) {
             remote_->displayTarget(QString::fromStdString(targets.back().name));

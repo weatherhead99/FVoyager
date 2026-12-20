@@ -320,8 +320,10 @@ switched by the user.
   layer name and applies them to every frame it is given (`setFrame`,
   `updateFrame`; a frame handed back as shown, e.g. with new crops, is not
   turned twice), so other HDUs of a layout and target updates keep them
-  until Reset Orientation. `layerTurn(i)` maps the given placement to the
-  shown one; `MainWindow::refreshRegions` maps header sections of a layer
+  until Reset Orientation. Opening a file, or closing the file on screen,
+  forgets them (`forgetOrientation`), so one file's flips never land on
+  the next file's layers of the same name. `layerTurn(i)` maps the given
+  placement to the shown one; `MainWindow::refreshRegions` maps header sections of a layer
   through it (ROIs and client regions stay; plugin regions are computed
   from the turned frame). The turns live in the window only: targets and
   the remote API keep the placements they were given.

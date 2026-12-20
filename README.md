@@ -77,8 +77,9 @@ fvoyager --list-plugins                        # which plugins load (and why not
   *Flip Horizontally*, *Flip Vertically* or *Rotate 90° Left/Right*. A layer
   turns about the lower-left corner of its box; its header sections go
   with it, and the cursor readout still gives the layer's own pixels. The
-  turns are kept per layer name for the session — other HDUs of the same
-  layout and updates of a target keep them — until *Reset Orientation*.
+  turns are kept per layer name — other HDUs of the same layout and
+  updates of a target keep them — until *Reset Orientation*, or until a
+  file is opened or the shown file is closed.
 - **World coordinates:** a FITS header's WCS (read with wcslib, if
   FVoyager was built with it) adds world coordinates to the cursor
   readout: RA and Dec as sexagesimal, other axes with their units (e.g.

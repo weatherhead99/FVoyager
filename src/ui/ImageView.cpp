@@ -231,6 +231,10 @@ void ImageView::orientLayers(const std::vector<std::size_t>& layers, fv::Orienta
     emit dataChanged();
 }
 
+void ImageView::forgetOrientation() {
+    turns_.clear();
+}
+
 void ImageView::resetOrientation(const std::vector<std::size_t>& layers) {
     bool changed = false;
     for (std::size_t i : layers) {

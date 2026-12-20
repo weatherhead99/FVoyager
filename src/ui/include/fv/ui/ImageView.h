@@ -85,11 +85,16 @@ public:
 
     /// Turns layers on the canvas (flips, quarter turns; fv::orientLayer).
     /// The turns are kept per layer name and applied to every frame shown
-    /// later (other HDUs of a mosaic, updates of a target) until reset.
+    /// later (other HDUs of a mosaic, updates of a target) until reset or
+    /// forgotten (forgetOrientation).
     /// Emits dataChanged.
     void orientLayers(const std::vector<std::size_t>& layers, fv::Orientation step);
     /// Undoes the turns of these layers.
     void resetOrientation(const std::vector<std::size_t>& layers);
+    /// Forgets every kept turn, so frames shown from now on keep the
+    /// placement they are given. The frame on screen stays as it is. For
+    /// when the view moves on to other data (a file opened or closed).
+    void forgetOrientation();
     /// The map from layer `layer`'s placement as given (setFrame,
     /// updateFrame) to the one shown; identity if it is not turned. Things
     /// placed with the given placement (header regions) map through it.
