@@ -92,7 +92,16 @@ API server can run headless (tests, batch processing, `fvoyager-server`).
   signature (at 0 or after a user block, so MATLAB v7.3 MAT-files too),
   else `FitsFile` (CFITSIO also handles gzip-compressed FITS, so it is the
   fallback). Older MAT-files are recognised by their text header and
-  refused with a hint to re-save with `-v7.3`.
+  refused with a hint to re-save with `-v7.3`. Archon GUI `.raw` frames
+  have no magic bytes, so the extension decides: any `.raw` goes to
+  `ArchonRawFile` (before FITS), which reads W and H from the name
+  (`name_WxH_N.raw`, `_N` optional), takes 16 or 32 bits from the file size
+  (W × H × 2 or × 4; anything else is refused with both sizes) and reads
+  the buffer unflipped as uint16/uint32, little-endian: row 0 is the
+  buffer's first line, FITS row 1 of the GUI's own FITS files, so the
+  Archon plugin splits either the same way. The header shown is made up
+  from the name. A `.raw` whose name has no size (the raw ADC captures,
+  `*_raw.raw`) is refused with a message rather than passed to CFITSIO.
 - `NpyFile` parses the `.npy` header itself (versions 1–3) and decodes
   the data with the remote API's `ArrayCodec`, so dtype handling, byte
   swapping, Fortran order and orientation are shared with `fv.show()`;
@@ -676,8 +685,9 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   single frame of the configuration's size, which trims like any region. Settings and
   the last configuration text persist in QSettings (`plugins/archon`).
   Python: `call_plugin("archon", "get"|"set"|"split")` → `Viewer.archon`,
-  `archon_split`. Not yet: the Archon's raw sample format, and the
-  DAQ-side files where taps are already separate HDUs.
+  `archon_split`. The GUI's `.raw` frames open through `ArchonRawFile`
+  (§3) and split like its FITS files. Not yet: the raw ADC captures, and
+  the DAQ-side files where taps are already separate HDUs.
 - **Planned: Image Math** (not started). Quick arithmetic on images already
   open, without Python: the user types a numpy-like expression over
   operands (other targets or layers) and gets a new target, e.g. `A**2`,
@@ -1360,11 +1370,7 @@ layout descriptions and instrument plugins (milestone 6).
   remembering steps between runs.
 - Layer orientation: from Python and in the remote API (today the turns
   live in the window only); remembering them between runs.
-- Archon: the GUI's `.raw` frames — checked on sample files: the same
-  pixels and row order as its FITS files, little-endian unsigned (16-bit,
-  or 32-bit HDR words), no header; the size is only in the file name
-  (`name_WxH_N.raw`) and the bit depth follows from the file size — and
-  its raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
+- Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
   sections; files from the downstream DAQ (taps as separate HDUs, HDR
   already float32).

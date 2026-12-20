@@ -961,7 +961,7 @@ class Viewer:
         return HduList(h.path, [HduInfo._from_pb(x) for x in h.hdus], [int(i) for i in h.mosaic])
 
     def open_file(self, path: Union[str, Path], name: str = "", hdu: Optional[int] = None) -> "Target":
-        """Opens a file on the server (FITS, HDF5, MAT, .npy) as a target,
+        """Opens a file on the server (FITS, HDF5, MAT, .npy, Archon .raw) as a target,
         named `name` (default: the file's name); opening it again reloads
         it. `hdu`: that entry (see list_hdus()); None: all image HDUs as one
         frame if there are several (by DETSEC, else a grid), else the

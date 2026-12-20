@@ -59,6 +59,11 @@ add_executable(test_npy test_npy.cpp testing.h)
 target_link_libraries(test_npy PRIVATE fv::core fv::warnings)
 add_test(NAME core.npy COMMAND test_npy)
 
+# Archon GUI .raw frames; writes its own test files byte by byte.
+add_executable(test_archon_raw test_archon_raw.cpp testing.h)
+target_link_libraries(test_archon_raw PRIVATE fv::core fv::warnings)
+add_test(NAME core.archon_raw COMMAND test_archon_raw)
+
 # HDF5 and MATLAB v7.3 reading; writes its own test files with HDF5.
 add_executable(test_hdf5 test_hdf5.cpp testing.h)
 target_link_libraries(test_hdf5 PRIVATE fv::core fv::hdf5 fv::warnings)

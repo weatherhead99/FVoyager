@@ -24,6 +24,7 @@ add_library(fvcore SHARED
   include/fv/core/Overscan.h
   include/fv/core/Pyramid.h
   include/fv/core/TileSource.h
+  include/fv/core/io/ArchonRawFile.h
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
@@ -55,6 +56,7 @@ add_library(fvcore SHARED
   Fourier.cpp
   Overscan.cpp
   Pyramid.cpp
+  io/ArchonRawFile.cpp
   io/FitsCommon.h
   io/FitsFile.cpp
   io/FitsTable.cpp

@@ -1,5 +1,6 @@
 #include "fv/core/io/ImageFile.h"
 
+#include "fv/core/io/ArchonRawFile.h"
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/Hdf5File.h"
 #include "fv/core/io/NpyFile.h"
@@ -38,6 +39,9 @@ std::unique_ptr<ImageFile> openImageFile(const std::string& path) {
                         "\"). FVoyager reads MAT-files saved in the -v7.3 format; in MATLAB: "
                         "save('file.mat', 'A', '-v7.3').");
     }
+    // Archon GUI frames have no header, so the name decides: a .raw file is
+    // one of them or nothing we read (open() says why).
+    if (ArchonRawFile::hasRawExtension(path)) return std::make_unique<ArchonRawFile>(ArchonRawFile::open(path));
     // FITS last: CFITSIO also opens gzip-compressed and remote files, so it
     // is the fallback rather than something to sniff for.
     return std::make_unique<FitsFile>(FitsFile::open(path));

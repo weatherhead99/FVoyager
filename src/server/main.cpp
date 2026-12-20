@@ -34,8 +34,8 @@ extern "C" void onSignal(int) { stopRequested = 1; }
 void usage(std::ostream& out, const char* argv0) {
     out << "usage: " << argv0 << " [--name NAME] [--root DIR]... [--runtime-dir DIR]\n"
         << "\n"
-        << "Serves targets shown by scripts on this host, and the FITS, HDF5, MAT and\n"
-        << ".npy files under the roots (default: your home directory), to viewers\n"
+        << "Serves targets shown by scripts on this host, and the FITS, HDF5, MAT, .npy\n"
+        << "and Archon .raw files under the roots (default: your home directory), to viewers\n"
         << "connecting over SSH (File > Connect to Server...). Stop it with Ctrl+C or\n"
         << "SIGTERM.\n"
         << "\n"

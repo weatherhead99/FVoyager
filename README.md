@@ -6,7 +6,8 @@ Qwt and DIPlib. See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 Status: milestones 1–4 (up to the Python client), plus plugins; milestone 5
 (the headless server) mostly written. FVoyager opens FITS images
 (including multi-extension, gzip- and tile-compressed files and cubes),
-HDF5 files, MATLAB v7.3 MAT-files and NumPy `.npy` arrays,
+HDF5 files, MATLAB v7.3 MAT-files, NumPy `.npy` arrays and Archon GUI
+`.raw` frames,
 shows a file's HDUs side by side as a mosaic, and displays them with a
 pyqtgraph-style histogram and colour-map panel. Python scripts and Jupyter
 notebooks can show numpy arrays in a running viewer and read data and
@@ -33,7 +34,10 @@ fvoyager --list-plugins                        # which plugins load (and why not
   `fv.show(a)`: the last axis is x, row 0 is at the bottom
   (`origin="lower"`), and further axes are planes. Any plain dtype works
   (bool, integers, float32/64, complex; either byte order, C or Fortran
-  order); the header panel shows the dtype and shape.
+  order); the header panel shows the dtype and shape. Archon GUI `.raw`
+  frames (`name_WxH_N.raw`: no header, the size only in the name) open
+  as uint16, or uint32 for HDR frames, oriented like the GUI's FITS files,
+  so the Archon plugin splits them the same way.
 - **HDF5 and MATLAB:** every dataset of an HDF5 file is listed in the
   **HDUs** panel by its path (`/entry/data`); numeric ones are images
   (oriented as `.npy` files), others (strings, references, records) show
