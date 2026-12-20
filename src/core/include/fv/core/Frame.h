@@ -4,6 +4,7 @@
 
 #include "fv/core/Geometry.h"
 #include "fv/core/ImageDocument.h"
+#include "fv/core/World.h"
 #include "fv/core/export.h"
 
 #include <memory>
@@ -126,5 +127,10 @@ private:
     std::vector<Layer> layers_;
     std::string layoutName_;
 };
+
+/// The frame's layers as resolveWorld (World.h) reads them: name, header,
+/// placement and shown pixels. The headers are the layers'; the result
+/// must not outlive the frame.
+FV_CORE_EXPORT std::vector<WorldLayer> worldLayers(const Frame& frame);
 
 } // namespace fv

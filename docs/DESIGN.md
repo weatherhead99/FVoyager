@@ -212,7 +212,17 @@ cannot parse it, `wcsset` fails, or its matrix is singular.
   profile's or a hand-set map (focal-plane mm), or the layers' own WCS when
   they agree (checked at their corners; a mismatch is reported).
   `LinearWorld` (scale and offset per axis, a unit and axis names) is what
-  profiles and manual settings produce.
+  profiles and manual settings produce. `fv/core/World.h`: `WorldSettings`
+  (manual and profile maps, whether to use the header, which alternate),
+  `resolveWorld` over `WorldLayer`s (`fv::worldLayers(frame)`: name, header,
+  placement, shown pixels) and the resulting `FrameWorld` (source,
+  description, notes on sources passed over, axes, frame ↔ world, and
+  `linearMap`/`axisAligned` for the canvas axes). Header WCS is used only
+  if every layer with pixels has the chosen description and they agree:
+  each layer's corners and centre, through its own WCS and back to the
+  frame through the first layer's, land within half a frame pixel of
+  where they are drawn. Layers without any WCS are passed over quietly; a
+  bad one, a partial set or a mismatch leaves a note.
 - **Display:** the cursor readout shows world coordinates whenever there
   are any (sky coordinates as sexagesimal RA/Dec). The axes are labelled
   in world units only when the frame's map is linear and axis-aligned (a
@@ -226,7 +236,7 @@ cannot parse it, `wcsset` fails, or its matrix is singular.
   LGPL-3.0, linked as a shared library.
 
 Order of work: (1) wcslib and `fv::Wcs` (written); (2) `LinearWorld`, the
-order of sources and the frame's map; (3) cursor readout and axes;
+order of sources and the frame's map (written); (3) cursor readout and axes;
 (4) setting it by hand, from Python and through the remote API; then
 milestone 6, whose profiles place detectors in mm.
 

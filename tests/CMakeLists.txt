@@ -64,6 +64,11 @@ add_executable(test_wcs test_wcs.cpp testing.h)
 target_link_libraries(test_wcs PRIVATE fv::core fv::warnings)
 add_test(NAME core.wcs COMMAND test_wcs)
 
+# A frame's world coordinates: set by hand, profile, header WCS, mosaics.
+add_executable(test_world test_world.cpp testing.h)
+target_link_libraries(test_world PRIVATE fv::core fv::warnings)
+add_test(NAME core.world COMMAND test_world)
+
 # Archon GUI .raw frames; writes its own test files byte by byte.
 add_executable(test_archon_raw test_archon_raw.cpp testing.h)
 target_link_libraries(test_archon_raw PRIVATE fv::core fv::warnings)

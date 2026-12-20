@@ -104,6 +104,15 @@ void orientLayer(Layer& layer, const Affine2D& linear) {
 
 // --- Frame -------------------------------------------------------------------------
 
+std::vector<WorldLayer> worldLayers(const Frame& frame) {
+    std::vector<WorldLayer> out;
+    for (const Layer& layer : frame.layers()) {
+        if (!layer.hasPixels()) continue;
+        out.push_back({layer.name, &layer.metadata(), layer.toFrame, layer.shownPixels()});
+    }
+    return out;
+}
+
 Frame Frame::single(std::shared_ptr<ImageDocument> document) {
     Frame frame;
     Layer layer;
