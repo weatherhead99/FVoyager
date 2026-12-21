@@ -259,7 +259,8 @@ edges included, traced through its placement and the world map, 16 points
 a side so projections curve — with one world unit as long on both axes
 when they share a unit, RA to the left, a dot on each layer's first pixel
 and tooltips with each layer's extent. Apply sends the settings to the
-view; Cancel puts back those it opened with. Python and remote next);
+view; Cancel puts back those it opened with. Python and remote next, as
+part of per-target settings: §8, Target settings and Keep View);
 then milestone 6, whose profiles place detectors in mm.
 
 ### Mosaics: many files × many HDUs
@@ -487,6 +488,12 @@ Modelled on `pg.ImageView` / `pg.show()`:
   draggable position marker.
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
+
+### Keep View
+View ▸ Keep View carries the window's view, plane, levels, stretch and
+colour map, layers shown, trims, orientation and world settings (each a
+part that can be left out) to the next HDU or target, for A/B viewing;
+see §8, Target settings and Keep View.
 
 ### Docks
 Header / attribute viewer, HDF5 dataset tree, layer list, pixel table, Python
@@ -879,6 +886,152 @@ Each viewer binds three ZeroMQ sockets:
 - Until multiple frames per window exist, a named target maps to the
   window's frame (simple mode for one array, mosaic for several);
   the API already carries frame and layer names so clients do not change.
+
+### Target settings and Keep View (planned)
+Trims, layer turns and world settings live in the window today
+(`MainWindow::trims_`, `ImageView::turns_`, `ImageView::worldSettings_`):
+they carry over to whatever is shown next, and neither Python nor the
+remote API can reach them. What else carries over is uneven: paging HDUs
+of a file keeps zoom and pan when the sizes match but works levels out
+again and goes back to plane 0; switching to a target fits the view, works
+levels out again and applies the display settings a client set; stretch
+and colour map stay unless a client set them. The plan is one rule:
+every shown thing (a target, or an entry of the window's file) keeps its
+own settings, and **Keep View** decides whether moving to another one
+loads its settings or carries the window's along. Carrying them along is
+what quick A/B comparison needs: two exposures, two amplifiers or a
+before/after pair at the same zoom, levels and trims.
+
+**What is kept per target.**
+- `remote::Target` gains `FrameSettings settings` beside `display` and
+  `pendingView`: `std::optional<std::vector<Trim>> trims`,
+  `std::optional<std::map<std::string, Affine2D>> turns` (linear part per
+  layer name, flips and quarter turns only) and
+  `std::optional<WorldSettings> world`. Unset means "never set": the
+  window's current value stays when the target is shown (as with
+  `TargetDisplay`).
+- The viewer also remembers, per target, the last view (centre, zoom),
+  plane, levels (per layer name when levels are per layer) and layer
+  visibility it showed, so returning to a target puts them back. These
+  stay in the viewer (`MainWindow`), not in `TargetStore`: they are the
+  window's record of what the user looked at, while `display` and
+  `pendingView` remain what clients asked for.
+- The window's file keeps the same record per entry (HDU, dataset, or the
+  whole file as a mosaic), in memory only, dropped when the file is
+  closed. Today's single `fileView_` becomes one record per entry.
+- Every change made in the GUI (a trim, a turn, the World Coordinates
+  dialog, levels, zoom) is written back to the shown target's record, so
+  `get_frame_settings` and `view()` always describe what is on screen.
+
+**Keep View in the GUI.**
+- View ▸ *Keep View* is a checkable action, also on the toolbar, with a
+  shortcut. View ▸ *Keep View Parts* is a submenu of checkable parts:
+  - *View* (centre and zoom),
+  - *Plane*,
+  - *Levels* (the numbers, per layer name with per-layer levels),
+  - *Stretch and colour map*,
+  - *Layers shown* (visibility by layer name),
+  - *Trims*,
+  - *Orientation* (turns by layer name),
+  - *World coordinates*,
+  
+  plus *All* and *None*. All parts are checked by default. The action and
+  the parts are saved in QSettings (`view/keep`, `view/keepParts`). Keep
+  View is off by default.
+- **Keep View off:** moving to another entry or target loads its record.
+  Parts it has never had fall back to today's behaviour: the view is kept
+  when the geometry matches (`TargetStore::sameGeometry`, same-sized HDUs)
+  and fitted otherwise; plane 0; levels worked out again; stretch, colour
+  map, trims, turns and world settings stay as the window has them (and
+  are then written to the new record).
+- **Keep View on:** for each checked part the window's value carries over,
+  replacing that part of the new target's record. Unchecked parts load
+  from the record as with Keep View off. Each part carries over only where
+  it can apply:
+  - *View*: only when the geometry matches; otherwise the view is fitted
+    and the status bar says why.
+  - *Plane*: only if the new target has that many planes; else plane 0.
+  - *Levels*: the numbers, so A and B are compared on the same scale;
+    per-layer levels match by layer name, and layers without a match
+    get auto levels.
+  - *Layers shown*, *Orientation*: by layer name; other layers are as the
+    record has them.
+  - *Trims*: by region name, through `fv::applyTrims`; a layer without
+    the region keeps its crop and gets a note, as now.
+  - *World coordinates*: the settings carry over, not the result. A map
+    set by hand applies as it is; "use the header" reads the new target's
+    own header (and alternate), so a header WCS is never copied from one
+    image to another.
+- Keep View applies wherever the window moves on: Next/Previous Image HDU,
+  the HDU list, Show All HDUs as Mosaic and back, the targets list, and a
+  new target a client shows. It does not apply to updates of the shown
+  target (a `show()` to the same name, a stream), which already keep
+  everything.
+- When parts carried over, the status bar names them ("Kept: view,
+  levels, trims"), followed by any part that could not apply.
+- **Swap with Previous** (View menu, a shortcut) goes back to the entry
+  or target shown before, so pressing it twice blinks A and B.
+  Together with Keep View this is the A/B workflow.
+
+**Scripts and Keep View.** A setting from the API for the target on screen
+applies at once and, with Keep View on, carries on from there like a GUI
+change. For a target not on screen it is stored in the target's record; if
+Keep View is on when the user moves to that target, the window's checked
+parts replace it, and the status bar says so ("Keep View replaced
+trims, world set by a client"). So with Keep View on, the window wins.
+`ViewReply` gains `keep_view` and `keep_parts` so a script can see that
+this will happen; scripts cannot switch Keep View (it is the user's
+choice).
+
+**Remote API.**
+- `SetFrameSettingsRequest {target; optional trims; optional turns;
+  optional world}`, each field replacing that part when present (an
+  empty list clears trims or turns). Trims are `Trim {mode: SHOW_ONLY |
+  REMOVE; region}`; turns are `LayerTurn {layer; a, b, c, d}`, checked to
+  be flips or quarter turns (entries −1, 0 or 1, axis-aligned); world is
+  `WorldSettings {optional LinearWorld manual; bool use_header; string
+  header_alt}` (a profile's map comes from instrument profiles, not from
+  clients). Applies to the window if the target is on screen, else kept
+  for when it is shown, like `SetViewRequest`.
+- `GetFrameSettingsRequest {target}`. Both reply with `FrameSettings`:
+  the stored parts plus the resolved world (`source`, `description`,
+  `notes`, `axes`) and the trim notes of the last application.
+- `TargetInfo.world_source` ("", "manual", "profile", "header").
+- `TargetChanged.SETTINGS`, sent when a target's settings change from the
+  GUI or another client, so a script can follow the user's trims and
+  turns.
+- **Headless server:** `TargetStore` keeps and returns `FrameSettings` and
+  resolves the world itself (wcslib is in fvcore), but draws nothing. A
+  viewer mirroring a server target applies them like a local target's.
+  Analyses already receive the viewer's crops in `FrameQuery`, so trims
+  need nothing new there. `get_data` still returns whole layers: trims and
+  turns are how a target is shown, not a change to its pixels.
+
+**Python** (`Target` methods; `Viewer` ones act on what is shown):
+- `set_world(manual=None, *, use_header=True, alt=" ")`, where `manual` is
+  a `LinearWorld(unit, scale, reference, world_at_reference, names)`
+  mirroring the dialog's fields; `world()` returns the settings and the
+  resolved result.
+- `set_trims([("only", "DATASEC"), ("without", "BIASSEC")])`, `trims()`.
+- `orient(step, layers=None)` with `step` in "flip_h", "flip_v", "left",
+  "right"; `reset_orientation(layers=None)`; `orientation()` (turns by
+  layer name). `orient` composes with the stored turn and sends the
+  result.
+- `show(..., world=..., trims=..., turns=...)` sends the data and then
+  the settings, so a new target appears with them.
+- `View.keep_view`, `View.keep_parts`.
+
+**Order of work:**
+1. `FrameSettings` in `TargetStore`, the proto messages, server side and
+   `test_remote` cases (headless first, no GUI).
+2. The viewer: per-target and per-entry records in `MainWindow`, write-back
+   from the GUI, applying a client's settings when shown; Keep View
+   with its parts and Swap with Previous.
+3. The Python client and `python/tests`.
+4. README, and the milestone 4 notes on switching targets.
+
+Remembering records between runs (keyed by file path and entry) is a
+separate step: it wants the common settings store listed in §12.
 
 ### Viewers, discovery and remote hosts
 - **One viewer per machine** is the usual case; **several viewers** are
@@ -1463,15 +1616,11 @@ layout descriptions and instrument plugins (milestone 6).
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
-- Trimming: from Python (a target's trim steps); saving trimmed data;
-  remembering steps between runs.
-- Layer orientation: from Python and in the remote API (today the turns
-  live in the window only); remembering them between runs.
-- World coordinates (§3): from Python (`show(..., world=...)`,
-  `target.set_world(...)`) and in the remote API (`TargetInfo` saying
-  where the map came from); remembering hand-set maps between runs. Trim
-  steps, layer turns and world settings are all window-only today and
-  could reach Python and the remote API in one pass.
+- Per-target settings and Keep View (designed in §8, Target settings and
+  Keep View; not started): trims, layer turns and world settings from
+  Python and the remote API, Keep View with its parts, Swap with Previous.
+  Then remembering a target's or file entry's settings between runs.
+- Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
   sections; files from the downstream DAQ (taps as separate HDUs, HDR
