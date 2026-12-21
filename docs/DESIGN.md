@@ -19,10 +19,13 @@ and histograms, line profiles, cut-outs (for the FFT) and ROI statistics
 of a server's target are computed on the server, and `fvoyager-server`
 serves targets and the files under its `--root` directories. The viewer's
 SSH tunnel to a server has been tried briefly on a real host; browsing
-files there has not. On Windows, commit e277ef0 builds with MSVC
-and passes ctest (checked 2026-12-17); large files in the GUI and the
-Python client have not been tried there yet. Open items are listed at the
-end.
+files there has not. World coordinates (§3) are written in the viewer:
+header WCS through wcslib, a map set by hand (View ▸ World
+Coordinates…), the cursor readout and world axes; setting them from
+Python and through the remote API is left. On Windows, commit e277ef0
+builds with MSVC and passes ctest (checked 2026-12-17), before world
+coordinates and without wcslib; large files in the GUI and the Python
+client have not been tried there yet. Open items are listed at the end.
 
 ## 1. Goals and constraints
 
@@ -1101,9 +1104,10 @@ layout descriptions and instrument plugins (milestone 6).
    or as a mosaic; the same from the Python client. Left: reopening a
    dropped tunnel, `get_pixel`, and trying the target data at full scale
    on a remote host. See the notes.)*
-   *Next, before milestone 6:* world coordinates (§3): header WCS through
+   *Before milestone 6:* world coordinates (§3): header WCS through
    wcslib, a linear map from a profile or set by hand, shown in the cursor
-   readout and on the axes.
+   readout and on the axes. *(Written in the viewer, with the hand-set
+   dialog; left: setting them from Python and through the remote API.)*
 6. Multi-file mosaics: grouping/placement registry; JSON layout
    descriptions; multi-file Open Mosaic…; instrument plugin directory;
    save/load mosaic definitions. Target: DEIMOS upgrade (8 detectors × 2
@@ -1116,7 +1120,9 @@ layout descriptions and instrument plugins (milestone 6).
    listed greyed out with the reason (`io::unreadableHeaderSections`).
 7. Tile pyramid for local files, `FitsFileCache` and background loading,
    so large mosaics (ZTF, DEIMOS at full resolution) stay interactive.
-   *(Formerly "3c", then 6; the pyramid itself comes with milestone 5.)*
+   *(Formerly "3c", then 6. The pyramid came with milestone 5 and
+   `ImageView` already draws local layers from it; what is left here is
+   `FitsFileCache` and loading files in the background.)*
 8. Embedded Python console + PyDIP.
 9. HDF5 loader and dataset browser. *(Loader written, with MATLAB v7.3
    MAT-files; datasets are listed flat in the HDU list and tables open in
@@ -1461,6 +1467,11 @@ layout descriptions and instrument plugins (milestone 6).
   remembering steps between runs.
 - Layer orientation: from Python and in the remote API (today the turns
   live in the window only); remembering them between runs.
+- World coordinates (§3): from Python (`show(..., world=...)`,
+  `target.set_world(...)`) and in the remote API (`TargetInfo` saying
+  where the map came from); remembering hand-set maps between runs. Trim
+  steps, layer turns and world settings are all window-only today and
+  could reach Python and the remote API in one pass.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
   sections; files from the downstream DAQ (taps as separate HDUs, HDR
@@ -1499,8 +1510,6 @@ layout descriptions and instrument plugins (milestone 6).
   and seems to work; it has had no longer use yet.
 - Data-space colour strip beside the data histogram (see §5, pyqtgraph-style
   image view): requested follow-up to the stretched histogram.
-- Verify the ConanCenter Qwt recipe builds against the Conan Qt; otherwise
-  build Qwt via FetchContent.
 - Bundled Python on Linux: distro builds may prefer the system Python; decide
   the default per platform.
 - Bundled CPython source on Windows (Conan `cpython` recipe vs the official
@@ -1518,6 +1527,7 @@ layout descriptions and instrument plugins (milestone 6).
 - Python node execution model in graphs (GIL contention with the console).
 - PyDIP (milestone 8) adds DIPlib's bundled copy of pybind11 via
   `add_subdirectory`, which will clash with the pybind11 that FVoyager fetches.
-  Resolve by using DIPlib's copy, or by patching/pre-defining the targets.
-- Conan package versions in `conanfile.py` are pinned from memory; confirm
-  them against ConanCenter on the first Windows build.
+  Resolve by using DIPlib's copy, or by patching/pre-defining the targets,
+  before work on milestone 8 starts.
+- wcslib on Windows: `conanfile.py` does not ask for it yet, so Windows
+  builds have no header WCS (§10 says how to add it).
