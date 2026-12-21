@@ -19,6 +19,7 @@ add_library(fvcore SHARED
   include/fv/core/Table.h
   include/fv/core/Trim.h
   include/fv/core/Wcs.h
+  include/fv/core/ViewRecord.h
   include/fv/core/World.h
   include/fv/core/Analysis.h
   include/fv/core/Fourier.h
@@ -55,6 +56,7 @@ add_library(fvcore SHARED
   Table.cpp
   Trim.cpp
   Wcs.cpp
+  ViewRecord.cpp
   World.cpp
   Analysis.cpp
   Fourier.cpp

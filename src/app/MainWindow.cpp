@@ -67,6 +67,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fv::app {
@@ -74,6 +75,34 @@ namespace fv::app {
 namespace {
 /// Targets list: true on the open file's entry (Qt::UserRole holds target names).
 constexpr int kIsFileRole = Qt::UserRole + 1;
+
+QString keepPartMenuText(fv::KeepPart part) {
+    switch (part) {
+    case fv::KeepPart::View: return MainWindow::tr("&View (Centre and Zoom)");
+    case fv::KeepPart::Plane: return MainWindow::tr("&Plane");
+    case fv::KeepPart::Levels: return MainWindow::tr("&Levels");
+    case fv::KeepPart::StretchColor: return MainWindow::tr("&Stretch and Colour Map");
+    case fv::KeepPart::Layers: return MainWindow::tr("La&yers Shown");
+    case fv::KeepPart::Trims: return MainWindow::tr("&Trims");
+    case fv::KeepPart::Orientation: return MainWindow::tr("&Orientation");
+    case fv::KeepPart::World: return MainWindow::tr("&World Coordinates");
+    }
+    return {};
+}
+
+QString keepPartWord(fv::KeepPart part) {
+    switch (part) {
+    case fv::KeepPart::View: return MainWindow::tr("view");
+    case fv::KeepPart::Plane: return MainWindow::tr("plane");
+    case fv::KeepPart::Levels: return MainWindow::tr("levels");
+    case fv::KeepPart::StretchColor: return MainWindow::tr("stretch and colour map");
+    case fv::KeepPart::Layers: return MainWindow::tr("layers shown");
+    case fv::KeepPart::Trims: return MainWindow::tr("trims");
+    case fv::KeepPart::Orientation: return MainWindow::tr("orientation");
+    case fv::KeepPart::World: return MainWindow::tr("world coordinates");
+    }
+    return {};
+}
 } // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -110,6 +139,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(regionList_, &ui::RegionList::trimsResetRequested, this, [this] {
         trims_.clear();
         applyTrims(true);
+        notifyShownSettings();
     });
     connect(regionList_, &ui::RegionList::roiColorRequested, this, &MainWindow::setRoiColor);
     connect(regionList_, &ui::RegionList::roiStyleRequested, this, &MainWindow::setRoiStyle);
@@ -140,6 +170,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             [this](const std::vector<std::size_t>& layers) {
                 imageView_->resetOrientation(layers);
                 refreshRegions();
+                notifyShownSettings();
             });
     connect(layerPanel_, &ui::LayerPanel::layerActivated, this, [this](std::size_t layer) {
         // A file's layer: open its HDU on its own (simple mode). Any other
@@ -172,6 +203,20 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
     remote_->setWindowView([this] { return currentView(); },
                            [this](const remote::ViewCommand& command) { applyView(command); });
+    remote_->setWindowSettings([this](const std::string& target) { return windowSettingsState(target); },
+                               [this](const std::string& target, const remote::FrameSettings& settings) {
+                                   applyClientSettings(target, settings);
+                               });
+    // A client's levels, stretch or colour map for a target not on screen
+    // win over how the window last showed it.
+    connect(remote_, &RemoteController::targetDisplaySet, this, [this](const QString& name) {
+        const auto it = records_.find(targetKey(name.toStdString()));
+        if (it == records_.end()) return;
+        it->second.levels.reset();
+        it->second.perLayerLevels.reset();
+        it->second.stretch.reset();
+        it->second.colorMap.reset();
+    });
     connect(targetList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (item->data(kIsFileRole).toBool()) showFile();
         else remote_->displayTarget(item->data(Qt::UserRole).toString());
@@ -501,6 +546,7 @@ void MainWindow::createMenus() {
     orientation->addAction(tr("Re&set Orientation"), this, [this] {
         imageView_->resetOrientation(orientationTargets());
         refreshRegions();
+        notifyShownSettings();
     });
     QMenu* axes = view->addMenu(tr("&Axes"));
     axes->setToolTipsVisible(true);
@@ -532,6 +578,36 @@ void MainWindow::createMenus() {
     nextHduAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageDown));
     previousHduAction_ = view->addAction(tr("&Previous Image HDU"), this, [this] { stepHdu(-1); });
     previousHduAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageUp));
+    view->addSeparator();
+    keepViewAction_ = view->addAction(tr("&Keep View"));
+    keepViewAction_->setCheckable(true);
+    keepViewAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
+    keepViewAction_->setToolTip(tr("Keep the view, levels, trims and the other parts chosen in Keep View Parts "
+                                   "when moving to another HDU or target (Ctrl+K)"));
+    connect(keepViewAction_, &QAction::toggled, this, &MainWindow::setKeepView);
+    toolsBar_->addAction(keepViewAction_);
+    QMenu* keepMenu = view->addMenu(tr("Keep View P&arts"));
+    keepMenu->setToolTipsVisible(true);
+    for (fv::KeepPart part : fv::keepParts()) {
+        QAction* a = keepMenu->addAction(keepPartMenuText(part));
+        a->setCheckable(true);
+        connect(a, &QAction::toggled, this, [this, part](bool on) {
+            const unsigned bit = static_cast<unsigned>(part);
+            setKeepParts(on ? keepParts_ | bit : keepParts_ & ~bit);
+        });
+        keepPartActions_.emplace_back(part, a);
+    }
+    keepMenu->addSeparator();
+    keepMenu->addAction(tr("&All"), this, [this] { setKeepParts(fv::kAllKeepParts); });
+    keepMenu->addAction(tr("&None"), this, [this] { setKeepParts(0); });
+    QAction* swap = view->addAction(tr("S&wap with Previous"), this, &MainWindow::swapWithPrevious);
+    swap->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+    swap->setToolTip(tr("Show the HDU or target shown before; press again to blink between the two (Ctrl+B)"));
+    {
+        const QSettings saved;
+        setKeepParts(saved.value(QStringLiteral("view/keepParts"), fv::kAllKeepParts).toUInt() & fv::kAllKeepParts);
+        keepViewAction_->setChecked(saved.value(QStringLiteral("view/keep"), false).toBool());
+    }
     QAction* showHdus = hduDock_->toggleViewAction();
     showHdus->setText(tr("HDU &List"));
     showHdus->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
@@ -593,6 +669,9 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 return false;
             }
             // Tables only (a catalogue): the HDU list and header; plugins show the table.
+            leaveShown();
+            leaving_.reset();   // Keep View is for moving within what is open
+            forgetFileRecords();
             imageView_->forgetOrientation();   // flips belong to what was shown before
             file_ = std::move(file);
             showingFile_ = true;
@@ -614,6 +693,9 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
             if (io::mosaicHdus(*file).size() < 2) {
                 statusBar()->showMessage(tr("%1 has a single image; opened normally").arg(name), 8000);
             } else {
+                leaveShown();
+                leaving_.reset();
+                forgetFileRecords();
                 auto previousFile = std::move(file_);
                 const int previousHdu = displayedHdu_;
                 file_ = std::move(file);
@@ -643,6 +725,9 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         }
         auto document = file->readImage(hdu);   // read before replacing the current file
 
+        leaveShown();
+        leaving_.reset();
+        forgetFileRecords();
         imageView_->forgetOrientation();   // flips belong to what was shown before
         file_ = std::move(file);
         showingFile_ = true;
@@ -673,6 +758,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                                      .arg(document->height())
                                      .arg(document->planeCount()),
                                  10000);
+        enterShown(hduKey(hdu), /*allowKeep=*/false);
         lastDirectory_ = QFileInfo(path).absolutePath();
         return true;
     } catch (const std::exception& e) {
@@ -687,6 +773,7 @@ bool MainWindow::showHdu(int hdu) {
         QApplication::setOverrideCursor(Qt::WaitCursor);
         const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
         auto document = file_->readImage(hdu);
+        leaveShown();
 
         // Same-sized HDUs (e.g. detector amplifiers) keep the zoom and pan.
         const auto previous = imageView_->document();   // null in mosaic mode
@@ -708,7 +795,9 @@ bool MainWindow::showHdu(int hdu) {
 
         const QString title = QString::fromStdString(document->displayName());
         setWindowTitle(tr("%1 — FVoyager").arg(title));
-        statusBar()->showMessage(tr("Showing %1").arg(title), 5000);
+        const QString kept = enterShown(hduKey(hdu), /*allowKeep=*/true);
+        statusBar()->showMessage(kept.isEmpty() ? tr("Showing %1").arg(title) : tr("Showing %1 — %2").arg(title, kept),
+                                 kept.isEmpty() ? 5000 : 8000);
         return true;
     } catch (const std::exception& e) {
         hduList_->setDisplayedHdu(displayedHdu_);   // put the selection back
@@ -788,6 +877,7 @@ bool MainWindow::showMosaic() {
             updateModeActions();
             return false;
         }
+        leaveShown();
 
         imageView_->setFrame(frame);
         layerPanel_->setFrame(frame);
@@ -806,13 +896,15 @@ bool MainWindow::showMosaic() {
         const QString name = QString::fromStdString(SourceRef{file_->path(), -1}.displayName());
         setWindowTitle(tr("%1 (mosaic) — FVoyager").arg(name));
         const fv::Bounds b = frame.bounds();
-        statusBar()->showMessage(tr("Mosaic of %1: %2 layers placed by %3, %4 x %5 pixels")
-                                     .arg(name)
-                                     .arg(frame.layers().size())
-                                     .arg(QString::fromStdString(frame.layoutName()))
-                                     .arg(b.xMax - b.xMin)
-                                     .arg(b.yMax - b.yMin),
-                                 10000);
+        const QString kept = enterShown(mosaicKey(), /*allowKeep=*/true);
+        QString message = tr("Mosaic of %1: %2 layers placed by %3, %4 x %5 pixels")
+                              .arg(name)
+                              .arg(frame.layers().size())
+                              .arg(QString::fromStdString(frame.layoutName()))
+                              .arg(b.xMax - b.xMin)
+                              .arg(b.yMax - b.yMin);
+        if (!kept.isEmpty()) message += QStringLiteral(" — ") + kept;
+        statusBar()->showMessage(message, 10000);
         return true;
     } catch (const std::exception& e) {
         QMessageBox::critical(this, tr("Could not build mosaic"), QString::fromLocal8Bit(e.what()));
@@ -887,9 +979,22 @@ void MainWindow::stepHdu(int step) {
         const std::size_t layer = *soleVisibleLayer();
         if ((step < 0 && layer == 0) || (step > 0 && layer + 1 >= count)) return;
         const std::size_t next = step < 0 ? layer - 1 : layer + 1;
-        showOnlyLayers({next});
+        const fv::Bounds from = imageView_->frame().layers()[layer].frameBounds();
+        const fv::Bounds to = imageView_->frame().layers()[next].frameBounds();
+        const QRectF view = imageView_->canvas()->viewRect();
+        showOnlyLayers({next});   // fits the view to it
         layerPanel_->selectLayer(next);
         showLayerHeader(next);
+        // Keep View: the same part of a same-sized layer, at the same zoom.
+        if (keepView_ && fv::keeps(keepParts_, fv::KeepPart::View)) {
+            const bool sameSize = from.valid && to.valid && from.xMax - from.xMin == to.xMax - to.xMin &&
+                                  from.yMax - from.yMin == to.yMax - to.yMin;
+            if (sameSize) imageView_->canvas()->setViewRect(view.translated(to.xMin - from.xMin, to.yMin - from.yMin));
+            const QString name = QString::fromStdString(imageView_->frame().layers()[next].name);
+            statusBar()->showMessage(sameSize ? tr("Showing layer %1 — kept view").arg(name)
+                                              : tr("Showing layer %1 — view not kept (another size)").arg(name),
+                                     5000);
+        }
         return;
     }
     if (!fileShown()) {
@@ -946,6 +1051,7 @@ void MainWindow::editWorld() {
     connect(&dialog, &WorldDialog::applied, this,
             [this](const fv::WorldSettings& settings) { imageView_->setWorldSettings(settings); });
     if (dialog.exec() != QDialog::Accepted) imageView_->setWorldSettings(before);   // undo Apply
+    if (!(imageView_->worldSettings() == before)) notifyShownSettings();
 }
 
 void MainWindow::showSettings() {
@@ -1044,11 +1150,8 @@ void MainWindow::applyView(const remote::ViewCommand& command) {
 void MainWindow::saveFileView() {
     if (!fileShown()) return;
     fileView_.valid = true;
-    fileView_.display = imageView_->displaySettings();
-    fileView_.perLayerLevels = imageView_->perLayerLevels();
-    fileView_.plane = imageView_->plane();
-    fileView_.view = imageView_->canvas()->viewRect();
     fileView_.hduListVisible = hduDock_->isVisible();
+    fileSettingsState_ = windowSettingsState("");
     fileView_.frame = imageView_->frame();   // shares the pixels; for Python while hidden
 }
 
@@ -1073,21 +1176,18 @@ void MainWindow::showFile() {
         closeFile();
         return;
     }
-    if (fileView_.valid) {
-        imageView_->setStretch(fileView_.display.stretch);
-        imageView_->setColorMap(fileView_.display.colorMap);
-        imageView_->setPlane(fileView_.plane);
-        if (fileView_.perLayerLevels) imageView_->setPerLayerLevels(true);
-        else imageView_->setLevels(fileView_.display.levels);
-        imageView_->canvas()->setViewRect(fileView_.view);
-        layerPanel_->setPerLayerLevels(imageView_->perLayerLevels());
-    }
+    // Levels, zoom and the rest came back with the entry's record (enterShown).
     updateModeActions();
 }
 
 void MainWindow::closeFile() {
     if (!file_) return;
     const bool wasShown = fileShown();
+    forgetFileRecords();
+    if (wasShown) {   // nothing of the file to record or keep
+        shownKey_.clear();
+        leaving_.reset();
+    }
     file_.reset();
     displayedHdu_ = -1;
     selectedHdu_ = -1;
@@ -1111,6 +1211,241 @@ void MainWindow::closeFile() {
     }
     updateModeActions();
     updateTargetList();
+}
+
+// --- records of what was shown, and Keep View -------------------------------------
+
+QString MainWindow::hduKey(int hdu) { return QStringLiteral("file:hdu:%1").arg(hdu); }
+
+QString MainWindow::mosaicKey() { return QStringLiteral("file:mosaic"); }
+
+QString MainWindow::targetKey(const std::string& name) {
+    return QStringLiteral("target:") + QString::fromStdString(name);
+}
+
+fv::ViewRecord MainWindow::captureRecord() const {
+    fv::ViewRecord r;
+    const fv::Frame& frame = imageView_->frame();
+    if (frame.empty()) return r;
+    const QRectF v = imageView_->canvas()->viewRect();
+    if (v.width() > 0 && v.height() > 0) r.view = fv::ViewRect{v.left(), v.right(), v.top(), v.bottom()};
+    r.plane = imageView_->plane();
+    const fv::DisplaySettings& d = imageView_->displaySettings();
+    r.levels = d.levels;
+    r.perLayerLevels = imageView_->perLayerLevels();
+    r.stretch = d.stretch;
+    r.colorMap = d.colorMap;
+    std::map<std::string, bool> visible;
+    for (std::size_t i = 0; i < frame.layers().size(); ++i)
+        visible[fv::turnKey(frame.layers()[i], i)] = frame.layers()[i].visible;
+    r.visible = std::move(visible);
+    r.settings = shownFrameSettings();
+    return r;
+}
+
+fv::KeepFrame MainWindow::keepFrame(const fv::Frame& frame) {
+    fv::KeepFrame k;
+    k.bounds = frame.bounds();
+    k.planes = std::max<std::size_t>(frame.planeCount(), 1);
+    for (std::size_t i = 0; i < frame.layers().size(); ++i) k.layerNames.push_back(fv::turnKey(frame.layers()[i], i));
+    return k;
+}
+
+remote::FrameSettings MainWindow::shownFrameSettings() const {
+    remote::FrameSettings s;
+    s.trims = trims_;
+    s.turns = imageView_->turns();
+    s.world = imageView_->worldSettings();
+    return s;
+}
+
+void MainWindow::leaveShown() {
+    leaving_.reset();
+    leftKey_.clear();
+    const QString key = std::exchange(shownKey_, QString());
+    if (key.isEmpty() || imageView_->frame().empty()) return;
+    fv::ViewRecord record = captureRecord();
+    leaving_ = Leaving{record, keepFrame(imageView_->frame())};
+    leftKey_ = key;
+    if (key.startsWith(QLatin1String("target:"))) {
+        // A target's trims, turns and world settings live in the store, where clients see them.
+        remote_->storeTargetSettings(key.mid(7).toStdString(), record.settings);
+        record.settings = {};
+    }
+    records_[key] = std::move(record);
+}
+
+fv::ViewRecord MainWindow::recordFor(const QString& key) const {
+    fv::ViewRecord r;
+    if (const auto it = records_.find(key); it != records_.end()) r = it->second;
+    if (key.startsWith(QLatin1String("target:")))
+        if (const remote::Target* t = remote_->store().find(key.mid(7).toStdString())) r.settings = t->settings;
+    return r;
+}
+
+QString MainWindow::enterShown(const QString& key, bool allowKeep) {
+    if (!leftKey_.isEmpty() && leftKey_ != key) previousKey_ = leftKey_;
+    leftKey_.clear();
+    shownKey_ = key;
+    if (key.startsWith(QLatin1String("file:"))) fileKey_ = key;
+
+    fv::ViewRecord record = recordFor(key);
+    QString note;
+    if (keepView_ && allowKeep && leaving_) {
+        const fv::KeepResult kept =
+            fv::keepView(record, leaving_->record, leaving_->frame, keepParts_, keepFrame(imageView_->frame()));
+        record = kept.record;
+        QStringList keptWords, notKeptWords;
+        for (fv::KeepPart part : kept.kept) keptWords << keepPartWord(part);
+        for (fv::KeepPart part : kept.notKept) notKeptWords << keepPartWord(part);
+        if (!keptWords.isEmpty()) note = tr("kept %1").arg(keptWords.join(QStringLiteral(", ")));
+        if (!notKeptWords.isEmpty())
+            note += (note.isEmpty() ? QString() : QStringLiteral("; ")) +
+                    tr("not kept (they do not apply here): %1").arg(notKeptWords.join(QStringLiteral(", ")));
+        if (kept.replaced && key.startsWith(QLatin1String("target:")))
+            note += tr(", replacing this target's own settings");
+    }
+    leaving_.reset();
+    applyRecord(record);
+    // A target's store follows what is shown (unset parts took the window's).
+    if (key.startsWith(QLatin1String("target:")))
+        remote_->storeTargetSettings(key.mid(7).toStdString(), shownFrameSettings());
+    return note;
+}
+
+void MainWindow::applyRecord(const fv::ViewRecord& record) {
+    if (imageView_->frame().empty()) return;
+    if (record.settings.turns) imageView_->setTurns(*record.settings.turns);
+    if (record.settings.world) imageView_->setWorldSettings(*record.settings.world);
+    if (record.visible && multiLayer()) {
+        const auto& layers = imageView_->frame().layers();
+        std::vector<bool> visible(layers.size());
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            const auto it = record.visible->find(fv::turnKey(layers[i], i));
+            visible[i] = it != record.visible->end() ? it->second : layers[i].visible;
+        }
+        if (std::find(visible.begin(), visible.end(), true) != visible.end()) {
+            imageView_->setLayersVisible(visible, /*fit=*/false);
+            layerPanel_->setVisibilities(visible);
+        }
+    }
+    if (record.settings.trims) trims_ = *record.settings.trims;
+    refreshRegions();   // regions follow the turns; trims are applied again
+    if (record.stretch) imageView_->setStretch(*record.stretch);
+    if (record.colorMap) imageView_->setColorMap(*record.colorMap);
+    if (record.plane) {
+        const std::size_t planes = std::max<std::size_t>(imageView_->frame().planeCount(), 1);
+        imageView_->setPlane(std::min(*record.plane, planes - 1));
+    }
+    if (record.perLayerLevels && *record.perLayerLevels) imageView_->setPerLayerLevels(true);
+    else if (record.levels) imageView_->setLevels(*record.levels);
+    layerPanel_->setPerLayerLevels(imageView_->perLayerLevels());
+    if (record.view)
+        imageView_->canvas()->setViewRect(
+            QRectF(QPointF(record.view->xMin, record.view->yMin), QPointF(record.view->xMax, record.view->yMax)));
+    updateModeActions();
+}
+
+void MainWindow::forgetFileRecords() {
+    std::erase_if(records_, [](const auto& entry) { return entry.first.startsWith(QLatin1String("file:")); });
+    fileKey_.clear();
+    fileSettingsState_ = {};
+    if (previousKey_.startsWith(QLatin1String("file:"))) previousKey_.clear();
+    if (leftKey_.startsWith(QLatin1String("file:"))) leftKey_.clear();
+}
+
+remote::FrameSettingsState MainWindow::windowSettingsState(const std::string& target) const {
+    const remote::Target* shown = remote_->displayedTarget();
+    const bool onScreen = target.empty() ? fileShown() : !fileShown() && shown && shown->name == target;
+    if (!onScreen) {
+        // The file while a target is shown: as it was, with what clients set since.
+        remote::FrameSettingsState s = fileSettingsState_;
+        if (const auto it = records_.find(fileKey_); target.empty() && it != records_.end() &&
+                                                       !(it->second.settings == s.settings)) {
+            s.settings = it->second.settings;
+            s.worldNotes.push_back("worked out again when the file is shown");
+        }
+        return s;
+    }
+    remote::FrameSettingsState s;
+    s.settings = shownFrameSettings();
+    const fv::FrameWorld& world = imageView_->world();
+    s.worldSource = world.source();
+    s.worldDescription = world.description();
+    s.worldNotes = world.notes();
+    s.worldAxes = world.axes();
+    s.trimNotes = trimNotes_;
+    return s;
+}
+
+void MainWindow::applyClientSettings(const std::string& target, const remote::FrameSettings& settings) {
+    const remote::Target* shown = remote_->displayedTarget();
+    const bool onScreen = target.empty() ? fileShown() : !fileShown() && shown && shown->name == target;
+    if (!onScreen) {
+        if (!target.empty() || fileKey_.isEmpty()) return;
+        fv::ViewRecord& r = records_[fileKey_];   // applied when the file is shown again
+        if (settings.trims) r.settings.trims = settings.trims;
+        if (settings.turns) r.settings.turns = settings.turns;
+        if (settings.world) r.settings.world = settings.world;
+        return;
+    }
+    if (settings.turns) imageView_->setTurns(*settings.turns);
+    if (settings.world) imageView_->setWorldSettings(*settings.world);
+    if (settings.trims) trims_ = *settings.trims;
+    refreshRegions();
+    statusBar()->showMessage(tr("Trims, orientation or world coordinates set by a client"), 5000);
+}
+
+void MainWindow::notifyShownSettings() {
+    if (fileShown()) remote_->notifySettings(filePythonName_.toStdString());
+    else if (const remote::Target* t = remote_->displayedTarget()) remote_->notifySettings(t->name);
+}
+
+void MainWindow::setKeepView(bool on) {
+    keepView_ = on;
+    if (keepViewAction_ && keepViewAction_->isChecked() != on) {
+        const QSignalBlocker blocker(keepViewAction_);
+        keepViewAction_->setChecked(on);
+    }
+    QSettings().setValue(QStringLiteral("view/keep"), on);
+}
+
+void MainWindow::setKeepParts(unsigned parts) {
+    keepParts_ = parts & fv::kAllKeepParts;
+    for (const auto& [part, action] : keepPartActions_) {
+        const QSignalBlocker blocker(action);
+        action->setChecked(fv::keeps(keepParts_, part));
+    }
+    QSettings().setValue(QStringLiteral("view/keepParts"), keepParts_);
+}
+
+void MainWindow::swapWithPrevious() {
+    const QString key = previousKey_;
+    if (key.isEmpty()) {
+        statusBar()->showMessage(tr("Nothing was shown before this"), 5000);
+        return;
+    }
+    if (key.startsWith(QLatin1String("target:"))) {
+        const QString name = key.mid(7);
+        if (remote_->store().find(name.toStdString())) remote_->displayTarget(name);
+        else statusBar()->showMessage(tr("Target %1 is closed").arg(name), 5000);
+        return;
+    }
+    if (!file_) {
+        statusBar()->showMessage(tr("The file shown before is closed"), 5000);
+        return;
+    }
+    if (!fileShown()) {   // back to the file, at the entry it showed
+        showFile();
+        return;
+    }
+    if (key == mosaicKey()) {
+        if (!mosaicMode_) showMosaic();
+        return;
+    }
+    bool ok = false;
+    const int hdu = key.mid(9).toInt(&ok);   // "file:hdu:<n>"
+    if (ok && (mosaicMode_ || hdu != displayedHdu_)) showHdu(hdu);
 }
 
 void MainWindow::nameFileForPython() {
@@ -1137,6 +1472,8 @@ void MainWindow::nameFileForPython() {
 }
 
 void MainWindow::clearView() {
+    shownKey_.clear();
+    leaving_.reset();
     imageView_->setFrame(fv::Frame{});
     header_->setMetadata(fv::Metadata{});
     baseRegions_.clear();
@@ -1156,8 +1493,10 @@ void MainWindow::clearView() {
 void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLevels) {
     const remote::Target* t = remote_->displayedTarget();
     if (!t || t->frame.empty()) return;
+    const bool entering = newTarget || fileShown();
+    if (fileShown()) saveFileView();   // the file as it was on screen, before leaveShown()
+    if (entering) leaveShown();
     if (fileShown()) {   // the file stays open behind the target
-        saveFileView();
         showingFile_ = false;
         hduDock_->hide();
         newTarget = resetView = resetLevels = true;
@@ -1174,8 +1513,6 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
         imageView_->updateFrame(frame, resetLevels);
     }
     if (newTarget) applyRemoteDisplay(t->display);
-    // A view a client set while this target was not on screen.
-    if (const std::optional<remote::ViewCommand> view = remote_->takePendingView(t->name)) applyView(*view);
 
     if (newTarget || resetView) {
         if (frame.layers().size() > 1) {
@@ -1188,6 +1525,11 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
             layerDock_->hide();
         }
     }
+    // How the window last showed it (or Keep View), after the layer panel
+    // so restored visibility shows there too.
+    const QString kept = entering ? enterShown(targetKey(t->name), /*allowKeep=*/true) : QString();
+    // A view a client set while this target was not on screen.
+    if (const std::optional<remote::ViewCommand> view = remote_->takePendingView(t->name)) applyView(*view);
     header_->setMetadata(frame.layers().front().metadata());
     showRemoteRegions();
     showMirrorHdus();
@@ -1202,7 +1544,8 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
                                      .arg(name)
                                      .arg(frame.layers().size())
                                      .arg(b.xMax - b.xMin)
-                                     .arg(b.yMax - b.yMin),
+                                     .arg(b.yMax - b.yMin) +
+                                     (kept.isEmpty() ? QString() : QStringLiteral(" — ") + kept),
                                  8000);
     }
 }
@@ -1266,6 +1609,7 @@ bool MainWindow::stepsLayers() const {
 void MainWindow::orientLayers(const std::vector<std::size_t>& layers, fv::Orientation step) {
     imageView_->orientLayers(layers, step);
     refreshRegions();   // header sections follow their layers
+    notifyShownSettings();
 }
 
 void MainWindow::refreshRegions() {
@@ -1319,6 +1663,7 @@ void MainWindow::toggleTrim(const QString& region, fv::TrimMode mode) {
         trims_.push_back(trim);
     }
     applyTrims(true);
+    notifyShownSettings();
 }
 
 namespace {
@@ -1344,6 +1689,7 @@ void MainWindow::applyTrims(bool userAction) {
     std::vector<std::optional<fv::PixelRect>> base;
     for (const auto& b : trimBase_) base.push_back(b.second);
     const fv::TrimResult result = fv::applyTrims(frame, base, regionList_->regions(), trims_);
+    trimNotes_ = result.notes;
     bool changed = false;
     for (std::size_t i = 0; i < frame.layers().size(); ++i) changed = changed || frame.layers()[i].crop != result.crops[i];
     if (changed) {
@@ -1591,6 +1937,12 @@ void MainWindow::closeRemoteTarget() {
 }
 
 void MainWindow::updateTargetList() {
+    std::erase_if(records_, [this](const auto& entry) {
+        return entry.first.startsWith(QLatin1String("target:")) &&
+               !remote_->store().find(entry.first.mid(7).toStdString());
+    });
+    if (previousKey_.startsWith(QLatin1String("target:")) && !remote_->store().find(previousKey_.mid(7).toStdString()))
+        previousKey_.clear();
     bool hadTargets = false;
     for (int i = 0; i < targetList_->count(); ++i)
         if (!targetList_->item(i)->data(kIsFileRole).toBool()) hadTargets = true;

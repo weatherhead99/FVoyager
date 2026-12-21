@@ -45,6 +45,7 @@ struct WorldSettings {
     std::optional<LinearWorld> profile;   ///< from an instrument profile
     bool useHeader = true;                ///< false: ignore the headers' WCS (a profile may say so)
     char headerAlt = ' ';                 ///< which header description: ' ' or 'A'..'Z'
+    friend bool operator==(const WorldSettings&, const WorldSettings&) = default;
 };
 
 /// What resolveWorld looks at for one layer of a frame.

@@ -231,6 +231,23 @@ void ImageView::orientLayers(const std::vector<std::size_t>& layers, fv::Orienta
     emit dataChanged();
 }
 
+void ImageView::setTurns(std::map<std::string, fv::Affine2D> turns) {
+    std::erase_if(turns, [](const auto& entry) { return entry.second == fv::Affine2D{}; });
+    turns_ = std::move(turns);
+    bool changed = false;
+    for (std::size_t i = 0; i < frame_.layers().size() && i < givenToFrame_.size(); ++i) {
+        fv::Layer& layer = frame_.layers()[i];
+        const fv::Affine2D before = layer.toFrame;
+        layer.toFrame = givenToFrame_[i];
+        if (const auto it = turns_.find(turnKey(layer, i)); it != turns_.end()) fv::orientLayer(layer, it->second);
+        changed = changed || layer.toFrame != before;
+    }
+    if (!changed) return;
+    updateWorld();
+    render(/*resetView=*/false);
+    emit dataChanged();
+}
+
 void ImageView::forgetOrientation() {
     turns_.clear();
 }

@@ -99,6 +99,11 @@ public:
     /// updateFrame) to the one shown; identity if it is not turned. Things
     /// placed with the given placement (header regions) map through it.
     fv::Affine2D layerTurn(std::size_t layer) const;
+    /// The kept turns, by fv::turnKey (identity turns left out).
+    const std::map<std::string, fv::Affine2D>& turns() const { return turns_; }
+    /// Replaces the kept turns and turns the layers on screen to match.
+    /// Emits dataChanged if any layer moved.
+    void setTurns(std::map<std::string, fv::Affine2D> turns);
 
     // Display settings set from outside the panel (remote API); the panel
     // follows. Manual levels end per-layer levels.

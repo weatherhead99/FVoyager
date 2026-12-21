@@ -76,6 +76,16 @@ public:
     /// Runs clients' plugin calls (PluginHost::callRemote); pending updates
     /// are shown first, so a call right after show() sees that target.
     void setPluginHandler(remote::TargetStore::PluginHandler handler);
+    /// The window's trims, turns and world settings for clients (see
+    /// TargetStore::WindowSettings); pending updates are shown first.
+    void setWindowSettings(std::function<remote::FrameSettingsState(const std::string& target)> get,
+                           std::function<void(const std::string& target, const remote::FrameSettings&)> set);
+    /// Stores a target's settings as the window had them (when it moves on);
+    /// clients get a Settings event if they changed. No-op for an unknown target.
+    void storeTargetSettings(const std::string& target, const remote::FrameSettings& settings);
+    /// Tells clients that the settings of what is shown changed in the
+    /// window (`target`: a target, or the file's Python name; "" sends nothing).
+    void notifySettings(const std::string& target);
     /// A view a client set while the target was not on screen; cleared.
     std::optional<remote::ViewCommand> takePendingView(const std::string& target);
 
@@ -86,6 +96,8 @@ signals:
     void displayedTargetChanged(bool newTarget, bool resetView, bool resetLevels);
     /// Levels, stretch or colour map of the displayed target were set.
     void displayedSettingsChanged();
+    /// A client set levels, stretch or colour map of a target not on screen.
+    void targetDisplaySet(const QString& target);
     void displayedRegionsChanged();
     /// The displayed target was closed and no other remains.
     void displayedTargetClosed();

@@ -5,6 +5,7 @@
 #include "fv/core/Frame.h"
 #include "fv/core/Render.h"
 #include "fv/core/Trim.h"
+#include "fv/core/ViewRecord.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/core/remote/RemoteApi.h"
 
@@ -188,6 +189,42 @@ private:
     /// Asks for the name Python reaches the open file by (fv.frame(name)).
     void nameFileForPython();
 
+    // Records of how each file entry and target was shown, and Keep View
+    // (docs/DESIGN.md §8, "Target settings and Keep View"). Keys:
+    // "file:hdu:<n>", "file:mosaic", "target:<name>".
+    static QString hduKey(int hdu);
+    static QString mosaicKey();
+    static QString targetKey(const std::string& name);
+    /// What the window shows now, as a record (trims, turns, world included).
+    fv::ViewRecord captureRecord() const;
+    static fv::KeepFrame keepFrame(const fv::Frame& frame);
+    /// Before the window moves on: records what it shows under shownKey_
+    /// (a target's trims, turns and world settings go to the remote store)
+    /// and keeps it for Keep View.
+    void leaveShown();
+    /// After the frame for `key` is on screen: shows it as its record has
+    /// it, with the parts Keep View keeps from what was shown before when
+    /// `allowKeep`. Returns a note for the status bar on what was kept.
+    QString enterShown(const QString& key, bool allowKeep);
+    /// The record of `key`, with a target's settings from the remote store.
+    fv::ViewRecord recordFor(const QString& key) const;
+    /// Shows what is on screen as `record` has it; unset parts stay.
+    void applyRecord(const fv::ViewRecord& record);
+    /// Forgets the records of the open file's entries (another file).
+    void forgetFileRecords();
+    /// Trims, turns and world settings of what is on screen.
+    remote::FrameSettings shownFrameSettings() const;
+    /// The window's settings for clients: the file (`target` "") or the
+    /// displayed target (TargetStore::WindowSettings).
+    remote::FrameSettingsState windowSettingsState(const std::string& target) const;
+    void applyClientSettings(const std::string& target, const remote::FrameSettings& settings);
+    /// Clients learn that the trims, turns or world settings on screen changed.
+    void notifyShownSettings();
+    void setKeepView(bool on);
+    void setKeepParts(unsigned parts);
+    /// Shows what was shown before (View ▸ Swap with Previous).
+    void swapWithPrevious();
+
     // ROIs (stored in the remote store for the shown target or file).
     /// Regions of what is shown (header sections, remote regions, ROIs) to
     /// the Regions dock and canvas; then the ROI statistics.
@@ -283,14 +320,29 @@ private:
     bool showingFile_ = false;    // else a remote target (or nothing) is shown
     struct FileView {
         bool valid = false;
-        fv::DisplaySettings display;
-        bool perLayerLevels = false;
-        std::size_t plane = 0;
-        QRectF view;
         bool hduListVisible = false;
         fv::Frame frame;          // what was shown, for Python while hidden
     };
     FileView fileView_;           // saved by saveFileView()
+    // How the file looked to clients when it was last on screen (its
+    // settings are kept in records_ while it is hidden).
+    remote::FrameSettingsState fileSettingsState_;
+
+    std::map<QString, fv::ViewRecord> records_;   // by key (see hduKey)
+    QString shownKey_;            // what the window shows; empty: nothing to record
+    QString leftKey_;             // what leaveShown() last left, until enterShown()
+    QString previousKey_;         // shown before the current one (Swap with Previous)
+    QString fileKey_;             // the file's entry last shown
+    struct Leaving {
+        fv::ViewRecord record;
+        fv::KeepFrame frame;
+    };
+    std::optional<Leaving> leaving_;   // what Keep View keeps, until enterShown()
+    bool keepView_ = false;
+    unsigned keepParts_ = fv::kAllKeepParts;
+    QAction* keepViewAction_ = nullptr;
+    std::vector<std::pair<fv::KeepPart, QAction*>> keepPartActions_;
+    std::vector<std::string> trimNotes_;   // steps the last applyTrims could not apply
     QString filePythonName_;      // name Python reaches the open file by; may be empty
     QString lastDirectory_;
     AppSettings settings_;

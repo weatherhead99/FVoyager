@@ -81,6 +81,15 @@ public:
         changed();
     }
 
+    void storeSettings(const std::string& name, const remote::FrameSettings& settings) {
+        remote::Target* t = find(name);
+        if (!t || t->settings == settings) return;
+        t->settings = settings;
+        notifyEvent(name, remote::TargetEvent::Settings);
+    }
+
+    void notifySettings(const std::string& name) { notifyEvent(name, remote::TargetEvent::Settings); }
+
     void closeTarget(const std::string& target) override {
         TargetStore::closeTarget(target);
         pending.listChanged = true;
@@ -222,6 +231,29 @@ void RemoteController::setPluginHandler(remote::TargetStore::PluginHandler handl
     });
 }
 
+void RemoteController::setWindowSettings(
+    std::function<remote::FrameSettingsState(const std::string&)> get,
+    std::function<void(const std::string&, const remote::FrameSettings&)> set) {
+    remote::TargetStore::WindowSettings settings;
+    settings.get = [this, get = std::move(get)](const std::string& target) {
+        if (flushQueued_) flush();
+        return get(target);
+    };
+    settings.set = [this, set = std::move(set)](const std::string& target, const remote::FrameSettings& s) {
+        if (flushQueued_) flush();
+        set(target, s);
+    };
+    store_->setWindowSettings(std::move(settings));
+}
+
+void RemoteController::storeTargetSettings(const std::string& target, const remote::FrameSettings& settings) {
+    store_->storeSettings(target, settings);
+}
+
+void RemoteController::notifySettings(const std::string& target) {
+    if (!target.empty()) store_->notifySettings(target);
+}
+
 std::optional<remote::ViewCommand> RemoteController::takePendingView(const std::string& target) {
     remote::Target* t = store_->find(target);
     if (!t) return std::nullopt;
@@ -260,6 +292,8 @@ void RemoteController::flush() {
         if (p.settings.count(displayed)) emit displayedSettingsChanged();
         if (p.regions.count(displayed)) emit displayedRegionsChanged();
     }
+    for (const std::string& name : p.settings)
+        if (name != shownTarget_) emit targetDisplaySet(QString::fromStdString(name));
     if (p.listChanged || !p.data.empty()) emit targetsChanged();
     if (p.fileRegions) emit fileRegionsChanged();
 }

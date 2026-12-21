@@ -123,6 +123,7 @@ struct FrameSettings {
     /// of that name in later updates.
     std::optional<std::map<std::string, Affine2D>> turns;
     std::optional<WorldSettings> world;       ///< `profile` is never set by clients
+    friend bool operator==(const FrameSettings&, const FrameSettings&) = default;
 };
 
 /// Replaces the parts of a target's settings that `settings` has.
