@@ -4,6 +4,7 @@
 #include "RemoteController.h"
 #include "ServerConnection.h"
 #include "ServerPanel.h"
+#include "WorldDialog.h"
 
 #include "fv/core/BuildInfo.h"
 #include "fv/core/ColorMap.h"
@@ -519,6 +520,8 @@ void MainWindow::createMenus() {
         imageView_->setWorldAxes(on);
         QSettings().setValue(QStringLiteral("view/worldAxes"), on);
     });
+    QAction* worldAction = view->addAction(tr("World &Coordinates…"), this, &MainWindow::editWorld);
+    worldAction->setToolTip(tr("Choose the world coordinates (e.g. mm on the focal plane): from the header WCS or set by hand"));
     addPanelsMenu(view);
     view->addSeparator();
     mosaicAction_ = view->addAction(tr("Show All HDUs as &Mosaic"));
@@ -931,6 +934,18 @@ void MainWindow::showWorldStatus() {
                                  15000);
     else if (!world.empty())
         statusBar()->showMessage(tr("World coordinates from %1").arg(QString::fromStdString(world.description())), 8000);
+}
+
+void MainWindow::editWorld() {
+    if (imageView_->frame().empty()) {
+        statusBar()->showMessage(tr("Nothing is shown"), 5000);
+        return;
+    }
+    const fv::WorldSettings before = imageView_->worldSettings();
+    WorldDialog dialog(imageView_->frame(), before, this);
+    connect(&dialog, &WorldDialog::applied, this,
+            [this](const fv::WorldSettings& settings) { imageView_->setWorldSettings(settings); });
+    if (dialog.exec() != QDialog::Accepted) imageView_->setWorldSettings(before);   // undo Apply
 }
 
 void MainWindow::showSettings() {

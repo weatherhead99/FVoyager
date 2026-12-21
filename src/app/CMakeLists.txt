@@ -11,7 +11,9 @@ add_executable(fvoyager
   ServerPanel.h
   ServerPanel.cpp
   SettingsDialog.h
-  SettingsDialog.cpp)
+  SettingsDialog.cpp
+  WorldDialog.h
+  WorldDialog.cpp)
 
 # Console subsystem on Windows for now so --version / --self-test print and
 # debug output is visible. Switch to WIN32_EXECUTABLE when packaging.

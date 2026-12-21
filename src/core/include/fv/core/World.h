@@ -118,6 +118,21 @@ FV_CORE_EXPORT std::string formatSexagesimal(double degrees, bool hours, int dec
 /// "FOCX 0.135 mm  FOCY 0.045 mm".
 FV_CORE_EXPORT std::string formatWorld(const std::vector<WorldAxisInfo>& axes, std::span<const double> world);
 
+/// One layer's outline in world coordinates: where it lands, for previews.
+struct WorldOutline {
+    std::string name;
+    /// A closed polygon (the last point joins the first) in the first two
+    /// world axes. Empty if fewer than three of its points could be mapped.
+    std::vector<std::pair<double, double>> points;
+};
+
+/// Each layer's shown pixels, edges included (half a pixel beyond the
+/// outer pixel centres), traced through its placement and `world` with
+/// `perEdge` points per side, so a projection's curves show. With an empty
+/// `world`, in frame coordinates.
+FV_CORE_EXPORT std::vector<WorldOutline> worldOutlines(const FrameWorld& world, std::span<const WorldLayer> layers,
+                                                       int perEdge = 8);
+
 /// The frame's world coordinates from `settings` and its layers: set by
 /// hand, else the profile, else the layers' header WCS (description
 /// settings.headerAlt) when every layer with pixels has one and they agree

@@ -259,4 +259,37 @@ FrameWorld resolveWorld(std::span<const WorldLayer> layers, const WorldSettings&
     return done(FrameWorld::fromHeader(ref.wcs, ref.layer->toFrame, description));
 }
 
+std::vector<WorldOutline> worldOutlines(const FrameWorld& world, std::span<const WorldLayer> layers, int perEdge) {
+    perEdge = std::max(perEdge, 1);
+    std::vector<WorldOutline> out;
+    out.reserve(layers.size());
+    for (const WorldLayer& layer : layers) {
+        WorldOutline outline{layer.name, {}};
+        if (!layer.pixels.empty()) {
+            const double x0 = static_cast<double>(layer.pixels.x0) - 0.5, x1 = static_cast<double>(layer.pixels.x1) + 0.5;
+            const double y0 = static_cast<double>(layer.pixels.y0) - 0.5, y1 = static_cast<double>(layer.pixels.y1) + 0.5;
+            // Anticlockwise in the layer's pixels, from its lower-left corner.
+            const double corners[5][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}, {x0, y0}};
+            for (int side = 0; side < 4; ++side) {
+                for (int i = 0; i < perEdge; ++i) {
+                    const double t = static_cast<double>(i) / perEdge;
+                    const double lx = corners[side][0] + t * (corners[side + 1][0] - corners[side][0]);
+                    const double ly = corners[side][1] + t * (corners[side + 1][1] - corners[side][1]);
+                    const auto [fx, fy] = layer.toFrame.apply(lx, ly);
+                    if (world.empty()) {
+                        outline.points.emplace_back(fx, fy);
+                        continue;
+                    }
+                    const auto w = world.toWorld(fx, fy);
+                    if (w && w->size() >= 2 && std::isfinite((*w)[0]) && std::isfinite((*w)[1]))
+                        outline.points.emplace_back((*w)[0], (*w)[1]);
+                }
+            }
+            if (outline.points.size() < 3) outline.points.clear();
+        }
+        out.push_back(std::move(outline));
+    }
+    return out;
+}
+
 } // namespace fv

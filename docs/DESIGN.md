@@ -245,8 +245,19 @@ whose scale engine divides the *world* interval with Qwt's linear engine
 and maps the ticks back, so ticks fall on round world values; View ▸ Axes
 chooses world or pixels, saved as `view/worldAxes`; the readout's tooltip
 gives the source and notes, and notes go to the status bar);
-(4) setting it by hand, from Python and through the remote API; then
-milestone 6, whose profiles place detectors in mm.
+(4) setting it by hand, from Python and through the remote API (the
+dialog is written: `WorldDialog` in the app edits a copy of the view's
+`WorldSettings`, automatic with the header WCS on or off and its
+description, or a `LinearWorld` given as unit, axis names, the size of a
+frame pixel per axis and a reference frame pixel with its world
+coordinates; "Start from Automatic" copies a linear automatic result in.
+Its `WorldPreview` draws `fv::worldOutlines` — each layer's shown pixels,
+edges included, traced through its placement and the world map, 16 points
+a side so projections curve — with one world unit as long on both axes
+when they share a unit, RA to the left, a dot on each layer's first pixel
+and tooltips with each layer's extent. Apply sends the settings to the
+view; Cancel puts back those it opened with. Python and remote next);
+then milestone 6, whose profiles place detectors in mm.
 
 ### Mosaics: many files × many HDUs
 Mosaics routinely span several files, each with several HDUs (DEIMOS

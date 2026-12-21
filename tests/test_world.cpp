@@ -7,6 +7,8 @@
 
 #include "fv/core/World.h"
 
+#include <algorithm>
+#include <array>
 #include <string>
 #include <vector>
 
@@ -186,9 +188,51 @@ void testFormat() {
     FV_CHECK(formatWorld({{"x", ""}}, xy) == "x 1  axis2 2");
 }
 
+void testOutlines() {
+    // Two 10x10 layers side by side, the second flipped left to right;
+    // 15 µm pixels with the frame origin at (100 mm, -5 mm).
+    std::vector<WorldLayer> layers{layer("A", nullptr, {}), layer("B", nullptr, {-1.0, 0.0, 0.0, 1.0, 19.0, 0.0})};
+    layers.push_back({"empty", nullptr, {}, PixelRect{}});
+    LinearWorld lw;
+    lw.scaleX = lw.scaleY = 0.015;
+    lw.offsetX = 100.0;
+    lw.offsetY = -5.0;
+    lw.unit = "mm";
+    const FrameWorld w = FrameWorld::fromLinear(lw, WorldSource::Manual);
+
+    const std::vector<WorldOutline> outlines = worldOutlines(w, layers, 2);
+    FV_CHECK(outlines.size() == 3 && outlines[0].name == "A" && outlines[2].points.empty());
+    FV_CHECK(outlines[0].points.size() == 8 && outlines[1].points.size() == 8);
+    const auto extent = [](const WorldOutline& o) {
+        double x0 = 1e300, x1 = -1e300, y0 = 1e300, y1 = -1e300;
+        for (const auto& [x, y] : o.points) {
+            x0 = std::min(x0, x);
+            x1 = std::max(x1, x);
+            y0 = std::min(y0, y);
+            y1 = std::max(y1, y);
+        }
+        return std::array<double, 4>{x0, x1, y0, y1};
+    };
+    // Pixel edges: A covers frame x -0.5..9.5, B 9.5..19.5.
+    const auto a = extent(outlines[0]), b = extent(outlines[1]);
+    FV_CHECK_NEAR(a[0], 100.0 - 0.0075, 1e-12);
+    FV_CHECK_NEAR(a[1], 100.0 + 9.5 * 0.015, 1e-12);
+    FV_CHECK_NEAR(b[0], a[1], 1e-12);
+    FV_CHECK_NEAR(b[1], 100.0 + 19.5 * 0.015, 1e-12);
+    FV_CHECK_NEAR(a[2], -5.0 - 0.0075, 1e-12);
+    FV_CHECK_NEAR(b[3], -5.0 + 9.5 * 0.015, 1e-12);
+    // Traced from the layer's own lower-left corner: B's is on the right.
+    FV_CHECK_NEAR(outlines[1].points.front().first, b[1], 1e-12);
+
+    // No world coordinates: frame coordinates.
+    const auto frame = worldOutlines(FrameWorld{}, layers, 1);
+    FV_CHECK(frame[1].points.size() == 4 && frame[1].points.front().first == 19.5 && frame[1].points[1].first == 9.5);
+}
+
 } // namespace
 
 int main() {
+    test::run("layer outlines", testOutlines);
     test::run("formatting world coordinates", testFormat);
     test::run("order of sources", testOrder);
     test::run("plain images", testNoHeader);

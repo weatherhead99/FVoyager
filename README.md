@@ -88,8 +88,13 @@ fvoyager --list-plugins                        # which plugins load (and why not
   axes (a linear WCS such as a focal plane in mm), the axes are labelled
   in world units; View ▸ Axes ▸ *Pixels* keeps them in pixels. A bad or
   inconsistent WCS is named in the status bar, and the readout's tooltip
-  says where the world coordinates came from. Setting them by hand and
-  from instrument profiles comes next.
+  says where the world coordinates came from. View ▸ World Coordinates…
+  chooses between the header WCS (and which of its descriptions) and a
+  map set by hand: a unit, axis names, the size of a frame pixel and a
+  reference point, e.g. "frame pixel (0, 0) is at (-61.4, 30.2) mm". A
+  preview draws where each layer lands, with a dot on its first pixel,
+  and updates as you type; Apply tries it on the image. Setting them from
+  Python and from instrument profiles comes next.
 - **Panels:** docks on the left are tabbed along the edge, and those at
   the bottom (header, ROIs and plugin panels) below the image. Click the
   current tab of a dock area to fold the whole area down to its tabs and
