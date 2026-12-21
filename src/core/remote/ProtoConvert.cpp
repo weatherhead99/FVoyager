@@ -35,6 +35,7 @@ fvpb::TargetChanged::Kind toPb(TargetEvent event) {
     case TargetEvent::Added: return fvpb::TargetChanged::ADDED;
     case TargetEvent::Removed: return fvpb::TargetChanged::REMOVED;
     case TargetEvent::Displayed: return fvpb::TargetChanged::DISPLAYED;
+    case TargetEvent::Settings: return fvpb::TargetChanged::SETTINGS;
     case TargetEvent::Updated: break;
     }
     return fvpb::TargetChanged::UPDATED;
@@ -45,6 +46,7 @@ TargetEvent fromPb(fvpb::TargetChanged::Kind kind) {
     case fvpb::TargetChanged::ADDED: return TargetEvent::Added;
     case fvpb::TargetChanged::REMOVED: return TargetEvent::Removed;
     case fvpb::TargetChanged::DISPLAYED: return TargetEvent::Displayed;
+    case fvpb::TargetChanged::SETTINGS: return TargetEvent::Settings;
     default: break;
     }
     return TargetEvent::Updated;
@@ -155,6 +157,7 @@ void toPb(const TargetSummary& t, fvpb::TargetInfo* out) {
     out->set_displayed(t.displayed);
     out->set_source(t.source);
     if (t.hdu) out->set_hdu(*t.hdu);
+    out->set_world_source(worldSourceText(t.worldSource));
 }
 
 TargetSummary fromPb(const fvpb::TargetInfo& in) {
@@ -165,7 +168,120 @@ TargetSummary fromPb(const fvpb::TargetInfo& in) {
     t.displayed = in.displayed();
     t.source = in.source();
     if (in.has_hdu()) t.hdu = in.hdu();
+    t.worldSource = worldSourceFromText(in.world_source());
     return t;
+}
+
+std::string worldSourceText(WorldSource source) {
+    return source == WorldSource::None ? std::string() : std::string(worldSourceName(source));
+}
+
+WorldSource worldSourceFromText(const std::string& text) {
+    for (WorldSource s : {WorldSource::Manual, WorldSource::Profile, WorldSource::Header})
+        if (text == worldSourceName(s)) return s;
+    return WorldSource::None;
+}
+
+void toPb(const FrameSettings& settings, fvpb::FrameSettings* out) {
+    if (settings.trims) {
+        fvpb::TrimList* list = out->mutable_trims();
+        for (const Trim& t : *settings.trims) {
+            fvpb::Trim* p = list->add_trims();
+            p->set_mode(t.mode == TrimMode::Remove ? fvpb::Trim::REMOVE : fvpb::Trim::SHOW_ONLY);
+            p->set_region(t.region);
+        }
+    }
+    if (settings.turns) {
+        fvpb::TurnList* list = out->mutable_turns();
+        for (const auto& [layer, m] : *settings.turns) {
+            fvpb::LayerTurn* p = list->add_turns();
+            p->set_layer(layer);
+            p->set_a(static_cast<std::int32_t>(m.a));
+            p->set_b(static_cast<std::int32_t>(m.b));
+            p->set_c(static_cast<std::int32_t>(m.c));
+            p->set_d(static_cast<std::int32_t>(m.d));
+        }
+    }
+    if (settings.world) {
+        const WorldSettings& w = *settings.world;
+        fvpb::WorldSettings* p = out->mutable_world();
+        if (w.manual) {
+            fvpb::LinearWorld* m = p->mutable_manual();
+            m->set_scale_x(w.manual->scaleX);
+            m->set_offset_x(w.manual->offsetX);
+            m->set_scale_y(w.manual->scaleY);
+            m->set_offset_y(w.manual->offsetY);
+            m->set_unit(w.manual->unit);
+            m->set_name_x(w.manual->nameX);
+            m->set_name_y(w.manual->nameY);
+        }
+        p->set_ignore_header(!w.useHeader);
+        if (w.headerAlt != ' ') p->set_header_alt(std::string(1, w.headerAlt));
+    }
+}
+
+FrameSettings fromPb(const fvpb::FrameSettings& in) {
+    FrameSettings s;
+    if (in.has_trims()) {
+        s.trims.emplace();
+        for (const fvpb::Trim& t : in.trims().trims())
+            s.trims->push_back({t.mode() == fvpb::Trim::REMOVE ? TrimMode::Remove : TrimMode::ShowOnly, t.region()});
+    }
+    if (in.has_turns()) {
+        s.turns.emplace();
+        for (const fvpb::LayerTurn& t : in.turns().turns())
+            (*s.turns)[t.layer()] = Affine2D{static_cast<double>(t.a()), static_cast<double>(t.b()),
+                                             static_cast<double>(t.c()), static_cast<double>(t.d()), 0.0, 0.0};
+    }
+    if (in.has_world()) {
+        const fvpb::WorldSettings& w = in.world();
+        WorldSettings& out = s.world.emplace();
+        if (w.has_manual()) {
+            const fvpb::LinearWorld& m = w.manual();
+            LinearWorld& l = out.manual.emplace();
+            l.scaleX = m.scale_x();
+            l.offsetX = m.offset_x();
+            l.scaleY = m.scale_y();
+            l.offsetY = m.offset_y();
+            l.unit = m.unit();
+            if (!m.name_x().empty()) l.nameX = m.name_x();
+            if (!m.name_y().empty()) l.nameY = m.name_y();
+        }
+        out.useHeader = !w.ignore_header();
+        if (w.header_alt().size() > 1)
+            throw RemoteError(RemoteError::Code::BadRequest,
+                              "header WCS alternate '" + w.header_alt() + "' is not one letter");
+        out.headerAlt = w.header_alt().empty() ? ' ' : w.header_alt()[0];
+    }
+    return s;
+}
+
+void toPb(const FrameSettingsState& state, fvpb::FrameSettingsReply* out) {
+    out->set_target(state.target);
+    out->set_shown(state.shown);
+    toPb(state.settings, out->mutable_settings());
+    out->set_world_source(worldSourceText(state.worldSource));
+    out->set_world_description(state.worldDescription);
+    for (const std::string& n : state.worldNotes) out->add_world_notes(n);
+    for (const WorldAxisInfo& a : state.worldAxes) {
+        fvpb::WorldAxis* p = out->add_world_axes();
+        p->set_name(a.name);
+        p->set_unit(a.unit);
+    }
+    for (const std::string& n : state.trimNotes) out->add_trim_notes(n);
+}
+
+FrameSettingsState fromPb(const fvpb::FrameSettingsReply& in) {
+    FrameSettingsState s;
+    s.target = in.target();
+    s.shown = in.shown();
+    s.settings = fromPb(in.settings());
+    s.worldSource = worldSourceFromText(in.world_source());
+    s.worldDescription = in.world_description();
+    s.worldNotes.assign(in.world_notes().begin(), in.world_notes().end());
+    for (const fvpb::WorldAxis& a : in.world_axes()) s.worldAxes.push_back({a.name(), a.unit()});
+    s.trimNotes.assign(in.trim_notes().begin(), in.trim_notes().end());
+    return s;
 }
 
 namespace {

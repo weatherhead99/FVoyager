@@ -40,6 +40,7 @@ struct Target {
     std::vector<Region> remoteRegions;      ///< added through the API
     std::vector<Region> rois;               ///< ROIs (source "roi"), kept across updates
     std::optional<ViewCommand> pendingView; ///< set while not on screen; applied when shown
+    FrameSettings settings;                 ///< trims, turns, world settings; kept across updates
     std::string file;                       ///< opened from this file (openFile); empty otherwise
     std::optional<int> fileHdu;             ///< the file's entry shown; unset: several as one frame
 };
@@ -91,6 +92,28 @@ public:
     };
     void setWindowView(WindowView view) { windowView_ = std::move(view); }
 
+    /// The window's own record of settings (docs/DESIGN.md §8, "Target
+    /// settings and Keep View"), for the window's file (`target` "") and the
+    /// displayed target (its name): `get` gives the state as the window
+    /// resolves it, `set` applies the parts given (already validated, and
+    /// for a target already stored in Target::settings). Without them the
+    /// displayed target is described from its stored settings and the
+    /// window file's settings are Unsupported.
+    struct WindowSettings {
+        std::function<FrameSettingsState(const std::string& target)> get;
+        std::function<void(const std::string& target, const FrameSettings&)> set;
+    };
+    void setWindowSettings(WindowSettings settings) { windowSettings_ = std::move(settings); }
+
+    /// What `settings` give for `frame`: its layers turned and trimmed (on a
+    /// copy), the world coordinates resolved and the trim notes; `target`
+    /// and `shown` are left unset. `regions` gives the regions to trim by
+    /// for the turned frame, since header sections turn with their layers.
+    static FrameSettingsState describeSettings(const Frame& frame, const FrameSettings& settings,
+                                               const std::function<std::vector<Region>(const Frame&)>& regions);
+    /// Checks the parts `settings` has; throws RemoteError(BadRequest).
+    static void validateSettings(const FrameSettings& settings);
+
     /// Handles callPlugin (the application's plugins); unset: Unsupported.
     using PluginHandler = std::function<PluginResult(const std::string& plugin, const std::string& method,
                                                      const std::string& paramsJson)>;
@@ -124,6 +147,9 @@ public:
     void closeTarget(const std::string& target) override;
     ViewState view(const std::string& target) override;
     void setView(const ViewCommand& command) override;
+    FrameSettingsState frameSettings(const std::string& target) override;
+    /// Stores the parts given and sends TargetEvent::Settings.
+    void setFrameSettings(const FrameSettingsCommand& command) override;
     /// Creates or moves an ROI. An existing ROI keeps its colour, line style,
     /// width and fill where `roi` has the defaults (green, Default, 0, none).
     Region setRoi(const std::string& target, Region roi) override;
@@ -180,6 +206,8 @@ protected:
     Target& resolve(const std::string& name);
     void notifyEvent(const std::string& target, TargetEvent event);
     void emitRegions(const std::string& target);
+    /// Regions of a target's frame as turned by its settings.
+    static std::vector<Region> targetRegions(const Target& target, const Frame& turned);
     /// The window's frame if `target` names it (see WindowFrameSource), else null.
     const Frame* windowFrame(const std::string& target) const;
 
@@ -200,6 +228,7 @@ private:
     RegionsListener regionsListener_;
     WindowFrameSource windowFrameSource_;
     WindowView windowView_;
+    WindowSettings windowSettings_;
     PluginHandler pluginHandler_;
     std::vector<Region> fileRois_;   ///< ROIs of the window's file
     std::vector<std::filesystem::path> roots_;   ///< canonical

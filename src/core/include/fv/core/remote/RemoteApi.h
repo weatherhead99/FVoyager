@@ -10,6 +10,8 @@
 #include "fv/core/Metadata.h"
 #include "fv/core/Region.h"
 #include "fv/core/Roi.h"
+#include "fv/core/Trim.h"
+#include "fv/core/World.h"
 #include "fv/core/export.h"
 #include "fv/core/io/ImageFile.h"
 
@@ -17,6 +19,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -65,6 +68,7 @@ struct TargetSummary {
     bool displayed = false;
     std::string source;          ///< "remote", "file", "file:<path>" (opened on a server)
     std::optional<int> hdu;      ///< "file:<path>": the entry shown; unset: several as one frame
+    WorldSource worldSource = WorldSource::None;   ///< where its world coordinates come from
 };
 
 struct DisplayCommand {
@@ -107,6 +111,38 @@ struct ViewState {
     double yMax = kNaN;
     std::size_t plane = 0;
     std::size_t planes = 1;          ///< plane count of the frame
+};
+
+/// How a target is shown beyond its pixels and view (docs/DESIGN.md §8,
+/// "Target settings and Keep View"). An unset part was never set: a viewer
+/// leaves its own value when it shows the target.
+struct FrameSettings {
+    std::optional<std::vector<Trim>> trims;   ///< applied in order (fv::applyTrims)
+    /// Linear part (fv::isOrientation) per fv::turnKey; identity turns are
+    /// left out. Keys need not name a current layer: they apply to layers
+    /// of that name in later updates.
+    std::optional<std::map<std::string, Affine2D>> turns;
+    std::optional<WorldSettings> world;       ///< `profile` is never set by clients
+};
+
+/// Replaces the parts of a target's settings that `settings` has.
+struct FrameSettingsCommand {
+    std::string target;              ///< empty = what the window shows
+    FrameSettings settings;
+};
+
+/// A target's settings and what they give.
+struct FrameSettingsState {
+    std::string target;
+    bool shown = false;              ///< on screen
+    FrameSettings settings;          ///< as stored
+    /// The world coordinates the settings give for the target's layers
+    /// (turns and trims applied).
+    WorldSource worldSource = WorldSource::None;
+    std::string worldDescription;
+    std::vector<std::string> worldNotes;
+    std::vector<WorldAxisInfo> worldAxes;
+    std::vector<std::string> trimNotes;   ///< steps that could not be applied
 };
 
 /// Reply of a plugin method: JSON text plus named arrays (LayerData::name).
@@ -204,7 +240,8 @@ struct FV_CORE_NO_EXPORT TileData {
     dip::Image image;
 };
 
-enum class TargetEvent { Updated, Added, Removed, Displayed };
+/// Settings: a target's FrameSettings changed (from a client or the GUI).
+enum class TargetEvent { Updated, Added, Removed, Displayed, Settings };
 
 /// Calls arrive on the host thread, one at a time. Throw RemoteError for
 /// failures the client should see.
@@ -228,6 +265,17 @@ public:
     /// applied when the target is next shown. Throws BadRequest for invalid
     /// values (non-finite centre, zoom <= 0, plane out of range).
     virtual void setView(const ViewCommand& command) = 0;
+
+    // Trims, turns and world settings (FrameSettings). The defaults throw
+    // Unsupported.
+    /// The target's settings and the world coordinates they give.
+    virtual FrameSettingsState frameSettings(const std::string& target);
+    /// Replaces the parts the command has; applies to the window if the
+    /// target is on screen, otherwise kept for when it is shown. Throws
+    /// BadRequest for invalid parts (an empty region name, a turn that is
+    /// not flips and quarter turns, an invalid manual map, a profile map,
+    /// an alternate other than ' ' or 'A'..'Z').
+    virtual void setFrameSettings(const FrameSettingsCommand& command);
 
     // ROIs (fv/core/Roi.h): rectangles the user or a client draws, edited
     // from either side. `target` as above (empty: what the window shows).

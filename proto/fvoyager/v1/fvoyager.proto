@@ -207,6 +207,92 @@ message ViewReply {
   uint32 planes = 11;
 }
 
+// --- trims, turns and world settings (docs/DESIGN.md §8, Target settings
+// and Keep View) ---------------------------------------------------------------
+
+// Trims what each layer shows by the regions of a name, applied in order.
+message Trim {
+  enum Mode {
+    SHOW_ONLY = 0;              // crop each layer to the region
+    REMOVE = 1;                 // cut the region off the edge of what it shows
+  }
+  Mode mode = 1;
+  string region = 2;
+}
+
+message TrimList {
+  repeated Trim trims = 1;
+}
+
+// A layer's flips and quarter turns on the canvas: the linear part
+// x' = a x + b y, y' = c x + d y in frame coordinates (y up), entries -1, 0
+// or 1, axis-aligned. Kept by layer name, so it also applies to layers of
+// that name in later updates.
+message LayerTurn {
+  string layer = 1;             // layer name; "#<index>" for an unnamed layer
+  int32 a = 2;
+  int32 b = 3;
+  int32 c = 4;
+  int32 d = 5;
+}
+
+message TurnList {
+  repeated LayerTurn turns = 1;   // layers without one are not turned
+}
+
+// world = scale * frame + offset per axis (frame pixel centres at integers).
+message LinearWorld {
+  double scale_x = 1;
+  double offset_x = 2;
+  double scale_y = 3;
+  double offset_y = 4;
+  string unit = 5;              // e.g. "mm"; "" = none
+  string name_x = 6;            // "" = "x"
+  string name_y = 7;            // "" = "y"
+}
+
+message WorldSettings {
+  LinearWorld manual = 1;       // set by hand: wins over everything; unset = none
+  bool ignore_header = 2;       // do not use the headers' WCS
+  string header_alt = 3;        // which header description: "" (primary) or "A".."Z"
+}
+
+// Unset parts were never set: a viewer keeps its own when it shows the target.
+message FrameSettings {
+  TrimList trims = 1;
+  TurnList turns = 2;
+  WorldSettings world = 3;
+}
+
+// Replaces the parts of a target's settings that `settings` has (an empty
+// list clears trims or turns). Applies to the window if the target is on
+// screen, else kept for when it is shown. Reply: FrameSettingsReply.
+message SetFrameSettingsRequest {
+  string target = 1;            // empty = what the window shows
+  FrameSettings settings = 2;
+}
+
+message GetFrameSettingsRequest {
+  string target = 1;            // empty = what the window shows
+}
+
+message WorldAxis {
+  string name = 1;              // "x", "RA", "FOCX", ...
+  string unit = 2;              // "mm", "deg", ""
+}
+
+message FrameSettingsReply {
+  string target = 1;
+  bool shown = 2;               // on screen
+  FrameSettings settings = 3;   // as stored
+  // The world coordinates the settings give (turns and trims applied).
+  string world_source = 4;      // "", "manual", "profile", "header"
+  string world_description = 5;
+  repeated string world_notes = 6;   // sources passed over, and why
+  repeated WorldAxis world_axes = 7;
+  repeated string trim_notes = 8;    // trim steps that could not be applied
+}
+
 message GetRoiStatsRequest {
   string target = 1;
   string roi = 2;
@@ -443,6 +529,8 @@ message Request {
     ListFilesRequest list_files = 31;        // reply: files
     OpenFileRequest open_file = 32;          // reply: targets
     ListHdusRequest list_hdus = 33;          // reply: hdus
+    GetFrameSettingsRequest get_frame_settings = 34;   // reply: frame_settings
+    SetFrameSettingsRequest set_frame_settings = 35;   // reply: frame_settings (after the change)
   }
 }
 
@@ -473,6 +561,7 @@ message TargetInfo {
   bool displayed = 4;
   string source = 5;            // "remote"; "file" (a viewer's file); "file:<path>" (opened on a server)
   optional int32 hdu = 6;       // "file:<path>": the entry shown; unset: several as one frame
+  string world_source = 7;      // "", "manual", "profile", "header" (FrameSettingsReply)
 }
 
 message TargetList {
@@ -524,6 +613,7 @@ message Reply {
     RasterReply raster = 23;
     FileList files = 24;
     HduList hdus = 25;
+    FrameSettingsReply frame_settings = 26;
   }
 }
 
@@ -535,6 +625,7 @@ message TargetChanged {
     ADDED = 1;
     REMOVED = 2;
     DISPLAYED = 3;
+    SETTINGS = 4;               // its FrameSettings changed
   }
   string target = 1;
   Kind kind = 2;

@@ -102,6 +102,16 @@ void orientLayer(Layer& layer, const Affine2D& linear) {
     layer.toFrame = turned;
 }
 
+bool isOrientation(const Affine2D& m) {
+    const auto unit = [](double v) { return v == -1.0 || v == 0.0 || v == 1.0; };
+    return unit(m.a) && unit(m.b) && unit(m.c) && unit(m.d) && m.axisAligned() && std::abs(m.determinant()) == 1.0 &&
+           m.tx == 0.0 && m.ty == 0.0;
+}
+
+std::string turnKey(const Layer& layer, std::size_t index) {
+    return layer.name.empty() ? "#" + std::to_string(index) : layer.name;
+}
+
 // --- Frame -------------------------------------------------------------------------
 
 std::vector<WorldLayer> worldLayers(const Frame& frame) {

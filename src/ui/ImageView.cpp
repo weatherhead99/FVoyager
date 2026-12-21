@@ -192,7 +192,7 @@ std::shared_ptr<fv::ImageDocument> ImageView::document() const {
 }
 
 std::string ImageView::turnKey(const fv::Layer& layer, std::size_t index) {
-    return layer.name.empty() ? "#" + std::to_string(index) : layer.name;
+    return fv::turnKey(layer, index);
 }
 
 void ImageView::applyTurns(fv::Frame& frame, bool update) {

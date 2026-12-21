@@ -353,6 +353,20 @@ ViewState RemoteClient::setView(const ViewCommand& c) {
     return fromPb(impl_->call(req).view());
 }
 
+FrameSettingsState RemoteClient::frameSettings(const std::string& target) {
+    fvpb::Request req;
+    req.mutable_get_frame_settings()->set_target(target);
+    return fromPb(impl_->call(req).frame_settings());
+}
+
+FrameSettingsState RemoteClient::setFrameSettings(const FrameSettingsCommand& command) {
+    fvpb::Request req;
+    fvpb::SetFrameSettingsRequest* s = req.mutable_set_frame_settings();
+    s->set_target(command.target);
+    toPb(command.settings, s->mutable_settings());
+    return fromPb(impl_->call(req).frame_settings());
+}
+
 RoiStats RemoteClient::roiStats(const std::string& target, const std::string& roi, std::size_t plane) {
     fvpb::Request req;
     req.mutable_get_roi_stats()->set_target(target);

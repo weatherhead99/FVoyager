@@ -9,6 +9,7 @@
 #include "fv/core/remote/RemoteServer.h"
 #include "fv/core/remote/RemoteTileSource.h"
 #include "fv/core/remote/TargetStore.h"
+#include "fv/core/Wcs.h"
 
 #include <hdf5.h>
 #include <zmq.hpp>
@@ -1059,6 +1060,235 @@ void testPlanesAndView() {
     FV_CHECK(!store.view("c").shown);
 }
 
+// --- trims, turns and world settings ---------------------------------------------
+
+/// DATASEC columns 2..7 of 8, and a linear WCS in mm (15 µm pixels).
+Metadata ccdHeader() {
+    Metadata m;
+    for (const auto& [key, value] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"NAXIS", "2"}, {"DATASEC", "[2:7,1:6]"}, {"CTYPE1", "FOCX"}, {"CTYPE2", "FOCY"},
+             {"CUNIT1", "mm"}, {"CUNIT2", "mm"}, {"CRPIX1", "1"}, {"CRPIX2", "1"},
+             {"CRVAL1", "10"}, {"CRVAL2", "0"}, {"CDELT1", "0.015"}, {"CDELT2", "0.015"}})
+        m.append({key, value, ""});
+    return m;
+}
+
+LinearWorld mmWorld() {
+    LinearWorld w;
+    w.scaleX = w.scaleY = 0.015;
+    w.offsetX = -61.4;
+    w.unit = "mm";
+    w.nameX = "FX";
+    w.nameY = "FY";
+    return w;
+}
+
+void testFrameSettings() {
+    TargetStore store;
+    std::vector<std::pair<std::string, TargetEvent>> events;
+    store.setListener([&](const std::string& t, TargetEvent e) { events.emplace_back(t, e); });
+    store.show({"ccd", {layer("A", ramp(8, 6), ccdHeader())}, "", false, false});
+    store.show({"plain", {layer("", ramp(5, 4))}, "", false, false});   // displayed
+    const bool wcs = Wcs::available();
+
+    // Nothing set: the header's WCS, if wcslib is there.
+    FrameSettingsState s = store.frameSettings("ccd");
+    FV_CHECK(s.target == "ccd" && !s.shown);
+    FV_CHECK(!s.settings.trims && !s.settings.turns && !s.settings.world);
+    FV_CHECK(s.worldSource == (wcs ? WorldSource::Header : WorldSource::None));
+    if (wcs) FV_CHECK(s.worldAxes.size() == 2 && s.worldAxes[0].name == "FOCX" && s.worldAxes[0].unit == "mm");
+    s = store.frameSettings("");
+    FV_CHECK(s.target == "plain" && s.shown && s.worldSource == WorldSource::None);
+    for (const TargetSummary& t : store.targets())
+        FV_CHECK(t.worldSource == (t.name == "ccd" && wcs ? WorldSource::Header : WorldSource::None));
+
+    // Trims: stored, applied by region, a step that cannot apply is noted.
+    events.clear();
+    FrameSettingsCommand c;
+    c.target = "ccd";
+    c.settings.trims = std::vector<Trim>{{TrimMode::ShowOnly, "DATASEC"}};
+    store.setFrameSettings(c);
+    FV_CHECK(events.size() == 1 && events[0] == std::make_pair(std::string("ccd"), TargetEvent::Settings));
+    s = store.frameSettings("ccd");
+    FV_CHECK(s.settings.trims && s.settings.trims->size() == 1 && (*s.settings.trims)[0].region == "DATASEC");
+    FV_CHECK(s.trimNotes.empty() && !s.settings.turns && !s.settings.world);
+    store.setRoi("ccd", Region::pixelRect("mid", 3, 4, 2, 3));
+    c.settings.trims = std::vector<Trim>{{TrimMode::Remove, "mid"}};
+    store.setFrameSettings(c);
+    FV_CHECK(store.frameSettings("ccd").trimNotes.size() == 1);
+
+    // Turns: kept by layer name; identity turns are dropped; other parts stay.
+    c = FrameSettingsCommand{};
+    c.target = "ccd";
+    c.settings.turns = std::map<std::string, Affine2D>{{"A", orientationStep(Orientation::FlipHorizontal)},
+                                                       {"B", Affine2D{}}};
+    store.setFrameSettings(c);
+    s = store.frameSettings("ccd");
+    FV_CHECK(s.settings.turns && s.settings.turns->size() == 1 && s.settings.turns->count("A"));
+    FV_CHECK(s.settings.trims && (*s.settings.trims)[0].region == "mid");
+    if (wcs) FV_CHECK(s.worldSource == WorldSource::Header);   // the WCS turns with its layer
+
+    // World: by hand wins; without the header nothing is left.
+    c = FrameSettingsCommand{};
+    c.target = "ccd";
+    WorldSettings& w = c.settings.world.emplace();
+    w.manual = mmWorld();
+    store.setFrameSettings(c);
+    s = store.frameSettings("ccd");
+    FV_CHECK(s.worldSource == WorldSource::Manual && s.worldAxes.size() == 2);
+    FV_CHECK(s.worldAxes[0].name == "FX" && s.worldAxes[1].unit == "mm");
+    FV_CHECK(s.settings.world && s.settings.world->manual == mmWorld());
+    for (const TargetSummary& t : store.targets())
+        if (t.name == "ccd") FV_CHECK(t.worldSource == WorldSource::Manual);
+    w = WorldSettings{};
+    w.useHeader = false;
+    store.setFrameSettings(c);
+    FV_CHECK(store.frameSettings("ccd").worldSource == WorldSource::None);
+    FV_CHECK(store.frameSettings("ccd").settings.turns->size() == 1);   // still there
+
+    // Empty lists clear; settings survive an update of the target.
+    c = FrameSettingsCommand{};
+    c.target = "ccd";
+    c.settings.trims = std::vector<Trim>{};
+    store.setFrameSettings(c);
+    store.show({"ccd", {layer("A", ramp(8, 6), ccdHeader())}, "", false, false, /*display=*/false});
+    FV_CHECK(store.displayed() == "plain");
+    s = store.frameSettings("ccd");
+    FV_CHECK(s.settings.trims && s.settings.trims->empty() && s.settings.turns && s.settings.world);
+
+    // Invalid parts are refused and change nothing.
+    const auto bad = [&](auto edit) {
+        FrameSettingsCommand b;
+        b.target = "ccd";
+        edit(b.settings);
+        return errorCode([&] { store.setFrameSettings(b); });
+    };
+    using Code = RemoteError::Code;
+    FV_CHECK(bad([](FrameSettings& f) { f.trims = std::vector<Trim>{{TrimMode::ShowOnly, ""}}; }) == Code::BadRequest);
+    FV_CHECK(bad([](FrameSettings& f) { f.turns = std::map<std::string, Affine2D>{{"A", {2, 0, 0, 1, 0, 0}}}; }) ==
+             Code::BadRequest);
+    FV_CHECK(bad([](FrameSettings& f) { f.turns = std::map<std::string, Affine2D>{{"A", {0.5, 0.5, -0.5, 0.5, 0, 0}}}; }) ==
+             Code::BadRequest);
+    FV_CHECK(bad([](FrameSettings& f) { f.turns = std::map<std::string, Affine2D>{{"A", {1, 0, 0, 1, 3, 0}}}; }) ==
+             Code::BadRequest);
+    FV_CHECK(bad([](FrameSettings& f) { f.turns = std::map<std::string, Affine2D>{{"", Affine2D{}}}; }) ==
+             Code::BadRequest);
+    FV_CHECK(bad([](FrameSettings& f) {
+                 LinearWorld l = mmWorld();
+                 l.scaleX = 0;
+                 f.world.emplace().manual = l;
+             }) == Code::BadRequest);
+    FV_CHECK(bad([](FrameSettings& f) { f.world.emplace().profile = mmWorld(); }) == Code::BadRequest);
+    FV_CHECK(bad([](FrameSettings& f) { f.world.emplace().headerAlt = 'a'; }) == Code::BadRequest);
+    FV_CHECK(store.frameSettings("ccd").settings.turns->size() == 1);
+    FV_CHECK(errorCode([&] { store.frameSettings("nope"); }) == Code::NotFound);
+
+    // The window's file: Unsupported without the window's hooks.
+    Frame file = Frame::single(std::make_shared<ImageDocument>(ramp(4, 4)));
+    store.setWindowFrameSource([&] { return std::optional<TargetStore::WindowFrame>({&file, false, "file"}); });
+    FV_CHECK(errorCode([&] { store.frameSettings("file"); }) == Code::Unsupported);
+    c = FrameSettingsCommand{};
+    c.target = "file";
+    c.settings.trims = std::vector<Trim>{};
+    FV_CHECK(errorCode([&] { store.setFrameSettings(c); }) == Code::Unsupported);
+
+    // With them: the file and the displayed target go through the window.
+    std::vector<std::pair<std::string, FrameSettings>> applied;
+    FrameSettingsState windowState;
+    windowState.worldSource = WorldSource::Manual;
+    store.setWindowSettings({[&](const std::string& t) {
+                                 FrameSettingsState out = windowState;
+                                 out.worldDescription = "window:" + t;
+                                 return out;
+                             },
+                             [&](const std::string& t, const FrameSettings& f) { applied.emplace_back(t, f); }});
+    s = store.frameSettings("file");
+    FV_CHECK(s.target == "file" && !s.shown && s.worldDescription == "window:");
+    events.clear();
+    store.setFrameSettings(c);
+    FV_CHECK(applied.size() == 1 && applied[0].first.empty() && applied[0].second.trims);
+    FV_CHECK(events.size() == 1 && events[0].first == "file" && events[0].second == TargetEvent::Settings);
+    s = store.frameSettings("");   // "plain" is displayed, so not the file
+    FV_CHECK(s.target == "plain" && s.shown && s.worldDescription == "window:plain");
+    c.target = "plain";
+    store.setFrameSettings(c);
+    FV_CHECK(applied.size() == 2 && applied[1].first == "plain");
+    FV_CHECK(store.find("plain")->settings.trims && store.find("plain")->settings.trims->empty());
+    c.target = "ccd";                // not on screen: stored only
+    store.setFrameSettings(c);
+    FV_CHECK(applied.size() == 2);
+    FV_CHECK(store.frameSettings("ccd").worldDescription.rfind("window:", 0) != 0);
+}
+
+void testFrameSettingsOverServer() {
+    const fs::path dir = tempDir("settings");
+    TargetStore store;
+    ServerOptions options;
+    options.runtimeDir = dir;
+    std::mutex hostMutex;
+    Dispatcher locked = [&](std::function<void()> task) {
+        std::lock_guard lock(hostMutex);
+        task();
+    };
+    RemoteServer server(store, locked, options);
+    {
+        std::lock_guard lock(hostMutex);
+        store.setListener([&](const std::string& t, TargetEvent e) { server.notifyTarget(t, e); });
+    }
+    RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
+    client.subscribe();
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));   // let SUB connect (slow joiner)
+
+    client.show({"ccd", {layer("A", ramp(8, 6), ccdHeader()), layer("B", ramp(8, 6), ccdHeader())}, "grid"});
+    while (client.nextEvent(std::chrono::milliseconds(500))) {
+    }
+
+    FrameSettingsCommand c;
+    c.target = "ccd";
+    c.settings.trims = std::vector<Trim>{{TrimMode::ShowOnly, "DATASEC"}, {TrimMode::Remove, "BIASSEC"}};
+    c.settings.turns = std::map<std::string, Affine2D>{{"B", orientationStep(Orientation::RotateLeft)}};
+    WorldSettings& w = c.settings.world.emplace();
+    w.manual = mmWorld();
+    w.headerAlt = 'B';
+    FrameSettingsState s = client.setFrameSettings(c);
+    FV_CHECK(s.target == "ccd" && s.shown);
+    FV_CHECK(s.settings.trims && s.settings.trims->size() == 2);
+    if (s.settings.trims && s.settings.trims->size() == 2) {
+        FV_CHECK((*s.settings.trims)[0] == (Trim{TrimMode::ShowOnly, "DATASEC"}));
+        FV_CHECK((*s.settings.trims)[1] == (Trim{TrimMode::Remove, "BIASSEC"}));
+    }
+    FV_CHECK(s.settings.turns && s.settings.turns->size() == 1 &&
+             s.settings.turns->at("B") == orientationStep(Orientation::RotateLeft));
+    FV_CHECK(s.settings.world && s.settings.world->manual == mmWorld() && s.settings.world->useHeader &&
+             s.settings.world->headerAlt == 'B');
+    FV_CHECK(s.worldSource == WorldSource::Manual && s.worldAxes.size() == 2 && s.worldAxes[0].name == "FX");
+
+    auto ev = client.nextEvent(std::chrono::milliseconds(2000));
+    FV_CHECK(ev && ev->target == "ccd" && ev->targetEvent == TargetEvent::Settings);
+
+    // Read back, and in the target list.
+    s = client.frameSettings("");
+    FV_CHECK(s.target == "ccd" && s.settings.world && s.settings.world->manual);
+    const std::vector<TargetSummary> targets = client.targets();
+    FV_CHECK(targets.size() == 1 && targets[0].worldSource == WorldSource::Manual);
+
+    // Only the parts sent change; an unset world stays unset elsewhere.
+    c = FrameSettingsCommand{};
+    c.target = "ccd";
+    c.settings.world.emplace().useHeader = false;
+    s = client.setFrameSettings(c);
+    FV_CHECK(s.settings.trims && s.settings.trims->size() == 2 && s.settings.turns);
+    FV_CHECK(s.settings.world && !s.settings.world->manual && !s.settings.world->useHeader &&
+             s.settings.world->headerAlt == ' ');
+    FV_CHECK(s.worldSource == WorldSource::None);
+
+    // Errors come back as errors.
+    c.settings = FrameSettings{};
+    c.settings.turns = std::map<std::string, Affine2D>{{"A", {1, 1, 0, 1, 0, 0}}};
+    FV_CHECK(errorCode([&] { client.setFrameSettings(c); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { client.frameSettings("nope"); }) == RemoteError::Code::NotFound);
+}
+
 // --- pulling tiles (get_geometry / get_tiles) ------------------------------------
 
 double tileAt(const dip::Image& tile, dip::uint x, dip::uint y) { return tile.At(x, y).As<double>(); }
@@ -1595,6 +1825,8 @@ int main() {
     fv::test::run("window frame", testWindowFrame);
     fv::test::run("rois", testRois);
     fv::test::run("planes and view", testPlanesAndView);
+    fv::test::run("frame settings", testFrameSettings);
+    fv::test::run("frame settings over the server", testFrameSettingsOverServer);
     fv::test::run("server", testServer);
     fv::test::run("server latest wins", testServerLatestWins);
     fv::test::run("server refuses non-local bind", testServerRefusesNonLocal);

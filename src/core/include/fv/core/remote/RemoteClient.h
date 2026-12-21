@@ -68,6 +68,9 @@ public:
     PluginResult callPlugin(const std::string& plugin, const std::string& method, const std::string& paramsJson = "{}");
     /// Returns the view after the change.
     ViewState setView(const ViewCommand& command);
+    FrameSettingsState frameSettings(const std::string& target = {});
+    /// Replaces the parts given; returns the settings after the change.
+    FrameSettingsState setFrameSettings(const FrameSettingsCommand& command);
     RoiStats roiStats(const std::string& target, const std::string& roi, std::size_t plane = 0);
 
     // Pulling from a server (docs/DESIGN.md §8, Headless server).

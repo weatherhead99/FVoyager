@@ -4,6 +4,8 @@
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Layout.h"
 #include "fv/core/Pyramid.h"
+#include "fv/core/Trim.h"
+#include "fv/core/World.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/ImageFile.h"
 
@@ -191,6 +193,9 @@ std::vector<TargetSummary> TargetStore::targets() {
         s.displayed = t.name == displayed_;
         s.source = t.file.empty() ? "remote" : "file:" + t.file;
         s.hdu = t.fileHdu;
+        s.worldSource =
+            describeSettings(t.frame, t.settings, [&t](const Frame& turned) { return targetRegions(t, turned); })
+                .worldSource;
         out.push_back(std::move(s));
     }
     if (windowFrameSource_) {
@@ -202,6 +207,7 @@ std::vector<TargetSummary> TargetStore::targets() {
             s.layout = w->frame->layoutName();
             s.displayed = w->shown && displayed_.empty();
             s.source = "file";
+            if (windowSettings_.get) s.worldSource = windowSettings_.get("").worldSource;
             out.push_back(std::move(s));
         }
     }
@@ -432,6 +438,104 @@ void TargetStore::setView(const ViewCommand& command) {
     if (command.zoom) kept.zoom = command.zoom;
     if (command.plane) kept.plane = command.plane;
     t.pendingView = kept;
+}
+
+// --- trims, turns and world settings ------------------------------------------
+
+void TargetStore::validateSettings(const FrameSettings& settings) {
+    if (settings.trims)
+        for (const Trim& t : *settings.trims)
+            if (t.region.empty()) throw badRequest("a trim needs a region name");
+    if (settings.turns)
+        for (const auto& [key, turn] : *settings.turns) {
+            if (key.empty()) throw badRequest("a turn needs a layer name");
+            if (!isOrientation(turn))
+                throw badRequest("the turn of layer '" + key + "' is not made of flips and quarter turns");
+        }
+    if (settings.world) {
+        const WorldSettings& w = *settings.world;
+        if (w.manual && !w.manual->valid())
+            throw badRequest("the manual world map needs finite numbers and non-zero scales");
+        if (w.profile) throw badRequest("a profile's world map comes from instrument profiles, not from clients");
+        if (w.headerAlt != ' ' && (w.headerAlt < 'A' || w.headerAlt > 'Z'))
+            throw badRequest(std::string("header WCS alternate '") + w.headerAlt + "' is not ' ' or 'A' to 'Z'");
+    }
+}
+
+FrameSettingsState TargetStore::describeSettings(const Frame& frame, const FrameSettings& settings,
+                                                 const std::function<std::vector<Region>(const Frame&)>& regions) {
+    FrameSettingsState out;
+    out.settings = settings;
+    Frame shown = frame;
+    if (settings.turns)
+        for (std::size_t i = 0; i < shown.layers().size(); ++i) {
+            Layer& layer = shown.layers()[i];
+            if (const auto it = settings.turns->find(turnKey(layer, i)); it != settings.turns->end())
+                orientLayer(layer, it->second);
+        }
+    if (settings.trims && !settings.trims->empty()) {
+        std::vector<std::optional<PixelRect>> base;
+        for (const Layer& layer : shown.layers()) base.push_back(layer.crop);
+        TrimResult trimmed = applyTrims(shown, base, regions ? regions(shown) : std::vector<Region>{}, *settings.trims);
+        for (std::size_t i = 0; i < shown.layers().size() && i < trimmed.crops.size(); ++i)
+            shown.layers()[i].crop = trimmed.crops[i];
+        out.trimNotes = std::move(trimmed.notes);
+    }
+    const std::vector<WorldLayer> layers = worldLayers(shown);
+    const FrameWorld world = resolveWorld(layers, settings.world.value_or(WorldSettings{}));
+    out.worldSource = world.source();
+    out.worldDescription = world.description();
+    out.worldNotes = world.notes();
+    out.worldAxes = world.axes();
+    return out;
+}
+
+std::vector<Region> TargetStore::targetRegions(const Target& target, const Frame& turned) {
+    std::vector<Region> out = io::frameSectionRegions(turned);
+    out.insert(out.end(), target.remoteRegions.begin(), target.remoteRegions.end());
+    out.insert(out.end(), target.rois.begin(), target.rois.end());
+    return out;
+}
+
+FrameSettingsState TargetStore::frameSettings(const std::string& target) {
+    if (windowFrame(target)) {
+        const std::optional<WindowFrame> w = windowFrameSource_();
+        if (!windowSettings_.get)
+            throw RemoteError(RemoteError::Code::Unsupported, "this viewer has no settings for its file");
+        FrameSettingsState s = windowSettings_.get("");
+        s.target = w->name;
+        s.shown = w->shown && displayed_.empty();
+        return s;
+    }
+    const Target& t = resolve(target);
+    const bool shown = t.name == displayed_;
+    FrameSettingsState s;
+    if (shown && windowSettings_.get) s = windowSettings_.get(t.name);
+    else s = describeSettings(t.frame, t.settings, [&t](const Frame& turned) { return targetRegions(t, turned); });
+    s.target = t.name;
+    s.shown = shown;
+    return s;
+}
+
+void TargetStore::setFrameSettings(const FrameSettingsCommand& command) {
+    validateSettings(command.settings);
+    FrameSettings given = command.settings;
+    if (given.turns) std::erase_if(*given.turns, [](const auto& entry) { return entry.second == Affine2D{}; });
+
+    if (windowFrame(command.target)) {
+        const std::optional<WindowFrame> w = windowFrameSource_();
+        if (!windowSettings_.set)
+            throw RemoteError(RemoteError::Code::Unsupported, "this viewer has no settings for its file");
+        windowSettings_.set("", given);
+        if (!w->name.empty()) notifyEvent(w->name, TargetEvent::Settings);
+        return;
+    }
+    Target& t = resolve(command.target);
+    if (given.trims) t.settings.trims = given.trims;
+    if (given.turns) t.settings.turns = given.turns;
+    if (given.world) t.settings.world = given.world;
+    if (t.name == displayed_ && windowSettings_.set) windowSettings_.set(t.name, given);
+    notifyEvent(t.name, TargetEvent::Settings);
 }
 
 std::vector<LayerData> TargetStore::data(const std::string& target, const std::string& layer,

@@ -30,6 +30,14 @@ Region fromPb(const fvpb::Region& region);
 void toPb(const RoiStats& stats, fvpb::RoiStats* out);
 RoiStats fromPb(const fvpb::RoiStats& stats);
 void toPb(const ViewState& view, fvpb::ViewReply* out);
+void toPb(const FrameSettings& settings, fvpb::FrameSettings* out);
+/// Throws RemoteError(BadRequest) for a header alternate longer than one letter.
+FrameSettings fromPb(const fvpb::FrameSettings& settings);
+void toPb(const FrameSettingsState& state, fvpb::FrameSettingsReply* out);
+FrameSettingsState fromPb(const fvpb::FrameSettingsReply& state);
+/// "" for WorldSource::None, else worldSourceName().
+std::string worldSourceText(WorldSource source);
+WorldSource worldSourceFromText(const std::string& text);
 ViewState fromPb(const fvpb::ViewReply& view);
 
 void toPb(const TargetSummary& summary, fvpb::TargetInfo* out);

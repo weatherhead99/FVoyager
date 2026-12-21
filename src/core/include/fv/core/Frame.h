@@ -92,6 +92,14 @@ FV_CORE_EXPORT Affine2D orientationStep(Orientation step);
 /// inverse gives back exactly the placement it started from.
 FV_CORE_EXPORT void orientLayer(Layer& layer, const Affine2D& linear);
 
+/// True if `linear` is a combination of orientation steps: entries -1, 0
+/// or 1, axis-aligned, determinant ±1, no translation.
+FV_CORE_EXPORT bool isOrientation(const Affine2D& linear);
+
+/// The name turns are kept under for layer `index` of a frame: its name,
+/// or "#<index>" if it has none.
+FV_CORE_EXPORT std::string turnKey(const Layer& layer, std::size_t index);
+
 class FV_CORE_EXPORT Frame {
 public:
     Frame() = default;

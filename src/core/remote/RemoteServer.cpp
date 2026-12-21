@@ -49,6 +49,14 @@ FileListing RemoteApi::listFiles(const std::string&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
 }
 
+FrameSettingsState RemoteApi::frameSettings(const std::string&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this viewer has no target settings");
+}
+
+void RemoteApi::setFrameSettings(const FrameSettingsCommand&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this viewer has no target settings");
+}
+
 TargetSummary RemoteApi::openFile(const OpenFileCommand&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
 }
@@ -517,6 +525,27 @@ void RemoteServer::Impl::handleCommand() {
             hostCall(env, id, [a, cmd](fvpb::Reply& r, std::vector<zmq::message_t>&) {
                 a->setView(cmd);
                 toPb(a->view(cmd.target), r.mutable_view());
+            });
+            break;
+        }
+        case fvpb::Request::kGetFrameSettings:
+            hostCall(env, id,
+                     [a, target = req.get_frame_settings().target()](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                         toPb(a->frameSettings(target), r.mutable_frame_settings());
+                     });
+            break;
+        case fvpb::Request::kSetFrameSettings: {
+            FrameSettingsCommand cmd;
+            cmd.target = req.set_frame_settings().target();
+            try {
+                cmd.settings = fromPb(req.set_frame_settings().settings());
+            } catch (const RemoteError& e) {
+                sendNow(makeError(env, id, toPb(e.code()), e.what()));
+                break;
+            }
+            hostCall(env, id, [a, cmd](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                a->setFrameSettings(cmd);
+                toPb(a->frameSettings(cmd.target), r.mutable_frame_settings());
             });
             break;
         }
