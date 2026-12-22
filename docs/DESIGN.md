@@ -1261,7 +1261,8 @@ choice).
    from the GUI, applying a client's settings when shown; Keep View
    with its parts and Swap with Previous.
 3. The Python client and `python/tests`.
-4. README, and the milestone 4 notes on switching targets.
+4. The user guide (then the README, now docs/USAGE.md), and the
+   milestone 4 notes on switching targets.
 
 **As written** (where it differs from or adds to the plan above):
 - Core: `fv::ViewRecord` and `fv::keepView` (`ViewRecord.h`, tested by

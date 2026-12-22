@@ -2,6 +2,7 @@
 
 Shows numpy arrays in a running [FVoyager](../README.md) viewer and reads
 data, regions and events back, over ZeroMQ (protocol: `proto/fvoyager/v1`).
+The calls are described in [Using FVoyager: From Python](../docs/USAGE.md#from-python).
 
 ```python
 import fvoyager as fv

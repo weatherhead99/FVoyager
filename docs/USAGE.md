@@ -39,8 +39,10 @@ fvoyager --list-plugins                        # which plugins load (and why not
   Ctrl+E) listing every HDU with its EXTNAME, kind, size and pixel type.
   Click a row (or use the arrow keys) to display it; Ctrl+PgDown/Ctrl+PgUp
   step through the image HDUs. HDUs without pixels (tables, empty
-  extensions) show their header instead. Switching between same-sized HDUs
-  keeps the zoom and pan; levels are re-computed for each HDU.
+  extensions) show their header instead. Each HDU is shown as you last
+  left it (zoom and pan, levels, colour map, flips, trims); one not shown
+  before keeps the zoom and pan of a same-sized HDU, with its own levels.
+  To carry the current settings along instead, use Keep View (below).
 - **Mosaics:** File ▸ Open Mosaic… (Ctrl+Shift+O), or View ▸ Show All HDUs
   as Mosaic (Ctrl+M) for the open file, places all its image HDUs on one
   canvas. Placement uses the DETSEC keywords (showing each HDU's DATASEC,
@@ -50,7 +52,8 @@ fvoyager --list-plugins                        # which plugins load (and why not
   double-click it to open that HDU on its own. Right-click ▸ *Show Only
   Selected Layers* hides the others (and *Show All Layers* brings them
   back); with one layer shown, View ▸ Next/Previous Image HDU
-  (Ctrl+PgDn/PgUp) steps through the layers. For a mosaic that is not a
+  (Ctrl+PgDn/PgUp) steps through the layers (keeping the zoom and pan
+  with Keep View on, when the layers are the same size). For a mosaic that is not a
   file's, such as a split Archon frame, double-clicking a layer shows it
   alone. A hidden layer's regions (header sections, CCD regions, Archon
   taps) are hidden with it. Levels are shared across
@@ -61,9 +64,9 @@ fvoyager --list-plugins                        # which plugins load (and why not
   *Flip Horizontally*, *Flip Vertically* or *Rotate 90° Left/Right*. A layer
   turns about the lower-left corner of its box; its header sections go
   with it, and the cursor readout still gives the layer's own pixels. The
-  turns are kept per layer name — other HDUs of the same layout and
-  updates of a target keep them — until *Reset Orientation*, or until a
-  file is opened or the shown file is closed.
+  turns are kept per layer name and per HDU, mosaic or target (updates of
+  a target keep them), and remembered with the file (see *Memory*), until
+  *Reset Orientation*. Keep View carries them to other HDUs.
 - **World coordinates:** a FITS header's WCS (read with wcslib, if
   FVoyager was built with it) adds world coordinates to the cursor
   readout: RA and Dec as sexagesimal, other axes with their units (e.g.
@@ -77,8 +80,30 @@ fvoyager --list-plugins                        # which plugins load (and why not
   map set by hand: a unit, axis names, the size of a frame pixel and a
   reference point, e.g. "frame pixel (0, 0) is at (-61.4, 30.2) mm". A
   preview draws where each layer lands, with a dot on its first pixel,
-  and updates as you type; Apply tries it on the image. Setting them from
-  Python and from instrument profiles comes next.
+  and updates as you type; Apply tries it on the image. From Python:
+  `set_world()` (below); instrument profiles come later.
+- **Keep View:** View ▸ Keep View (Ctrl+K) carries the window's settings
+  along as you page HDUs, step mosaic layers or switch targets, for A/B
+  comparisons, instead of showing each as you last left it. View ▸ *Keep
+  View Parts* picks what is carried: *View (Centre and Zoom)* (only
+  between images of the same size), *Plane*, *Levels*, *Stretch and
+  Colour Map*, *Layers Shown*, *Trims*, *Orientation* and *World
+  Coordinates*, or *All* / *None*. Trims, layers and flips go by region and layer name; a part
+  that does not fit the next image is left out, and the status bar says
+  what was kept. View ▸ Swap with Previous (Ctrl+B) jumps back to the
+  previous HDU or target, so pressing it again blinks between the two.
+  Keep View and its parts are saved between runs.
+- **Memory:** a file opened again comes back as you left it: each HDU and
+  its mosaic with their zoom and pan, plane, levels, stretch and colour
+  map, layers shown, trims, flips and world coordinates. If the file has
+  changed since (another size or modification time), its trims, flips and
+  world coordinates still apply but the view and levels start afresh, and
+  the status bar says so. Files are recognised by their path, so a copy or
+  a moved file starts afresh too. File ▸ Settings ▸ *Memory* turns this off
+  (*Remember how files were shown*), shows how many files are remembered
+  and has *Forget All*. Up to 1000 files are kept, each for a year after it
+  was last shown. Targets from Python and files on a server are not
+  remembered.
 - **Panels:** docks on the left are tabbed along the edge, and those at
   the bottom (header, ROIs and plugin panels) below the image. Click the
   current tab of a dock area to fold the whole area down to its tabs and
@@ -94,7 +119,10 @@ fvoyager --list-plugins                        # which plugins load (and why not
   as 0-based indices and 1-based FITS coordinates. The **Navigation** radio
   buttons in the status bar add a *Right-drag zoom* mode: hold the right
   button and drag right/up to zoom in or left/down to zoom out about the
-  point where you pressed.
+  point where you pressed. Over an image from a server (below), a value
+  the full-resolution pixels have not arrived for yet is shown as the
+  mean of the block it lies in, e.g. `≈1234.5 (mean of 4×4 pixels; zoom
+  in for the pixel's own)`; zoomed in, it is the pixel's own.
 - **Regions:** the **Regions** panel (View ▸ Regions, Ctrl+R) lists the
   image sections found in the header (any `*SEC` keyword such as DATASEC,
   BIASSEC, TRIMSEC, DETSEC) with a checkbox each to outline it on the image.
@@ -183,7 +211,9 @@ fvoyager --list-plugins                        # which plugins load (and why not
   the second image or plot and give the magnitude the whole panel; the
   choice is remembered. *Subtract mean* (default on)
   and a Hann or Hamming *Window* reduce the zero-frequency spike and edge
-  leakage. 2-D results are also targets `fft.magnitude` / `fft.phase` (or
+  leakage. An area over 64 million pixels (a large mosaic's *Whole image*)
+  is refused: the panel then says why in place of the spectrum; pick the
+  *Visible area* or an ROI, or show one layer. 2-D results are also targets `fft.magnitude` / `fft.phase` (or
   `fft.real` / `fft.imag`), listed in Remote Targets; *Show … in Viewer*
   puts one in the main window with the usual levels, stretch and colour-map
   tools. Their headers give the frequency axes (CRPIX/CDELT in cycles per
@@ -222,7 +252,11 @@ fvoyager --list-plugins                        # which plugins load (and why not
   prescan* and *parallel overscan* join the region list like header
   sections (*Show Only*, *Trim Off*), with *DATASEC (CCD)* and *BIASSEC
   (CCD)* equivalents (hidden at first), which the Overscan panel uses
-  when the header has no DATASEC or BIASSEC. The settings are remembered.
+  when the header has no DATASEC or BIASSEC. The settings are remembered
+  per file (and, for a split Archon frame, for its taps), so a file opened
+  again gets its own geometry back; a file with none gets the last one
+  used. With *Remember how files were shown* off, only the last one used
+  is kept.
   Python: `viewer.ccd_regions(serial_prescan=50, columns=2048, rows=4096,
   corner="bottom-right")`.
 - **Archon** (plugin; Tools ▸ Archon Taps): splits a frame saved by the
@@ -256,6 +290,11 @@ fvoyager --list-plugins                        # which plugins load (and why not
   configuration is refused. Only [CONFIG] is read (the Archon GUI ignores
   the [MODE_*] sections, which are camerad's). Python:
   `viewer.archon(acf="deimos.acf", regions=True)`, `viewer.archon_split()`.
+  Each split is remembered with the file: with *Split again* ticked (the
+  default), a frame split before is split again with the same
+  configuration and options the first time it is shown after the file is
+  opened, and the panel says so; going back to the raw frame afterwards
+  shows it unsplit.
 - **SpaceNavigator** (plugin): a 3Dconnexion 6-DoF mouse pans and zooms.
   On Linux and macOS it goes through
   [spacenavd](http://spacenav.sourceforge.net) — no libspnav or X11
@@ -293,7 +332,10 @@ fvoyager --list-plugins                        # which plugins load (and why not
   redrawn on release instead. *Background* is what shows around the image
   and through NaN / blank pixels: a chosen *Colour* (black by default) or
   the *Colour map's low end* (so reversed grey gives a white canvas); it
-  applies to plugin panels such as FFT too. Settings are saved between runs.
+  applies to plugin panels such as FFT too. *Colour the stretched
+  histogram with the colour map* (on by default) fills the histogram
+  beside each colour bar with the colours it maps to. *Memory* is
+  described above. Settings are saved between runs.
 - **Levels:** drag the yellow lines on the histogram to set the low/high
   levels, or the band between them to move both. *Auto* uses the
   0.5–99.5 percentiles, *Min/Max* the data range. The stretch (linear,
@@ -319,12 +361,32 @@ fvoyager --list-plugins                        # which plugins load (and why not
   pixel values *after* the levels and stretch, on the same axis as the bar,
   so each bin sits beside the colour those pixels get. Changing the stretch
   or levels updates it (from a pixel sample while dragging the levels, then
-  from every pixel when you let go). ▲/▼ give the percentage of pixels clipped above the
+  from every pixel when you let go). Each bin is filled with the colour
+  those pixels get (File ▸ Settings ▸ Canvas turns that off for a plain
+  fill). ▲/▼ give the percentage of pixels clipped above the
   high level or below the low level. The *Stretched histogram* checkbox
   under the stretch selector shows or hides it.
 - **Cubes:** a plane slider appears under the canvas; levels are kept when
   changing plane.
 - **Header:** View ▸ Header (Ctrl+H).
+- **Servers** (data on another computer): run `fvoyager-server` on the
+  computer where the data is, e.g. in `tmux` or with `nohup`:
+  `fvoyager-server --name lab --root /data` (`--root` may be given more
+  than once; the default is your home folder). In the viewer, File ▸
+  Connect to Server… takes a *Host* as `ssh` knows it (`user@host`, or a
+  Host from `~/.ssh/config`, jump hosts included; key or agent login is
+  needed), *Find Servers* lists what runs there, and *Connect* opens the
+  **Servers** panel (View ▸ Servers). It lists the server's targets and
+  the files under its roots: double-click a target to show it, a file to
+  open it there (or one HDU of it). Only the tiles you look at are sent,
+  at the resolution shown. Scripts on that computer use `fv.connect()` as
+  with a local viewer, and their targets appear in the panel. Trims, flips
+  and world coordinates of a server's target are kept in step both ways:
+  set them from a script there or in the viewer. If the connection drops
+  (sleep, a network change), the panel shows *(reconnecting…)* and the
+  viewer reconnects by itself, also to a server that was restarted with
+  the same name; images that did not change stay drawn. Several servers
+  can be connected at once.
 
 ## From Python
 
