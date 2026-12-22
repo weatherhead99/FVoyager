@@ -33,7 +33,9 @@ ctest --preset linux-release
 ```
 
 Python client tests (start the built `fvoyager-test-server` themselves; they
-find it under `build/`):
+find it under `build/`, or at `$FVOYAGER_TEST_SERVER`, and are skipped when
+there is none). CI runs them in both jobs after `ctest`, with the server named
+so that a missing one fails the job:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e "./python[test]"

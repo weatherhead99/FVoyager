@@ -24,7 +24,7 @@ jobs:
             qt6-base-devel qwt6-qt6-devel \
             cfitsio-devel libcurl-devel hdf5-devel wcslib-devel \
             zeromq-devel cppzmq-devel \
-            protobuf-devel python3-devel
+            protobuf-devel python3-devel python3-pip
 
       - uses: actions/checkout@v4
         with:
@@ -44,6 +44,16 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen   # no display in the container
         run: ctest --preset linux-release
+
+      # The client tests start the test server just built; name it, so that a
+      # missing server fails here instead of skipping the tests.
+      - name: Python tests
+        run: |
+          server="$GITHUB_WORKSPACE/build/linux-release/bin/fvoyager-test-server"
+          test -x "$server"
+          python3 -m venv .venv
+          .venv/bin/pip install -e "./python[test]"
+          FVOYAGER_TEST_SERVER="$server" .venv/bin/python -m pytest -v -rs -p no:cacheprovider python/tests
 
   windows:
     name: Windows (MSVC, Conan)
@@ -90,3 +100,15 @@ jobs:
         run: |
           call build\generators\conanrun.bat
           ctest --preset conan-release --output-on-failure
+
+      # The client tests start the test server just built, with Conan's DLLs on
+      # PATH; a missing server fails here instead of skipping the tests.
+      - name: Python tests
+        shell: cmd
+        run: |
+          call build\generators\conanrun.bat
+          for /f "delims=" %%f in ('where /r build fvoyager-test-server.exe') do set "FVOYAGER_TEST_SERVER=%%f"
+          if not defined FVOYAGER_TEST_SERVER (echo fvoyager-test-server.exe not built & exit /b 1)
+          echo Test server: %FVOYAGER_TEST_SERVER%
+          python -m pip install -e "./python[test]" || exit /b 1
+          python -m pytest -v -rs -p no:cacheprovider python/tests
