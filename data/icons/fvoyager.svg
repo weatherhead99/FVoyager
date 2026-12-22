@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 160 160">
+  <title>FVoyager</title>
+  <rect width="160" height="160" rx="34" fill="#0f1a2e"/>
+  <g id="pixels">
+    <rect x="20" y="18" width="20" height="20" fill="#16264a"/>
+    <rect x="40" y="18" width="20" height="20" fill="#1d3360"/>
+    <rect x="60" y="18" width="20" height="20" fill="#244078"/>
+    <rect x="80" y="18" width="20" height="20" fill="#1d3360"/>
+    <rect x="100" y="18" width="20" height="20" fill="#16264a"/>
+    <rect x="120" y="18" width="20" height="20" fill="#122040"/>
+    <rect x="20" y="38" width="20" height="20" fill="#1d3360"/>
+    <rect x="40" y="38" width="20" height="20" fill="#2c5490"/>
+    <rect x="60" y="38" width="20" height="20" fill="#3f74c0"/>
+    <rect x="80" y="38" width="20" height="20" fill="#2c5490"/>
+    <rect x="100" y="38" width="20" height="20" fill="#1d3360"/>
+    <rect x="120" y="38" width="20" height="20" fill="#16264a"/>
+    <rect x="20" y="58" width="20" height="20" fill="#244078"/>
+    <rect x="40" y="58" width="20" height="20" fill="#3f74c0"/>
+    <rect x="60" y="58" width="20" height="20" fill="#7fb2ff"/>
+    <rect x="80" y="58" width="20" height="20" fill="#3f74c0"/>
+    <rect x="100" y="58" width="20" height="20" fill="#244078"/>
+    <rect x="120" y="58" width="20" height="20" fill="#16264a"/>
+    <rect x="20" y="78" width="20" height="20" fill="#1d3360"/>
+    <rect x="40" y="78" width="20" height="20" fill="#2c5490"/>
+    <rect x="60" y="78" width="20" height="20" fill="#3f74c0"/>
+    <rect x="80" y="78" width="20" height="20" fill="#2c5490"/>
+    <rect x="100" y="78" width="20" height="20" fill="#1d3360"/>
+    <rect x="120" y="78" width="20" height="20" fill="#122040"/>
+    <rect x="20" y="98" width="20" height="20" fill="#16264a"/>
+    <rect x="40" y="98" width="20" height="20" fill="#1d3360"/>
+    <rect x="60" y="98" width="20" height="20" fill="#244078"/>
+    <rect x="80" y="98" width="20" height="20" fill="#1d3360"/>
+    <rect x="100" y="98" width="20" height="20" fill="#16264a"/>
+    <rect x="120" y="98" width="20" height="20" fill="#122040"/>
+  </g>
+  <g id="colorbar">
+    <rect x="20" y="128" width="20" height="12" fill="#000814"/>
+    <rect x="40" y="128" width="20" height="12" fill="#1d3360"/>
+    <rect x="60" y="128" width="20" height="12" fill="#3f74c0"/>
+    <rect x="80" y="128" width="20" height="12" fill="#7fb2ff"/>
+    <rect x="100" y="128" width="20" height="12" fill="#f2a541"/>
+    <rect x="120" y="128" width="20" height="12" fill="#fff4dc"/>
+  </g>
+  <g id="ship" transform="translate(84,70) rotate(35) scale(0.95)">
+    <path d="M-9 2 L-30 16 L-32 30 L-24 30 L-11 22 Z M9 2 L30 16 L32 30 L24 30 L11 22 Z" fill="#b9c6d8"/>
+    <path d="M0 -48 L10 -14 L14 22 L6 32 L-6 32 L-14 22 L-10 -14 Z" fill="#eef3fa"/>
+    <circle cx="0" cy="-20" r="4.5" fill="#0f1a2e"/>
+    <circle cx="0" cy="-20" r="2" fill="#5fb0ff"/>
+    <rect x="-28" y="30" width="8" height="4" fill="#f2a541"/>
+    <rect x="20" y="30" width="8" height="4" fill="#f2a541"/>
+    <rect x="-5" y="32" width="10" height="4" fill="#f2a541"/>
+  </g>
+</svg>

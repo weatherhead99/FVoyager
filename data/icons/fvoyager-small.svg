@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 160 160">
+  <title>FVoyager (16 and 32 px)</title>
+  <rect width="160" height="160" rx="30" fill="#0f1a2e"/>
+  <rect x="20" y="16" width="40" height="40" fill="#1d3360"/>
+  <rect x="60" y="16" width="40" height="40" fill="#2c5490"/>
+  <rect x="100" y="16" width="40" height="40" fill="#1d3360"/>
+  <rect x="20" y="56" width="40" height="40" fill="#2c5490"/>
+  <rect x="60" y="56" width="40" height="40" fill="#7fb2ff"/>
+  <rect x="100" y="56" width="40" height="40" fill="#2c5490"/>
+  <rect x="20" y="96" width="40" height="20" fill="#1d3360"/>
+  <rect x="60" y="96" width="40" height="20" fill="#2c5490"/>
+  <rect x="100" y="96" width="40" height="20" fill="#1d3360"/>
+  <rect x="20" y="124" width="40" height="20" fill="#1d3360"/>
+  <rect x="60" y="124" width="40" height="20" fill="#7fb2ff"/>
+  <rect x="100" y="124" width="40" height="20" fill="#f2a541"/>
+  <g transform="translate(82,72) rotate(35) scale(1.15)">
+    <path d="M-9 2 L-30 16 L-32 30 L-24 30 L-11 22 Z M9 2 L30 16 L32 30 L24 30 L11 22 Z" fill="#b9c6d8"/>
+    <path d="M0 -48 L10 -14 L14 22 L6 32 L-6 32 L-14 22 L-10 -14 Z" fill="#eef3fa"/>
+    <rect x="-28" y="30" width="8" height="5" fill="#f2a541"/>
+    <rect x="20" y="30" width="8" height="5" fill="#f2a541"/>
+  </g>
+</svg>

@@ -21,4 +21,16 @@ set_target_properties(fvoyager PROPERTIES AUTOMOC ON)
 
 target_link_libraries(fvoyager PRIVATE fv::ui fv::warnings)
 
+# The window icon, built into the executable so it shows on every platform.
+qt_add_resources(fvoyager "app_icons"
+  PREFIX "/icons"
+  BASE "${PROJECT_SOURCE_DIR}/data/icons"
+  FILES
+    "${PROJECT_SOURCE_DIR}/data/icons/fvoyager-16.png"
+    "${PROJECT_SOURCE_DIR}/data/icons/fvoyager-32.png"
+    "${PROJECT_SOURCE_DIR}/data/icons/fvoyager-48.png"
+    "${PROJECT_SOURCE_DIR}/data/icons/fvoyager-64.png"
+    "${PROJECT_SOURCE_DIR}/data/icons/fvoyager-128.png"
+    "${PROJECT_SOURCE_DIR}/data/icons/fvoyager-256.png")
+
 install(TARGETS fvoyager RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

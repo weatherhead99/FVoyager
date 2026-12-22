@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=FVoyager
+GenericName=Scientific detector image viewer
+Comment=View FITS, HDF5 and live detector images
+Exec=fvoyager %f
+Icon=fvoyager
+Terminal=false
+Categories=Science;DataVisualization;Qt;
+Keywords=FITS;HDF5;detector;astronomy;image;
+MimeType=image/fits;application/fits;application/x-hdf5;application/x-hdf;
+StartupWMClass=fvoyager

@@ -5,6 +5,7 @@
 #include "fv/ui/plugin/PluginManager.h"
 
 #include <QApplication>
+#include <QIcon>
 
 #include <iostream>
 #include <string_view>
@@ -47,6 +48,15 @@ int main(int argc, char* argv[]) {
     QApplication::setApplicationName(QStringLiteral("FVoyager"));
     QApplication::setOrganizationName(QStringLiteral("FVoyager"));   // QSettings location
     QApplication::setApplicationVersion(QString::fromStdString(fv::version()));
+    // Matches data/fvoyager.desktop, so Wayland compositors find the menu entry and icon.
+    QGuiApplication::setDesktopFileName(QStringLiteral("fvoyager"));
+    {
+        QIcon icon;
+        for (const int size : {16, 32, 48, 64, 128, 256}) {
+            icon.addFile(QStringLiteral(":/icons/fvoyager-%1.png").arg(size), QSize(size, size));
+        }
+        QApplication::setWindowIcon(icon);
+    }
 
     // fvoyager [--name NAME] [--no-remote] [--list-plugins] [file.fits]  (Qt options are
     // already removed from arguments()).
