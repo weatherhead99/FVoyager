@@ -304,11 +304,11 @@ fvcore with only instrument-neutral implementations there:
    in selection order, so anything can be viewed side by side).
 
 **Instrument support** plugs in from outside the core, in two tiers:
-- *Layout descriptions* (data, no code): JSON files in a layouts directory
-  (shipped ones under `layouts/`, user ones in the config directory). Each
-  names a grouping rule and placement rules keyed on header keywords, e.g.
-  "CCD from CCDSLOT → offset table; amplifier within CCD from DETSEC".
-  Most instruments should need only this.
+- *Layout descriptions* (data, no code): now the `layout` part of an
+  instrument profile (below, Instrument profiles): a grouping rule and
+  placement rules keyed on header keywords, e.g. "CCD from CCDSLOT →
+  offset table; amplifier within CCD from DETSEC". Most instruments
+  should need only this.
 - *Instrument plugins* (code, `ILayoutProvider`/`IExposureGrouper` in a
   shared library under `plugins/instruments/<name>/`) for anything a
   description cannot express. The plugin loader exists (§7), but
@@ -389,6 +389,154 @@ milestone 6"). Choices to settle when it is built:
   all layers); optional per-layer auto levels.
 - No overscan/bias correction at display time: the Overscan plugin (§7)
   makes a corrected copy as a target; a processing-graph node later.
+
+### Instrument profiles (planned, milestone 6)
+A profile is everything FVoyager needs to know about one instrument to
+open its files right the first time: where each detector sits, how its
+headers are written, which world coordinates to use, and the settings
+its files should start with. Per-file memory (§5) remembers what the
+user changed on *one* file; a profile gives the starting point for
+*every* file of an instrument, so a new file each night opens laid out,
+trimmed, turned and with focal-plane coordinates. Profiles are data, not
+code; code an instrument needs (an odd header syntax, a readout format)
+comes from an instrument plugin that a profile names. This replaces the
+"layout descriptions" tier above: a layout description is the `layout`
+part of a profile.
+
+**What a profile holds** (JSON, `"version": 1`; every part optional):
+- `id`, `name`, `description`.
+- `match`: how a file is recognised: header keyword values (exact,
+  glob or regular expression, e.g. `INSTRUME = DEIMOS*`), a file-name
+  glob, the number of image HDUs, image sizes. Read from the headers
+  already loaded when the file opens (primary and image HDUs), so
+  matching costs nothing extra.
+- `sections`: how section keywords are written: the syntax (`iraf`, the
+  default: `[x0:x1,y0:y1]`, 1-based, inclusive; `numpy`:
+  `[row0:row1:step,col0:col1:step]` with negative indices, as the
+  DEIMOS-upgrade files write them; or a parser an instrument plugin
+  registers), which keyword holds the data section, keywords to ignore
+  (a malformed BIASSEC), and fixed sections per detector when headers
+  have none.
+- `layout`: the placement of each HDU (`ILayoutProvider`). A *key* names
+  each source's detector and output (a header keyword such as `CCDSLOT`
+  or `EXTNAME`, a capture from a regular expression, or the HDU index);
+  a `detectors` table gives each one's position in mm, quarter turns and
+  flips, pixel pitch (µm) and binning keyword; outputs within a detector
+  are placed by DETSEC, by their own table, or by a layout provider an
+  instrument plugin registers (named). The frame stays in reference
+  pixels (§3, World coordinates): the profile's `pitch` is one frame
+  pixel, and the detector positions in mm become frame offsets.
+- `world`: the profile map (`WorldSettings::profile`): focal-plane mm
+  from the layout's slots and pitch, with axis names; whether to use the
+  header WCS, and which alternate. Falls through as in §3.
+- `grouping` (several files): the keyword or file-name pattern that ties
+  files into one exposure (`IExposureGrouper`), e.g. `FRAMENO`.
+- `defaults`: per-entry settings to start from, the same shape as a
+  `ViewRecord`'s frame part: trims (e.g. DATASEC), turns, layers shown.
+  Display defaults (stretch, colour map, auto-levels method) are allowed
+  but kept few; the view itself is never in a profile.
+- `plugins`: one object per plugin id, handed to that plugin as its
+  starting settings for matching files: CCD Regions' prescan, overscan
+  and readout corners per output; Archon's configuration (an `.acf`
+  file next to the profile) so a frame opens already split into its
+  taps.
+
+An example, cut down:
+```json
+{ "version": 1, "id": "deimos-upgrade", "name": "DEIMOS (upgrade)",
+  "match": { "header": { "INSTRUME": "DEIMOS*" } },
+  "sections": { "syntax": "numpy", "ignore": ["BIASSEC"] },
+  "layout": { "key": { "keyword": "EXTNAME", "pattern": "CCD(\\d)_AMP([LR])" },
+              "pitch_um": 15,
+              "detectors": { "1": { "x_mm": -92.4, "y_mm": 0.0, "turns": 0 } },
+              "outputs": "DETSEC" },
+  "world": { "unit": "mm", "names": ["x", "y"], "use_header": false },
+  "defaults": { "trim": "DATASEC" },
+  "plugins": { "ccdregions": { "serial_prescan": 50 } } }
+```
+(Keyword names and positions here are placeholders until checked against
+the test data.)
+
+**Where profiles live.** Shipped ones under `profiles/` in the install
+(next to the plugins); the user's in the app's data folder under
+`profiles/`, read at start-up and watched like colour maps (§5). A user
+profile with a shipped one's `id` replaces it. A profile that fails to
+read is listed with the reason (Help ▸ Profiles…) and skipped. The
+library is `fv::ProfileLibrary` in fvcore (Qt Core JSON, no GUI), so
+`fvoyager-server` uses the profiles on its own host for its files.
+
+**Choosing one.**
+- On open, every profile is tried against the file; the most specific
+  match wins (more conditions met; a file-name or keyword match beats
+  size alone), a tie is reported in the status bar. No match: the
+  built-in DETSEC then grid layouts, as now.
+- The profile in use is shown in the status bar and the Layers dock;
+  View ▸ Profile lists the matching ones, *Other…* (all) and *None*.
+  The choice is kept in the file's memory (§5), so it sticks.
+- Precedence, lowest first: built-in defaults → profile → the file's
+  memory → what the user does now. World coordinates keep §3's order
+  (hand-set → profile → header).
+- *Save Current Settings as Profile…* writes a new user profile from the
+  file shown: its trims, turns, world map, mosaic placements (as a
+  detector table keyed by EXTNAME or HDU index) and the current plugins'
+  settings, with a match on `INSTRUME` (or the file's name pattern)
+  filled in for the user to check. Most profiles should start this way
+  rather than be written by hand.
+
+**Plugins.**
+- `PluginHost::profile(plugin)` gives the plugin its part of the profile
+  in use (a JSON object; empty when there is none) and
+  `profileChanged()` when it changes; per-file memory still wins over it,
+  so the pattern is: the file's own, else the profile's, else the last
+  used (§5).
+- Instrument plugins register what profiles name:
+  `PluginHost::addLayoutProvider`, `addSectionSyntax`,
+  `addExposureGrouper`, and profiles of their own (`addProfile`, e.g. one
+  shipped inside the plugin). This is the "further `PluginHost::add…`
+  calls" of §7.
+- Archon: a profile that names a configuration makes the frame open
+  split, the same as *Split again* (§7) but without a first split by
+  hand.
+
+**Remote and Python.**
+- The server matches its files against its own profiles; the viewer
+  shows which one in the Servers dock. Plugin parts (CCD Regions, Archon)
+  apply in the viewer; Archon's split stays viewer-side until its core
+  (plain C++ already) moves to fvcore.
+- `viewer.profiles()` lists them; `open(path, profile="deimos-upgrade")`
+  and `show(..., profile=...)` pick one; `target.info().profile` says
+  which is in use.
+
+**Open questions.**
+- The DEIMOS-upgrade keywords: which one names the detector and output,
+  and whether AMPF's offset is a header bug to correct in the profile or
+  in an instrument plugin.
+- Display defaults in profiles (colour map, stretch, auto-levels method):
+  useful per instrument, but they overlap the user's own preferences.
+- A profile editor in the GUI, or only *Save Current Settings as
+  Profile…* and a text editor.
+- Detector rotations other than quarter turns (a tilted CCD): the
+  placement is affine underneath, but the canvas draws layers axis-aligned
+  in pixels.
+
+**Order of work:**
+1. `fv::Profile` (JSON) and `fv::ProfileLibrary` (folders, matching,
+   precedence by specificity) in fvcore, with unit tests on synthetic
+   headers.
+2. Placement and sections from a profile: `ProfileLayout`, the `numpy`
+   section syntax, the world map from slots; tests with the DEIMOS-upgrade
+   test file, which should then open laid out and in mm.
+3. The window: the profile on open, View ▸ Profile, the status bar, the
+   choice in the file's memory, defaults applied under per-file memory,
+   *Save Current Settings as Profile…*.
+4. Plugin parts: `PluginHost::profile`, CCD Regions and Archon reading
+   theirs.
+5. Several files: grouping from a profile, multi-selection in Open
+   Mosaic…, *Add File as Layers…* (above).
+6. Server and Python: the server's own library, `profiles()`,
+   `profile=`.
+7. Instrument plugins registering layout providers, section syntaxes,
+   groupers and profiles.
 
 ## 4. Rendering
 
@@ -1841,8 +1989,8 @@ layout descriptions and instrument plugins (milestone 6).
    wcslib, a linear map from a profile or set by hand, shown in the cursor
    readout and on the axes. *(Written in the viewer, with the hand-set
    dialog, and per target from Python and through the remote API.)*
-6. Multi-file mosaics: grouping/placement registry; JSON layout
-   descriptions; multi-file Open Mosaic…; instrument plugin directory;
+6. Multi-file mosaics: grouping/placement registry; instrument
+   profiles (§3, Instrument profiles), which hold the layout descriptions; multi-file Open Mosaic…; instrument plugin directory;
    save/load mosaic definitions; File ▸ Add File as Layers… (§3,
    Mosaics). Target: DEIMOS upgrade (8 detectors × 2
    outputs). *(Formerly "3b", then 5.)* The DEIMOS-upgrade test data write their
@@ -2227,6 +2375,9 @@ layout descriptions and instrument plugins (milestone 6).
 - Auto levels (§5): for a remote layer, an ROI or box uses its overview
   rather than the most detailed level already loaded.
 - Trimming: saving trimmed data.
+- Instrument profiles (§3; designed, not started), and their open
+  questions: the DEIMOS-upgrade keywords, display defaults, an editor,
+  tilted detectors.
 - Several views in one window, side by side or blinked, with linked pan,
   zoom and levels, as operands for Image Math (§5; not started).
 - Adding a file as layers to the frame on screen, and opening several
