@@ -499,6 +499,78 @@ part that can be left out) to the next HDU, mosaic layer or target, for
 A/B viewing; View ▸ Swap with Previous blinks between the last two. See
 §8, Target settings and Keep View.
 
+### Settings and memory between runs (planned)
+What FVoyager keeps between runs today is uneven. The application's
+preferences are in QSettings under ad-hoc keys (`view/keep`,
+`view/keepParts`, `view/worldAxes`, the canvas background, the
+Settings dialog's `pyramid/…` and API options). Five plugins write their
+own QSettings keys (Archon: its configuration and last directory; CCD
+Regions: its geometry; SpaceNavigator: its sensitivities; FFT: one
+option); the others save nothing. Nothing about *what was shown* survives
+a restart: the records of §8 (Target settings and Keep View) — view,
+plane, levels, stretch and colour map, layers shown, trims, turns, world
+settings — live in memory and go when the file closes. Nor does the
+window's layout (which docks are open, and where).
+
+Two kinds of thing are kept, in two places:
+
+**Preferences** (few, small, global): stay in QSettings, with one
+convention instead of ad-hoc keys.
+- The application's under `app/…` groups as now (`view/…`, `pyramid/…`,
+  `canvas/…`); a `settingsVersion` key lets later renames migrate.
+- Each plugin gets its own group through the SDK:
+  `PluginHost::settings()` returns a `PluginSettings` (`value`,
+  `setValue`, `remove`, `keys`) scoped to `plugins/<plugin id>/`, so
+  plugins never see or clash with each other's keys and need no QSettings
+  of their own. QVariant values, as QSettings. The four plugins that save
+  today move to it, reading their old keys once and removing them.
+- The window's layout and geometry (`saveState`, `saveGeometry`) are saved
+  on quit and restored at start-up, under `window/…`. View ▸ Reset Layout
+  goes back to the default, as now.
+
+**Memory of what was shown** (many entries, keyed by file): a store of its
+own, `fv::ViewMemory` in fvcore (Qt Core's JSON; headless and testable).
+- **Where:** one JSON file per remembered data file in the application's
+  data directory (`QStandardPaths::AppDataLocation`/`views/`), named by a
+  hash of the file's canonical path. It holds the path, the file's size
+  and modification time when last shown, the time it was last shown, and
+  one `ViewRecord` per entry, by the window's record keys (`hdu:<n>`,
+  `mosaic`).
+- **What:** a whole `ViewRecord` (view, plane, levels, stretch and colour
+  map, layers shown, and `FrameSettings`). Levels and layers go by layer
+  name, as in the records now.
+- **When:** written when the window leaves an entry (`leaveShown`), when the
+  file closes and on quit; read when a file opens, filling the window's
+  records for it, so returning to an entry after a restart is like
+  returning to it within a run (Keep View applies as usual).
+- **A changed file** (other size or modification time): its trims, turns
+  and world settings still apply (they describe the instrument, and parts
+  that no longer fit are dropped as with Keep View: §8), but its view,
+  plane and levels are dropped; the status bar says so.
+- **Pruning:** at most 1000 files or 1 year since last shown (oldest go
+  first), checked at start-up; a remembered file that no longer exists is
+  dropped when found missing. Settings ▸ *Remember how files were shown*
+  (on by default) turns it off, and *Forget All* empties the store. Paths
+  are kept on this computer only.
+- **Not remembered:** remote targets. Their names are chosen by scripts and
+  reused for unrelated data from one run to the next; a script that wants
+  settings back sets them (`set_trims`, `set_world`, ...), and a server's
+  targets keep theirs on the server for as long as it runs. Nor files on a
+  server (they would need the server's own store; later, if wanted).
+- **Many files of one instrument** (a new file each night) are not served
+  by per-file memory: instrument profiles (milestone 6) give default trims,
+  turns, world map and layout for every file they match, and per-file
+  memory then only holds what the user changed.
+
+Order of work: (1) JSON for `ViewRecord` and `FrameSettings`, and
+`ViewMemory` (load, save, prune, forget) with a unit test; (2) the window
+reading and writing it, the Settings dialog options; (3) `PluginSettings`
+in the SDK and the four plugins moved to it; (4) the window layout.
+Open questions: whether plugins should also get per-file memory (CCD
+Regions' geometry per file, say) through the same store; and whether the
+view should be kept when only the window's size changed between runs
+(kept as a centre and zoom, it is).
+
 ### Docks
 Header / attribute viewer, HDF5 dataset tree, layer list, pixel table, Python
 console, node editor, plugin panels.
@@ -1080,7 +1152,8 @@ choice).
   "stretch_color", "layers", "trims", "orientation", "world").
 
 Remembering records between runs (keyed by file path and entry) is a
-separate step: it wants the common settings store listed in §12.
+separate step, designed in §5 (Settings and memory between runs): file
+entries are remembered there, targets are not.
 
 ### Viewers, discovery and remote hosts
 - **One viewer per machine** is the usual case; **several viewers** are
@@ -1671,8 +1744,9 @@ layout descriptions and instrument plugins (milestone 6).
   too old to give revisions, every mirror is fetched again. A mirror whose
   target is gone is closed with a note. A
   connection on this computer (no tunnel) is not reopened: a restarted
-  local server needs Connect to Server again. Not yet tried against a real
-  host.
+  local server needs Connect to Server again. Tried against a real host
+  (2026-12-22): dropped tunnels come back, and unchanged mirrors stay
+  drawn.
 - The cursor readout over a server's image shows the level-0 value when
   that tile is cached, else the block mean from the finest cached level,
   marked as such; no request per mouse move (`get_pixel` was dropped).
@@ -1680,10 +1754,9 @@ layout descriptions and instrument plugins (milestone 6).
 ## 12. Open items
 
 - Plugins: export the SDK as a CMake package (`find_package(FVoyager)`) for
-  out-of-tree plugins; cut-line drawing/editing from Python; a common
-  way for plugins to save settings between runs (SpaceNavigator and CCD
-  Regions save theirs in QSettings themselves, FFT one option; the
-  others save nothing).
+  out-of-tree plugins; cut-line drawing/editing from Python. (Saving
+  plugin settings between runs: designed in §5, Settings and memory
+  between runs.)
 - Image Math plugin (designed in §7, not started): operand slots versus
   target names in expressions; header values (`A.EXPTIME`) now or later.
 - Tables: sorting (needs a whole column and a row permutation), row
@@ -1691,8 +1764,9 @@ layout descriptions and instrument plugins (milestone 6).
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
-- Per-target settings and Keep View (§8): remembering a target's or file
-  entry's settings between runs (wants the common settings store).
+- Settings and memory between runs (designed in §5; not started):
+  plugin settings through the SDK, how each file entry was shown, the
+  window layout.
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
