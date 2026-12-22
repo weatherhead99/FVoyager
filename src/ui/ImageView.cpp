@@ -169,6 +169,19 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
         scheduleRender();
     });
     connect(lut_, &HistogramLUTWidget::viewRangeChanged, this, &ImageView::updateDetailHistogram);
+    connect(lut_, &HistogramLUTWidget::boxLevelsRequested, canvas_, &CanvasView::setBoxLevelsTool);
+    connect(canvas_, &CanvasView::boxLevelsToolChanged, lut_, &HistogramLUTWidget::setBoxLevelsChecked);
+    connect(canvas_, &CanvasView::boxPicked, this, [this](QRectF rect) {
+        fv::Region box;
+        box.shape = fv::RegionShape::Rectangle;
+        box.xMin = rect.left();
+        box.xMax = rect.right();
+        box.yMin = rect.top();
+        box.yMax = rect.bottom();
+        bool coarse = false;
+        const bool applied = applyAutoLevelsInside(box, HistogramLUTWidget::autoMethod(), &coarse);
+        emit boxLevelsApplied(applied, coarse);
+    });
     connect(lut_, &HistogramLUTWidget::stretchedHistogramToggled, this, [this](bool visible) {
         if (visible) updateStretchedHistogram();   // skipped while hidden, so may be stale
     });

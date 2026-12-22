@@ -150,7 +150,11 @@ void CanvasView::addTool(CanvasTool* tool) {
 
 void CanvasView::setActiveTool(CanvasTool* tool) {
     if (tool == activeTool_) return;
-    if (tool) setRoiTool(false);
+    if (tool) {
+        setRoiTool(false);
+        setBoxZoomTool(false);
+        setBoxLevelsTool(false);
+    }
     CanvasTool* previous = activeTool_;
     activeTool_ = tool;
     if (previous) {
@@ -189,6 +193,7 @@ void CanvasView::setRoiTool(bool on) {
     if (on) {
         setActiveTool(nullptr);
         setBoxZoomTool(false);
+        setBoxLevelsTool(false);
     }
     roiTool_ = on;
     canvas()->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
@@ -200,6 +205,7 @@ void CanvasView::setBoxZoomTool(bool on) {
     if (on) {
         setActiveTool(nullptr);
         setRoiTool(false);
+        setBoxLevelsTool(false);
     }
     boxZoomTool_ = on;
     if (!on) {
@@ -208,6 +214,22 @@ void CanvasView::setBoxZoomTool(bool on) {
     }
     canvas()->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
     emit boxZoomToolChanged(on);
+}
+
+void CanvasView::setBoxLevelsTool(bool on) {
+    if (on == boxLevelsTool_) return;
+    if (on) {
+        setActiveTool(nullptr);
+        setRoiTool(false);
+        setBoxZoomTool(false);
+    }
+    boxLevelsTool_ = on;
+    if (!on) {
+        boxPress_.reset();
+        if (box_) box_->hide();
+    }
+    canvas()->setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+    emit boxLevelsToolChanged(on);
 }
 
 void CanvasView::zoomToBox(const QRectF& canvasBox) {
@@ -502,7 +524,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         auto* mouse = static_cast<QMouseEvent*>(event);
         boxJustZoomed_ = false;
         if (roiDrag_ || toolDrag_ || boxPress_) return true;   // another button during a drag
-        if (boxZoomTool_ && mouse->button() == Qt::LeftButton && !pan_ && !dragZoom_) {
+        if (boxTool() && mouse->button() == Qt::LeftButton && !pan_ && !dragZoom_) {
             boxPress_ = mouse->position();
             return true;
         }
@@ -614,7 +636,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
             emit cursorMoved(QPointF(invTransform(QwtAxis::XBottom, pos.x()), invTransform(QwtAxis::YLeft, pos.y())));
             return true;
         }
-        if (boxZoomTool_) {   // keep the cross while hovering
+        if (boxTool()) {   // keep the cross while hovering
             emit cursorMoved(QPointF(invTransform(QwtAxis::XBottom, pos.x()), invTransform(QwtAxis::YLeft, pos.y())));
             return true;
         }
@@ -671,9 +693,16 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         if (boxPress_) {
             if (mouse->button() != Qt::LeftButton) return true;
             const QRectF box = QRectF(*boxPress_, mouse->position()).normalized();
+            const bool small = box.width() < kBoxMinPixels && box.height() < kBoxMinPixels;
+            if (boxLevelsTool_) {
+                setBoxLevelsTool(false);   // one-shot
+                boxJustZoomed_ = true;
+                if (!small) emit boxPicked(QRectF(toFrame(box.topLeft()), toFrame(box.bottomRight())).normalized());
+                return true;
+            }
             setBoxZoomTool(false);   // one-shot
             boxJustZoomed_ = true;
-            if (box.width() < kBoxMinPixels && box.height() < kBoxMinPixels)
+            if (small)
                 zoomAt(box.center(), kBoxClickZoom);   // a click zooms in about it
             else
                 zoomToBox(box);
@@ -735,8 +764,9 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         break;
     case QEvent::KeyPress: {
         auto* key = static_cast<QKeyEvent*>(event);
-        if (key->key() == Qt::Key_Escape && boxZoomTool_) {
+        if (key->key() == Qt::Key_Escape && boxTool()) {
             setBoxZoomTool(false);
+            setBoxLevelsTool(false);
             return true;
         }
         if (key->key() == Qt::Key_Escape && toolDrag_) {
@@ -790,7 +820,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         return true;
     }
     case QEvent::MouseButtonDblClick:
-        if (boxZoomTool_ || boxJustZoomed_) {   // the first click already zoomed
+        if (boxTool() || boxJustZoomed_) {   // the first click already zoomed or picked
             boxJustZoomed_ = false;
             return true;
         }

@@ -354,7 +354,14 @@ fvoyager --list-plugins                        # which plugins load (and why not
   or cosmic rays; *σ-Clipped Width…* sets the 3). The method chosen is
   used for every view and whenever levels are set automatically (a new
   file, HDU or plane reset, per-layer levels), and is kept between runs;
-  the *Auto* button's tooltip names it. The stretch (linear,
+  the *Auto* button's tooltip names it. *Box* (or View ▸ Levels from
+  Box, B) sets the levels from part of the image: drag a box on it and
+  the levels come from the pixels inside, with the Auto method; the tool
+  then turns itself off, so dragging pans again (Esc cancels, a click
+  does nothing). For a lasting area, right-click an ROI in the ROIs panel
+  ▸ *Set Levels from ROI*. Over a server's image, before its full
+  resolution has arrived, the status bar says the levels came from the
+  overview. The stretch (linear,
   sqrt, log, asinh) is chosen below the histogram. The *Log* button next
   to *Auto* / *Min/Max* switches both histograms between log counts (the
   default) and linear counts. Right-click the histogram's value axis for

@@ -106,6 +106,12 @@ public:
     /// itself off; Escape cancels. The ROI tool and box zoom exclude each other.
     void setBoxZoomTool(bool on);
     bool boxZoomTool() const { return boxZoomTool_; }
+    /// Levels from a box, a one-shot tool sharing box zoom's gesture: while
+    /// on, left-drag a box and boxPicked() reports it, then the tool turns
+    /// itself off; a click picks nothing, Escape cancels. Box zoom, box
+    /// levels, the ROI tool and plugin tools exclude each other.
+    void setBoxLevelsTool(bool on);
+    bool boxLevelsTool() const { return boxLevelsTool_; }
     /// Selects an ROI by name (empty: none); emits nothing.
     void selectRoi(const QString& name);
     QString selectedRoi() const;
@@ -138,6 +144,9 @@ signals:
 
     void roiToolChanged(bool on);
     void boxZoomToolChanged(bool on);
+    void boxLevelsToolChanged(bool on);
+    /// A box dragged with the box levels tool, in frame coordinates.
+    void boxPicked(QRectF frameRect);
     /// setNavigationMode() changed the mode (plugins' image views follow the
     /// main canvas through this).
     void navigationModeChanged(fv::ui::NavigationMode mode);
@@ -212,6 +221,8 @@ private:
     };
     std::optional<DragZoom> dragZoom_;
     bool boxZoomTool_ = false;
+    bool boxLevelsTool_ = false;
+    bool boxTool() const { return boxZoomTool_ || boxLevelsTool_; }
     std::optional<QPointF> boxPress_;   // canvas pixels: a box is being dragged
     QRubberBand* box_ = nullptr;
     bool boxJustZoomed_ = false;   // a double-click's second press must not fit

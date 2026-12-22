@@ -183,6 +183,13 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
         emit autoLevelsRequested(minMax);
     });
 
+    boxButton_ = new QToolButton(this);
+    boxButton_->setText(tr("Box"));
+    boxButton_->setCheckable(true);
+    boxButton_->setToolTip(tr("Levels from a box: drag a box on the image to set the levels from the pixels "
+                              "inside it, with the Auto method. Esc cancels."));
+    connect(boxButton_, &QToolButton::toggled, this, &HistogramLUTWidget::boxLevelsRequested);
+
     auto* top = new QHBoxLayout;
     top->setContentsMargins(0, 0, 0, 0);
     top->setSpacing(2);
@@ -206,6 +213,7 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->addWidget(autoButton);
     buttons->addWidget(minMaxButton);
+    buttons->addWidget(boxButton_);
     buttons->addStretch(1);
     buttons->addWidget(reverseButton);
     buttons->addWidget(logButton_);
@@ -636,6 +644,11 @@ bool HistogramLUTWidget::eventFilter(QObject* watched, QEvent* event) {
         break;
     }
     return QWidget::eventFilter(watched, event);
+}
+
+void HistogramLUTWidget::setBoxLevelsChecked(bool on) {
+    const QSignalBlocker blocker(boxButton_);
+    boxButton_->setChecked(on);
 }
 
 } // namespace fv::ui

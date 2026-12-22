@@ -156,6 +156,9 @@ signals:
     void displayChanged();
     /// world() changed: another source, map or description.
     void worldChanged();
+    /// Levels were set from a box dragged with the box levels tool; false if
+    /// it covered no valid pixels. `coarse`: from a remote overview.
+    void boxLevelsApplied(bool applied, bool coarse);
 
 private:
     void applyBackground();

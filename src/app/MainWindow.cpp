@@ -605,6 +605,26 @@ void MainWindow::createMenus() {
     QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
     view->addAction(boxZoomAction_);
+    boxLevelsAction_ = view->addAction(tr("&Levels from Box"));
+    boxLevelsAction_->setCheckable(true);
+    boxLevelsAction_->setShortcut(QKeySequence(Qt::Key_B));
+    boxLevelsAction_->setToolTip(tr("Levels from a box (B): drag a box on the image to set the levels from the "
+                                    "pixels inside it, with the Auto method. Esc cancels."));
+    connect(boxLevelsAction_, &QAction::toggled, imageView_->canvas(), &ui::CanvasView::setBoxLevelsTool);
+    connect(imageView_->canvas(), &ui::CanvasView::boxLevelsToolChanged, this, [this](bool on) {
+        const QSignalBlocker blocker(boxLevelsAction_);
+        boxLevelsAction_->setChecked(on);
+    });
+    connect(imageView_, &ui::ImageView::boxLevelsApplied, this, [this](bool applied, bool coarse) {
+        const QString method = ui::HistogramLUTWidget::describe(ui::HistogramLUTWidget::autoMethod());
+        if (!applied)
+            statusBar()->showMessage(tr("The box covers no valid pixels."), 4000);
+        else if (coarse)
+            statusBar()->showMessage(tr("Levels from the box (%1), from the overview: zoom in and set them again "
+                                        "for full resolution.").arg(method), 6000);
+        else
+            statusBar()->showMessage(tr("Levels from the box (%1).").arg(method), 6000);
+    });
     QAction* showTiles = view->addAction(tr("Show Pyramid &Tiles"));
     showTiles->setCheckable(true);
     showTiles->setToolTip(tr("Outline the tiles drawn, labelled with their pyramid level (L0 = full resolution)"));

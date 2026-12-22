@@ -79,6 +79,8 @@ public:
     /// True while a level line or the band is being dragged.
     bool levelsDragging() const { return drag_ == Drag::Low || drag_ == Drag::High || drag_ == Drag::Both; }
     bool scientificLabels() const { return scientific_; }
+    /// Checks the Box button to follow the canvas's tool; emits nothing.
+    void setBoxLevelsChecked(bool on);
 
 signals:
     void levelsChanged(fv::Levels levels);
@@ -87,6 +89,8 @@ signals:
     void colorMapChanged(const fv::ColorMap& map);
     void stretchChanged(fv::Stretch stretch);
     void autoLevelsRequested(const fv::AutoLevels& method);
+    /// The Box button was toggled: pick levels from a box dragged on the canvas.
+    void boxLevelsRequested(bool on);
     /// The stretched-histogram checkbox was toggled.
     void stretchedHistogramToggled(bool visible);
     /// The zoom or pan of the data histogram changed (see zoomRange()).
@@ -119,6 +123,7 @@ private:
     QComboBox* stretchBox_ = nullptr;
     QToolButton* logButton_ = nullptr;
     QToolButton* autoButton_ = nullptr;
+    QToolButton* boxButton_ = nullptr;
     QMenu* autoMenu_ = nullptr;
 
     fv::Levels levels_;

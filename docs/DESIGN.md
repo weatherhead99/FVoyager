@@ -492,7 +492,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
-### Auto levels: more methods, ROIs and a box (steps 1–4 written)
+### Auto levels: more methods, ROIs and a box (written)
 
 Before: `fv::autoLevels(views, AutoLevelMode)` knows `MinMax` and
 `Percentile` (fixed at 0.5–99.5 %, from a grid sample of ~1 Mpixel over
@@ -539,7 +539,7 @@ does not follow later edits of the ROI. With per-layer levels, only the
 layers it covers change.
 
 **Levels from a box.** A one-shot canvas tool like box zoom: the *Box*
-button beside *Auto* / *Min/Max*, or **L**. Drag a box; the levels are
+button beside *Auto* / *Min/Max*, or **B**. Drag a box; the levels are
 set from the pixels inside with the current method, and the tool turns
 itself off (Esc cancels; a click without a box does nothing). The canvas's
 box gesture is shared: `CanvasView` keeps one rubber band with a purpose
@@ -636,6 +636,19 @@ As written (step 4):
   on the target) is kept in `TargetDisplay.levelsRoi`; the viewer falls
   back to the whole image if that ROI has gone. Tested in `test_remote`
   and the client's `test_display_errors`.
+
+As written (step 5):
+- The key is **B**, not L: L already opens the Cut Line plugin. The
+  tool is View ▸ Levels from Box (B) and the checkable *Box* button
+  beside *Auto* / *Min/Max*, in every view's levels panel (plugin panels
+  included); both follow `CanvasView::boxLevelsToolChanged`.
+- `CanvasView` keeps box zoom's flag and adds `boxLevelsTool_`; the two,
+  the ROI tool and plugin tools exclude each other, and they share the
+  rubber band, Esc and the double-click guard. A box smaller than 5 px is
+  a click and picks nothing; a larger one emits `boxPicked(frameRect)`.
+- `ImageView` passes it to `applyAutoLevelsInside` with the saved Auto
+  method and emits `boxLevelsApplied(applied, coarse)`; the main window
+  shows it in the status bar (no valid pixels, or from the overview).
 
 ### Colour maps: loading, saving and your own (written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,
@@ -2143,9 +2156,8 @@ layout descriptions and instrument plugins (milestone 6).
   layout.
 - Colour maps (§5): ParaView XML files are not read yet (export JSON from
   ParaView instead).
-- Auto levels (§5): ZScale, σ-clipped and chosen percentiles, a saved
-  auto method, levels from an ROI and from a dragged box (designed; not
-  started).
+- Auto levels (§5): for a remote layer, an ROI or box uses its overview
+  rather than the most detailed level already loaded.
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
