@@ -28,7 +28,29 @@ struct Levels {
     friend bool operator==(const Levels&, const Levels&) = default;
 };
 
-enum class AutoLevelMode { MinMax, Percentile };
+/// How auto levels are worked out from a plane's pixels.
+enum class AutoLevelMode {
+    MinMax,       ///< the data range
+    Percentile,   ///< the low/high percentiles of the pixels
+    ZScale,       ///< IRAF/ds9 zscale: a line fitted to the sorted pixels, with rejection
+    SigmaClip,    ///< median ± k·σ, σ from iterated 3σ clipping
+};
+
+/// Names for the remote API and settings: "minmax", "percentile",
+/// "zscale", "sigma".
+FV_CORE_EXPORT std::string_view autoLevelModeName(AutoLevelMode mode);
+FV_CORE_EXPORT const std::vector<AutoLevelMode>& allAutoLevelModes();
+FV_CORE_EXPORT std::optional<AutoLevelMode> autoLevelModeFromName(std::string_view name);
+
+/// An auto-levels method and its parameters (only the mode's own are used).
+struct AutoLevels {
+    AutoLevelMode mode = AutoLevelMode::Percentile;
+    double lowPercent = 0.5;     ///< Percentile
+    double highPercent = 99.5;   ///< Percentile
+    double contrast = 0.25;      ///< ZScale, as in ds9; larger narrows the levels
+    double sigma = 3.0;          ///< SigmaClip: levels at median ± sigma·σ
+    friend bool operator==(const AutoLevels&, const AutoLevels&) = default;
+};
 
 struct PlaneStats {
     double min = 0.0;
@@ -41,12 +63,17 @@ FV_CORE_EXPORT PlaneStats planeStats(const PlaneView& view);
 /// Combined over several planes (e.g. the layers of a mosaic).
 FV_CORE_EXPORT PlaneStats planeStats(const std::vector<PlaneView>& views);
 
-/// Levels for display. Percentile mode samples at most ~1M pixels, so it
-/// stays fast on large detectors. Always returns low < high.
-FV_CORE_EXPORT Levels autoLevels(const PlaneView& view, AutoLevelMode mode,
-                                 double lowPercent = 0.5, double highPercent = 99.5);
+/// Levels for display. Percentile and σ-clipped levels sample at most ~1M
+/// pixels on a grid, ZScale ~1000 (as IRAF and ds9), so they stay fast on
+/// large detectors; Min/Max uses every pixel. ZScale and σ-clipped levels
+/// stay within the sampled data range. Always returns low < high.
+FV_CORE_EXPORT Levels autoLevels(const PlaneView& view, const AutoLevels& method);
 /// Levels for several planes together; the sample budget is shared in
 /// proportion to their sizes.
+FV_CORE_EXPORT Levels autoLevels(const std::vector<PlaneView>& views, const AutoLevels& method);
+/// Shorthands for a mode with the given percentiles and default parameters.
+FV_CORE_EXPORT Levels autoLevels(const PlaneView& view, AutoLevelMode mode,
+                                 double lowPercent = 0.5, double highPercent = 99.5);
 FV_CORE_EXPORT Levels autoLevels(const std::vector<PlaneView>& views, AutoLevelMode mode,
                                  double lowPercent = 0.5, double highPercent = 99.5);
 

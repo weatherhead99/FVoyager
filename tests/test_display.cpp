@@ -10,6 +10,7 @@
 #include "fv/core/Metadata.h"
 #include "fv/core/Render.h"
 
+#include <cmath>
 #include <complex>
 #include <cstdint>
 #include <limits>
@@ -248,6 +249,99 @@ void testLevelsAndHistogram() {
     FV_CHECK(el.high > el.low);
 }
 
+/// Gaussian noise (mean, sigma) on w x h pixels, with a fraction of hot
+/// pixels at `hot`; deterministic.
+std::vector<float> noisyImage(std::size_t w, std::size_t h, double mean, double sigma, double hotFraction,
+                              float hot) {
+    std::uint64_t state = 12345;
+    auto uniform = [&state] {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        return (static_cast<double>(state >> 11) + 0.5) / 9007199254740992.0;   // (0, 1)
+    };
+    std::vector<float> values(w * h);
+    for (float& v : values) {
+        const double u1 = uniform(), u2 = uniform();
+        const double z = std::sqrt(-2.0 * std::log(u1)) * std::cos(6.283185307179586 * u2);
+        v = static_cast<float>(mean + sigma * z);
+        if (uniform() < hotFraction) v = hot;
+    }
+    return values;
+}
+
+void testAutoLevelMethods() {
+    // Names round-trip.
+    for (AutoLevelMode m : allAutoLevelModes()) FV_CHECK(autoLevelModeFromName(autoLevelModeName(m)) == m);
+    FV_CHECK(autoLevelModeFromName("sigma") == AutoLevelMode::SigmaClip);
+    FV_CHECK(!autoLevelModeFromName("nope"));
+
+    // A ramp 0..999: chosen percentiles; ZScale's line has slope 1 per rank.
+    std::vector<std::uint16_t> ramp(1000);
+    for (std::size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<std::uint16_t>(i);
+    const ImageDocument rampDoc = makeDoc<std::uint16_t>({1000}, dip::DT_UINT16, ramp);
+    const PlaneView rv = planeView(rampDoc);
+    AutoLevels pc;
+    pc.lowPercent = 10;
+    pc.highPercent = 90;
+    const Levels p10 = autoLevels(rv, pc);
+    FV_CHECK_NEAR(p10.low, 100.0, 1.0);
+    FV_CHECK_NEAR(p10.high, 899.0, 1.0);
+    AutoLevels zs;
+    zs.mode = AutoLevelMode::ZScale;
+    const Levels z25 = autoLevels(rv, zs);   // contrast 0.25 spreads past the data: clamped to it
+    FV_CHECK(z25.low == 0.0 && z25.high == 999.0);
+    zs.contrast = 1.0;   // median 499.5 ∓ 499 and + 500 ranks
+    const Levels z1 = autoLevels(rv, zs);
+    FV_CHECK_NEAR(z1.low, 0.5, 1e-6);
+    FV_CHECK_NEAR(z1.high, 999.0, 1e-6);
+    zs.contrast = 2.0;
+    const Levels z2 = autoLevels(rv, zs);
+    FV_CHECK_NEAR(z2.low, 499.5 - 499.0 / 2.0, 1e-6);
+    FV_CHECK_NEAR(z2.high, 499.5 + 500.0 / 2.0, 1e-6);
+
+    // Noise about 1000 (σ 10) with 2 % hot pixels at 60000: the 99.5th
+    // percentile lands on them, ZScale and σ-clipping ignore them.
+    const ImageDocument noisy =
+        makeDoc<float>({200, 200}, dip::DT_SFLOAT, noisyImage(200, 200, 1000.0, 10.0, 0.02, 60000.f));
+    const PlaneView nv = planeView(noisy);
+    FV_CHECK(autoLevels(nv, AutoLevelMode::Percentile).high == 60000.0);
+    zs.contrast = 0.25;
+    const Levels nz = autoLevels(nv, zs);
+    FV_CHECK(nz.low > 900.0 && nz.low < 1000.0);
+    FV_CHECK(nz.high > 1000.0 && nz.high < 1100.0);
+    AutoLevels sc;
+    sc.mode = AutoLevelMode::SigmaClip;
+    const Levels ns = autoLevels(nv, sc);
+    FV_CHECK_NEAR(ns.low, 970.0, 3.0);
+    FV_CHECK_NEAR(ns.high, 1030.0, 3.0);
+    sc.sigma = 1.0;
+    const Levels ns1 = autoLevels(nv, sc);
+    FV_CHECK_NEAR(ns1.low, 990.0, 2.0);
+    FV_CHECK_NEAR(ns1.high, 1010.0, 2.0);
+
+    // A flat field of 500 with hot pixels: both see a constant image.
+    const ImageDocument flatHot =
+        makeDoc<float>({200, 200}, dip::DT_SFLOAT, noisyImage(200, 200, 500.0, 0.0, 0.01, 30000.f));
+    const Levels fz = autoLevels(planeView(flatHot), zs);
+    FV_CHECK(fz.low == 500.0 && fz.high > fz.low && fz.high < 600.0);
+    const Levels fs = autoLevels(planeView(flatHot), AutoLevelMode::SigmaClip);
+    FV_CHECK(fs.low == 500.0 && fs.high > fs.low && fs.high < 600.0);
+
+    // Several planes: the budget is shared; empty input gives low < high.
+    const Levels both = autoLevels(std::vector<PlaneView>{nv, rv}, sc);
+    FV_CHECK(both.high > both.low);
+    const ImageDocument empty = makeDoc<float>({2}, dip::DT_SFLOAT, {kNaN, kNaN});
+    for (AutoLevelMode m : allAutoLevelModes()) {
+        AutoLevels e;
+        e.mode = m;
+        const Levels el = autoLevels(planeView(empty), e);
+        FV_CHECK(el.high > el.low);
+    }
+    // A single valid pixel.
+    const ImageDocument one = makeDoc<float>({3}, dip::DT_SFLOAT, {kNaN, 4.f, kNaN});
+    const Levels oz = autoLevels(planeView(one), zs);
+    FV_CHECK(oz.low == 4.0 && oz.high > 4.0);
+}
+
 } // namespace
 
 int main() {
@@ -260,5 +354,6 @@ int main() {
     test::run("render", testRender);
     test::run("levels and histogram", testLevelsAndHistogram);
     test::run("stretched histogram", testStretchedHistogram);
+    test::run("auto level methods", testAutoLevelMethods);
     return test::report();
 }

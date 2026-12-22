@@ -492,7 +492,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
-### Auto levels: more methods, ROIs and a box (planned)
+### Auto levels: more methods, ROIs and a box (step 1 written)
 
 Before: `fv::autoLevels(views, AutoLevelMode)` knows `MinMax` and
 `Percentile` (fixed at 0.5–99.5 %, from a grid sample of ~1 Mpixel over
@@ -566,6 +566,24 @@ its own targets the same way.
 5. The box tool, sharing the box zoom gesture.
 
 Then USAGE.md (Levels bullet, ROIs, Python).
+
+As written (step 1):
+- `AutoLevelMode` gains `ZScale` and `SigmaClip`, with names `"zscale"`
+  and `"sigma"` (`autoLevelModeName`, `autoLevelModeFromName`,
+  `allAutoLevelModes`). `AutoLevels` holds the mode with `lowPercent`,
+  `highPercent`, `contrast` (0.25) and `sigma` (3). The old
+  `autoLevels(views, mode, low, high)` stays as a shorthand.
+- ZScale follows IRAF: ~1000 grid samples, rejection of residuals beyond
+  2.5σ grown by 1 % of the samples, levels median − c·slope and
+  median + (n − c − 1)·slope (c the 0-based middle rank), clamped to the
+  samples' range; fewer than half the samples left gives min/max.
+- σ-clipping: σ is the standard deviation of the kept samples, clipped at
+  3σ about the median until nothing more is rejected (at most 10
+  passes); levels clamped to the samples' range.
+- Tested in `core.display` ("auto level methods"): a ramp (percentiles
+  and ZScale's exact answer at several contrasts), noise with 2 % hot
+  pixels (the 99.5th percentile lands on them; ZScale and σ-clipping do
+  not), a flat field with hot pixels, empty and one-pixel planes.
 
 ### Colour maps: loading, saving and your own (written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,
