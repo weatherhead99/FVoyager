@@ -8,6 +8,7 @@
 
 #include "fv/core/BuildInfo.h"
 #include "fv/core/ColorMap.h"
+#include "fv/core/ColorMapLibrary.h"
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/ImageFile.h"
 #include "fv/core/io/FitsMosaic.h"
@@ -67,6 +68,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -319,6 +321,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     settings_ = AppSettings::load();
     viewMemory_.emplace(fv::ViewMemory::defaultDirectory());
+    {
+        auto colorMaps = std::make_shared<fv::ColorMapLibrary>(fv::ColorMapLibrary::defaultDirectory());
+        for (const auto& problem : colorMaps->problems())
+            qWarning("Colour map %s not taken in: %s", qPrintable(QFile::decodeName(QByteArray::fromStdString(problem.file.string()))),
+                     problem.message.c_str());
+        fv::ColorMapLibrary::setShared(std::move(colorMaps));
+    }
     QTimer::singleShot(0, this, [this] { viewMemory_->prune(); });
     applySettings();
     setupDocks();
@@ -1675,7 +1684,8 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
 
 void MainWindow::applyRemoteDisplay(const remote::TargetDisplay& display) {
     if (display.stretch) imageView_->setStretch(*display.stretch);
-    if (!display.colormap.empty()) imageView_->setColorMap(fv::ColorMap::preset(display.colormap));
+    if (!display.colormap.empty())
+        if (const auto map = fv::namedColorMap(display.colormap)) imageView_->setColorMap(*map);
     if (display.levels) imageView_->setLevels(*display.levels);
     else if (display.autoMode != fv::AutoLevelMode::Percentile) imageView_->applyAutoLevels(display.autoMode);
 }

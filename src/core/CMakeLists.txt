@@ -7,6 +7,7 @@ add_library(fvcore SHARED
   include/fv/core/BuildInfo.h
   include/fv/core/ColorMap.h
   include/fv/core/ColorMapFile.h
+  include/fv/core/ColorMapLibrary.h
   include/fv/core/Display.h
   include/fv/core/Frame.h
   include/fv/core/Geometry.h
@@ -47,6 +48,7 @@ add_library(fvcore SHARED
   BuildInfo.cpp
   ColorMap.cpp
   ColorMapFile.cpp
+  ColorMapLibrary.cpp
   Display.cpp
   Frame.cpp
   ImageDocument.cpp

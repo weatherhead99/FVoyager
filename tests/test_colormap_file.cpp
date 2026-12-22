@@ -1,6 +1,8 @@
 // fv::readColorMap / parseColorMap / writeColorMap / thinColorStops:
-// colour map files in the formats they are shared in.
+// colour map files in the formats they are shared in; fv::ColorMapLibrary:
+// the maps known by name.
 #include "fv/core/ColorMapFile.h"
+#include "fv/core/ColorMapLibrary.h"
 
 #include "testing.h"
 
@@ -9,6 +11,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <stdexcept>
 #include <string>
 
@@ -201,6 +204,70 @@ int main() {
         FV_CHECK_THROWS(parseColorMap("0 0 0\nred\n1 1 1\n", "x.txt"), std::invalid_argument);
         FV_CHECK_THROWS(parseColorMap("0 0 0\n1 1\n", "x.txt"), std::invalid_argument);     // ragged
         FV_CHECK_THROWS(parseColorMap("hello world\n", "x.unknown"), std::invalid_argument);
+    });
+
+    fv::test::run("library", [] {
+        QTemporaryDir tmp;
+        FV_CHECK(tmp.isValid());
+        const fs::path dir = fs::path(QFile::encodeName(tmp.path()).toStdString()) / "colormaps";
+        FV_CHECK(ColorMapLibrary(dir).ownNames().empty());   // no folder yet: no maps, no problems
+        FV_CHECK(ColorMapLibrary(dir).problems().empty());
+        fs::create_directories(dir);
+
+        const ColorMap lajolla({{0.0, Rgba{255, 255, 200, 255}}, {1.0, Rgba{25, 25, 0, 255}}}, "lajolla");
+        writeColorMap(lajolla, dir / "a.json");
+        writeColorMap(ColorMap(lajolla.stops(), "viridis"), dir / "b.json");   // a preset's name: named "b"
+        writeColorMap(ColorMap(lajolla.stops(), "lajolla"), dir / "c.json");   // taken: named "c"
+        writeColorMap(ColorMap(lajolla.stops(), "x_r"), dir / "d_r.json");     // no free name
+        {
+            QFile junk(QFile::decodeName(QByteArray::fromStdString((dir / "bad.json").string())));
+            FV_CHECK(junk.open(QIODevice::WriteOnly));
+            junk.write("{nope");
+        }
+        writeColorMap(lajolla, dir / "notes.txt");   // not a .json file: not looked at
+
+        ColorMapLibrary lib(dir);
+        FV_CHECK((lib.ownNames() == std::vector<std::string>{"b", "c", "lajolla"}));
+        FV_CHECK(lib.problems().size() == 2);
+        FV_CHECK(lib.names().size() == ColorMap::presetNames().size() + 3);
+        FV_CHECK(lib.names().front() == ColorMap::presetNames().front() && lib.names().back() == "lajolla");
+        FV_CHECK(lib.isOwn("lajolla") && !lib.isOwn("viridis") && !lib.isOwn("lajolla_r"));
+
+        FV_CHECK(lib.find("lajolla") == lajolla && lib.find("lajolla")->name() == "lajolla");
+        FV_CHECK(lib.find("lajolla_r") == lajolla.reversed() && lib.find("lajolla_r")->name() == "lajolla_r");
+        FV_CHECK(lib.find("viridis") == ColorMap::preset("viridis"));   // presets win
+        FV_CHECK(lib.find("grey_r") == ColorMap::preset("grey_r"));
+        FV_CHECK(!lib.find("nope") && !lib.contains("nope_r") && lib.contains("b_r"));
+        FV_CHECK(lib.fileOf("c") == dir / "c.json" && !lib.fileOf("viridis"));
+
+        // Saving: a new map, then the same name again replaces it in its file.
+        const ColorMap red({{0.0, Rgba{0, 0, 0, 255}}, {1.0, Rgba{255, 0, 0, 255}}});
+        const fs::path mine = lib.save(red, "my map/1");
+        FV_CHECK(mine == dir / "my map_1.json" && fs::exists(mine));
+        FV_CHECK(lib.find("my map/1") == red);
+        const ColorMap blue({{0.0, Rgba{0, 0, 0, 255}}, {1.0, Rgba{0, 0, 255, 255}}});
+        FV_CHECK(lib.save(blue, "my map/1") == mine);
+        FV_CHECK(lib.find("my map/1") == blue);
+        // A file of that name that the library does not know of is left alone.
+        writeColorMap(ColorMap(red.stops(), "e"), dir / "e.json");
+        FV_CHECK(lib.save(red, "e") == dir / "e-2.json");
+        FV_CHECK_THROWS(lib.save(red, "viridis"), std::invalid_argument);
+        FV_CHECK_THROWS(lib.save(red, "red_r"), std::invalid_argument);
+        FV_CHECK_THROWS(lib.save(red, ""), std::invalid_argument);
+        FV_CHECK_THROWS(ColorMapLibrary().save(red, "x"), std::logic_error);
+
+        const ColorMapLibrary again(dir);   // what was saved is read back
+        FV_CHECK(again.find("my map/1") == blue);
+        // e-2.json comes first and takes "e"; e.json then has no free name.
+        FV_CHECK((again.ownNames() == std::vector<std::string>{"b", "c", "e", "lajolla", "my map/1"}));
+        FV_CHECK(again.problems().size() == 3);
+
+        // The shared library resolves names for the remote API and the window.
+        FV_CHECK(!namedColorMap("lajolla") && namedColorMap("magma_r") == ColorMap::preset("magma_r"));
+        ColorMapLibrary::setShared(std::make_shared<ColorMapLibrary>(dir));
+        FV_CHECK(namedColorMap("lajolla") == lajolla);
+        ColorMapLibrary::setShared(nullptr);
+        FV_CHECK(!namedColorMap("lajolla"));
     });
 
     return fv::test::report();

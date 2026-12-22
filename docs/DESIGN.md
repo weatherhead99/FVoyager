@@ -492,7 +492,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
-### Colour maps: loading, saving and your own (step 1 written)
+### Colour maps: loading, saving and your own (steps 1–2 written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,
 magma, plasma, thermal, flame, bipolar, each also reversed as `_r`),
 picked from the gradient bar's right-click menu and editable there by
@@ -595,6 +595,31 @@ As written (step 1):
   colours and colour names are refused with a message saying so.
 - Unknown extensions: JSON, then `PSEUDOCOLOR`, then an ImageJ binary,
   then a table, then a `.cpt`. Files over 8 MB are refused.
+
+As written (step 2):
+- `fv::ColorMapLibrary` (`ColorMapLibrary.h`; tested in
+  `core.colormap_file`): the presets plus the folder's `*.json` maps, read
+  in file-name order when made (a missing folder is an empty one).
+  `find(name)` (presets first, `<name>_r` reversed), `names()`,
+  `ownNames()`, `fileOf()`, `save(map, name)` (replaces a map of that
+  name in its file; a new one gets a file named after it, `-2`, `-3`…
+  when the name is taken by a file it does not know) and `problems()`
+  (files not read, or whose map has no free name).
+- Own names may not be a preset's or end in `_r`; a file whose `Name` is
+  either, or taken, is named by its file name, and is left out (a problem)
+  when that is no better.
+- The folder is `GenericDataLocation/FVoyager/FVoyager/colormaps`
+  (`defaultDirectory()`): on Linux next to `views/`, and the same for
+  `fvoyager-server`, which sets no application name.
+- `ColorMapLibrary::shared()` / `setShared()` hold the library the process
+  resolves names with (a `shared_ptr` swapped under a mutex, so the remote
+  API's thread can look names up); `namedColorMap(name)` asks it. The
+  viewer (`MainWindow`) and `fvoyager-server` load the folder at start-up
+  and log files they could not take in; the remote API's `colormap` and
+  the window's `applyRemoteDisplay` resolve names through it.
+- Per-file memory is unchanged: a preset is kept by name, any other map,
+  own maps included, by its name and stops, so a remembered file keeps its
+  colours when the folder's map is edited or removed.
 
 ### Keep View
 View ▸ Keep View carries the window's view, plane, levels, stretch and
@@ -1944,8 +1969,8 @@ layout descriptions and instrument plugins (milestone 6).
   layout.
 - Colour maps: reading ds9, plain-table, ImageJ, GMT and ParaView files,
   saving as ParaView JSON, and a folder of one's own maps usable by name
-  (designed in §5, Colour maps; reading and saving written, the library
-  and menus next).
+  (designed in §5, Colour maps; reading, saving and the library written,
+  the gradient bar's menu next).
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]

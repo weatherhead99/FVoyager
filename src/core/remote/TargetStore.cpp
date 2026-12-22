@@ -1,6 +1,7 @@
 #include "fv/core/remote/TargetStore.h"
 
 #include "fv/core/ColorMap.h"
+#include "fv/core/ColorMapLibrary.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Layout.h"
 #include "fv/core/Pyramid.h"
@@ -596,8 +597,9 @@ void TargetStore::setDisplay(const DisplayCommand& command) {
         d.stretch = *s;
     }
     if (!command.colormap.empty()) {
-        if (!ColorMap::isPresetName(command.colormap))
-            throw badRequest("unknown colormap '" + command.colormap + "' (a preset, or a preset + \"_r\" reversed)");
+        if (!namedColorMap(command.colormap))
+            throw badRequest("unknown colormap '" + command.colormap +
+                             "' (a preset or a map in the colour map folder; + \"_r\" reversed)");
         d.colormap = command.colormap;
     }
     t.display = std::move(d);

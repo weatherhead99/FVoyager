@@ -10,6 +10,7 @@
 // SIGTERM (so it runs under nohup, tmux or systemd --user).
 
 #include "fv/core/BuildInfo.h"
+#include "fv/core/ColorMapLibrary.h"
 #include "fv/core/remote/ConnectionFile.h"
 #include "fv/core/remote/RemoteServer.h"
 #include "fv/core/remote/TargetStore.h"
@@ -21,6 +22,7 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -85,6 +87,12 @@ int main(int argc, char** argv) {
     if (roots.empty()) roots.push_back(homeDirectory());
 
     try {
+        // Colour maps named by scripts: the presets and this computer's own.
+        auto colorMaps = std::make_shared<fv::ColorMapLibrary>(fv::ColorMapLibrary::defaultDirectory());
+        for (const auto& problem : colorMaps->problems())
+            std::cerr << "fvoyager-server: colour map " << problem.file.string() << " not taken in: " << problem.message << "\n";
+        fv::ColorMapLibrary::setShared(std::move(colorMaps));
+
         TargetStore store;
         store.setFileRoots(roots);
         // No dispatcher: requests run on the server thread, the only one
