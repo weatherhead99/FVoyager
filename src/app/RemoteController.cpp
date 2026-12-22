@@ -99,6 +99,12 @@ public:
 
 RemoteController::RemoteController(QObject* parent) : QObject(parent), store_(std::make_unique<Store>()) {
     store_->changed = [this] { scheduleFlush(); };
+    // Events go to the API's clients while it runs; settings changes are also
+    // the window's business (a server target's mirror sends them back).
+    store_->setListener([this](const std::string& t, remote::TargetEvent e) {
+        if (server_) server_->notifyTarget(t, e);
+        if (e == remote::TargetEvent::Settings) emit targetSettingsChanged(QString::fromStdString(t));
+    });
 }
 
 RemoteController::~RemoteController() {
@@ -122,14 +128,12 @@ QString RemoteController::start(const remote::ServerOptions& options) {
         return QString::fromLocal8Bit(e.what());
     }
     remote::RemoteServer* server = server_.get();
-    store_->setListener([server](const std::string& t, remote::TargetEvent e) { server->notifyTarget(t, e); });
     store_->setRegionsListener([server](const std::string& t) { server->notifyRegions(t); });
     return {};
 }
 
 void RemoteController::stop() {
     if (!server_) return;
-    store_->setListener({});
     store_->setRegionsListener({});
     server_.reset();
 }

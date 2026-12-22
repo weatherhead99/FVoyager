@@ -101,6 +101,10 @@ signals:
     void displayedSettingsChanged();
     /// A client set levels, stretch or colour map of a target not on screen.
     void targetDisplaySet(const QString& target);
+    /// A target's trims, turns or world settings changed (from the window
+    /// or a client), as the Settings event clients get. Emitted from inside
+    /// the store: connect queued.
+    void targetSettingsChanged(const QString& target);
     void displayedRegionsChanged();
     /// The displayed target was closed and no other remains.
     void displayedTargetClosed();

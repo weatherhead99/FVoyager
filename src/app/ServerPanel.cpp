@@ -261,7 +261,8 @@ void ServerPanel::addConnection(std::unique_ptr<ServerConnection> c) {
     item->setExpanded(true);
     tree_->setCurrentItem(item);
     connect(raw, &ServerConnection::targetEvent, this, [this, raw](const QString& target, remote::TargetEvent e) {
-        if (e != remote::TargetEvent::Updated) refresh(raw);   // added, removed: the list changes
+        // Added, removed, displayed: the list changes (not for new pixels or settings).
+        if (e != remote::TargetEvent::Updated && e != remote::TargetEvent::Settings) refresh(raw);
         emit serverTargetChanged(raw, target, e);
     });
     connect(raw, &ServerConnection::healthChanged, this, [this, raw](const QString& problem) {

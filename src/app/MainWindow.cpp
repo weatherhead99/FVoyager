@@ -207,6 +207,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                [this](const std::string& target, const remote::FrameSettings& settings) {
                                    applyClientSettings(target, settings);
                                });
+    // A mirrored server target's settings go back to its server.
+    connect(remote_, &RemoteController::targetSettingsChanged, this,
+            [this](const QString& name) { pushMirrorSettings(name); }, Qt::QueuedConnection);
     // A client's levels, stretch or colour map for a target not on screen
     // win over how the window last showed it.
     connect(remote_, &RemoteController::targetDisplaySet, this, [this](const QString& name) {
@@ -2000,9 +2003,14 @@ void MainWindow::openServerTarget(ServerConnection* connection, const QString& t
         return;
     }
     Mirror& m = mirrors_[name];
-    if (m.connection != connection || m.target != target.toStdString()) m = Mirror{connection, target.toStdString(), {}, {}, {}, false, 0};
+    if (m.connection != connection || m.target != target.toStdString()) {
+        m = Mirror{};
+        m.connection = connection;
+        m.target = target.toStdString();
+    }
     remote_->showFrame(name, std::move(frame), /*display=*/true);
     fetchMirrorFile(name);
+    fetchMirrorSettings(name);
 }
 
 void MainWindow::serverTargetChanged(ServerConnection* connection, const QString& target,
@@ -2021,6 +2029,7 @@ void MainWindow::serverTargetChanged(ServerConnection* connection, const QString
                 statusBar()->showMessage(tr("%1 was closed on its server").arg(gone), 8000);
                 continue;
             }
+            if (event == remote::TargetEvent::Settings) fetchMirrorSettings(name);
             if (event == remote::TargetEvent::Updated || event == remote::TargetEvent::Added) {
                 // Coalesced: a stream of updates refetches the geometry once per pass.
                 if (staleMirrors_.isEmpty()) QTimer::singleShot(100, this, &MainWindow::refreshMirrors);
@@ -2068,6 +2077,112 @@ MainWindow::Mirror* MainWindow::displayedMirror() {
 
 const MainWindow::Mirror* MainWindow::displayedMirror() const {
     return const_cast<MainWindow*>(this)->displayedMirror();
+}
+
+namespace {
+
+// A server's unset part means the default (no trims, no turns, the header's
+// world): compare what is shown with that.
+std::map<std::string, fv::Affine2D> realTurns(const std::optional<std::map<std::string, fv::Affine2D>>& turns) {
+    std::map<std::string, fv::Affine2D> out;
+    if (turns)
+        for (const auto& [key, turn] : *turns)
+            if (!(turn == fv::Affine2D{})) out.emplace(key, turn);
+    return out;
+}
+
+fv::WorldSettings clientWorld(const std::optional<fv::WorldSettings>& world) {
+    fv::WorldSettings w = world.value_or(fv::WorldSettings{});
+    w.profile.reset();   // from instrument profiles here, never sent
+    return w;
+}
+
+// The parts set in `shown` that differ from `server` (to send), or, the other
+// way round, the parts a server sets that differ from what is shown.
+remote::FrameSettings settingsToSend(const remote::FrameSettings& shown, const remote::FrameSettings& server) {
+    remote::FrameSettings out;
+    if (shown.trims && *shown.trims != server.trims.value_or(std::vector<fv::Trim>{})) out.trims = shown.trims;
+    if (shown.turns && realTurns(shown.turns) != realTurns(server.turns)) out.turns = realTurns(shown.turns);
+    if (shown.world && clientWorld(shown.world) != clientWorld(server.world)) out.world = clientWorld(shown.world);
+    return out;
+}
+
+bool hasParts(const remote::FrameSettings& s) { return s.trims || s.turns || s.world; }
+
+} // namespace
+
+void MainWindow::fetchMirrorSettings(const QString& name) {
+    const auto it = mirrors_.find(name);
+    if (it == mirrors_.end() || !it->second.connection) return;
+    const std::uint64_t fetch = ++it->second.settingsFetches;
+    it->second.connection->inBackground(
+        this, std::chrono::seconds(20),
+        [this, name, fetch, target = it->second.target](remote::RemoteClient& client) -> std::function<void()> {
+            remote::FrameSettings settings;
+            try {
+                settings = client.frameSettings(target).settings;
+            } catch (const std::exception&) {
+                return {};   // an older server, or not answering: nothing to follow
+            }
+            return [this, name, fetch, settings] {
+                const auto m = mirrors_.find(name);
+                if (m == mirrors_.end() || m->second.settingsFetches != fetch) return;
+                const std::string local = name.toStdString();
+                const remote::Target* t = remote_->store().find(local);
+                if (!t) return;
+                m->second.serverSettings = settings;
+                const remote::Target* shown = remote_->displayedTarget();
+                if (!fileShown() && shown && shown->name == local) {
+                    if (hasParts(settingsToSend(settings, shownFrameSettings()))) {
+                        applyClientSettings(local, settings);
+                        statusBar()->showMessage(tr("Trims, orientation or world coordinates of %1 set on its server")
+                                                     .arg(name),
+                                                 5000);
+                    }
+                    remote_->storeTargetSettings(local, shownFrameSettings());
+                } else {
+                    remote::FrameSettings merged = t->settings;   // parts the server leaves unset stay
+                    if (settings.trims) merged.trims = settings.trims;
+                    if (settings.turns) merged.turns = settings.turns;
+                    if (settings.world) merged.world = settings.world;
+                    remote_->storeTargetSettings(local, merged);
+                }
+                pushMirrorSettings(name);   // what this side has that the server does not say
+            };
+        });
+}
+
+void MainWindow::pushMirrorSettings(const QString& name) {
+    const auto it = mirrors_.find(name);
+    if (it == mirrors_.end() || !it->second.connection || !it->second.serverSettings) return;
+    const std::string local = name.toStdString();
+    const remote::Target* t = remote_->store().find(local);
+    if (!t) return;
+    const remote::Target* shown = remote_->displayedTarget();
+    const remote::FrameSettings here =
+        !fileShown() && shown && shown->name == local ? shownFrameSettings() : t->settings;
+    remote::FrameSettingsCommand command;
+    command.target = it->second.target;
+    command.settings = settingsToSend(here, *it->second.serverSettings);
+    if (!hasParts(command.settings)) return;
+    // Taken as sent; the server's Settings event brings back what it kept.
+    remote::FrameSettings& known = *it->second.serverSettings;
+    if (command.settings.trims) known.trims = command.settings.trims;
+    if (command.settings.turns) known.turns = command.settings.turns;
+    if (command.settings.world) known.world = command.settings.world;
+    it->second.connection->inBackground(
+        this, std::chrono::seconds(20), [this, name, command](remote::RemoteClient& client) -> std::function<void()> {
+            try {
+                client.setFrameSettings(command);
+                return {};
+            } catch (const std::exception& e) {
+                return [this, name, error = QString::fromLocal8Bit(e.what())] {
+                    statusBar()->showMessage(tr("Could not send the settings of %1 to its server: %2").arg(name, error),
+                                             8000);
+                    fetchMirrorSettings(name);   // back to what the server has
+                };
+            }
+        });
 }
 
 void MainWindow::fetchMirrorFile(const QString& name) {

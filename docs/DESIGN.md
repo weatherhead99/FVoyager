@@ -1006,7 +1006,8 @@ choice).
   turns.
 - **Headless server:** `TargetStore` keeps and returns `FrameSettings` and
   resolves the world itself (wcslib is in fvcore), but draws nothing. A
-  viewer mirroring a server target applies them like a local target's.
+  viewer mirroring a server target takes them from the server, follows
+  its Settings events, and sends back what changes on its side.
   Analyses already receive the viewer's crops in `FrameQuery`, so trims
   need nothing new there. `get_data` still returns whole layers: trims and
   turns are how a target is shown, not a change to its pixels.
@@ -1064,6 +1065,14 @@ choice).
 - Levels, stretch or colour map a client sets on a target not on screen
   clear those parts of the window's record for it, so the client's values
   win when it is next shown (Keep View on still carries the window's).
+- Mirrors of a server's targets: the viewer fetches the server's settings
+  when it opens a mirror and on each Settings event from the server, and
+  applies them like a client's (on screen at once, else stored for the
+  mirror). Any Settings change of the mirror here (the window, a local
+  client, Keep View) sends the parts that differ from the server's to it;
+  an unset part on the server counts as the default (no trims, no turns,
+  the header's world). Nothing is sent before the first fetch, nor to a
+  server too old to answer it; a refused send fetches the server's again.
 - `ViewReply.keep_view` / `keep_parts` come from `TargetStore::setKeepView`,
   which the window calls when Keep View or its parts change; the parts
   use the ids of `fv::keepPartId` ("view", "plane", "levels",

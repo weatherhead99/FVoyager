@@ -163,6 +163,14 @@ private:
     /// Asks the server (in the background) which file and entry the mirror
     /// shows, and the file's entries if not known yet.
     void fetchMirrorFile(const QString& name);
+    /// Asks the server (in the background) for the mirrored target's trims,
+    /// turns and world settings and applies them here (docs/DESIGN.md §8,
+    /// "Target settings and Keep View").
+    void fetchMirrorSettings(const QString& name);
+    /// Sends what the mirror shows here to its server when it differs from
+    /// what the server has (a change in the window, by a local client or by
+    /// Keep View), so scripts there see it.
+    void pushMirrorSettings(const QString& name);
     /// Fills and shows the HDU list for the mirror on screen, or hides it.
     void showMirrorHdus();
     /// HDU list selection for the mirror on screen.
@@ -306,6 +314,10 @@ private:
         std::shared_ptr<const remote::HduListing> hdus;   // the file's entries, once fetched
         bool reopening = false;                           // a reopenMirror is under way
         std::uint64_t fetches = 0;                        // fetchMirrorFile calls: only the latest applies
+        // Trims, turns and world settings as the server has them; unset until
+        // fetched (and for a server too old to have them): nothing is sent back.
+        std::optional<remote::FrameSettings> serverSettings;
+        std::uint64_t settingsFetches = 0;                // fetchMirrorSettings calls: only the latest applies
     };
     std::map<QString, Mirror> mirrors_;   // by local target name
     QSet<QString> staleMirrors_;          // updated on their servers, refetch pending
