@@ -25,10 +25,20 @@ header WCS through wcslib, a map set by hand (View ▸ World
 Coordinates…), the cursor readout and world axes. Each target and file
 entry keeps its own trims, layer turns and world settings, which Python
 and the remote API set and read, and View ▸ Keep View carries the
-window's settings across for A/B viewing (§8). On Windows, commit e277ef0
-builds with MSVC and passes ctest (checked 2026-12-17), before world
-coordinates and without wcslib; large files in the GUI and the Python
-client have not been tried there yet. Open items are listed at the end.
+window's settings across for A/B viewing (§8). How each file was shown
+comes back when it is opened again, and plugins have their own settings
+and memory per file (§5, Settings and memory between runs; the window
+layout is left). Colour maps can be read from ds9, ImageJ, GMT, table and
+ParaView files, saved as ParaView JSON and kept in a folder of your own,
+usable by name from Python (§5). Auto levels offer chosen percentiles,
+ZScale and σ-clipping, from the whole image, an ROI or a dragged box, in
+the GUI and from Python (§5); box zoom is a one-shot canvas tool. On
+Windows, commit e277ef0 built with MSVC and passed ctest (checked
+2026-12-17), before world coordinates and without wcslib; the Windows CI
+job has changed since (C++20 for Conan's build context, plugins beside
+the executable, the Python client tests) and is not yet confirmed
+passing. Large files in the GUI and the Python client have not been
+tried there yet. Open items are listed at the end.
 
 ## 1. Goals and constraints
 
@@ -321,6 +331,30 @@ switched by the user.
 - From mosaic mode, double-clicking a layer opens that HDU in simple mode;
   in a target's mosaic (no HDUs to open) it shows that layer alone.
 
+**Adding a file as layers (planned, with milestone 6).** File ▸ Add
+File as Layers… opens another file's image HDUs into the frame on
+screen instead of replacing it, e.g. to compare two exposures or a
+frame and its dark. Layers already carry `SourceRef{path, hdu}`, so the
+frame model needs no change; the window today holds one file and the
+mosaic path stops at one (`MainWindow`, "multi-file mosaics in
+milestone 6"). Choices to settle when it is built:
+- *Placement:* by default the added layers sit where they would in their
+  own file (single HDU at the origin, DETSEC or grid for several), so
+  two exposures of one detector overlay and the Layers dock toggles
+  between them; later, aligned by world coordinates when both have them,
+  or side by side.
+- *Names:* layer names get the file's name as a prefix when two files
+  give the same name (`a.fits:AMP1`, `b.fits:AMP1`), so per-layer
+  levels, turns and regions stay apart.
+- *The HDU list* shows each file's entries; picking another HDU of one
+  file replaces only that file's layers.
+- *Memory and Keep View:* a frame of several files is remembered per
+  file for each file's own layers; the set of files is not remembered
+  (reopening the first file opens it alone).
+- *Several files at once:* the open dialog's multi-selection with
+  Open Mosaic… (Ctrl+Shift+O) goes through the same path, as milestone 6's
+  "user's explicit selection" grouping.
+
 **Mosaic UI.**
 - Layers dock: tree of file → HDU with visibility checkboxes and the layout
   in use. Right-click ▸ Show Only Selected Layers / Show All Layers sets
@@ -481,12 +515,10 @@ Modelled on `pg.ImageView` / `pg.show()`:
   copies one ROI, unchanged in frame coordinates, to every other target
   and the window's file, replacing ROIs of that name; a dry run first
   lists those that were elsewhere so the window can ask. On the wire: `Region.line_style`, `line_width`, `fill_rgba`.
-- **Planned: data-space colour strip.** A thin strip along the value axis
-  of the data histogram showing colour(v) = colormap(stretch(norm(v))), so
-  the data histogram also shows the effective mapping including the stretch
-  (with a non-linear stretch the gradient bar and the data histogram's level
-  range no longer correspond linearly). Complements the stretched histogram;
-  not yet implemented.
+- **Dropped: a data-space colour strip** along the data histogram's value
+  axis (colour(v) = colormap(stretch(norm(v)))). The stretched histogram,
+  drawn in the colour map's colours beside the gradient bar, already shows
+  how the data map to colours with the stretch applied.
 - **Timeline** at the bottom for N-D data: plot of the slice axis with a
   draggable position marker.
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
@@ -956,6 +988,28 @@ As written (step 3):
   going back to the frame afterwards shows the frame.
 - CCD Regions keeps its settings in the Entry scope on such a target (the
   taps are other images than the frame), else in the File scope.
+
+### Several views in one window (planned)
+Like ds9's frames: more than one image view in a window, each showing its
+own document (a file entry, a mosaic or a target), e.g. two files side by
+side for A/B viewing, or as operands for arithmetic. Not started; noted
+so other work does not close it off.
+- *Layout:* a single view (today), tiled in a grid or row/column, or
+  stacked with one shown and a key to step between them (ds9's blink).
+- *The current view:* clicking a view makes it current; the docks
+  (levels, HDU list, layers, header, ROIs, plugins) follow it, so most
+  panels stay as they are, bound to the current view rather than the one
+  `ImageView`.
+- *Linking:* lock pan and zoom, levels and stretch, colour map, plane, or
+  the crosshair across views, in frame or world coordinates (ds9's Lock
+  menu). Keep View (§8) is the one-view version for paging.
+- *Remote API:* a view is named and shows a target, so Python can put
+  `"raw"` and `"dark"` side by side; Image Math (§7) can take its
+  operands from views.
+- *What it touches:* `MainWindow` assumes one `ImageView`, one file and
+  one set of records; per-view state (file, records, Keep View, memory)
+  moves into a view object first. Adding a file as layers (§3) is the
+  other way to compare files, overlaid in one view.
 
 ### Docks
 Header / attribute viewer, HDF5 dataset tree, layer list, pixel table, Python
@@ -1713,9 +1767,12 @@ v.on("regions_changed", callback)     # events, on a background thread
   DIPlib that means the distro's PyDIP package, if it has one.
 - **QtNodes:** `FetchContent` unless packaged.
 - **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
-  found through pkg-config); on Windows a Conan recipe if ConanCenter has
-  one, else a CMake build of its C library (its releases include the
-  generated parser sources). Without it `FV_HAVE_WCSLIB` is off and FITS
+  found through pkg-config). ConanCenter has no wcslib recipe, so on
+  Windows it has to be vendored: a pinned wcslib release fetched with
+  `FetchContent` (URL and hash) and built as a shared library by our own
+  CMake list of its C sources (its releases include the flex-generated
+  parsers, so no flex is needed); shared keeps the LGPL-3.0 terms simple.
+  Not tried with MSVC yet. Without it `FV_HAVE_WCSLIB` is off and FITS
   headers give no world coordinates.
 
 ### Repository layout
@@ -1773,7 +1830,8 @@ layout descriptions and instrument plugins (milestone 6).
    dialog, and per target from Python and through the remote API.)*
 6. Multi-file mosaics: grouping/placement registry; JSON layout
    descriptions; multi-file Open Mosaic…; instrument plugin directory;
-   save/load mosaic definitions. Target: DEIMOS upgrade (8 detectors × 2
+   save/load mosaic definitions; File ▸ Add File as Layers… (§3,
+   Mosaics). Target: DEIMOS upgrade (8 detectors × 2
    outputs). *(Formerly "3b", then 5.)* The DEIMOS-upgrade test data write their
    sections numpy-style, `[row0:row1:step,col0:col1:step]` (1-based,
    inclusive), with negative indices for the mirrored amplifier and no
@@ -2159,6 +2217,10 @@ layout descriptions and instrument plugins (milestone 6).
 - Auto levels (§5): for a remote layer, an ROI or box uses its overview
   rather than the most detailed level already loaded.
 - Trimming: saving trimmed data.
+- Several views in one window, side by side or blinked, with linked pan,
+  zoom and levels, as operands for Image Math (§5; not started).
+- Adding a file as layers to the frame on screen, and opening several
+  files at once (§3, Mosaics; planned with milestone 6).
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
   sections; files from the downstream DAQ (taps as separate HDUs, HDR
@@ -2195,8 +2257,6 @@ layout descriptions and instrument plugins (milestone 6).
   connections; non-rectangular ROIs; ship the Python client on PyPI.
   The SSH tunnel to a real host is in use (first tried 2026-12-17; in
   use for a server's targets and their settings since 2026-12-22).
-- Data-space colour strip beside the data histogram (see §5, pyqtgraph-style
-  image view): requested follow-up to the stretched histogram.
 - Bundled Python on Linux: distro builds may prefer the system Python; decide
   the default per platform.
 - Bundled CPython source on Windows (Conan `cpython` recipe vs the official
@@ -2216,5 +2276,5 @@ layout descriptions and instrument plugins (milestone 6).
   `add_subdirectory`, which will clash with the pybind11 that FVoyager fetches.
   Resolve by using DIPlib's copy, or by patching/pre-defining the targets,
   before work on milestone 8 starts.
-- wcslib on Windows: `conanfile.py` does not ask for it yet, so Windows
-  builds have no header WCS (§10 says how to add it).
+- wcslib on Windows: ConanCenter has no recipe, so Windows builds have no
+  header WCS until we vendor it (§10 says how).

@@ -144,6 +144,10 @@ DLLs and plugins next to `fvoyager.exe`, so the app starts from the build tree
 even when another Qt (MiKTeX, Anaconda, ...) is on `PATH`. `cmake --install`
 does the same in the install prefix. Set `-DFV_DEPLOY_QT=OFF` to skip it.
 
+ConanCenter has no wcslib recipe, so Windows builds have no world
+coordinates from FITS headers yet (hand-set maps still work); see
+`docs/DESIGN.md` §10 for the plan to build it ourselves.
+
 Run tests with the Conan runtime environment so the remaining Conan DLLs are
 found. From PowerShell (the script is under `build\generators` or
 `build\Release\generators`, depending on the generator):
