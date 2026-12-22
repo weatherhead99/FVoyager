@@ -17,6 +17,7 @@
 #include "fv/core/Roi.h"
 #include "fv/ui/BuildInfo.h"
 #include "fv/ui/CanvasView.h"
+#include "fv/ui/GradientEditor.h"
 #include "fv/ui/HduList.h"
 #include "fv/ui/ImageLayerItem.h"
 #include "fv/ui/ImageView.h"
@@ -1119,6 +1120,7 @@ void MainWindow::showSettings() {
 
 void MainWindow::applySettings() {
     imageView_->canvas()->setLivePanning(settings_.livePanning);
+    ui::GradientEditor::setColoredHistogram(settings_.coloredHistogram);
     ui::ImageView::setPyramidEnabled(settings_.pyramid);
     fv::Pyramid::setCacheBudget(static_cast<std::size_t>(settings_.pyramidMemoryMB) << 20);
     ui::ImageLayerItem::setTileCacheBudget(static_cast<std::size_t>(settings_.colouredTilesMB) << 20);

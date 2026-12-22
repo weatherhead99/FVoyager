@@ -29,6 +29,7 @@ const QString kPyramid = QStringLiteral("pyramid/enabled");
 const QString kPyramidMemory = QStringLiteral("pyramid/memoryMB");
 const QString kColouredTiles = QStringLiteral("pyramid/colouredTilesMB");
 const QString kRememberFiles = QStringLiteral("memory/rememberFiles");
+const QString kColoredHistogram = QStringLiteral("canvas/coloredHistogram");
 } // namespace
 
 AppSettings AppSettings::load() {
@@ -40,6 +41,7 @@ AppSettings AppSettings::load() {
     s.pyramidMemoryMB = std::max(16, store.value(kPyramidMemory, s.pyramidMemoryMB).toInt());
     s.colouredTilesMB = std::max(16, store.value(kColouredTiles, s.colouredTilesMB).toInt());
     s.rememberFiles = store.value(kRememberFiles, s.rememberFiles).toBool();
+    s.coloredHistogram = store.value(kColoredHistogram, s.coloredHistogram).toBool();
     s.background = fv::ui::ImageView::canvasBackground();
     return s;
 }
@@ -52,6 +54,7 @@ void AppSettings::save() const {
     store.setValue(kPyramidMemory, pyramidMemoryMB);
     store.setValue(kColouredTiles, colouredTilesMB);
     store.setValue(kRememberFiles, rememberFiles);
+    store.setValue(kColoredHistogram, coloredHistogram);
     fv::ui::ImageView::setCanvasBackground(background);   // stores it and updates every view
 }
 
@@ -103,12 +106,18 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     backgroundHelp->setWordWrap(true);
     backgroundHelp->setForegroundRole(QPalette::PlaceholderText);
 
+    coloredHistogram_ = new QCheckBox(tr("Colour the stretched histogram with the colour map"), this);
+    coloredHistogram_->setChecked(settings_.coloredHistogram);
+    coloredHistogram_->setToolTip(tr("Each bin of the histogram beside the colour bar in the colour its pixels "
+                                     "get on screen; off: one neutral colour"));
+
     auto* canvasGroup = new QGroupBox(tr("Canvas"), this);
     auto* canvasLayout = new QVBoxLayout(canvasGroup);
     canvasLayout->addWidget(livePanning_);
     canvasLayout->addWidget(liveHelp);
     canvasLayout->addLayout(backgroundRow);
     canvasLayout->addWidget(backgroundHelp);
+    canvasLayout->addWidget(coloredHistogram_);
 
     remoteApi_ = new QCheckBox(tr("Accept connections from Python"), this);
     remoteApi_->setChecked(settings_.remoteApi);
@@ -219,6 +228,7 @@ AppSettings SettingsDialog::settings() const {
     s.livePanning = livePanning_->isChecked();
     s.remoteApi = remoteApi_->isChecked();
     s.rememberFiles = rememberFiles_->isChecked();
+    s.coloredHistogram = coloredHistogram_->isChecked();
     s.pyramid = pyramid_->isChecked();
     s.pyramidMemoryMB = pyramidMemory_->value();
     s.colouredTilesMB = colouredTiles_->value();

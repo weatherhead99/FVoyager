@@ -1,5 +1,6 @@
 #include "fv/ui/GradientEditor.h"
 
+#include <QApplication>
 #include <QColorDialog>
 #include <QContextMenuEvent>
 #include <QLinearGradient>
@@ -178,6 +179,22 @@ void GradientEditor::paintEvent(QPaintEvent*) {
     if (showStretched_) paintStretchedHistogram(painter);
 }
 
+namespace {
+bool& coloredHistogramFlag() {
+    static bool colored = true;
+    return colored;
+}
+} // namespace
+
+void GradientEditor::setColoredHistogram(bool colored) {
+    if (coloredHistogramFlag() == colored) return;
+    coloredHistogramFlag() = colored;
+    for (QWidget* w : QApplication::allWidgets())
+        if (auto* editor = qobject_cast<GradientEditor*>(w)) editor->update();
+}
+
+bool GradientEditor::coloredHistogram() { return coloredHistogramFlag(); }
+
 void GradientEditor::paintStretchedHistogram(QPainter& painter) {
     const QRect area = histogramRect();
     painter.setRenderHint(QPainter::Antialiasing, false);
@@ -201,11 +218,26 @@ void GradientEditor::paintStretchedHistogram(QPainter& painter) {
             outline << QPointF(x, yBottom) << QPointF(x, yBottom - binHeight);
         }
         outline << QPointF(area.left(), area.top());
-        QColor fill = palette().color(QPalette::WindowText);
-        fill.setAlpha(110);
         painter.setRenderHint(QPainter::Antialiasing, true);
+        if (coloredHistogram()) {
+            // Each bin in the colour its stretched values get on screen,
+            // then the outline on top so dark colours stay readable.
+            painter.setPen(Qt::NoPen);
+            for (std::size_t i = 0; i < counts.size(); ++i) {
+                if (counts[i] == 0) continue;
+                const double x = area.left() + (area.width() - 1) * scale(static_cast<double>(counts[i])) / norm;
+                const double yBottom = area.bottom() + 1 - binHeight * static_cast<double>(i);
+                const fv::Rgba c = map_.colorAt((static_cast<double>(i) + 0.5) / static_cast<double>(counts.size()));
+                painter.setBrush(QColor(c.r, c.g, c.b, c.a));
+                painter.drawRect(QRectF(QPointF(area.left(), yBottom - binHeight), QPointF(x, yBottom)));
+            }
+            painter.setBrush(Qt::NoBrush);
+        } else {
+            QColor fill = palette().color(QPalette::WindowText);
+            fill.setAlpha(110);
+            painter.setBrush(fill);
+        }
         painter.setPen(QPen(palette().color(QPalette::WindowText), 1.0));
-        painter.setBrush(fill);
         painter.drawPolygon(outline);
     }
 

@@ -22,6 +22,7 @@ struct AppSettings {
     int pyramidMemoryMB = 512;    ///< computed pyramid tiles, all images (fv::Pyramid::setCacheBudget)
     int colouredTilesMB = 256;    ///< coloured tiles, all layers (ImageLayerItem::setTileCacheBudget)
     bool rememberFiles = true;    ///< remember how each file was shown, between runs (fv::ViewMemory)
+    bool coloredHistogram = true; ///< stretched histograms in the colour map's colours (GradientEditor)
     /// Kept by ImageView (it applies to plugin views too); save() sets it.
     fv::ui::CanvasBackground background;
 
@@ -48,6 +49,7 @@ signals:
 private:
     AppSettings settings_;
     QCheckBox* livePanning_ = nullptr;
+    QCheckBox* coloredHistogram_ = nullptr;
     QCheckBox* remoteApi_ = nullptr;
     QCheckBox* rememberFiles_ = nullptr;
     QCheckBox* pyramid_ = nullptr;

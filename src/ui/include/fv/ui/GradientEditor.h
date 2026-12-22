@@ -50,6 +50,12 @@ public:
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 
+    /// Fill the stretched histogram's bins with the colour map's colour at
+    /// their height (default), or in one neutral colour. For every editor:
+    /// a preference (Settings ▸ Canvas), applied to all at once.
+    static void setColoredHistogram(bool colored);
+    static bool coloredHistogram();
+
     /// Small horizontal swatch of a colour map, for menus and buttons.
     static QPixmap swatch(const fv::ColorMap& map, QSize size);
 
