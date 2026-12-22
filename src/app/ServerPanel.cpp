@@ -251,13 +251,16 @@ void ServerPanel::addConnection(std::unique_ptr<ServerConnection> c) {
     connections_.push_back(std::move(c));
     auto* item = new QTreeWidgetItem(tree_, {raw->label()});
     item->setData(0, kConnectionRole, QVariant::fromValue(static_cast<void*>(raw)));
-    item->setToolTip(0, tr("%1, pid %2%3")
-                            .arg(QString::fromStdString(raw->info().server))
-                            .arg(raw->info().pid)
-                            .arg(raw->host().isEmpty() ? QString()
-                                                       : tr("\nThrough an SSH tunnel: local ports %1 (commands), %2 (events)")
-                                                             .arg(raw->localInfo().commandPort)
-                                                             .arg(raw->localInfo().eventPort)));
+    const auto describe = [raw] {
+        return tr("%1, pid %2%3")
+            .arg(QString::fromStdString(raw->info().server))
+            .arg(raw->info().pid)
+            .arg(raw->host().isEmpty() ? QString()
+                                       : tr("\nThrough an SSH tunnel: local ports %1 (commands), %2 (events)")
+                                             .arg(raw->localInfo().commandPort)
+                                             .arg(raw->localInfo().eventPort));
+    };
+    item->setToolTip(0, describe());
     item->setExpanded(true);
     tree_->setCurrentItem(item);
     connect(raw, &ServerConnection::targetEvent, this, [this, raw](const QString& target, remote::TargetEvent e) {
@@ -267,10 +270,29 @@ void ServerPanel::addConnection(std::unique_ptr<ServerConnection> c) {
     });
     connect(raw, &ServerConnection::healthChanged, this, [this, raw](const QString& problem) {
         QTreeWidgetItem* it = itemOf(raw);
-        if (!it || it->foreground(0).color() == Qt::red) return;   // lost for good
+        if (!it || it->foreground(0).color() == Qt::red || raw->isReconnecting()) return;   // lost, or being reopened
         it->setText(0, problem.isEmpty() ? raw->label() : tr("%1 (not answering)").arg(raw->label()));
         it->setForeground(0, problem.isEmpty() ? QBrush() : QBrush(QColor(0xcc, 0x66, 0x00)));
         if (!problem.isEmpty()) it->setToolTip(0, problem);
+    });
+    connect(raw, &ServerConnection::reconnectScheduled, this, [this, raw](const QString& why, int seconds) {
+        if (QTreeWidgetItem* it = itemOf(raw)) {
+            it->setText(0, tr("%1 (reconnecting…)").arg(raw->label()));
+            it->setForeground(0, QBrush(QColor(0xcc, 0x66, 0x00)));
+            it->setToolTip(0, tr("The SSH tunnel dropped: %1\nTrying again in %n s; Disconnect stops trying.", nullptr,
+                                 seconds)
+                                  .arg(why));
+        }
+    });
+    connect(raw, &ServerConnection::reconnected, this, [this, raw, describe](bool restarted) {
+        if (QTreeWidgetItem* it = itemOf(raw)) {
+            it->setText(0, raw->label());
+            it->setForeground(0, QBrush());
+            it->setToolTip(0, describe() + (restarted ? tr("\nReconnected to the server, which had restarted")
+                                                      : tr("\nReconnected")));
+        }
+        refresh(raw);   // targets added or removed meanwhile
+        emit serverReconnected(raw, restarted);
     });
     connect(raw, &ServerConnection::lost, this, [this, raw](const QString& why) {
         if (QTreeWidgetItem* it = itemOf(raw)) {

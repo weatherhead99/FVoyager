@@ -8,6 +8,7 @@
 #include "fv/core/remote/ConnectionFile.h"
 #include "fv/core/remote/RemoteApi.h"
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 
@@ -82,19 +83,40 @@ public:
     using Work = std::function<std::function<void()>(remote::RemoteClient& client)>;
     void inBackground(QObject* context, std::chrono::milliseconds timeout, Work work) const;
 
+    /// True while a dropped SSH tunnel is being reopened.
+    bool isReconnecting() const { return reconnecting_; }
+
 signals:
     /// A target on the server was added, updated, removed or displayed.
     void targetEvent(const QString& target, remote::TargetEvent event);
-    /// The tunnel closed (ssh exited); the connection is unusable.
+    /// The tunnel closed (ssh exited); the connection is unusable. (Not
+    /// sent for an SSH tunnel, which is reopened: see reconnectScheduled.)
     void lost(const QString& why);
+    /// The SSH tunnel dropped or could not be reopened (`why`); the next try
+    /// is in `seconds` s. Tries go on, backing off to a minute, until one
+    /// works or the connection is deleted (docs/DESIGN.md §8, Headless server).
+    void reconnectScheduled(const QString& why, int seconds);
+    /// The tunnel is back. `restarted`: the server is a new process of the
+    /// same name, so its targets are new; either way events were missed.
+    void reconnected(bool restarted);
     /// Tile requests started failing (`error`), or work again (empty).
     void healthChanged(const QString& error);
 
 private:
     friend class OpenJob;
     ServerConnection(QString host, remote::ConnectionInfo info, remote::ConnectionInfo local, QObject* parent);
-    /// Takes over the tunnel's ssh: reports `lost` when it exits.
+    /// Takes over the tunnel's ssh; reopens the tunnel when it exits.
     void adoptTunnel(QProcess* ssh);
+    void watchTunnel(QProcess* ssh);
+    void stopTunnel();
+    void tunnelDropped(const QString& why);
+    void scheduleReconnect(const QString& why);
+    void tryReconnect();
+    void probeTunnel();
+    /// The tunnel is up but the server does not answer: find a server of the
+    /// same name on the host (restarted, other ports) and tunnel to it.
+    void findRestartedServer();
+    void tunnelBack();
     void pollEvents();
 
     QString host_;
@@ -106,6 +128,12 @@ private:
     std::shared_ptr<remote::RemoteQueries> queries_;   // analyses (histograms, profiles...): another connection
     QTimer* poll_ = nullptr;
     QString lastError_;
+    // Reopening a dropped tunnel:
+    QTimer* retry_ = nullptr;          // single shot: the next try
+    bool reconnecting_ = false;
+    int attempts_ = 0;                 // since the tunnel was last up: picks the delay
+    bool restarted_ = false;           // the server found again is a new process
+    QElapsedTimer probeClock_;         // since this try's ssh started
 };
 
 } // namespace fv::app

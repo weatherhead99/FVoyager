@@ -162,6 +162,7 @@ void toPb(const TargetSummary& t, fvpb::TargetInfo* out) {
     out->set_source(t.source);
     if (t.hdu) out->set_hdu(*t.hdu);
     out->set_world_source(worldSourceText(t.worldSource));
+    out->set_revision(t.revision);
 }
 
 TargetSummary fromPb(const fvpb::TargetInfo& in) {
@@ -173,6 +174,7 @@ TargetSummary fromPb(const fvpb::TargetInfo& in) {
     t.source = in.source();
     if (in.has_hdu()) t.hdu = in.hdu();
     t.worldSource = worldSourceFromText(in.world_source());
+    t.revision = in.revision();
     return t;
 }
 

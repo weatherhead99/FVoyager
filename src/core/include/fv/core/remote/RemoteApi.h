@@ -69,6 +69,10 @@ struct TargetSummary {
     std::string source;          ///< "remote", "file", "file:<path>" (opened on a server)
     std::optional<int> hdu;      ///< "file:<path>": the entry shown; unset: several as one frame
     WorldSource worldSource = WorldSource::None;   ///< where its world coordinates come from
+    /// Changes whenever its pixels or geometry do (each show() or update),
+    /// unique within the server's lifetime; 0: not known (an older server,
+    /// or a viewer's file). A mirror that missed events compares it.
+    std::uint64_t revision = 0;
 };
 
 struct DisplayCommand {

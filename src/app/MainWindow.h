@@ -163,6 +163,12 @@ private:
     /// Asks the server (in the background) which file and entry the mirror
     /// shows, and the file's entries if not known yet.
     void fetchMirrorFile(const QString& name);
+    /// A server's dropped tunnel is back: its events were missed, so every
+    /// mirror of it is fetched again (geometry, file entry, settings).
+    void serverReconnected(ServerConnection* connection, bool restarted);
+    /// The server's revision of `target` (0 if unknown); read before its
+    /// geometry, so a later change is never taken as seen.
+    static std::uint64_t serverRevision(ServerConnection* connection, const std::string& target);
     /// Asks the server (in the background) for the mirrored target's trims,
     /// turns and world settings and applies them here (docs/DESIGN.md §8,
     /// "Target settings and Keep View").
@@ -318,6 +324,8 @@ private:
         // fetched (and for a server too old to have them): nothing is sent back.
         std::optional<remote::FrameSettings> serverSettings;
         std::uint64_t settingsFetches = 0;                // fetchMirrorSettings calls: only the latest applies
+        std::uint64_t revision = 0;                       // the server's TargetSummary::revision of the
+                                                          // frame shown; 0: not known (an older server)
     };
     std::map<QString, Mirror> mirrors_;   // by local target name
     QSet<QString> staleMirrors_;          // updated on their servers, refetch pending

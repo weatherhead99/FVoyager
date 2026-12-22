@@ -1304,6 +1304,22 @@ void testFrameSettingsOverServer() {
     }
     v = client.view("ccd");
     FV_CHECK(!v.keepView && (v.keepParts == std::vector<std::string>{"levels"}));
+
+    // Revisions: set by each show, distinct across targets, untouched by settings.
+    const auto revision = [&](const std::string& name) {
+        for (const TargetSummary& t : client.targets())
+            if (t.name == name) return t.revision;
+        return std::uint64_t{0};
+    };
+    const std::uint64_t ccdRevision = revision("ccd"), otherRevision = revision("other");
+    FV_CHECK(ccdRevision != 0 && otherRevision != 0 && ccdRevision != otherRevision);
+    FrameSettingsCommand turnOnly;
+    turnOnly.target = "ccd";
+    turnOnly.settings.turns = std::map<std::string, Affine2D>{};
+    client.setFrameSettings(turnOnly);
+    FV_CHECK(revision("ccd") == ccdRevision);
+    client.show({"other", {layer("", ramp(4, 4))}, ""});
+    FV_CHECK(revision("other") > otherRevision && revision("ccd") == ccdRevision);
     while (client.nextEvent(std::chrono::milliseconds(300))) {
     }
 

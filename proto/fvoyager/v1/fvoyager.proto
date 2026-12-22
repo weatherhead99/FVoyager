@@ -570,6 +570,10 @@ message TargetInfo {
   string source = 5;            // "remote"; "file" (a viewer's file); "file:<path>" (opened on a server)
   optional int32 hdu = 6;       // "file:<path>": the entry shown; unset: several as one frame
   string world_source = 7;      // "", "manual", "profile", "header" (FrameSettingsReply)
+  // Changes whenever the pixels or geometry do (each show or update), unique
+  // within the server's lifetime; 0 if not known (a viewer's file). A viewer
+  // that missed events (a dropped tunnel) compares it to see what changed.
+  uint64 revision = 8;
 }
 
 message TargetList {

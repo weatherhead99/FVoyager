@@ -267,6 +267,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(serverPanel_, &ServerPanel::targetActivated, this, &MainWindow::openServerTarget);
     connect(serverPanel_, &ServerPanel::serverTargetChanged, this, &MainWindow::serverTargetChanged);
     connect(serverPanel_, &ServerPanel::disconnecting, this, &MainWindow::closeMirrors);
+    connect(serverPanel_, &ServerPanel::serverReconnected, this, &MainWindow::serverReconnected);
 
     // ROIs: drawn on the canvas, stored with the shown target or file, listed
     // with statistics in the ROIs dock.
@@ -1999,6 +2000,7 @@ void MainWindow::updateTargetList() {
 void MainWindow::openServerTarget(ServerConnection* connection, const QString& target) {
     const QString name = connection->label() + QLatin1Char('/') + target;
     fv::Frame frame;
+    const std::uint64_t revision = serverRevision(connection, target.toStdString());
     try {
         frame = connection->frame(target.toStdString());
     } catch (const std::exception& e) {
@@ -2017,6 +2019,7 @@ void MainWindow::openServerTarget(ServerConnection* connection, const QString& t
         m.connection = connection;
         m.target = target.toStdString();
     }
+    m.revision = revision;
     remote_->showFrame(name, std::move(frame), /*display=*/true);
     fetchMirrorFile(name);
     fetchMirrorSettings(name);
@@ -2060,13 +2063,81 @@ void MainWindow::refreshMirrors() {
         const auto it = mirrors_.find(name);
         if (it == mirrors_.end() || !it->second.connection || !remote_->store().find(name.toStdString())) continue;
         try {
+            const std::uint64_t revision = serverRevision(it->second.connection, it->second.target);
             fv::Frame frame = it->second.connection->frame(it->second.target);
+            it->second.revision = revision;
             if (!frame.empty()) remote_->showFrame(name, std::move(frame), /*display=*/false);
             fetchMirrorFile(name);   // which entry it shows now
+        } catch (const remote::RemoteError& e) {
+            if (e.code() != remote::RemoteError::Code::NotFound) {
+                statusBar()->showMessage(tr("Could not update %1: %2").arg(name, QString::fromLocal8Bit(e.what())), 8000);
+                continue;
+            }
+            // Gone on its server (closed while the tunnel was down, or the server restarted).
+            mirrors_.erase(it);
+            remote_->closeTarget(name);
+            statusBar()->showMessage(tr("%1 is no longer on its server").arg(name), 8000);
         } catch (const std::exception& e) {
             statusBar()->showMessage(tr("Could not update %1: %2").arg(name, QString::fromLocal8Bit(e.what())), 8000);
         }
     }
+}
+
+std::uint64_t MainWindow::serverRevision(ServerConnection* connection, const std::string& target) {
+    try {
+        for (const remote::TargetSummary& t : connection->targets())
+            if (t.name == target) return t.revision;
+    } catch (const std::exception&) {
+    }
+    return 0;
+}
+
+void MainWindow::serverReconnected(ServerConnection* connection, bool restarted) {
+    // Which targets changed while the tunnel was down: only those are fetched
+    // again, so the others keep the tiles they have (a new frame starts empty).
+    std::optional<std::vector<remote::TargetSummary>> listed;
+    if (!restarted) {
+        try {
+            listed = connection->targets();
+        } catch (const std::exception&) {   // fetch them all
+        }
+    }
+    bool any = false;
+    QStringList gone;
+    for (auto& [name, mirror] : mirrors_) {
+        if (mirror.connection != connection) continue;
+        if (restarted) {   // a new process: what was known of the old one does not hold
+            mirror.serverSettings.reset();
+            mirror.hdus.reset();
+            mirror.revision = 0;
+        }
+        bool changed = true;
+        if (listed) {
+            const auto t = std::find_if(listed->begin(), listed->end(),
+                                        [&](const remote::TargetSummary& s) { return s.name == mirror.target; });
+            if (t == listed->end()) {
+                gone << name;
+                continue;
+            }
+            changed = t->revision == 0 || t->revision != mirror.revision;
+        }
+        if (changed) {
+            staleMirrors_.insert(name);
+            any = true;
+        }
+        fetchMirrorSettings(name);   // settings change without a new revision
+    }
+    for (const QString& name : gone) {
+        mirrors_.erase(name);
+        remote_->closeTarget(name);
+    }
+    if (!gone.isEmpty())
+        statusBar()->showMessage(tr("No longer on their server: %1").arg(gone.join(QStringLiteral(", "))), 8000);
+    if (any) QTimer::singleShot(0, this, &MainWindow::refreshMirrors);
+    if (!gone.isEmpty()) return;
+    statusBar()->showMessage(restarted ? tr("Reconnected to %1, which had restarted").arg(connection->label())
+                                       : tr("Reconnected to %1").arg(connection->label()),
+                             5000);
 }
 
 void MainWindow::closeMirrors(ServerConnection* connection) {

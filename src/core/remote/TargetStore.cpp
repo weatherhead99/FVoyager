@@ -170,12 +170,14 @@ void TargetStore::showFrame(const std::string& name, Frame frame, bool display, 
             for (const Layer& old : existing->frame.layers())
                 if (old.name == layer.name) layer.visible = old.visible;
         existing->frame = std::move(frame);
+        existing->revision = ++lastRevision_;
         if (resetLevels) existing->display.levels.reset();
         notifyEvent(name, TargetEvent::Updated);
     } else {
         Target t;
         t.name = name;
         t.frame = std::move(frame);
+        t.revision = ++lastRevision_;
         targets_.push_back(std::move(t));
         notifyEvent(name, TargetEvent::Added);
     }
@@ -193,6 +195,7 @@ std::vector<TargetSummary> TargetStore::targets() {
         s.displayed = t.name == displayed_;
         s.source = t.file.empty() ? "remote" : "file:" + t.file;
         s.hdu = t.fileHdu;
+        s.revision = t.revision;
         s.worldSource =
             describeSettings(t.frame, t.settings, [&t](const Frame& turned) { return targetRegions(t, turned); })
                 .worldSource;

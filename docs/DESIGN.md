@@ -1138,8 +1138,8 @@ from.
   SSH runs with `BatchMode=yes`, so keys or an agent are needed. A Server
   dock lists its targets and browses its `--root` directories (default:
   home; paths are resolved and must stay inside a root). Several servers
-  at once. Planned: a dropped tunnel is reopened and the server's targets
-  come back (today the dock marks the server "(disconnected)").
+  at once. A dropped tunnel is reopened and the server's targets come back
+  (see the milestone 5 notes).
 - **Pulling, not copying:** a frame from a server has the full geometry up
   front (layers, `toFrame` transforms, sizes, dtype, headers: `get_geometry`;
   regions: `get_regions`), and pixels on demand:
@@ -1303,9 +1303,9 @@ layout descriptions and instrument plugins (milestone 6).
    geometry; the viewer side (Connect to Server, SSH tunnel, Servers dock);
    histograms, profiles, cut-outs and area statistics on the server;
    `fvoyager-server` serving targets and `--root` files, one HDU at a time
-   or as a mosaic; the same from the Python client. Left: reopening a
-   dropped tunnel, `get_pixel`, and trying the target data at full scale
-   on a remote host. See the notes.)*
+   or as a mosaic; the same from the Python client; reopening a dropped
+   tunnel. Left: `get_pixel`, and trying the target data at full scale on
+   a remote host. See the notes.)*
    *Before milestone 6:* world coordinates (§3): header WCS through
    wcslib, a linear map from a profile or set by hand, shown in the cursor
    readout and on the axes. *(Written in the viewer, with the hand-set
@@ -1650,7 +1650,29 @@ layout descriptions and instrument plugins (milestone 6).
   layers; areas are a `Region`, an `Roi` or pixels). `TargetInfo.hdu` is
   passed on. `fvoyager-test-server --root DIR` serves files to the tests
   (`python/tests/test_server_access.py`).
-- Not done yet: reopening a dropped tunnel, `get_pixel`.
+- Reopening a dropped tunnel (`ServerConnection`): the tunnel's ssh runs
+  with keep-alives (`ServerAliveInterval=15`, `ServerAliveCountMax=3`), so
+  a link that dies silently (a laptop asleep, a dropped VPN) ends it within
+  ~45 s. When ssh exits, the tunnel is reopened on the *same local ports*,
+  after 1, 2, 5, 10, 30 s and then every minute until it works or the user
+  disconnects; the ZeroMQ sockets of the connection (targets and events,
+  tiles, analyses) reconnect to those ports by themselves. The Servers dock
+  shows "(reconnecting…)" with the reason and the next try. If the tunnel
+  comes up but nothing answers within 15 s, the host's servers are listed
+  again: a server of the same name that is a new process (restarted: other
+  ports and key) gets the tunnel to its new ports and new connections.
+  Once back, the dock lists the server's targets again, and since events
+  were missed each mirror is checked: its settings are fetched again, and
+  its frame only if the target's `revision` (`TargetInfo.revision`, which
+  changes with every show or update) differs from the one it was fetched
+  at, so unchanged mirrors keep their tiles and the view stays drawn (a new
+  frame starts with no tiles). After a server restart, or from a server
+  too old to give revisions, every mirror is fetched again. A mirror whose
+  target is gone is closed with a note. A
+  connection on this computer (no tunnel) is not reopened: a restarted
+  local server needs Connect to Server again. Not yet tried against a real
+  host.
+- Not done yet: `get_pixel`.
 
 ## 12. Open items
 

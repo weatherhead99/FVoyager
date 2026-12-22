@@ -14,8 +14,11 @@
 #include <chrono>
 #include <exception>
 #include <functional>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <utility>
+#include <vector>
 
 namespace fv::app {
 
@@ -44,6 +47,20 @@ done
 QStringList sshBase(const QString& host) {
     return {QStringLiteral("-o"), QStringLiteral("BatchMode=yes"), QStringLiteral("-o"),
             QStringLiteral("ConnectTimeout=10"), host};
+}
+
+/// `ssh -N` forwarding the command and event ports of `server` to the local
+/// ends in `local`. Keep-alives make ssh exit within ~45 s when the link
+/// dies silently (a laptop asleep, a dropped VPN), so the tunnel is reopened.
+QStringList tunnelArgs(const QString& host, const remote::ConnectionInfo& local, const remote::ConnectionInfo& server) {
+    QStringList args = sshBase(host);
+    args << QStringLiteral("-N") << QStringLiteral("-o") << QStringLiteral("ExitOnForwardFailure=yes")
+         << QStringLiteral("-o") << QStringLiteral("ServerAliveInterval=15") << QStringLiteral("-o")
+         << QStringLiteral("ServerAliveCountMax=3");
+    for (const auto& [localPort, remotePort] : {std::pair{local.commandPort, server.commandPort},
+                                                 std::pair{local.eventPort, server.eventPort}})
+        args << QStringLiteral("-L") << QStringLiteral("127.0.0.1:%1:127.0.0.1:%2").arg(localPort).arg(remotePort);
+    return args;
 }
 
 /// POSIX shell single quotes around `text`.
@@ -189,11 +206,7 @@ public:
             return;
         }
         ssh_ = new QProcess(this);
-        QStringList args = sshBase(host);
-        args << QStringLiteral("-N") << QStringLiteral("-o") << QStringLiteral("ExitOnForwardFailure=yes");
-        for (const auto& [localPort, remotePort] : {std::pair{local_.commandPort, info.commandPort},
-                                                     std::pair{local_.eventPort, info.eventPort}})
-            args << QStringLiteral("-L") << QStringLiteral("127.0.0.1:%1:127.0.0.1:%2").arg(localPort).arg(remotePort);
+        const QStringList args = tunnelArgs(host, local_, info);
         ssh_->setStandardOutputFile(QProcess::nullDevice());
         connect(ssh_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) fail(tr("Could not run ssh: %1").arg(ssh_->errorString()));
@@ -261,11 +274,131 @@ ServerJob* ServerConnection::open(const QString& host, const remote::ConnectionI
 void ServerConnection::adoptTunnel(QProcess* ssh) {
     ssh->setParent(this);
     ssh_ = ssh;
-    connect(ssh, &QProcess::finished, this, [this] {
-        const QString err = sshError(ssh_->readAllStandardError());
-        poll_->stop();
-        emit lost(err.isEmpty() ? tr("the SSH tunnel closed") : err);
+    watchTunnel(ssh);
+}
+
+// --- reopening a dropped tunnel ----------------------------------------------------
+//
+// The tunnel is reopened on the same local ports, so the ZeroMQ sockets of
+// client_, fetcher_ and queries_ reconnect by themselves. A server that
+// restarted (same name, new process) has other ports and another key: the
+// tunnel then goes to its new ports and the clients are made again.
+
+void ServerConnection::watchTunnel(QProcess* ssh) {
+    connect(ssh, &QProcess::errorOccurred, this, [this, ssh](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart && ssh == ssh_) tunnelDropped(tr("Could not run ssh: %1").arg(ssh->errorString()));
     });
+    connect(ssh, &QProcess::finished, this, [this, ssh] {
+        if (ssh != ssh_) return;
+        const QString err = sshError(ssh->readAllStandardError());
+        tunnelDropped(err.isEmpty() ? tr("the SSH tunnel closed") : err);
+    });
+}
+
+void ServerConnection::stopTunnel() {
+    if (!ssh_) return;
+    QProcess* ssh = std::exchange(ssh_, nullptr);
+    ssh->disconnect(this);
+    ssh->kill();
+    ssh->deleteLater();
+}
+
+void ServerConnection::tunnelDropped(const QString& why) {
+    poll_->stop();
+    stopTunnel();
+    reconnecting_ = true;
+    scheduleReconnect(why);
+}
+
+void ServerConnection::scheduleReconnect(const QString& why) {
+    static constexpr int kDelays[] = {1, 2, 5, 10, 30, 60};   // seconds
+    const int seconds = kDelays[std::min<std::size_t>(static_cast<std::size_t>(attempts_), std::size(kDelays) - 1)];
+    ++attempts_;
+    if (!retry_) {
+        retry_ = new QTimer(this);
+        retry_->setSingleShot(true);
+        connect(retry_, &QTimer::timeout, this, &ServerConnection::tryReconnect);
+    }
+    retry_->start(seconds * 1000);
+    emit reconnectScheduled(why, seconds);
+}
+
+void ServerConnection::tryReconnect() {
+    stopTunnel();
+    ssh_ = new QProcess(this);
+    ssh_->setStandardOutputFile(QProcess::nullDevice());
+    QProcess* ssh = ssh_;
+    watchTunnel(ssh);
+    connect(ssh, &QProcess::started, this, [this, ssh] {
+        if (ssh != ssh_) return;
+        ssh->closeWriteChannel();
+        probeClock_.start();
+        probeTunnel();
+    });
+    ssh->start(QStringLiteral("ssh"), tunnelArgs(host_, local_, info_));
+}
+
+void ServerConnection::probeTunnel() {
+    probeAsync(this, local_, [this, ssh = ssh_](bool ok) {
+        if (!ssh_ || ssh != ssh_) return;   // dropped (and rescheduled) meanwhile
+        if (ok) {
+            tunnelBack();
+            return;
+        }
+        if (probeClock_.elapsed() < 15000) {
+            QTimer::singleShot(300, this, [this, ssh] {
+                if (ssh_ && ssh == ssh_) probeTunnel();
+            });
+            return;
+        }
+        findRestartedServer();
+    });
+}
+
+void ServerConnection::findRestartedServer() {
+    stopTunnel();
+    list(host_, this, [this](std::optional<std::vector<remote::ConnectionInfo>> servers, const QString& error) {
+        if (!reconnecting_ || ssh_) return;
+        if (!servers) {
+            scheduleReconnect(error);
+            return;
+        }
+        for (const remote::ConnectionInfo& s : *servers) {
+            if (s.name != info_.name) continue;
+            if (s.pid == info_.pid && s.commandPort == info_.commandPort && s.eventPort == info_.eventPort) {
+                scheduleReconnect(tr("%1 runs but does not answer through the tunnel")
+                                      .arg(QString::fromStdString(info_.name)));
+                return;
+            }
+            // Restarted: tunnel to its new ports at once, on the same local ends.
+            info_ = s;
+            remote::ConnectionInfo local = s;
+            local.host = local_.host;
+            local.commandPort = local_.commandPort;
+            local.eventPort = local_.eventPort;
+            local.dataPort = 0;
+            local_ = local;
+            restarted_ = true;
+            tryReconnect();
+            return;
+        }
+        scheduleReconnect(tr("no server named %1 runs on %2").arg(QString::fromStdString(info_.name), host_));
+    });
+}
+
+void ServerConnection::tunnelBack() {
+    const bool restarted = std::exchange(restarted_, false);
+    if (restarted) {   // another key and process: new connections
+        client_ = std::make_unique<remote::RemoteClient>(local_, std::chrono::milliseconds(15000));
+        client_->subscribe();
+        fetcher_ = std::make_shared<remote::TileFetcher>(local_, std::size_t{256} << 20, std::chrono::seconds(20));
+        queries_ = std::make_shared<remote::RemoteQueries>(local_, std::chrono::seconds(20));
+    }
+    reconnecting_ = false;
+    attempts_ = 0;
+    lastError_.clear();
+    poll_->start(200);
+    emit reconnected(restarted);
 }
 
 ServerConnection::ServerConnection(QString host, remote::ConnectionInfo info, remote::ConnectionInfo local,

@@ -71,6 +71,9 @@ signals:
     void serverTargetChanged(ServerConnection* connection, const QString& target, remote::TargetEvent event);
     /// A connection is about to be closed (Disconnect): drop what uses it.
     void disconnecting(ServerConnection* connection);
+    /// A dropped tunnel is back; `restarted`: the server is a new process.
+    /// Events were missed meanwhile: refetch what is shown from it.
+    void serverReconnected(ServerConnection* connection, bool restarted);
 
 private:
     void addConnection(std::unique_ptr<ServerConnection> connection);

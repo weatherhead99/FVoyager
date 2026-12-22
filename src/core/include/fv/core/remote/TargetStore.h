@@ -43,6 +43,7 @@ struct Target {
     FrameSettings settings;                 ///< trims, turns, world settings; kept across updates
     std::string file;                       ///< opened from this file (openFile); empty otherwise
     std::optional<int> fileHdu;             ///< the file's entry shown; unset: several as one frame
+    std::uint64_t revision = 0;             ///< TargetSummary::revision: set by showFrame
 };
 
 class FV_CORE_EXPORT TargetStore : public RemoteApi {
@@ -232,6 +233,7 @@ private:
     ViewState viewOf(const std::string& target);   // view() without the Keep View fields
     bool replaceStyle_ = false;   // inside setRoiStyle
     std::vector<Target> targets_;
+    std::uint64_t lastRevision_ = 0;   // the latest Target::revision given
     std::string displayed_;
     Listener listener_;
     RegionsListener regionsListener_;
