@@ -375,6 +375,12 @@ print(v.frame().view())                    # centre, zoom, visible bounds, plane
 cube = v.frame("cube")
 cube.set_view(plane=10)                    # show plane 10 of a cube
 img = cube.data(plane=cube.view().plane)   # just the plane on screen (2-D)
+ccd = v.frame("ccd")
+ccd.set_trims([("only", "DATASEC")])       # as Regions ▸ Show Only; "without" removes
+ccd.orient("flip_h", ["amp1"])             # "flip_v", "left", "right"; all layers if none
+ccd.set_world(fv.LinearWorld.at((0, 0), (-61.4, 30.2), 0.015, "mm", ("FX", "FY")))
+print(ccd.world().source, ccd.trims(), ccd.orientation())
+v.show(data, "raw", trims=[("only", "DATASEC")], world=fv.WorldSettings(alt="B"))
 h = v.histogram(source="roi1", bins=100)   # the Histogram panel's data (and settings)
 # plt.stairs(h.counts, h.edges) plots it; also h.below, h.above, h.total, ...
 s = v.fft(source="roi1", window="hann")    # complex spectrum: s.values, s.fx, s.fy
@@ -409,6 +415,19 @@ for frame in camera:                       # live data: newer frames replace
   window when that target is on screen; otherwise the view is kept and
   applied when the target is next shown. `data(plane=n)` and
   `roi.data(plane=n)` return one plane of a cube instead of all of them.
+- Trims, layer turns and world coordinates belong to each target and
+  survive `show()` updates: `set_trims()`, `orient()` / `set_turns()` /
+  `reset_orientation()` and `set_world()` (a `LinearWorld` set by hand;
+  `use_header=False` ignores the header WCS, `alt="B"` picks an alternate
+  one). Each replaces only its own part and returns the target's
+  `FrameSettings`; `frame_settings()`, `world()`, `trims()` and
+  `orientation()` read them back, and `v.on("settings", ...)` reports
+  changes, made in the viewer too. Turns are keyed by layer name (`"#0"`
+  for an unnamed layer). They apply at once when the target is on screen,
+  otherwise when it is next shown. With **View ▸ Keep View** (Ctrl+K) on,
+  switching keeps the window's settings instead and writes them to the
+  target shown; *Keep View Parts* picks which, and **Swap with Previous**
+  (Ctrl+B) blinks between the last two.
 - Several viewers: each gets a name (`fvoyager`, `fvoyager-2`, … or
   `--name`); `fv.connect("fvoyager-2")` picks one, `fv.list_viewers()` lists
   them. The status bar shows this viewer's name.

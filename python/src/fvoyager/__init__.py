@@ -11,6 +11,10 @@
     r.stats().mean, r.data(), r.pixels
     v.frame("dark").set_view(center=(100, 200), zoom=4)   # pan and zoom the window
     v.frame("cube").data(plane=3)            # one plane of a cube
+    t = v.frame("ccd")
+    t.set_trims([("only", "DATASEC")])       # show only the data section of each layer
+    t.orient("flip_h", ["amp1"])             # mirror a layer left-right
+    t.set_world(fv.LinearWorld.at((0, 0), (-61.4, 30.2), 0.015, "mm"))   # focal plane in mm
     h = v.histogram(source="roi1", bins=200)  # the Histogram panel's data
     t = v.table(["RA", "DEC"], stop=1000)    # columns of the table in the Table panel
 
@@ -30,12 +34,14 @@ from .client import (
     Event,
     FileEntry,
     FileList,
+    FrameSettings,
     FVoyagerError,
     Geometry,
     HduInfo,
     HduList,
     Histogram,
     LayerGeometry,
+    LinearWorld,
     PluginInfo,
     Profile,
     Raster,
@@ -51,6 +57,9 @@ from .client import (
     TargetInfo,
     View,
     Viewer,
+    World,
+    WorldAxis,
+    WorldSettings,
     connect,
     level_sizes,
 )
@@ -72,12 +81,14 @@ __all__ = [
     "FileEntry",
     "FileList",
     "FVoyagerError",
+    "FrameSettings",
     "Geometry",
     "HduInfo",
     "HduList",
     "Histogram",
     "Layer",
     "LayerGeometry",
+    "LinearWorld",
     "PluginInfo",
     "Profile",
     "Raster",
@@ -93,6 +104,9 @@ __all__ = [
     "TargetInfo",
     "View",
     "Viewer",
+    "World",
+    "WorldAxis",
+    "WorldSettings",
     "connect",
     "level_sizes",
     "list_viewers",

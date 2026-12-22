@@ -27,6 +27,11 @@ __all__ = [
     "TargetInfo",
     "View",
     "Event",
+    "LinearWorld",
+    "WorldSettings",
+    "WorldAxis",
+    "World",
+    "FrameSettings",
     "Histogram",
     "PluginInfo",
     "Table",
@@ -58,6 +63,7 @@ _EVENT_KINDS = {
     pb.TargetChanged.ADDED: "added",
     pb.TargetChanged.REMOVED: "removed",
     pb.TargetChanged.DISPLAYED: "displayed",
+    pb.TargetChanged.SETTINGS: "settings",
 }
 
 
@@ -550,7 +556,9 @@ class PluginInfo:
 class TargetInfo:
     """`source` is "remote" (shown from a script), "file" (a file the viewer
     opened) or "file:<path>" (opened on a server with Viewer.open_file());
-    for the last, `hdu` is the entry shown (None: several as one frame)."""
+    for the last, `hdu` is the entry shown (None: several as one frame).
+    `world_source` says where its world coordinates come from: "manual",
+    "profile", "header" or "" (none)."""
 
     name: str
     layers: List[str] = field(default_factory=list)
@@ -558,20 +566,169 @@ class TargetInfo:
     displayed: bool = False
     source: str = ""
     hdu: Optional[int] = None
+    world_source: str = ""
 
     @classmethod
     def _from_pb(cls, t: "pb.TargetInfo") -> "TargetInfo":
         hdu = int(t.hdu) if t.HasField("hdu") else None
-        return cls(t.name, list(t.layers), t.layout, t.displayed, t.source, hdu)
+        return cls(t.name, list(t.layers), t.layout, t.displayed, t.source, hdu, t.world_source)
 
 
 @dataclass
 class Event:
-    """`kind` is "added", "updated", "removed", "displayed" (target events)
-    or "regions" (regions changed)."""
+    """`kind` is "added", "updated", "removed", "displayed", "settings" (a
+    target's trims, turns or world settings changed; target events) or
+    "regions" (regions changed)."""
 
     kind: str
     target: str
+
+
+# --- trims, turns and world settings (docs/DESIGN.md §8, Target settings) -----
+
+# A layer's turn is the linear part ((a, b), (c, d)) of x' = a x + b y,
+# y' = c x + d y in frame coordinates (y up): flips and quarter turns only.
+Turn = Tuple[Tuple[int, int], Tuple[int, int]]
+
+_IDENTITY: Turn = ((1, 0), (0, 1))
+_STEPS: Dict[str, Turn] = {
+    "flip_h": ((-1, 0), (0, 1)),   # mirror left-right
+    "flip_v": ((1, 0), (0, -1)),   # mirror top-bottom
+    "left": ((0, -1), (1, 0)),     # a quarter turn anticlockwise
+    "right": ((0, 1), (-1, 0)),    # a quarter turn clockwise
+}
+_TRIM_MODES = {"only": pb.Trim.SHOW_ONLY, "without": pb.Trim.REMOVE}
+_TRIM_NAMES = {v: k for k, v in _TRIM_MODES.items()}
+
+
+def _turn(value: Union[str, Sequence[Sequence[int]]]) -> Turn:
+    if isinstance(value, str):
+        try:
+            return _STEPS[value]
+        except KeyError:
+            raise ValueError(f"unknown turn {value!r}: use one of {', '.join(_STEPS)}") from None
+    (a, b), (c, d) = value
+    return ((int(a), int(b)), (int(c), int(d)))
+
+
+def _compose(m: Turn, n: Turn) -> Turn:
+    """m after n."""
+    (a, b), (c, d) = m
+    (e, f), (g, h) = n
+    return ((a * e + b * g, a * f + b * h), (c * e + d * g, c * f + d * h))
+
+
+@dataclass
+class LinearWorld:
+    """World coordinates set by hand: world = scale * frame pixel + offset,
+    per axis, with frame pixel centres at integers (0-based, y up).
+    LinearWorld.at() takes them as the World Coordinates dialog does."""
+
+    scale: Tuple[float, float] = (1.0, 1.0)
+    offset: Tuple[float, float] = (0.0, 0.0)
+    unit: str = ""
+    names: Tuple[str, str] = ("x", "y")
+
+    @classmethod
+    def at(
+        cls,
+        pixel: Tuple[float, float],
+        world: Tuple[float, float],
+        scale: Union[float, Tuple[float, float]],
+        unit: str = "",
+        names: Tuple[str, str] = ("x", "y"),
+    ) -> "LinearWorld":
+        """Frame pixel `pixel` is at `world`, and one frame pixel is `scale`
+        world units (one number for both axes; negative to run backwards),
+        e.g. LinearWorld.at((0, 0), (-61.4, 30.2), 0.015, "mm")."""
+        sx, sy = (scale, scale) if isinstance(scale, (int, float)) else scale
+        sx, sy = float(sx), float(sy)
+        return cls((sx, sy), (world[0] - sx * pixel[0], world[1] - sy * pixel[1]), unit, tuple(names))
+
+    def _to_pb(self, out: "pb.LinearWorld") -> None:
+        out.scale_x, out.scale_y = (float(v) for v in self.scale)
+        out.offset_x, out.offset_y = (float(v) for v in self.offset)
+        out.unit = self.unit
+        out.name_x, out.name_y = self.names
+
+    @classmethod
+    def _from_pb(cls, m: "pb.LinearWorld") -> "LinearWorld":
+        return cls((m.scale_x, m.scale_y), (m.offset_x, m.offset_y), m.unit, (m.name_x or "x", m.name_y or "y"))
+
+
+@dataclass
+class WorldSettings:
+    """Where a target's world coordinates come from: `manual` (set by hand)
+    wins; otherwise the header's WCS if `use_header`, description `alt`
+    ("" for the primary one, or "A".."Z")."""
+
+    manual: Optional[LinearWorld] = None
+    use_header: bool = True
+    alt: str = ""
+
+    def _to_pb(self, out: "pb.WorldSettings") -> None:
+        out.SetInParent()
+        if self.manual is not None:
+            self.manual._to_pb(out.manual)
+        out.ignore_header = not self.use_header
+        out.header_alt = self.alt.strip()
+
+    @classmethod
+    def _from_pb(cls, w: "pb.WorldSettings") -> "WorldSettings":
+        manual = LinearWorld._from_pb(w.manual) if w.HasField("manual") else None
+        return cls(manual, not w.ignore_header, w.header_alt)
+
+
+@dataclass
+class WorldAxis:
+    name: str   # "x", "RA", "FOCX", ...
+    unit: str   # "mm", "deg", ""
+
+
+@dataclass
+class World:
+    """A target's world coordinates: `source` is "manual", "profile",
+    "header" or "" (none); `notes` say why other sources were passed over.
+    `settings` is what they were worked out from (None: never set, the
+    viewer's own apply)."""
+
+    source: str
+    description: str
+    notes: List[str]
+    axes: List[WorldAxis]
+    settings: Optional[WorldSettings]
+
+
+@dataclass
+class FrameSettings:
+    """A target's trims, layer turns and world settings (Target.frame_settings()).
+    None means never set: the viewer keeps its own when it shows the target.
+    `trims` are ("only" | "without", region name) steps in order; `turns`
+    map layer names ("#<index>" for an unnamed layer) to turns."""
+
+    target: str
+    shown: bool
+    trims: Optional[List[Tuple[str, str]]]
+    turns: Optional[Dict[str, Turn]]
+    world: World
+    trim_notes: List[str]   # steps that could not be applied
+
+    @classmethod
+    def _from_pb(cls, r: "pb.FrameSettingsReply") -> "FrameSettings":
+        s = r.settings
+        trims = [(_TRIM_NAMES[t.mode], t.region) for t in s.trims.trims] if s.HasField("trims") else None
+        turns = (
+            {t.layer: ((t.a, t.b), (t.c, t.d)) for t in s.turns.turns} if s.HasField("turns") else None
+        )
+        settings = WorldSettings._from_pb(s.world) if s.HasField("world") else None
+        world = World(
+            r.world_source,
+            r.world_description,
+            list(r.world_notes),
+            [WorldAxis(a.name, a.unit) for a in r.world_axes],
+            settings,
+        )
+        return cls(r.target, r.shown, trims, turns, world, list(r.trim_notes))
 
 
 # --- pulling from a server: geometry and tiles (docs/DESIGN.md §8) ------------
@@ -897,6 +1054,9 @@ class Viewer:
         layout: Optional[str] = None,
         reset_view: bool = False,
         reset_levels: bool = False,
+        world: Union[None, LinearWorld, WorldSettings] = None,
+        trims: Optional[Sequence[Tuple[str, str]]] = None,
+        turns: Optional[Mapping[str, Union[str, Sequence[Sequence[int]]]]] = None,
     ) -> "Target":
         """Shows an array, or several as a mosaic, as target `name`.
 
@@ -904,11 +1064,16 @@ class Viewer:
         `Layer` objects (with transforms/crops). An existing target is
         updated in place, keeping view and levels unless reset.
         `layout`: None/"auto", "grid", "detsec" or "explicit".
+        `world`, `trims` and `turns`, if given, are then set as with
+        Target.set_world(), set_trims() and set_turns().
         """
         layers = _layers_from(data, origin, metadata)
         request, buffers = self._show_request(name, layers, layout, reset_view, reset_levels)
         self._call(request, buffers)
-        return Target(self, name)
+        target = Target(self, name)
+        if world is not None or trims is not None or turns is not None:
+            target._set_frame_settings(world=world, trims=trims, turns=turns)
+        return target
 
     def stream(self, data: ShowData, name: str = "stream", *, origin: str = "lower", metadata: MetadataLike = None,
                layout: Optional[str] = None) -> None:
@@ -1392,6 +1557,108 @@ class Target:
 
     def set_colormap(self, colormap: str) -> None:
         self.set_display(colormap=colormap)
+
+    # --- trims, turns and world settings ------------------------------------------
+
+    def frame_settings(self) -> FrameSettings:
+        """Trims, layer turns and world settings, and the world coordinates
+        they give. On screen, they are what the window shows."""
+        request = pb.Request()
+        request.get_frame_settings.target = self.name
+        reply, _ = self.viewer._call(request)
+        return FrameSettings._from_pb(reply.frame_settings)
+
+    def _set_frame_settings(
+        self,
+        *,
+        world: Union[None, LinearWorld, WorldSettings] = None,
+        trims: Optional[Sequence[Tuple[str, str]]] = None,
+        turns: Optional[Mapping[str, Union[str, Sequence[Sequence[int]]]]] = None,
+    ) -> FrameSettings:
+        request = pb.Request()
+        s = request.set_frame_settings
+        s.target = self.name
+        if world is not None:
+            if isinstance(world, LinearWorld):
+                world = WorldSettings(manual=world)
+            if not isinstance(world, WorldSettings):
+                raise TypeError("world must be a LinearWorld or a WorldSettings")
+            world._to_pb(s.settings.world)
+        if trims is not None:
+            s.settings.trims.SetInParent()
+            for mode, region in trims:
+                if mode not in _TRIM_MODES:
+                    raise ValueError(f"trim mode {mode!r} is not 'only' or 'without'")
+                t = s.settings.trims.trims.add()
+                t.mode = _TRIM_MODES[mode]
+                t.region = str(region)
+        if turns is not None:
+            s.settings.turns.SetInParent()
+            for layer, value in turns.items():
+                (a, b), (c, d) = _turn(value)
+                t = s.settings.turns.turns.add()
+                t.layer = str(layer)
+                t.a, t.b, t.c, t.d = a, b, c, d
+        reply, _ = self.viewer._call(request)
+        return FrameSettings._from_pb(reply.frame_settings)
+
+    def world(self) -> World:
+        """The world coordinates and the settings they come from."""
+        return self.frame_settings().world
+
+    def set_world(
+        self, manual: Optional[LinearWorld] = None, *, use_header: bool = True, alt: str = ""
+    ) -> World:
+        """Sets where world coordinates come from: a map set by hand
+        (`manual`, e.g. LinearWorld.at((0, 0), (-61.4, 30.2), 0.015, "mm")),
+        else the header's WCS (unless use_header=False), description `alt`.
+        Applies at once if the target is on screen, otherwise when it is
+        shown. Returns the world coordinates that gives."""
+        return self._set_frame_settings(world=WorldSettings(manual, use_header, alt)).world
+
+    def trims(self) -> Optional[List[Tuple[str, str]]]:
+        """The trim steps, e.g. [("only", "DATASEC")]; None if never set."""
+        return self.frame_settings().trims
+
+    def set_trims(self, steps: Sequence[Tuple[str, str]]) -> FrameSettings:
+        """Trims what each layer shows, step by step: ("only", region) shows
+        only the region (e.g. "DATASEC"), ("without", region) cuts it off
+        the edge (e.g. "BIASSEC"). [] shows everything again."""
+        return self._set_frame_settings(trims=list(steps))
+
+    def orientation(self) -> Dict[str, Turn]:
+        """The turned layers' turns by layer name; {} if none."""
+        return self.frame_settings().turns or {}
+
+    def set_turns(self, turns: Mapping[str, Union[str, Sequence[Sequence[int]]]]) -> FrameSettings:
+        """Replaces every layer's turn: {layer name: turn}, a turn being
+        "flip_h", "flip_v", "left", "right" or a matrix ((a, b), (c, d)).
+        Layers left out are not turned."""
+        return self._set_frame_settings(turns=turns)
+
+    def orient(self, step: Union[str, Sequence[Sequence[int]]], layers: Optional[Sequence[str]] = None) -> FrameSettings:
+        """Flips or turns layers (all if `layers` is None) one more `step`:
+        "flip_h", "flip_v", "left" or "right"."""
+        m = _turn(step)
+        turns = dict(self.orientation())
+        for layer in self._layer_keys() if layers is None else layers:
+            total = _compose(m, turns.get(layer, _IDENTITY))
+            if total == _IDENTITY:
+                turns.pop(layer, None)
+            else:
+                turns[layer] = total
+        return self.set_turns(turns)
+
+    def reset_orientation(self, layers: Optional[Sequence[str]] = None) -> FrameSettings:
+        """Undoes the turns of these layers (all if None)."""
+        if layers is None:
+            return self.set_turns({})
+        turns = {k: v for k, v in self.orientation().items() if k not in set(layers)}
+        return self.set_turns(turns)
+
+    def _layer_keys(self) -> List[str]:
+        """Layer names as turns are kept: "#<index>" for an unnamed layer."""
+        return [name or f"#{i}" for i, name in enumerate(self.info().layers)]
 
     def add_regions(self, regions: Union[Region, Sequence[Region]], replace: bool = False) -> None:
         """Draws regions over the target; replace=True removes earlier ones

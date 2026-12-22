@@ -327,6 +327,60 @@ def test_view(viewer):
         t.set_view(plane=1)
 
 
+def test_frame_settings(viewer):
+    seen = []
+    got = threading.Event()
+
+    def on_settings(e):
+        seen.append(e.target)
+        got.set()
+
+    viewer.on("settings", on_settings)
+    time.sleep(0.3)   # let the subscription connect
+    a = np.ones((6, 8), np.float32)
+    t = viewer.show({"A": a, "B": a}, "pysettings")
+    s = t.frame_settings()
+    assert s.target == "pysettings" and s.shown
+    assert s.trims is None and s.turns is None and s.world.settings is None
+    assert s.world.source == "" and t.info().world_source == ""   # no header WCS
+
+    # World coordinates set by hand.
+    w = t.set_world(fv.LinearWorld.at((0, 0), (-61.4, 30.2), 0.015, "mm", ("FX", "FY")))
+    assert w.source == "manual" and [x.name for x in w.axes] == ["FX", "FY"] and w.axes[0].unit == "mm"
+    assert w.settings.manual.offset == pytest.approx((-61.4, 30.2)) and w.settings.use_header
+    assert t.world().source == "manual" and t.info().world_source == "manual"
+    assert got.wait(5) and "pysettings" in seen
+
+    # Trims; the other parts stay.
+    s = t.set_trims([("without", "BIASSEC")])
+    assert s.trims == [("without", "BIASSEC")] and s.world.source == "manual"
+    assert t.trims() == [("without", "BIASSEC")]
+    with pytest.raises(ValueError):
+        t.set_trims([("keep", "DATASEC")])
+
+    # Turns, composed step by step.
+    assert t.orient("flip_h", ["A"]).turns == {"A": ((-1, 0), (0, 1))}
+    t.orient("flip_h", ["A"])   # twice: back as it was
+    assert t.orientation() == {}
+    t.orient("left")            # every layer
+    assert t.orientation() == {"A": ((0, -1), (1, 0)), "B": ((0, -1), (1, 0))}
+    t.reset_orientation(["B"])
+    assert list(t.orientation()) == ["A"]
+    with pytest.raises(fv.FVoyagerError, match="flips and quarter turns"):
+        t.set_turns({"A": ((2, 0), (0, 1))})
+    with pytest.raises(ValueError):
+        t.orient("sideways")
+
+    # All three with show(); the header's WCS switched off.
+    t2 = viewer.show(np.zeros((4, 4)), "pysettings2", trims=[("only", "DATASEC")], turns={"#0": "right"},
+                     world=fv.WorldSettings(use_header=False, alt="B"))
+    s = t2.frame_settings()
+    assert s.trims == [("only", "DATASEC")] and s.turns == {"#0": ((0, 1), (-1, 0))}
+    assert s.world.settings == fv.WorldSettings(None, False, "B") and s.world.source == ""
+    with pytest.raises(fv.FVoyagerError):
+        t2.set_world(alt="a")
+
+
 def test_plugins(viewer):
     # The test server stands in for the application's plugins.
     ids = {p.id: p for p in viewer.plugins()}
