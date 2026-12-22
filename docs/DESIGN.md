@@ -403,7 +403,35 @@ comes from an instrument plugin that a profile names. This replaces the
 "layout descriptions" tier above: a layout description is the `layout`
 part of a profile.
 
-**What a profile holds** (JSON, `"version": 1`; every part optional):
+**Format: TOML** (`*.toml`, `version = 1`; every part optional). Profiles
+are written and read by people, so the format is chosen for that: TOML
+has comments, no quoting of keys, one line per detector with inline
+tables, and none of YAML's surprises (indentation, `no` read as false,
+values that change type). It maps onto JSON's model (tables, arrays,
+strings, numbers, booleans), so a profile is turned into a `QJsonObject`
+once read and the rest of the code, plugins included, sees JSON as
+before. Read with toml++ (header-only, MIT; a distro package, else
+`FetchContent`); Python reads the same files with `tomllib` (3.11+).
+*Save Current Settings as Profile…* writes TOML too.
+
+**Nesting by reference, not by depth.** An instrument is naturally a
+tree (focal plane → detectors → outputs), and the same detector design
+recurs (DEIMOS: 8 of one CCD; LSST: 189 CCDs of two designs, 16 outputs
+each). The schema keeps that to two levels and joins them by name:
+- `[detector_types.<name>]` describes one detector design once: its
+  size, pitch, and its outputs as a table keyed by output name, each an
+  inline table (readout corner, the pixels it covers, prescan and
+  overscan).
+- `[detectors]` places instances, one line each:
+  `3 = { type = "<name>", x_mm = …, y_mm = …, turns = … }`.
+- A design can live in its own file, `profiles/detectors/<name>.toml`,
+  and be used by several profiles; one defined in the profile wins.
+Everything is keyed by name, never an array of tables inside another
+(`[[a.b]]` under `[[a]]`), which is the one TOML construct that is hard
+to read and easy to get wrong. If profiles ever need more depth than
+this, YAML would read better; nothing planned does.
+
+**What a profile holds:**
 - `id`, `name`, `description`.
 - `match`: how a file is recognised: header keyword values (exact,
   glob or regular expression, e.g. `INSTRUME = DEIMOS*`), a file-name
@@ -417,15 +445,18 @@ part of a profile.
   registers), which keyword holds the data section, keywords to ignore
   (a malformed BIASSEC), and fixed sections per detector when headers
   have none.
+- `detector_types`: each detector design (above): size, pitch (µm),
+  binning keyword, and its outputs with their readout corners, the
+  pixels each covers, prescan and overscan.
 - `layout`: the placement of each HDU (`ILayoutProvider`). A *key* names
   each source's detector and output (a header keyword such as `CCDSLOT`
-  or `EXTNAME`, a capture from a regular expression, or the HDU index);
-  a `detectors` table gives each one's position in mm, quarter turns and
-  flips, pixel pitch (µm) and binning keyword; outputs within a detector
-  are placed by DETSEC, by their own table, or by a layout provider an
-  instrument plugin registers (named). The frame stays in reference
-  pixels (§3, World coordinates): the profile's `pitch` is one frame
-  pixel, and the detector positions in mm become frame offsets.
+  or `EXTNAME`, regular-expression captures, or the HDU index); the
+  `detectors` table places each detector (its type, position in mm,
+  quarter turns and flips); an output goes where its type says, or by
+  DETSEC, or by a layout provider an instrument plugin registers
+  (named). The frame stays in reference pixels (§3, World coordinates):
+  `pitch_um` is one frame pixel, and positions in mm become frame
+  offsets.
 - `world`: the profile map (`WorldSettings::profile`): focal-plane mm
   from the layout's slots and pitch, with axis names; whether to use the
   header WCS, and which alternate. Falls through as in §3.
@@ -436,23 +467,47 @@ part of a profile.
   Display defaults (stretch, colour map, auto-levels method) are allowed
   but kept few; the view itself is never in a profile.
 - `plugins`: one object per plugin id, handed to that plugin as its
-  starting settings for matching files: CCD Regions' prescan, overscan
-  and readout corners per output; Archon's configuration (an `.acf`
-  file next to the profile) so a frame opens already split into its
-  taps.
+  starting settings for matching files, e.g. Archon's configuration (an
+  `.acf` file next to the profile) so a frame opens already split into
+  its taps. CCD Regions reads the outputs' prescan, overscan and corners
+  from the detector types instead, so the geometry is written once.
 
 An example, cut down:
-```json
-{ "version": 1, "id": "deimos-upgrade", "name": "DEIMOS (upgrade)",
-  "match": { "header": { "INSTRUME": "DEIMOS*" } },
-  "sections": { "syntax": "numpy", "ignore": ["BIASSEC"] },
-  "layout": { "key": { "keyword": "EXTNAME", "pattern": "CCD(\\d)_AMP([LR])" },
-              "pitch_um": 15,
-              "detectors": { "1": { "x_mm": -92.4, "y_mm": 0.0, "turns": 0 } },
-              "outputs": "DETSEC" },
-  "world": { "unit": "mm", "names": ["x", "y"], "use_header": false },
-  "defaults": { "trim": "DATASEC" },
-  "plugins": { "ccdregions": { "serial_prescan": 50 } } }
+```toml
+version = 1
+id = "deimos-upgrade"
+name = "DEIMOS (upgrade)"
+
+[match.header]
+INSTRUME = "DEIMOS*"
+
+[sections]
+syntax = "numpy"        # [row0:row1:step,col0:col1:step], negative indices
+ignore = ["BIASSEC"]    # malformed in these files
+
+[detector_types.deimos-ccd]      # one CCD design, used by every slot
+size = [4096, 6144]               # pixels, x × y
+pitch_um = 15
+
+[detector_types.deimos-ccd.outputs]   # keyed by output name
+L = { corner = "bottom-left",  columns = [0, 2047],    serial_prescan = 50 }
+R = { corner = "bottom-right", columns = [2048, 4095], serial_prescan = 50 }
+
+[layout]
+key = { keyword = "EXTNAME", pattern = 'CCD(\d)_AMP([LR])' }   # detector, output
+pitch_um = 15                     # one frame pixel (the reference pitch)
+
+[layout.detectors]                # one line per detector
+1 = { type = "deimos-ccd", x_mm = -92.4, y_mm = 0.0, turns = 0 }
+2 = { type = "deimos-ccd", x_mm = -61.6, y_mm = 0.0, turns = 0 }
+
+[world]
+unit = "mm"
+names = ["x", "y"]
+use_header = false
+
+[defaults]
+trim = "DATASEC"
 ```
 (Keyword names and positions here are placeholders until checked against
 the test data.)
@@ -462,7 +517,7 @@ the test data.)
 `profiles/`, read at start-up and watched like colour maps (§5). A user
 profile with a shipped one's `id` replaces it. A profile that fails to
 read is listed with the reason (Help ▸ Profiles…) and skipped. The
-library is `fv::ProfileLibrary` in fvcore (Qt Core JSON, no GUI), so
+library is `fv::ProfileLibrary` in fvcore (toml++ and Qt Core, no GUI), so
 `fvoyager-server` uses the profiles on its own host for its files.
 
 **Choosing one.**
@@ -485,7 +540,8 @@ library is `fv::ProfileLibrary` in fvcore (Qt Core JSON, no GUI), so
 
 **Plugins.**
 - `PluginHost::profile(plugin)` gives the plugin its part of the profile
-  in use (a JSON object; empty when there is none) and
+  in use (as a `QJsonObject`, converted from TOML; empty when there is
+  none) and
   `profileChanged()` when it changes; per-file memory still wins over it,
   so the pattern is: the file's own, else the profile's, else the last
   used (§5).
@@ -494,7 +550,8 @@ library is `fv::ProfileLibrary` in fvcore (Qt Core JSON, no GUI), so
   `addExposureGrouper`, and profiles of their own (`addProfile`, e.g. one
   shipped inside the plugin). This is the "further `PluginHost::add…`
   calls" of §7.
-- Archon: a profile that names a configuration makes the frame open
+- Archon: a profile that names a configuration (an `.acf` file next to
+  the profile) makes the frame open
   split, the same as *Split again* (§7) but without a first split by
   hand.
 
@@ -515,12 +572,15 @@ library is `fv::ProfileLibrary` in fvcore (Qt Core JSON, no GUI), so
   useful per instrument, but they overlap the user's own preferences.
 - A profile editor in the GUI, or only *Save Current Settings as
   Profile…* and a text editor.
+- Very large focal planes (LSST's 189 CCDs): one line per detector is
+  fine to read; generating them (rafts × slots) belongs in an instrument
+  plugin rather than in the format.
 - Detector rotations other than quarter turns (a tilted CCD): the
   placement is affine underneath, but the canvas draws layers axis-aligned
   in pixels.
 
 **Order of work:**
-1. `fv::Profile` (JSON) and `fv::ProfileLibrary` (folders, matching,
+1. `fv::Profile` (read from TOML) and `fv::ProfileLibrary` (folders, matching,
    precedence by specificity) in fvcore, with unit tests on synthetic
    headers.
 2. Placement and sections from a profile: `ProfileLayout`, the `numpy`
@@ -1927,6 +1987,9 @@ v.on("regions_changed", callback)     # events, on a background thread
   PyDIP must be built against the same DIPlib as the app: with a distro
   DIPlib that means the distro's PyDIP package, if it has one.
 - **QtNodes:** `FetchContent` unless packaged.
+- **toml++** (instrument profiles, §3): header-only; the distro package
+  (`tomlplusplus-devel`, `libtomlplusplus-dev`), Conan's `tomlplusplus`
+  on Windows, else `FetchContent` of a pinned release.
 - **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
   found through pkg-config). ConanCenter has no wcslib recipe, so on
   Windows it has to be vendored: a pinned wcslib release fetched with
