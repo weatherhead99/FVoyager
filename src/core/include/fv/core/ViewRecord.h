@@ -34,6 +34,7 @@ struct ViewRecord {
     std::optional<ColorMap> colorMap;
     std::optional<std::map<std::string, bool>> visible;   ///< by layer name
     remote::FrameSettings settings;           ///< trims, turns, world settings
+    friend bool operator==(const ViewRecord&, const ViewRecord&) = default;
 };
 
 /// What Keep View can carry over; a set of them is a bit mask.

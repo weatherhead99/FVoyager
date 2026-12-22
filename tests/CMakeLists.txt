@@ -73,6 +73,10 @@ add_executable(test_view_record test_view_record.cpp testing.h)
 target_link_libraries(test_view_record PRIVATE fv::core fv::warnings)
 add_test(NAME core.view_record COMMAND test_view_record)
 
+add_executable(test_view_memory test_view_memory.cpp testing.h)
+target_link_libraries(test_view_memory PRIVATE fv::core fv::warnings)
+add_test(NAME core.view_memory COMMAND test_view_memory)
+
 # Archon GUI .raw frames; writes its own test files byte by byte.
 add_executable(test_archon_raw test_archon_raw.cpp testing.h)
 target_link_libraries(test_archon_raw PRIVATE fv::core fv::warnings)
