@@ -410,8 +410,8 @@ tables, and none of YAML's surprises (indentation, `no` read as false,
 values that change type). It maps onto JSON's model (tables, arrays,
 strings, numbers, booleans), so a profile is turned into a `QJsonObject`
 once read and the rest of the code, plugins included, sees JSON as
-before. Read with toml++ (header-only, MIT; a distro package, else
-`FetchContent`); Python reads the same files with `tomllib` (3.11+).
+before. Read with toml++ (header-only, MIT; the distro package on Linux,
+Conan on Windows); Python reads the same files with `tomllib` (3.11+).
 *Save Current Settings as Profile…* writes TOML too.
 
 **Nesting by reference, not by depth.** An instrument is naturally a
@@ -1988,8 +1988,9 @@ v.on("regions_changed", callback)     # events, on a background thread
   DIPlib that means the distro's PyDIP package, if it has one.
 - **QtNodes:** `FetchContent` unless packaged.
 - **toml++** (instrument profiles, §3): header-only; the distro package
-  (`tomlplusplus-devel`, `libtomlplusplus-dev`), Conan's `tomlplusplus`
-  on Windows, else `FetchContent` of a pinned release.
+  on Linux (`tomlplusplus-devel` on openSUSE), Conan's `tomlplusplus` on
+  Windows. No `FetchContent` fallback: Windows dependencies come from
+  Conan wherever ConanCenter has them.
 - **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
   found through pkg-config). ConanCenter has no wcslib recipe, so on
   Windows it has to be vendored: a pinned wcslib release fetched with
