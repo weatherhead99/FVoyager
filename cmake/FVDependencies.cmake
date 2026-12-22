@@ -2,7 +2,7 @@
 # fv::<name> target, so the rest of the build never cares whether it came from
 # a distro package (Linux), Conan (Windows) or FetchContent.
 #
-#   fv::diplib  fv::cfitsio  fv::hdf5  fv::zmq  fv::cppzmq  fv::protobuf
+#   fv::diplib  fv::cfitsio  fv::hdf5  fv::zmq  fv::cppzmq  fv::protobuf  fv::tomlplusplus
 #   fv::python_embed  Qwt via fv::qwt  (Qt is used directly as Qt6::*)
 
 include(FetchContent)
@@ -182,6 +182,29 @@ if(NOT FV_WCSLIB STREQUAL "OFF")
     message(STATUS "FVoyager: wcslib not found; FITS headers will give no world coordinates")
   endif()
 endif()
+
+# --- toml++ (header-only) ----------------------------------------------------
+# Instrument profiles (docs/DESIGN.md §3). Upstream's CMake config and Conan
+# both define tomlplusplus::tomlplusplus; the distro package
+# (tomlplusplus-devel) installs that config and a pkg-config file.
+set(_fv_toml_config_targets tomlplusplus::tomlplusplus)
+find_package(tomlplusplus CONFIG QUIET)
+fv_any_target(_fv_have_toml ${_fv_toml_config_targets})
+if(NOT _fv_have_toml AND PkgConfig_FOUND)
+  pkg_check_modules(TOMLPP_PC QUIET IMPORTED_TARGET tomlplusplus)
+endif()
+if(NOT _fv_have_toml AND NOT TARGET PkgConfig::TOMLPP_PC)
+  find_path(FV_TOMLPP_INCLUDE_DIR toml++/toml.hpp)
+  if(FV_TOMLPP_INCLUDE_DIR)
+    add_library(fv_tomlplusplus_plain INTERFACE IMPORTED)
+    set_target_properties(fv_tomlplusplus_plain PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${FV_TOMLPP_INCLUDE_DIR}")
+  else()
+    message(FATAL_ERROR "FVoyager: toml++ not found. Install tomlplusplus-devel (openSUSE), "
+                        "or on Windows run 'conan install' first (see docs/BUILDING.md).")
+  endif()
+endif()
+fv_dependency_target(tomlplusplus CANDIDATES
+  ${_fv_toml_config_targets} PkgConfig::TOMLPP_PC fv_tomlplusplus_plain)
 
 # --- HDF5 (C and C++ APIs) ---------------------------------------------------
 

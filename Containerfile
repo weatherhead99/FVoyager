@@ -19,7 +19,7 @@ RUN zypper --non-interactive refresh \
  && zypper --non-interactive install --no-recommends \
       git tar gzip cmake ninja gcc-c++ pkg-config \
       qt6-base-devel qwt6-qt6-devel \
-      cfitsio-devel libcurl-devel hdf5-devel wcslib-devel \
+      cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel \
       zeromq-devel cppzmq-devel \
       protobuf-devel python3-devel python3-pip \
  && zypper clean --all

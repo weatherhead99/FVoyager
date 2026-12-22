@@ -8,6 +8,7 @@ add_library(fvcore SHARED
   include/fv/core/ColorMap.h
   include/fv/core/ColorMapFile.h
   include/fv/core/ColorMapLibrary.h
+  include/fv/core/Profile.h
   include/fv/core/Display.h
   include/fv/core/Frame.h
   include/fv/core/Geometry.h
@@ -49,6 +50,7 @@ add_library(fvcore SHARED
   ColorMap.cpp
   ColorMapFile.cpp
   ColorMapLibrary.cpp
+  Profile.cpp
   Display.cpp
   Frame.cpp
   ImageDocument.cpp
@@ -107,6 +109,7 @@ target_link_libraries(fvcore
     fv::cfitsio
     fv::hdf5
     fv::cppzmq
+    fv::tomlplusplus
     fv::python_embed)
 if(FV_HAVE_WCSLIB)
   target_link_libraries(fvcore PRIVATE fv::wcslib)

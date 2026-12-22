@@ -141,3 +141,7 @@ if(FV_BUILD_PLUGINS)
     PASS_REGULAR_EXPRESSION "loaded cutline.*\nloaded histogram"
     FAIL_REGULAR_EXPRESSION "FAILED")
 endif()
+
+add_executable(test_profile test_profile.cpp testing.h)
+target_link_libraries(test_profile PRIVATE fv::core fv::warnings)
+add_test(NAME core.profile COMMAND test_profile)

@@ -390,7 +390,7 @@ milestone 6"). Choices to settle when it is built:
 - No overscan/bias correction at display time: the Overscan plugin (§7)
   makes a corrected copy as a target; a processing-graph node later.
 
-### Instrument profiles (planned, milestone 6)
+### Instrument profiles (milestone 6; step 1 written)
 A profile is everything FVoyager needs to know about one instrument to
 open its files right the first time: where each detector sits, how its
 headers are written, which world coordinates to use, and the settings
@@ -597,6 +597,38 @@ library is `fv::ProfileLibrary` in fvcore (toml++ and Qt Core, no GUI), so
    `profile=`.
 7. Instrument plugins registering layout providers, section syntaxes,
    groupers and profiles.
+
+As written (step 1):
+- `fv/core/Profile.h`: `Profile::parse(text, source)` / `read(file)` read
+  TOML with toml++ and keep the whole profile as a `QJsonObject`
+  (`data()`, `part("layout")`); integers stay integers, dates and times
+  become strings. `version = 1` is required; the id defaults to the
+  file's stem and may hold letters, digits, `-`, `_` and `.`; the name
+  defaults to the id. Errors are `std::runtime_error`s reading
+  "file:line:column: what".
+- `[match]` is checked when read; unknown conditions are errors, so a
+  typo does not silently match everything. `header.<KEYWORD>` is a
+  string (a `*`/`?` glob over the whole value, any case, trimmed),
+  `{ regex = '…' }` (anchored, any case), a number (FITS `D` exponents
+  read) or a boolean (`T`/`F`); it holds if any header (primary or image
+  HDU) does. `file` is a glob on the file name, `hdus` a count or
+  `[lowest, highest]` of image HDUs, `size` the size of every image HDU.
+  All must hold; the score adds 4 per keyword or file name, 2 for the
+  HDU count, 1 for the size. A profile without conditions is only ever
+  chosen by hand.
+- `ProfileLibrary(folders)`: `*.toml` in each folder, in order (a later
+  folder replaces by id; two files of one folder with one id: the first
+  by name wins, the other is a problem). Shared detector types are
+  `detectors/<name>.toml` (the type's table itself), copied into the
+  profiles that name them unless they define their own; a profile naming
+  a type found nowhere is left out with a problem. `best(input)` gives
+  the highest score and whether another tied; `matches` lists all, best
+  first, then by id. `userDirectory()` is `profiles` beside `colormaps`.
+  Tested in `core.profile`.
+- toml++ comes from `tomlplusplus-devel` on openSUSE (added to the build
+  guide, the Containerfile and CI) and Conan's `tomlplusplus/3.4.0` on
+  Windows; `fv::tomlplusplus` in `FVDependencies.cmake`, private to
+  fvcore.
 
 ## 4. Rendering
 
