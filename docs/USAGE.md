@@ -113,7 +113,9 @@ fvoyager --list-plugins                        # which plugins load (and why not
   of them at once; a panel on its own folds to its title bar, which
   unfolds it when clicked. *Reset Panel Layout* puts every panel back in
   its starting place — docked, undone from floating or dragging — and
-  keeps the open ones open.
+  keeps the open ones open. The window's size and place and which panels
+  are open, and where, are kept between runs (folded areas open
+  unfolded).
 - **Canvas:** left-drag pans, the wheel zooms about the cursor, double-click
   (or Ctrl+0) fits the image. The status bar shows the pixel under the cursor
   as 0-based indices and 1-based FITS coordinates. The **Navigation** radio

@@ -337,6 +337,13 @@ private:
     QDockWidget* serverDock_ = nullptr;
     DockAreas* dockAreas_ = nullptr;
     QByteArray defaultLayout_;   ///< saveState() once the window is up
+    /// The saved layout was restored (the event loop ran), so quitting
+    /// saves it; not for --list-plugins and other runs without a window.
+    bool layoutReady_ = false;
+    /// Window geometry and dock/toolbar layout, kept between runs under
+    /// window/… in QSettings.
+    void restoreWindowLayout();
+    void saveWindowLayout();
     struct Mirror {
         QPointer<ServerConnection> connection;
         std::string target;   // name on the server

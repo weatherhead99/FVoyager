@@ -349,8 +349,35 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     loadPlugins();
     statusBar()->showMessage(tr("Ready"));
     resize(1280, 860);
-    // The layout to reset to: as laid out once the window is up.
-    QTimer::singleShot(0, this, [this] { defaultLayout_ = saveState(); });
+    if (const QByteArray geometry = QSettings().value(QStringLiteral("window/geometry")).toByteArray();
+        !geometry.isEmpty())
+        restoreGeometry(geometry);   // before show(), so the window opens where it was
+    // The layout to reset to: as laid out once the window is up; then the
+    // one saved last time.
+    QTimer::singleShot(0, this, [this] {
+        defaultLayout_ = saveState();
+        restoreWindowLayout();
+    });
+}
+
+namespace {
+// Bumped when the docks change so much that an old saved layout would be
+// wrong; restoreState() then refuses it and the default stays.
+constexpr int kLayoutVersion = 1;
+}
+
+void MainWindow::restoreWindowLayout() {
+    const QByteArray state = QSettings().value(QStringLiteral("window/state")).toByteArray();
+    if (!state.isEmpty()) restoreState(state, kLayoutVersion);
+    layoutReady_ = true;
+}
+
+void MainWindow::saveWindowLayout() {
+    if (!layoutReady_) return;
+    dockAreas_->expandAll();   // folded areas would come back as thin strips
+    QSettings settings;
+    settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    settings.setValue(QStringLiteral("window/state"), saveState(kLayoutVersion));
 }
 
 void MainWindow::setupDocks() {
@@ -420,6 +447,7 @@ void MainWindow::resetPanelLayout() {
 
 MainWindow::~MainWindow() {
     saveFileMemory();   // while the view is still there to record
+    saveWindowLayout();   // plugin docks still exist, so they keep their places
     // Before the widgets plugins added go away.
     if (pluginManager_) pluginManager_->shutdown();
 }

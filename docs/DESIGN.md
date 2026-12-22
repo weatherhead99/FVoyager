@@ -847,7 +847,7 @@ part that can be left out) to the next HDU, mosaic layer or target, for
 A/B viewing; View ▸ Swap with Previous blinks between the last two. See
 §8, Target settings and Keep View.
 
-### Settings and memory between runs (steps 1–3 written)
+### Settings and memory between runs (written)
 What FVoyager keeps between runs today is uneven. The application's
 preferences are in QSettings under ad-hoc keys (`view/keep`,
 `view/keepParts`, `view/worldAxes`, the canvas background, the
@@ -876,7 +876,7 @@ convention instead of ad-hoc keys.
   plugins that save today move to it, reading their old keys once and
   removing them.
 - The window's layout and geometry (`saveState`, `saveGeometry`) are saved
-  on quit and restored at start-up, under `window/…`. View ▸ Reset Layout
+  on quit and restored at start-up, under `window/…`. View ▸ Panels ▸ Reset Panel Layout
   goes back to the default, as now.
 
 **Memory of what was shown** (many entries, keyed by file): a store of its
@@ -988,6 +988,19 @@ As written (step 3):
   going back to the frame afterwards shows the frame.
 - CCD Regions keeps its settings in the Entry scope on such a target (the
   taps are other images than the frame), else in the File scope.
+
+As written (step 4):
+- `window/geometry` (`saveGeometry`) is restored in the constructor,
+  before `show()`; `window/state` (`saveState(kLayoutVersion)`) once the
+  event loop runs, just after the default layout for *Reset Panel
+  Layout* is taken, so plugin docks (loaded in the constructor) are
+  placed too. Bumping `kLayoutVersion` makes `restoreState` refuse old
+  layouts.
+- Both are saved in the destructor, after the file's memory and before
+  plugins shut down, with folded dock areas unfolded first. Runs where the
+  event loop never ran (`--list-plugins`) save nothing.
+- Docks the saved layout does not know (a new plugin) keep their default
+  places.
 
 ### Several views in one window (planned)
 Like ds9's frames: more than one image view in a window, each showing its
@@ -2209,9 +2222,6 @@ layout descriptions and instrument plugins (milestone 6).
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
-- Settings and memory between runs (§5; how each file entry was shown,
-  plugin settings and per-file plugin memory are written): the window
-  layout.
 - Colour maps (§5): ParaView XML files are not read yet (export JSON from
   ParaView instead).
 - Auto levels (§5): for a remote layer, an ROI or box uses its overview
