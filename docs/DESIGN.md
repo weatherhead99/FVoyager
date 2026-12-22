@@ -499,7 +499,7 @@ part that can be left out) to the next HDU, mosaic layer or target, for
 A/B viewing; View ▸ Swap with Previous blinks between the last two. See
 §8, Target settings and Keep View.
 
-### Settings and memory between runs (planned)
+### Settings and memory between runs (steps 1–2 written)
 What FVoyager keeps between runs today is uneven. The application's
 preferences are in QSettings under ad-hoc keys (`view/keep`,
 `view/keepParts`, `view/worldAxes`, the canvas background, the
@@ -550,8 +550,8 @@ own, `fv::ViewMemory` in fvcore (Qt Core's JSON; headless and testable).
   that no longer fit are dropped as with Keep View: §8), but its view,
   plane and levels are dropped; the status bar says so.
 - **Pruning:** at most 1000 files or 1 year since last shown (oldest go
-  first), checked at start-up; a remembered file that no longer exists is
-  dropped when found missing. Settings ▸ *Remember how files were shown*
+  first), checked at start-up. A remembered file that cannot be found is
+  kept (it may be on a disk not mounted now) until the year is up. Settings ▸ *Remember how files were shown*
   (on by default) turns it off, and *Forget All* empties the store. Paths
   are kept on this computer only.
 - **Plugins** keep their own per-file memory in the same store, through
@@ -584,7 +584,26 @@ reading and writing it, the Settings dialog options; (3) `PluginSettings`
 and `PluginMemory` in the SDK, the four plugins moved to their settings
 and CCD Regions to per-file memory; (4) the window layout. Open question:
 whether the view should be kept when only the window's size changed
-between runs (kept as a centre and zoom, it is).
+between runs (it is: the record holds the rectangle shown, which the
+canvas fits to the window as for a record within a run).
+
+As written (steps 1–2):
+- `fv::ViewMemory` (core, `ViewMemory.h`) with `core.view_memory`. Files
+  are named by the SHA-1 of the canonical path and written atomically
+  (QSaveFile); a file that cannot be found is kept until its year is up.
+- `MainWindow::loadFileMemory` reads a file's records into `records_` when
+  it opens (as `file:hdu:<n>`, `file:mosaic`), before the first entry is
+  shown, so opening a file again works like coming back to it within a
+  run. `saveFileMemory` writes them, with what is on screen, whenever the
+  window leaves one of the file's entries, when the file closes or
+  another opens, and when the window goes. Plugins' values read from the
+  file are kept and written back untouched until step 3.
+- A changed file: the status bar says its view and levels were not
+  restored.
+- Settings ▸ Memory: *Remember how files were shown* (`memory/rememberFiles`;
+  off reads and writes nothing, and leaves the store as it is), the count
+  of files remembered and *Forget All* (asks first; also drops this run's
+  records of the open file). The store is pruned just after start-up.
 
 ### Docks
 Header / attribute viewer, HDF5 dataset tree, layer list, pixel table, Python
@@ -1779,9 +1798,9 @@ layout descriptions and instrument plugins (milestone 6).
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
-- Settings and memory between runs (designed in §5; not started):
-  plugin settings and per-file plugin memory through the SDK, how each
-  file entry was shown, the window layout.
+- Settings and memory between runs (§5; how each file entry was shown is
+  written): plugin settings and per-file plugin memory through the SDK,
+  the window layout.
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]

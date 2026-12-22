@@ -13,6 +13,8 @@
 #include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QLabel>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QFormLayout>
 #include <QSettings>
 #include <QSpinBox>
@@ -26,6 +28,7 @@ const QString kRemoteApi = QStringLiteral("remote/enabled");
 const QString kPyramid = QStringLiteral("pyramid/enabled");
 const QString kPyramidMemory = QStringLiteral("pyramid/memoryMB");
 const QString kColouredTiles = QStringLiteral("pyramid/colouredTilesMB");
+const QString kRememberFiles = QStringLiteral("memory/rememberFiles");
 } // namespace
 
 AppSettings AppSettings::load() {
@@ -36,6 +39,7 @@ AppSettings AppSettings::load() {
     s.pyramid = store.value(kPyramid, s.pyramid).toBool();
     s.pyramidMemoryMB = std::max(16, store.value(kPyramidMemory, s.pyramidMemoryMB).toInt());
     s.colouredTilesMB = std::max(16, store.value(kColouredTiles, s.colouredTilesMB).toInt());
+    s.rememberFiles = store.value(kRememberFiles, s.rememberFiles).toBool();
     s.background = fv::ui::ImageView::canvasBackground();
     return s;
 }
@@ -47,10 +51,11 @@ void AppSettings::save() const {
     store.setValue(kPyramid, pyramid);
     store.setValue(kPyramidMemory, pyramidMemoryMB);
     store.setValue(kColouredTiles, colouredTilesMB);
+    store.setValue(kRememberFiles, rememberFiles);
     fv::ui::ImageView::setCanvasBackground(background);   // stores it and updates every view
 }
 
-SettingsDialog::SettingsDialog(const AppSettings& settings, QWidget* parent)
+SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t rememberedFiles, QWidget* parent)
     : QDialog(parent), settings_(settings) {
     setWindowTitle(tr("Settings"));
 
@@ -156,6 +161,43 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, QWidget* parent)
     connect(pyramid_, &QCheckBox::toggled, pyramidMemory_, &QWidget::setEnabled);
     pyramidLayout->addWidget(pyramidHelp);
 
+    // Memory between runs (docs/DESIGN.md §5).
+    rememberFiles_ = new QCheckBox(tr("Remember how files were shown"), this);
+    rememberFiles_->setChecked(settings_.rememberFiles);
+    auto* memoryHelp = new QLabel(tr("Opening a file again shows each HDU or mosaic as you left it: view, "
+                                     "levels, colour map, trims, flips and world coordinates. A file that "
+                                     "changed since keeps its settings but is fitted anew. Kept on this "
+                                     "computer for up to a year (at most 1000 files)."),
+                                  this);
+    memoryHelp->setWordWrap(true);
+    memoryHelp->setForegroundRole(QPalette::PlaceholderText);
+    memoryHelp->setContentsMargins(20, 0, 0, 0);
+    auto* memoryCount = new QLabel(this);
+    const auto showCount = [memoryCount](std::size_t n) {
+        memoryCount->setText(tr("%n file(s) remembered", nullptr, static_cast<int>(n)));
+    };
+    showCount(rememberedFiles);
+    auto* forgetAll = new QPushButton(tr("Forget All"), this);
+    forgetAll->setEnabled(rememberedFiles > 0);
+    connect(forgetAll, &QPushButton::clicked, this, [this, forgetAll, showCount] {
+        if (QMessageBox::question(this, tr("Forget All"),
+                                  tr("Forget how every file was shown? This cannot be undone.")) != QMessageBox::Yes)
+            return;
+        emit forgetAllRequested();
+        showCount(0);
+        forgetAll->setEnabled(false);
+    });
+    auto* memoryRow = new QHBoxLayout;
+    memoryRow->addWidget(memoryCount);
+    memoryRow->addStretch(1);
+    memoryRow->addWidget(forgetAll);
+
+    auto* memoryGroup = new QGroupBox(tr("Memory"), this);
+    auto* memoryLayout = new QVBoxLayout(memoryGroup);
+    memoryLayout->addWidget(rememberFiles_);
+    memoryLayout->addWidget(memoryHelp);
+    memoryLayout->addLayout(memoryRow);
+
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -164,6 +206,7 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, QWidget* parent)
     layout->addWidget(canvasGroup);
     layout->addWidget(pyramidGroup);
     layout->addWidget(remoteGroup);
+    layout->addWidget(memoryGroup);
     layout->addStretch(1);
     layout->addWidget(buttons);
     // Wrapped help texts need their height at the dialog's width.
@@ -175,6 +218,7 @@ AppSettings SettingsDialog::settings() const {
     AppSettings s = settings_;
     s.livePanning = livePanning_->isChecked();
     s.remoteApi = remoteApi_->isChecked();
+    s.rememberFiles = rememberFiles_->isChecked();
     s.pyramid = pyramid_->isChecked();
     s.pyramidMemoryMB = pyramidMemory_->value();
     s.colouredTilesMB = colouredTiles_->value();

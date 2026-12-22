@@ -4,6 +4,8 @@
 
 #include <QDialog>
 
+#include <cstddef>
+
 class QCheckBox;
 class QSpinBox;
 class QRadioButton;
@@ -19,6 +21,7 @@ struct AppSettings {
     bool pyramid = true;          ///< zoomed-out views and histograms from the pyramid (ImageView::setPyramidEnabled)
     int pyramidMemoryMB = 512;    ///< computed pyramid tiles, all images (fv::Pyramid::setCacheBudget)
     int colouredTilesMB = 256;    ///< coloured tiles, all layers (ImageLayerItem::setTileCacheBudget)
+    bool rememberFiles = true;    ///< remember how each file was shown, between runs (fv::ViewMemory)
     /// Kept by ImageView (it applies to plugin views too); save() sets it.
     fv::ui::CanvasBackground background;
 
@@ -27,19 +30,26 @@ struct AppSettings {
 };
 
 /// File ▸ Settings… Edits a copy of the settings; the caller applies and
-/// saves them when the dialog is accepted.
+/// saves them when the dialog is accepted. Forget All acts at once (after
+/// asking), not on OK.
 class SettingsDialog : public QDialog {
     Q_OBJECT
 
 public:
-    explicit SettingsDialog(const AppSettings& settings, QWidget* parent = nullptr);
+    /// `rememberedFiles`: how many files the store remembers now.
+    SettingsDialog(const AppSettings& settings, std::size_t rememberedFiles, QWidget* parent = nullptr);
 
     AppSettings settings() const;
+
+signals:
+    /// Forget All was confirmed: empty the store of how files were shown.
+    void forgetAllRequested();
 
 private:
     AppSettings settings_;
     QCheckBox* livePanning_ = nullptr;
     QCheckBox* remoteApi_ = nullptr;
+    QCheckBox* rememberFiles_ = nullptr;
     QCheckBox* pyramid_ = nullptr;
     QSpinBox* pyramidMemory_ = nullptr;
     QSpinBox* colouredTiles_ = nullptr;

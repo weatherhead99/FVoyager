@@ -42,6 +42,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFile>
+#include <filesystem>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
@@ -316,6 +317,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(imageView_, &ui::ImageView::worldChanged, this, &MainWindow::showWorldStatus);
 
     settings_ = AppSettings::load();
+    viewMemory_.emplace(fv::ViewMemory::defaultDirectory());
+    QTimer::singleShot(0, this, [this] { viewMemory_->prune(); });
     applySettings();
     setupDocks();
     createMenus();
@@ -392,6 +395,7 @@ void MainWindow::resetPanelLayout() {
 }
 
 MainWindow::~MainWindow() {
+    saveFileMemory();   // while the view is still there to record
     // Before the widgets plugins added go away.
     if (pluginManager_) pluginManager_->shutdown();
 }
@@ -687,6 +691,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
             forgetFileRecords();
             imageView_->forgetOrientation();   // flips belong to what was shown before
             file_ = std::move(file);
+            loadFileMemory(path);
             showingFile_ = true;
             fileView_ = {};
             filePythonName_.clear();
@@ -710,8 +715,10 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 leaving_.reset();
                 forgetFileRecords();
                 auto previousFile = std::move(file_);
+                const QString previousPath = filePath_;
                 const int previousHdu = displayedHdu_;
                 file_ = std::move(file);
+                const bool changed = loadFileMemory(path);
                 displayedHdu_ = hdu;
                 const bool wasShowingFile = showingFile_;
                 showingFile_ = true;   // showMosaic() acts on the shown file
@@ -727,9 +734,17 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                     selectedHdu_ = hdu;
                     if (pluginHost_) pluginHost_->notifyFileChanged();
                     lastDirectory_ = QFileInfo(path).absolutePath();
+                    if (changed)
+                        statusBar()->showMessage(tr("%1 changed since it was last shown: its view and levels "
+                                                    "were not restored")
+                                                     .arg(name),
+                                                 10000);
                     return true;
                 }
+                forgetFileRecords(/*save=*/false);   // the new file's, as read
                 file_ = std::move(previousFile);   // keep showing what was there
+                if (file_) loadFileMemory(previousPath);   // its records, as saved when it was left
+                else filePath_.clear();
                 displayedHdu_ = previousHdu;
                 showingFile_ = wasShowingFile;
                 updateModeActions();
@@ -743,6 +758,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         forgetFileRecords();
         imageView_->forgetOrientation();   // flips belong to what was shown before
         file_ = std::move(file);
+        const bool changed = loadFileMemory(path);
         showingFile_ = true;
         fileView_ = {};
         filePythonName_.clear();
@@ -766,10 +782,13 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         const QString title = QString::fromStdString(document->displayName());
         setWindowTitle(tr("%1 — FVoyager").arg(title));
         statusBar()->showMessage(tr("Opened %1  (%2 x %3, %4 plane(s))")
-                                     .arg(title)
-                                     .arg(document->width())
-                                     .arg(document->height())
-                                     .arg(document->planeCount()),
+                                         .arg(title)
+                                         .arg(document->width())
+                                         .arg(document->height())
+                                         .arg(document->planeCount()) +
+                                     (changed ? tr(" — changed since it was last shown: its view and levels "
+                                                   "were not restored")
+                                              : QString()),
                                  10000);
         enterShown(hduKey(hdu), /*allowKeep=*/false);
         lastDirectory_ = QFileInfo(path).absolutePath();
@@ -1068,7 +1087,8 @@ void MainWindow::editWorld() {
 }
 
 void MainWindow::showSettings() {
-    SettingsDialog dialog(settings_, this);
+    SettingsDialog dialog(settings_, viewMemory_ ? viewMemory_->size() : 0, this);
+    connect(&dialog, &SettingsDialog::forgetAllRequested, this, &MainWindow::forgetAllFileMemory);
     if (dialog.exec() != QDialog::Accepted) return;
     settings_ = dialog.settings();
     settings_.save();
@@ -1202,6 +1222,8 @@ void MainWindow::closeFile() {
         leaving_.reset();
     }
     file_.reset();
+    filePath_.clear();
+    filePluginMemory_.clear();
     displayedHdu_ = -1;
     selectedHdu_ = -1;
     if (pluginHost_) pluginHost_->notifyFileChanged();
@@ -1286,6 +1308,7 @@ void MainWindow::leaveShown() {
         record.settings = {};
     }
     records_[key] = std::move(record);
+    if (key.startsWith(QLatin1String("file:"))) saveFileMemory();
 }
 
 fv::ViewRecord MainWindow::recordFor(const QString& key) const {
@@ -1359,12 +1382,57 @@ void MainWindow::applyRecord(const fv::ViewRecord& record) {
     updateModeActions();
 }
 
-void MainWindow::forgetFileRecords() {
+void MainWindow::forgetFileRecords(bool save) {
+    if (save) saveFileMemory();
     std::erase_if(records_, [](const auto& entry) { return entry.first.startsWith(QLatin1String("file:")); });
     fileKey_.clear();
     fileSettingsState_ = {};
     if (previousKey_.startsWith(QLatin1String("file:"))) previousKey_.clear();
     if (leftKey_.startsWith(QLatin1String("file:"))) leftKey_.clear();
+}
+
+namespace {
+std::filesystem::path fsPath(const QString& path) {
+#ifdef _WIN32
+    return std::filesystem::path(path.toStdWString());
+#else
+    return std::filesystem::path(QFile::encodeName(path).toStdString());
+#endif
+}
+} // namespace
+
+bool MainWindow::loadFileMemory(const QString& path) {
+    filePath_ = path;
+    filePluginMemory_.clear();
+    if (!settings_.rememberFiles || !viewMemory_) return false;
+    std::optional<fv::ViewMemory::Loaded> loaded = viewMemory_->load(fsPath(path));
+    if (!loaded) return false;
+    for (auto& [key, record] : loaded->memory.entries)
+        records_[QStringLiteral("file:") + QString::fromStdString(key)] = std::move(record);
+    filePluginMemory_ = std::move(loaded->memory.plugins);
+    return loaded->changed;
+}
+
+void MainWindow::saveFileMemory() {
+    if (!file_ || filePath_.isEmpty() || !settings_.rememberFiles || !viewMemory_) return;
+    fv::FileMemory memory;
+    memory.path = fsPath(filePath_);
+    for (const auto& [key, record] : records_)
+        if (key.startsWith(QLatin1String("file:"))) memory.entries[key.mid(5).toStdString()] = record;
+    if (shownKey_.startsWith(QLatin1String("file:")) && !imageView_->frame().empty())
+        memory.entries[shownKey_.mid(5).toStdString()] = captureRecord();
+    memory.plugins = filePluginMemory_;
+    if (!viewMemory_->save(std::move(memory)))
+        qWarning("Could not remember how %s was shown (in %s)", qPrintable(filePath_),
+                 qPrintable(QFile::decodeName(QByteArray::fromStdString(viewMemory_->directory().string()))));
+}
+
+void MainWindow::forgetAllFileMemory() {
+    if (viewMemory_) viewMemory_->forgetAll();
+    // This run's records of the open file go too; what is on screen is
+    // remembered again once the window moves on.
+    std::erase_if(records_, [](const auto& entry) { return entry.first.startsWith(QLatin1String("file:")); });
+    filePluginMemory_.clear();
 }
 
 remote::FrameSettingsState MainWindow::windowSettingsState(const std::string& target) const {

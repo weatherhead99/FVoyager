@@ -5,11 +5,13 @@
 #include "fv/core/Frame.h"
 #include "fv/core/Render.h"
 #include "fv/core/Trim.h"
+#include "fv/core/ViewMemory.h"
 #include "fv/core/ViewRecord.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/core/remote/RemoteApi.h"
 
 #include <QByteArray>
+#include <QJsonObject>
 #include <QMainWindow>
 #include <QPointer>
 #include <QRectF>
@@ -224,8 +226,20 @@ private:
     fv::ViewRecord recordFor(const QString& key) const;
     /// Shows what is on screen as `record` has it; unset parts stay.
     void applyRecord(const fv::ViewRecord& record);
-    /// Forgets the records of the open file's entries (another file).
-    void forgetFileRecords();
+    /// Forgets the records of the open file's entries (another file),
+    /// remembering them between runs first when `save`.
+    void forgetFileRecords(bool save = true);
+    // Memory between runs (docs/DESIGN.md §5, "Settings and memory between
+    // runs"): the open file's records, read when it opens and written as the
+    // window moves on, the file closes or the window goes.
+    /// Takes `path` as the open file's and reads what is remembered of it
+    /// into records_. Returns true if the file changed since (its view,
+    /// plane and levels were not kept).
+    bool loadFileMemory(const QString& path);
+    /// Writes the open file's records (and what is on screen of it).
+    void saveFileMemory();
+    /// Settings ▸ Forget All: empties the store and this run's file records.
+    void forgetAllFileMemory();
     /// Trims, turns and world settings of what is on screen.
     remote::FrameSettings shownFrameSettings() const;
     /// The window's settings for clients: the file (`target` "") or the
@@ -349,6 +363,9 @@ private:
     remote::FrameSettingsState fileSettingsState_;
 
     std::map<QString, fv::ViewRecord> records_;   // by key (see hduKey)
+    std::optional<fv::ViewMemory> viewMemory_;    // set up in the constructor
+    QString filePath_;                            // the open file's, for viewMemory_
+    std::map<std::string, QJsonObject> filePluginMemory_;   // plugins' values for the open file, kept as read
     QString shownKey_;            // what the window shows; empty: nothing to record
     QString leftKey_;             // what leaveShown() last left, until enterShown()
     QString previousKey_;         // shown before the current one (Swap with Previous)
