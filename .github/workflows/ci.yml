@@ -22,7 +22,7 @@ jobs:
           zypper --non-interactive install --no-recommends \
             git tar gzip cmake ninja gcc-c++ pkg-config \
             qt6-base-devel qwt6-qt6-devel \
-            cfitsio-devel hdf5-devel wcslib-devel \
+            cfitsio-devel libcurl-devel hdf5-devel wcslib-devel \
             zeromq-devel cppzmq-devel \
             protobuf-devel python3-devel
 
@@ -41,6 +41,8 @@ jobs:
         run: cmake --build --preset linux-release
 
       - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen   # no display in the container
         run: ctest --preset linux-release
 
   windows:
@@ -71,9 +73,11 @@ jobs:
           restore-keys: conan-${{ runner.os }}-
 
       # The first run builds Qt from source and takes a long time; later runs
-      # hit the cache.
+      # hit the cache. -s:a: C++20 in the build context too, where Qt is also
+      # built (for its tools, such as moc); `conan profile detect` gives MSVC C++14,
+      # which Qt refuses.
       - name: Install dependencies
-        run: conan install . --build=missing -s build_type=Release -s compiler.cppstd=20
+        run: conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
 
       - name: Configure
         run: cmake --preset conan-default

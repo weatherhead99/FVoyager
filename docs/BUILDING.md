@@ -15,7 +15,7 @@ source explicitly).
 openSUSE Tumbleweed:
 
 ```bash
-sudo zypper install cmake ninja gcc-c++ pkg-config qt6-base-devel qwt6-qt6-devel cfitsio-devel hdf5-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
+sudo zypper install cmake ninja gcc-c++ pkg-config qt6-base-devel qwt6-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
 ```
 
 Configure, build, test:
@@ -119,8 +119,12 @@ conan profile detect
 ```
 
 ```bash
-conan install . --build=missing -s build_type=Release -s compiler.cppstd=20
+conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
 ```
+
+`-s:a` sets C++20 and Release for Conan's build context as well as the host:
+Qt is built there too (for its tools, such as moc), and the profile `conan
+profile detect` makes for MSVC says C++14, which Qt refuses.
 
 ```bash
 cmake --preset conan-default

@@ -13,11 +13,13 @@ ARG BASE_IMAGE=registry.opensuse.org/opensuse/tumbleweed:latest
 FROM ${BASE_IMAGE} AS build
 
 # git/tar/gzip: CMake FetchContent (DIPlib, pybind11, cppzmq if not packaged).
+# libcurl-devel: openSUSE's cfitsio links libcurl, and its CMake/pkg-config
+# files name libcurl.so, which only the -devel package installs.
 RUN zypper --non-interactive refresh \
  && zypper --non-interactive install --no-recommends \
       git tar gzip cmake ninja gcc-c++ pkg-config \
       qt6-base-devel qwt6-qt6-devel \
-      cfitsio-devel hdf5-devel wcslib-devel \
+      cfitsio-devel libcurl-devel hdf5-devel wcslib-devel \
       zeromq-devel cppzmq-devel \
       protobuf-devel python3-devel python3-pip \
  && zypper clean --all

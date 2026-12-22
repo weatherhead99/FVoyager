@@ -5,7 +5,7 @@ On Linux, prefer distro packages and configure with the linux-* CMake presets;
 this recipe is not needed there.
 
     conan profile detect
-    conan install . --build=missing -s build_type=Release -s compiler.cppstd=20
+    conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
     cmake --preset conan-default
     cmake --build --preset conan-release
 
