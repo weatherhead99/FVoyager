@@ -1114,6 +1114,17 @@ class Viewer:
         Files are read-only: data(), layers() and regions()."""
         return Target(self, name)
 
+    def colormaps(self, own: bool = False) -> List[str]:
+        """The colour map names set_display(colormap=...) takes: the presets,
+        then your own (from the colour map folder of the computer the viewer
+        or server runs on); with own=True, only your own. Each also works
+        with "_r", reversed."""
+        request = pb.Request()
+        request.list_color_maps.SetInParent()
+        reply, _ = self._call(request)
+        maps = reply.color_maps
+        return list(maps.own) if own else list(maps.presets) + list(maps.own)
+
     # --- files on a server's disk (fvoyager-server --root) ----------------------
 
     def list_files(self, path: Union[str, Path] = "") -> FileList:
@@ -1515,8 +1526,9 @@ class Target:
     ) -> None:
         """levels=(low, high) or auto_levels="percentile"/"minmax";
         stretch: linear, sqrt, log, asinh; colormap: a preset name (grey,
-        viridis, inferno, magma, plasma, thermal, flame, bipolar), with "_r"
-        to reverse it ("grey_r": brighter values darker)."""
+        viridis, inferno, magma, plasma, thermal, flame, bipolar) or one of
+        your own (Viewer.colormaps() lists them), with "_r" to reverse it
+        ("grey_r": brighter values darker)."""
         request = pb.Request()
         s = request.set_display
         s.target = self.name

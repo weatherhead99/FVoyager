@@ -9,6 +9,8 @@
 #include "fv/core/remote/RemoteServer.h"
 #include "fv/core/remote/RemoteTileSource.h"
 #include "fv/core/remote/TargetStore.h"
+#include "fv/core/ColorMapFile.h"
+#include "fv/core/ColorMapLibrary.h"
 #include "fv/core/Wcs.h"
 
 #include <hdf5.h>
@@ -1220,6 +1222,31 @@ void testFrameSettings() {
     FV_CHECK(store.frameSettings("ccd").worldDescription.rfind("window:", 0) != 0);
 }
 
+void testColorMapsOverServer() {
+    const fs::path dir = tempDir("colormaps");
+    fs::create_directories(dir / "maps");
+    writeColorMap(ColorMap({{0.0, Rgba{255, 255, 200, 255}}, {1.0, Rgba{25, 25, 0, 255}}}, "lajolla"),
+                  dir / "maps" / "lajolla.json");
+    TargetStore store;
+    ServerOptions options;
+    options.runtimeDir = dir;
+    RemoteServer server(store, {}, options);
+    RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
+
+    ColorMapNames names = client.colorMaps();
+    FV_CHECK(names.presets == ColorMap::presetNames());
+    FV_CHECK(names.own.empty());
+    client.show({"img", {layer("", ramp(4, 3))}, ""});
+    FV_CHECK(errorCode([&] { client.setDisplay(DisplayCommand{.target = "img", .colormap = "lajolla"}); }) ==
+             RemoteError::Code::BadRequest);
+
+    ColorMapLibrary::setShared(std::make_shared<ColorMapLibrary>(dir / "maps"));
+    names = client.colorMaps();
+    FV_CHECK(names.own == std::vector<std::string>{"lajolla"});
+    client.setDisplay(DisplayCommand{.target = "img", .colormap = "lajolla_r"});   // own maps by name, reversed too
+    ColorMapLibrary::setShared(nullptr);
+}
+
 void testFrameSettingsOverServer() {
     const fs::path dir = tempDir("settings");
     TargetStore store;
@@ -1868,6 +1895,7 @@ int main() {
     fv::test::run("planes and view", testPlanesAndView);
     fv::test::run("frame settings", testFrameSettings);
     fv::test::run("frame settings over the server", testFrameSettingsOverServer);
+    fv::test::run("colour maps over the server", testColorMapsOverServer);
     fv::test::run("server", testServer);
     fv::test::run("server latest wins", testServerLatestWins);
     fv::test::run("server refuses non-local bind", testServerRefusesNonLocal);

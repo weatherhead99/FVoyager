@@ -127,6 +127,16 @@ def test_update_in_place(viewer):
     assert len([x for x in viewer.targets() if x.name == "dark"]) == 1
 
 
+def test_colormaps(viewer):
+    names = viewer.colormaps()
+    assert names[:3] == ["grey", "viridis", "inferno"] and "bipolar" in names
+    assert viewer.colormaps(own=True) == []   # the test server has no colour map folder
+    t = viewer.show(np.zeros((5, 5)), "cm")
+    for name in names:
+        t.set_display(colormap=name)
+        t.set_display(colormap=name + "_r")
+
+
 def test_display_errors(viewer):
     t = viewer.show(np.zeros((5, 5)), "d")
     t.set_display(levels=(1, 2), stretch="asinh", colormap="viridis")

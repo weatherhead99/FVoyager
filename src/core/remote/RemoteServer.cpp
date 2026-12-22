@@ -1,6 +1,7 @@
 #include "fv/core/remote/RemoteServer.h"
 
 #include "ProtoConvert.h"
+#include "fv/core/ColorMapLibrary.h"
 #include "fv/core/TileSource.h"
 
 #include <zmq.hpp>
@@ -409,6 +410,17 @@ void RemoteServer::Impl::handleCommand() {
             h->set_protocol_version(kProtocolVersion);
             h->set_server(info.server);
             h->set_viewer_name(info.name);
+            sendNow(makeReply(env, reply));
+            break;
+        }
+        case fvpb::Request::kListColorMaps: {
+            // Answered here: the library is the process's, and safe to read from this thread.
+            fvpb::Reply reply;
+            reply.set_id(id);
+            fvpb::ColorMapList* list = reply.mutable_color_maps();
+            const auto library = ColorMapLibrary::shared();
+            for (const std::string& name : ColorMap::presetNames()) list->add_presets(name);
+            for (const std::string& name : library->ownNames()) list->add_own(name);
             sendNow(makeReply(env, reply));
             break;
         }

@@ -81,7 +81,7 @@ struct DisplayCommand {
     std::optional<double> high;
     std::string autoLevels;      ///< "", "percentile", "minmax"
     std::string stretch;         ///< "" or a stretchName()
-    std::string colormap;        ///< "" or a ColorMap preset name
+    std::string colormap;        ///< "" or a colour map's name (namedColorMap)
 };
 
 struct RegionsCommand {
@@ -218,6 +218,13 @@ struct HduListing {
     std::string path;                        ///< resolved
     std::vector<io::ImageFileEntry> hdus;
     std::vector<int> mosaic;                 ///< what openFile without an hdu places as one frame (< 2: none)
+};
+
+/// The colour map names `colormap` takes on a host (list_color_maps); each
+/// also with "_r", reversed.
+struct ColorMapNames {
+    std::vector<std::string> presets;   ///< built in
+    std::vector<std::string> own;       ///< the host's colour map folder's, sorted
 };
 
 /// A viewer's state of a target's layers, sent with each analysis so the

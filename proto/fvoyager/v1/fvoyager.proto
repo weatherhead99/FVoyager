@@ -509,6 +509,15 @@ message HduList {
   repeated int32 mosaic = 3;    // the entries open_file without hdu places as one frame (< 2: none)
 }
 
+// The colour maps `colormap` takes (SetDisplayRequest, Display): the
+// presets and the colour map folder's own on the host that answers.
+message ListColorMapsRequest {}
+
+message ColorMapList {
+  repeated string presets = 1;  // built in; each also as "<name>_r", reversed
+  repeated string own = 2;      // the colour map folder's, sorted; also "<name>_r"
+}
+
 message Request {
   string key = 1;               // auth key from the connection file
   uint64 id = 2;                // echoed in the reply
@@ -539,6 +548,7 @@ message Request {
     ListHdusRequest list_hdus = 33;          // reply: hdus
     GetFrameSettingsRequest get_frame_settings = 34;   // reply: frame_settings
     SetFrameSettingsRequest set_frame_settings = 35;   // reply: frame_settings (after the change)
+    ListColorMapsRequest list_color_maps = 36;          // reply: color_maps
   }
 }
 
@@ -626,6 +636,7 @@ message Reply {
     FileList files = 24;
     HduList hdus = 25;
     FrameSettingsReply frame_settings = 26;
+    ColorMapList color_maps = 27;
   }
 }
 

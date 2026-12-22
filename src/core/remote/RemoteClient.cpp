@@ -321,6 +321,17 @@ HduListing RemoteClient::listHdus(const std::string& path) {
     return fromPb(impl_->call(req).hdus());
 }
 
+ColorMapNames RemoteClient::colorMaps() {
+    fvpb::Request req;
+    req.mutable_list_color_maps();
+    const fvpb::Reply r = impl_->call(req);
+    if (!r.has_color_maps()) throw RemoteError(RemoteError::Code::Internal, "list_color_maps: no colour maps in reply");
+    ColorMapNames names;
+    names.presets.assign(r.color_maps().presets().begin(), r.color_maps().presets().end());
+    names.own.assign(r.color_maps().own().begin(), r.color_maps().own().end());
+    return names;
+}
+
 PluginResult RemoteClient::callPlugin(const std::string& plugin, const std::string& method,
                                       const std::string& paramsJson) {
     fvpb::Request req;

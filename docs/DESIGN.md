@@ -492,7 +492,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
-### Colour maps: loading, saving and your own (steps 1–2 written)
+### Colour maps: loading, saving and your own (written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,
 magma, plasma, thermal, flame, bipolar, each also reversed as `_r`),
 picked from the gradient bar's right-click menu and editable there by
@@ -542,7 +542,8 @@ one, so nothing is lost and ParaView can open what FVoyager saves. The
 same format is the native one for the library below.
 
 **One's own maps** (`fv::ColorMapLibrary` in fvcore): the presets plus the
-maps in a folder, `AppDataLocation/colormaps/` (`*.json`), read at
+maps in a folder, `AppDataLocation/colormaps/` (`*.json`; as written, any
+format the readers know), read at
 start-up and again when the folder changes (QFileSystemWatcher in the
 app). A map's name is its file's `Name`; a name that is a preset's, or
 another map's, gets the file name instead, and presets always win. Every
@@ -598,8 +599,10 @@ As written (step 1):
 
 As written (step 2):
 - `fv::ColorMapLibrary` (`ColorMapLibrary.h`; tested in
-  `core.colormap_file`): the presets plus the folder's `*.json` maps, read
-  in file-name order when made (a missing folder is an empty one).
+  `core.colormap_file`): the presets plus the folder's maps (files with
+  an extension the readers know: `.json`, `.sao`, `.lut`, `.cpt`, `.txt`,
+  `.csv`, `.tsv`, `.dat`; others are left alone), read in file-name
+  order when made (a missing folder is an empty one).
   `find(name)` (presets first, `<name>_r` reversed), `names()`,
   `ownNames()`, `fileOf()`, `save(map, name)` (replaces a map of that
   name in its file; a new one gets a file named after it, `-2`, `-3`…
@@ -620,6 +623,32 @@ As written (step 2):
 - Per-file memory is unchanged: a preset is kept by name, any other map,
   own maps included, by its name and stops, so a remembered file keeps its
   colours when the folder's map is edited or removed.
+
+As written (step 3):
+- The gradient bar's right-click menu: *Reverse*, the presets, a *My
+  Colour Maps* submenu (swatches; *Open Colour Map Folder* at its foot),
+  then *Load Colour Map…*, *Save to My Colour Maps…* and *Export Colour
+  Map…* (the design's *Save* split in two: into the folder by name, or
+  to a file chosen). The map shown is checked. Every gradient bar has it,
+  plugin panels' included.
+- Load applies the map, then asks whether to keep it; keeping, and Save,
+  ask for a name (a preset's or one ending in `_r` is refused, an own
+  map's is replaced after asking) and save through a copy of the shared
+  library, which then replaces it. The map shown takes the saved name.
+  The last folder used is `colormaps/lastDirectory` in QSettings.
+- The viewer creates the folder at start-up and watches it and each file
+  in it (QFileSystemWatcher, gathered for 300 ms), reading the
+  library again on any change; files it cannot take in are logged.
+
+As written (step 4):
+- `list_color_maps` (proto `ListColorMapsRequest` → `ColorMapList`:
+  `presets`, `own`) is answered by `RemoteServer` itself from
+  `ColorMapLibrary::shared()`, not through `RemoteApi`, like `hello`; on
+  a server it lists that host's folder. `RemoteClient::colorMaps()`
+  returns `ColorMapNames`; tested in `test_remote` ("colour maps over the
+  server").
+- Python: `Viewer.colormaps(own=False)` (presets, then one's own; `own=True`:
+  only one's own); `set_display`'s docstring names them.
 
 ### Keep View
 View ▸ Keep View carries the window's view, plane, levels, stretch and
@@ -1967,10 +1996,8 @@ layout descriptions and instrument plugins (milestone 6).
 - Settings and memory between runs (§5; how each file entry was shown,
   plugin settings and per-file plugin memory are written): the window
   layout.
-- Colour maps: reading ds9, plain-table, ImageJ, GMT and ParaView files,
-  saving as ParaView JSON, and a folder of one's own maps usable by name
-  (designed in §5, Colour maps; reading, saving and the library written,
-  the gradient bar's menu next).
+- Colour maps (§5): ParaView XML files are not read yet (export JSON from
+  ParaView instead).
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
