@@ -729,12 +729,22 @@ QString ImageView::remoteValue(std::size_t layer, long long x, long long y) cons
     const auto ly = static_cast<std::size_t>(y - tiled.y0);
     constexpr std::size_t n = fv::TileSource::kTileSize;
     std::shared_ptr<const void> keep;
-    const fv::PlaneView tile = pyramids_[layer].source->readyTile({0, lx / n, ly / n}, keep);
-    // Full-resolution values come with level-0 tiles (zoomed in); a value
-    // read from a coarser level would be a block mean, so none is shown.
-    if (!tile.valid()) return tr("… (zoom in for values)");
-    const auto value = fv::sampleAt(tile, lx % n, ly % n);
-    return value ? QString::number(*value, 'g', 7) : tr("no data");
+    const fv::TileSource& source = *pyramids_[layer].source;
+    // Full-resolution values come with level-0 tiles (zoomed in). Until then
+    // the finest level at hand gives the mean of the block the pixel is in
+    // (no request per mouse move), marked as such.
+    for (std::size_t level = 0; level < source.levelCount(); ++level) {
+        const std::size_t px = lx >> level, py = ly >> level;
+        const fv::PlaneView tile = source.readyTile({level, px / n, py / n}, keep);
+        if (!tile.valid()) continue;
+        const auto value = fv::sampleAt(tile, px % n, py % n);
+        if (!value) return tr("no data");
+        const QString number = QString::number(*value, 'g', 7);
+        if (level == 0) return number;
+        const int block = 1 << level;
+        return tr("≈%1 (mean of %2×%2 pixels; zoom in for the pixel's own)").arg(number).arg(block);
+    }
+    return tr("… (zoom in for values)");
 }
 
 } // namespace fv::ui

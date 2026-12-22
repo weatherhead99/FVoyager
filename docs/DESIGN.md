@@ -1159,10 +1159,12 @@ from.
   - Whatever needs all the data is computed on the server: histograms
     (`get_histogram`), ROI and area statistics (`get_area_stats`, which
     takes the viewer's layer visibility and crops; `get_roi_stats` for
-    ROIs stored on the server), cut-line profiles (`get_profile`), and,
-    planned, full-resolution pixel values for the cursor readout when the
-    level-0 tile is not cached (`get_pixel`, throttled; until then the
-    readout asks the user to zoom in). Plugins that need full-resolution
+    ROIs stored on the server), and cut-line profiles (`get_profile`).
+    The cursor readout asks nothing of the server: zoomed in, it reads the
+    cached level-0 tile; zoomed out, it shows the mean of the pixel's block
+    from the finest level at hand, marked "≈… (mean of N×N pixels)". A
+    `get_pixel` request per mouse move was planned and dropped: zooming in
+    gives the pixel's own value, and the readout would lag by a round trip. Plugins that need full-resolution
     pixels (FFT, Table, Overscan) pull a capped cut-out of what they use
     (`get_raster`, at most 8 M pixels); running them on the server waits
     for the processing graph.
@@ -1295,8 +1297,8 @@ layout descriptions and instrument plugins (milestone 6).
    `fvoyager-server` on the host where the data is holds targets shown by
    scripts there and opens files from its disk; the viewer connects over an
    SSH tunnel (command and events ports) and pulls pyramid tiles for what
-   is on screen, with histograms, statistics, profiles and pixel values
-   computed on the server. Brings the core of milestone 7's tile pyramid
+   is on screen, with histograms, statistics and profiles computed on the
+   server. Brings the core of milestone 7's tile pyramid
    forward. Target: a full-resolution ZTF or DEIMOS file on a cluster,
    browsed interactively from a laptop. *(Mostly written: the pyramid
    with `mean` downsampling, computed in the background; remote tiles and
@@ -1304,8 +1306,7 @@ layout descriptions and instrument plugins (milestone 6).
    histograms, profiles, cut-outs and area statistics on the server;
    `fvoyager-server` serving targets and `--root` files, one HDU at a time
    or as a mosaic; the same from the Python client; reopening a dropped
-   tunnel. Left: `get_pixel`, and trying the target data at full scale on
-   a remote host. See the notes.)*
+   tunnel. Left: trying the target data at full scale on a remote host. See the notes.)*
    *Before milestone 6:* world coordinates (§3): header WCS through
    wcslib, a linear map from a profile or set by hand, shown in the cursor
    readout and on the axes. *(Written in the viewer, with the hand-set
@@ -1672,7 +1673,9 @@ layout descriptions and instrument plugins (milestone 6).
   connection on this computer (no tunnel) is not reopened: a restarted
   local server needs Connect to Server again. Not yet tried against a real
   host.
-- Not done yet: `get_pixel`.
+- The cursor readout over a server's image shows the level-0 value when
+  that tile is cached, else the block mean from the finest cached level,
+  marked as such; no request per mouse move (`get_pixel` was dropped).
 
 ## 12. Open items
 
