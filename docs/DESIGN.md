@@ -18,8 +18,9 @@ in the background, pulling geometry and tiles over the remote API
 and histograms, line profiles, cut-outs (for the FFT) and ROI statistics
 of a server's target are computed on the server, and `fvoyager-server`
 serves targets and the files under its `--root` directories. The viewer's
-SSH tunnel to a server has been tried briefly on a real host; browsing
-files there has not. World coordinates (§3) are written in the viewer:
+SSH tunnel to a server on a real host is in use (since 2026-12-22 for a
+server's targets, their trims, turns and world settings kept in step
+both ways); browsing files there has not been tried. World coordinates (§3) are written in the viewer:
 header WCS through wcslib, a map set by hand (View ▸ World
 Coordinates…), the cursor readout and world axes. Each target and file
 entry keeps its own trims, layer turns and world settings, which Python
@@ -1325,10 +1326,10 @@ layout descriptions and instrument plugins (milestone 6).
    `ImageView` already draws local layers from it; what is left here is
    `FitsFileCache` and loading files in the background.)*
 8. Embedded Python console + PyDIP.
-9. HDF5 loader and dataset browser. *(Loader written, with MATLAB v7.3
-   MAT-files; datasets are listed flat in the HDU list and tables open in
-   the Table plugin. The tree dock and partial reads of large datasets
-   remain.)*
+9. HDF5 loader and dataset browser. *(Mostly written: the loader, with
+   MATLAB v7.3 MAT-files; datasets are listed flat in the HDU list and
+   tables open in the Table plugin. Left: the dataset tree dock and
+   partial reads of large datasets.)*
 10. Plugin SDK; histogram and cut-line plugins. *(Started early, after
    milestone 4: SDK, loader, cut lines and histogram written, then the
    FFT, Table, Overscan, SpaceNavigator, CCD Regions and Archon plugins; see §7. Instrument,
@@ -1702,8 +1703,8 @@ layout descriptions and instrument plugins (milestone 6).
   building one.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; non-rectangular ROIs; ship the Python client on PyPI.
-  The SSH tunnel has been tried briefly against a real host (2026-12-17)
-  and seems to work; it has had no longer use yet.
+  The SSH tunnel to a real host is in use (first tried 2026-12-17; in
+  use for a server's targets and their settings since 2026-12-22).
 - Data-space colour strip beside the data histogram (see §5, pyqtgraph-style
   image view): requested follow-up to the stretched histogram.
 - Bundled Python on Linux: distro builds may prefer the system Python; decide
