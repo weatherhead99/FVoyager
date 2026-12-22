@@ -17,7 +17,6 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPushButton>
-#include <QSettings>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTimer>
@@ -42,7 +41,7 @@ using fv::remote::RemoteError;
 
 constexpr int kViewDelayMs = 300;   // panning emits many view changes
 constexpr int kDataDelayMs = 100;   // coalesce bursts (streams, ROI drags)
-constexpr auto kShowSecondKey = "fft/showSecond";
+const QString kShowSecondKey = QStringLiteral("showSecond");
 
 QString roiName(const QString& source) { return source.startsWith("roi:") ? source.mid(4) : QString(); }
 
@@ -98,7 +97,8 @@ fv::remote::LayerData vectorArray(const std::string& name, const std::vector<dou
 
 } // namespace
 
-Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_(host) {
+Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget* parent)
+    : QWidget(parent), host_(host), store_(std::move(settings)) {
     task_ = new fv::ui::LatestTask(this);
     timer_ = new QTimer(this);
     timer_->setSingleShot(true);
@@ -122,7 +122,8 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     autoUpdate_->setToolTip(tr("Recompute when the data, ROI, view or series change"));
     showSecond_ = new QCheckBox;
     update_ = new QPushButton(tr("Update"));
-    settings_.showSecond = QSettings().value(kShowSecondKey, true).toBool();
+    store_.adoptGroup(QStringLiteral("fft"));   // where it saved before the SDK had settings
+    settings_.showSecond = store_.value(kShowSecondKey, true).toBool();
     for (QPushButton*& b : showButtons_) {
         b = new QPushButton;
         b->setToolTip(tr("Show this part as an image in the main viewer, with its colour bar and levels tools "
@@ -313,7 +314,7 @@ void Panel::setSettings(const Settings& settings) {
     const bool display = formChanged || settings.logMagnitude != settings_.logMagnitude;
     if (formChanged && targetsShown_)   // the other pair of targets replaces these
         for (const QString& name : targetNames()) host_.closeTarget(name);
-    if (settings.showSecond != settings_.showSecond) QSettings().setValue(kShowSecondKey, settings.showSecond);
+    if (settings.showSecond != settings_.showSecond) store_.setValue(kShowSecondKey, settings.showSecond);
     settings_ = settings;
     syncControls();
     if (compute) {
@@ -604,7 +605,7 @@ QJsonObject Panel::resultJson() {
 }
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
-    panel_ = new Panel(host);
+    panel_ = new Panel(host, host.settings(*this));
     QDockWidget* dock = host.addDock(panel_, tr("FFT"), QStringLiteral("fftDock"));
     QAction* action = dock->toggleViewAction();
     action->setText(tr("&FFT"));

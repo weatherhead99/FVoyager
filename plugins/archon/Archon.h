@@ -14,6 +14,9 @@
 
 #include "fv/core/ImageDocument.h"
 #include "fv/ui/plugin/Plugin.h"
+#include "fv/ui/plugin/PluginSettings.h"
+
+#include <QSet>
 
 #include <QJsonObject>
 #include <QObject>
@@ -41,7 +44,9 @@ class Panel : public QWidget {
     Q_OBJECT
 
 public:
-    explicit Panel(fv::ui::PluginHost& host, QWidget* parent = nullptr);
+    /// `settings` and `memory`: the plugin's (PluginHost::settings, memory).
+    Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::PluginMemory memory,
+          QWidget* parent = nullptr);
 
     /// Reads an .acf file; throws std::runtime_error (unreadable) or
     /// std::invalid_argument (not a usable configuration). Nothing changes
@@ -68,8 +73,18 @@ private:
     void updateControls();
     void save() const;
     void load();
+    /// The configuration and options of the last split, as remembered per
+    /// frame in the file's memory: {"splits": {"<entry>": splitJson()}}.
+    QJsonObject splitJson() const;
+    /// When an entry of a file is first shown after the file opened: splits
+    /// it again if it was split before (and autoSplit_).
+    void recall();
 
     fv::ui::PluginHost& host_;
+    fv::ui::PluginSettings store_;   // preferences, QSettings plugins/<id>/
+    fv::ui::PluginMemory memory_;    // per file: the splits of its frames
+    QSet<QString> recalled_;         // entries of the open file already looked at by recall()
+    bool autoSplit_ = true;          ///< split a frame again when it was split before
     QString configText_;
     QString origin_;
     std::optional<ArchonConfig> config_;
@@ -91,6 +106,7 @@ private:
     QCheckBox* archonOrientationBox_ = nullptr;
     QCheckBox* hdrBox_ = nullptr;
     QCheckBox* regionsBox_ = nullptr;
+    QCheckBox* autoSplitBox_ = nullptr;
     QPushButton* splitButton_ = nullptr;
     QLabel* info_ = nullptr;
 };

@@ -8,6 +8,7 @@
 #include "fv/core/Fourier.h"
 #include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
+#include "fv/ui/plugin/PluginSettings.h"
 
 #include <QJsonObject>
 #include <QObject>
@@ -42,7 +43,7 @@ struct Settings {
     bool subtractMean = true;
     bool logMagnitude = true;   ///< log axis for the 1-D magnitude plot
     bool autoUpdate = true;
-    bool showSecond = true;     ///< show the phase / imaginary part in the panel (saved in QSettings)
+    bool showSecond = true;     ///< show the phase / imaginary part in the panel (saved in the plugin's settings)
 };
 
 struct Result {
@@ -65,7 +66,8 @@ class Panel : public QWidget {
     Q_OBJECT
 
 public:
-    explicit Panel(fv::ui::PluginHost& host, QWidget* parent = nullptr);
+    /// `settings`: the plugin's (PluginHost::settings).
+    Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget* parent = nullptr);
 
     /// Applies settings given as JSON (remote API); throws RemoteError.
     void applyJson(const QJsonObject& params);
@@ -98,6 +100,7 @@ private:
     void updateTargets(bool formChanged);
 
     fv::ui::PluginHost& host_;
+    fv::ui::PluginSettings store_;   // preferences, QSettings plugins/<id>/
     Settings settings_;
     Result result_;
     bool dirty_ = true;

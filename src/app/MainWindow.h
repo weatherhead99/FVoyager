@@ -238,6 +238,9 @@ private:
     bool loadFileMemory(const QString& path);
     /// Writes the open file's records (and what is on screen of it).
     void saveFileMemory();
+    /// The file entry key ("hdu:2", "mosaic") of what is shown: the entry,
+    /// or the one a plugin's target was made from; empty if neither.
+    QString shownMemoryBase() const;
     /// Settings ▸ Forget All: empties the store and this run's file records.
     void forgetAllFileMemory();
     /// Trims, turns and world settings of what is on screen.
@@ -365,7 +368,9 @@ private:
     std::map<QString, fv::ViewRecord> records_;   // by key (see hduKey)
     std::optional<fv::ViewMemory> viewMemory_;    // set up in the constructor
     QString filePath_;                            // the open file's, for viewMemory_
-    std::map<std::string, QJsonObject> filePluginMemory_;   // plugins' values for the open file, kept as read
+    std::map<std::string, QJsonObject> filePluginMemory_;   // plugins' values for the open file (PluginMemory)
+    bool fileMemoryChanged_ = false;              // the open file changed since its memory was written
+    std::map<std::string, QString> targetMemory_;   // plugin target → the file entry it was made from (TargetMemory)
     QString shownKey_;            // what the window shows; empty: nothing to record
     QString leftKey_;             // what leaveShown() last left, until enterShown()
     QString previousKey_;         // shown before the current one (Swap with Previous)

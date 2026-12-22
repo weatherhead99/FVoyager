@@ -437,6 +437,26 @@ void MainWindow::loadPlugins() {
     backend.hasTarget = [this](const QString& name) { return remote_->store().find(name.toStdString()) != nullptr; };
     backend.file = [this] { return file_.get(); };
     backend.selectedEntry = [this] { return file_ ? selectedHdu_ : -1; };
+    backend.memoryEntry = [this] {
+        if (!settings_.rememberFiles) return QString();
+        const QString base = shownMemoryBase();
+        if (base.isEmpty() || shownKey_.startsWith(QLatin1String("file:"))) return base;
+        return base + QLatin1Char('/') + shownKey_.mid(7);   // a plugin's target made from an entry
+    };
+    backend.setTargetMemory = [this](const QString& target, bool ofShown) {
+        const QString base = ofShown ? shownMemoryBase() : QString();
+        if (base.isEmpty()) targetMemory_.erase(target.toStdString());
+        else targetMemory_[target.toStdString()] = base;
+    };
+    backend.pluginMemory = [this](const QString& id) {
+        const auto it = filePluginMemory_.find(id.toStdString());
+        return it != filePluginMemory_.end() ? it->second : QJsonObject();
+    };
+    backend.setPluginMemory = [this](const QString& id, const QJsonObject& values) {
+        if (values.isEmpty()) filePluginMemory_.erase(id.toStdString());
+        else filePluginMemory_[id.toStdString()] = values;
+    };
+    backend.memoryFileChanged = [this] { return fileMemoryChanged_; };
     pluginHost_ = new ui::PluginHost(imageView_, std::move(backend), this);
     pluginManager_ = std::make_unique<ui::PluginManager>(*pluginHost_);
     pluginManager_->loadAll(ui::PluginManager::defaultSearchPaths());
@@ -1090,9 +1110,11 @@ void MainWindow::showSettings() {
     SettingsDialog dialog(settings_, viewMemory_ ? viewMemory_->size() : 0, this);
     connect(&dialog, &SettingsDialog::forgetAllRequested, this, &MainWindow::forgetAllFileMemory);
     if (dialog.exec() != QDialog::Accepted) return;
+    const bool remembered = settings_.rememberFiles;
     settings_ = dialog.settings();
     settings_.save();
     applySettings();
+    if (pluginHost_ && settings_.rememberFiles != remembered) pluginHost_->notifyShownEntryChanged();
 }
 
 void MainWindow::applySettings() {
@@ -1220,10 +1242,12 @@ void MainWindow::closeFile() {
     if (wasShown) {   // nothing of the file to record or keep
         shownKey_.clear();
         leaving_.reset();
+        if (pluginHost_) pluginHost_->notifyShownEntryChanged();
     }
     file_.reset();
     filePath_.clear();
     filePluginMemory_.clear();
+    fileMemoryChanged_ = false;
     displayedHdu_ = -1;
     selectedHdu_ = -1;
     if (pluginHost_) pluginHost_->notifyFileChanged();
@@ -1343,6 +1367,7 @@ QString MainWindow::enterShown(const QString& key, bool allowKeep) {
     }
     leaving_.reset();
     applyRecord(record);
+    if (pluginHost_) pluginHost_->notifyShownEntryChanged();   // PluginMemory's Entry scope
     // A target's store follows what is shown (unset parts took the window's).
     if (key.startsWith(QLatin1String("target:")))
         remote_->storeTargetSettings(key.mid(7).toStdString(), shownFrameSettings());
@@ -1384,6 +1409,7 @@ void MainWindow::applyRecord(const fv::ViewRecord& record) {
 
 void MainWindow::forgetFileRecords(bool save) {
     if (save) saveFileMemory();
+    targetMemory_.clear();   // plugin targets made from the file's entries
     std::erase_if(records_, [](const auto& entry) { return entry.first.startsWith(QLatin1String("file:")); });
     fileKey_.clear();
     fileSettingsState_ = {};
@@ -1401,15 +1427,26 @@ std::filesystem::path fsPath(const QString& path) {
 }
 } // namespace
 
+QString MainWindow::shownMemoryBase() const {
+    if (!file_ || filePath_.isEmpty()) return {};
+    if (shownKey_.startsWith(QLatin1String("file:"))) return shownKey_.mid(5);
+    if (shownKey_.startsWith(QLatin1String("target:")))
+        if (const auto it = targetMemory_.find(shownKey_.mid(7).toStdString()); it != targetMemory_.end())
+            return it->second;
+    return {};
+}
+
 bool MainWindow::loadFileMemory(const QString& path) {
     filePath_ = path;
     filePluginMemory_.clear();
+    fileMemoryChanged_ = false;
     if (!settings_.rememberFiles || !viewMemory_) return false;
     std::optional<fv::ViewMemory::Loaded> loaded = viewMemory_->load(fsPath(path));
     if (!loaded) return false;
     for (auto& [key, record] : loaded->memory.entries)
         records_[QStringLiteral("file:") + QString::fromStdString(key)] = std::move(record);
     filePluginMemory_ = std::move(loaded->memory.plugins);
+    fileMemoryChanged_ = loaded->changed;
     return loaded->changed;
 }
 
@@ -1433,6 +1470,7 @@ void MainWindow::forgetAllFileMemory() {
     // remembered again once the window moves on.
     std::erase_if(records_, [](const auto& entry) { return entry.first.startsWith(QLatin1String("file:")); });
     filePluginMemory_.clear();
+    if (pluginHost_) pluginHost_->notifyShownEntryChanged();   // plugins drop what they read
 }
 
 remote::FrameSettingsState MainWindow::windowSettingsState(const std::string& target) const {
@@ -2026,6 +2064,7 @@ void MainWindow::updateTargetList() {
     });
     if (previousKey_.startsWith(QLatin1String("target:")) && !remote_->store().find(previousKey_.mid(7).toStdString()))
         previousKey_.clear();
+    std::erase_if(targetMemory_, [this](const auto& entry) { return !remote_->store().find(entry.first); });
     bool hadTargets = false;
     for (int i = 0; i < targetList_->count(); ++i)
         if (!targetList_->item(i)->data(kIsFileRole).toBool()) hadTargets = true;

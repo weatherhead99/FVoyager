@@ -24,8 +24,8 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QSettings>
 #include <QTableWidget>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <cstdint>
@@ -38,7 +38,6 @@ namespace {
 
 using fv::remote::RemoteError;
 
-const char* const kSettingsGroup = "plugins/archon";
 
 const char* frameModeName(FrameMode mode) {
     switch (mode) {
@@ -115,7 +114,8 @@ QString regionsKey(const std::vector<fv::Region>& regions) {
 
 } // namespace
 
-Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_(host) {
+Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::PluginMemory memory, QWidget* parent)
+    : QWidget(parent), host_(host), store_(std::move(settings)), memory_(std::move(memory)) {
     auto* open = new QPushButton(tr("Open .acf…"));
     open->setToolTip(tr("Read the Archon configuration the frame was taken with"));
     auto* paste = new QPushButton(tr("Paste…"));
@@ -153,6 +153,9 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     regionsBox_ = new QCheckBox(tr("Show taps as regions"));
     regionsBox_->setToolTip(tr("Outline every tap: on the split result each layer, on an unsplit frame the\n"
                                "configuration fits each tap's block (Regions dock: \"Show Only\" a tap)"));
+    autoSplitBox_ = new QCheckBox(tr("Split again"));
+    autoSplitBox_->setToolTip(tr("When a file is opened again, split each frame that was split before, with the\n"
+                                 "configuration and options used then (remembered with the file)"));
     splitButton_ = new QPushButton(tr("Split Image"));
     splitButton_->setToolTip(tr("Make the target \"archon\" with one layer per tap from the image shown"));
     info_ = new QLabel;
@@ -168,6 +171,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     options->addWidget(archonOrientationBox_);
     options->addWidget(hdrBox_);
     options->addWidget(regionsBox_);
+    options->addWidget(autoSplitBox_);
     options->addStretch(1);
     options->addWidget(splitButton_);
     auto* layout = new QVBoxLayout(this);
@@ -192,8 +196,48 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
         save();
         updateRegions();
     });
+    connect(autoSplitBox_, &QCheckBox::toggled, this, [this](bool on) {
+        autoSplit_ = on;
+        save();
+    });
     connect(&host_, &fv::ui::PluginHost::dataChanged, this, &Panel::updateRegions);
+    connect(&host_, &fv::ui::PluginHost::fileChanged, this, [this] { recalled_.clear(); });
+    connect(&host_, &fv::ui::PluginHost::shownEntryChanged, this, &Panel::recall);
     updateRegions();
+}
+
+QJsonObject Panel::splitJson() const {
+    return {{"config", configText_},
+            {"origin", origin_},
+            {"readoutOrder", readoutOrder_},
+            {"archonOrientation", archonOrientation_},
+            {"hdr", hdr_}};
+}
+
+void Panel::recall() {
+    const QString entry = memory_.entry();
+    if (!autoSplit_ || entry.isEmpty() || entry.contains(QLatin1Char('/')) || recalled_.contains(entry)) return;
+    recalled_.insert(entry);   // once per file opening: going back to the frame shows the frame
+    const QJsonObject last =
+        memory_.value(QStringLiteral("splits"), fv::ui::PluginMemory::Scope::File).toObject().value(entry).toObject();
+    if (last.isEmpty()) return;
+    // After the window has finished showing the entry: splitting shows another image.
+    QTimer::singleShot(0, this, [this, entry, last] {
+        if (memory_.entry() != entry) return;   // moved on meanwhile
+        try {
+            const QString text = last.value(QStringLiteral("config")).toString();
+            if (text != configText_) setConfigText(text, last.value(QStringLiteral("origin")).toString());
+            readoutOrder_ = last.value(QStringLiteral("readoutOrder")).toBool(readoutOrder_);
+            archonOrientation_ = last.value(QStringLiteral("archonOrientation")).toBool(archonOrientation_);
+            hdr_ = last.value(QStringLiteral("hdr")).toBool(hdr_);
+            save();
+            split();
+            status_ = tr("Split again, as when this frame was last shown. ") + status_;
+        } catch (const std::exception& e) {
+            status_ = tr("Not split again: %1").arg(QString::fromStdString(e.what()));
+        }
+        updateControls();
+    });
 }
 
 void Panel::updateRegions() {
@@ -246,12 +290,11 @@ void Panel::setConfigText(const QString& text, const QString& origin) {
 }
 
 void Panel::chooseFile() {
-    QSettings s;
-    const QString dir = QFileInfo(s.value(QStringLiteral("%1/lastDir").arg(kSettingsGroup)).toString()).absolutePath();
+    const QString dir = QFileInfo(store_.value(QStringLiteral("lastDir")).toString()).absolutePath();
     const QString path = QFileDialog::getOpenFileName(this, tr("Open Archon Configuration"), dir,
                                                       tr("Archon configurations (*.acf);;All files (*)"));
     if (path.isEmpty()) return;
-    s.setValue(QStringLiteral("%1/lastDir").arg(kSettingsGroup), path);
+    store_.setValue(QStringLiteral("lastDir"), path);
     try {
         loadFile(path);
     } catch (const std::exception& e) {
@@ -336,7 +379,15 @@ void Panel::split(bool resetView) {
         m.append({"ARCHSRC", source->displayName(), "the frame the tap was split from"});
         command.layers.push_back(std::move(layer));
     }
-    host_.showTarget(std::move(command));   // throws RemoteError for bad data
+    // The frame's entry of the open file (also while our result is shown), if any.
+    const QString entry = memory_.entry().section(QLatin1Char('/'), 0, 0);
+    // throws RemoteError for bad data; the result's memory goes with the frame's
+    host_.showTarget(std::move(command), fv::ui::PluginHost::TargetMemory::OfShown);
+    if (!entry.isEmpty()) {   // split again when the file is opened again
+        QJsonObject splits = memory_.value(QStringLiteral("splits"), fv::ui::PluginMemory::Scope::File).toObject();
+        splits[entry] = splitJson();
+        memory_.setValue(QStringLiteral("splits"), splits, fv::ui::PluginMemory::Scope::File);
+    }
 
     source_ = source;
     sourcePlane_ = plane;
@@ -378,6 +429,8 @@ void Panel::updateControls() {
         archonOrientationBox_->setChecked(archonOrientation_);
         hdrBox_->setChecked(hdr_);
         regionsBox_->setChecked(regions_);
+        const QSignalBlocker b5(autoSplitBox_);
+        autoSplitBox_->setChecked(autoSplit_);
     }
     hdrBox_->setEnabled(config_ && config_->hdr);
     splitButton_->setEnabled(config_.has_value());
@@ -414,23 +467,23 @@ void Panel::updateControls() {
 }
 
 void Panel::save() const {
-    QSettings s;
-    s.beginGroup(kSettingsGroup);
+    const fv::ui::PluginSettings& s = store_;
     s.setValue("config", configText_);
     s.setValue("origin", origin_);
     s.setValue("readoutOrder", readoutOrder_);
     s.setValue("archonOrientation", archonOrientation_);
     s.setValue("hdr", hdr_);
     s.setValue("regions", regions_);
+    s.setValue("autoSplit", autoSplit_);
 }
 
 void Panel::load() {
-    QSettings s;
-    s.beginGroup(kSettingsGroup);
+    const fv::ui::PluginSettings& s = store_;
     readoutOrder_ = s.value("readoutOrder", false).toBool();
     archonOrientation_ = s.value("archonOrientation", false).toBool();
     hdr_ = s.value("hdr", true).toBool();
     regions_ = s.value("regions", false).toBool();
+    autoSplit_ = s.value("autoSplit", true).toBool();
     const QString text = s.value("config").toString();
     if (text.isEmpty()) return;
     try {
@@ -509,7 +562,7 @@ QJsonObject Panel::stateJson() const {
 }
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
-    panel_ = new Panel(host);
+    panel_ = new Panel(host, host.settings(*this), host.memory(*this));
     QDockWidget* dock = host.addDock(panel_, tr("Archon"), QStringLiteral("archonDock"));
     QAction* action = dock->toggleViewAction();
     action->setText(tr("&Archon Taps"));

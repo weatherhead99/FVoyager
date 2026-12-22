@@ -8,8 +8,10 @@
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QMetaMethod>
+#include <QSettings>
 
 #include <algorithm>
+#include <stdexcept>
 
 #include <utility>
 
@@ -61,8 +63,11 @@ void PluginHost::setPluginRegions(const QString& owner, std::vector<fv::Region> 
     if (backend_.setPluginRegions) backend_.setPluginRegions(owner, std::move(regions));
 }
 
-void PluginHost::showTarget(remote::ShowCommand command) {
+void PluginHost::showTarget(remote::ShowCommand command, TargetMemory memory) {
     if (!backend_.showTarget) throw remote::RemoteError(remote::RemoteError::Code::Unsupported, "targets are not available");
+    // Before it is shown, so plugins reading their memory then find it.
+    if (backend_.setTargetMemory)
+        backend_.setTargetMemory(QString::fromStdString(command.target), memory == TargetMemory::OfShown);
     backend_.showTarget(std::move(command));
 }
 
@@ -144,6 +149,124 @@ remote::PluginResult PluginHost::callRemote(const std::string& plugin, const std
     if (error.error != QJsonParseError::NoError || !doc.isObject())
         throw RemoteError(RemoteError::Code::BadRequest, "parameters must be a JSON object");
     return it->second(doc.object());
+}
+
+// --- kept between runs ------------------------------------------------------------
+
+QString PluginHost::pluginId(const Plugin& plugin) const {
+    const auto it = ids_.find(&plugin);
+    return it != ids_.end() ? it->second : QString();
+}
+
+PluginSettings PluginHost::settings(const Plugin& plugin) const {
+    const QString id = pluginId(plugin);
+    if (id.isEmpty()) throw std::logic_error("PluginHost::settings: a plugin the host does not know");
+    return PluginSettings(id);
+}
+
+PluginMemory PluginHost::memory(const Plugin& plugin) {
+    const QString id = pluginId(plugin);
+    if (id.isEmpty()) throw std::logic_error("PluginHost::memory: a plugin the host does not know");
+    return PluginMemory(*this, id);
+}
+
+PluginSettings::PluginSettings(QString pluginId) : id_(std::move(pluginId)) {}
+
+QVariant PluginSettings::value(const QString& key, const QVariant& defaultValue) const {
+    return QSettings().value(group() + QLatin1Char('/') + key, defaultValue);
+}
+
+void PluginSettings::setValue(const QString& key, const QVariant& value) const {
+    QSettings().setValue(group() + QLatin1Char('/') + key, value);
+}
+
+bool PluginSettings::contains(const QString& key) const { return QSettings().contains(group() + QLatin1Char('/') + key); }
+
+void PluginSettings::remove(const QString& key) const {
+    QSettings().remove(key.isEmpty() ? group() : group() + QLatin1Char('/') + key);
+}
+
+QStringList PluginSettings::keys() const {
+    QSettings s;
+    s.beginGroup(group());
+    return s.allKeys();
+}
+
+bool PluginSettings::adoptGroup(const QString& oldGroup) const {
+    QSettings s;
+    s.beginGroup(oldGroup);
+    const QStringList old = s.allKeys();
+    s.endGroup();
+    if (old.isEmpty()) return false;
+    const bool fresh = keys().isEmpty();
+    if (fresh)
+        for (const QString& key : old) s.setValue(group() + QLatin1Char('/') + key, s.value(oldGroup + QLatin1Char('/') + key));
+    s.remove(oldGroup);
+    return fresh;
+}
+
+namespace {
+const QString kFile = QStringLiteral("file");
+const QString kEntries = QStringLiteral("entries");
+} // namespace
+
+PluginMemory::PluginMemory(PluginHost& host, QString pluginId) : host_(&host), id_(std::move(pluginId)) {}
+
+bool PluginMemory::available() const {
+    const PluginHost::Backend& b = host_->backend_;
+    return b.memoryEntry && b.pluginMemory && b.setPluginMemory && !b.memoryEntry().isEmpty();
+}
+
+QJsonValue PluginMemory::value(const QString& key, Scope scope) const {
+    if (!available()) return QJsonValue(QJsonValue::Undefined);
+    const QJsonObject all = host_->backend_.pluginMemory(id_);
+    const QJsonObject values = scope == Scope::File
+                                   ? all[kFile].toObject()
+                                   : all[kEntries].toObject()[host_->backend_.memoryEntry()].toObject();
+    return values.contains(key) ? values[key] : QJsonValue(QJsonValue::Undefined);
+}
+
+namespace {
+/// Sets (or with an undefined value removes) `key` in `all` at `scope`,
+/// dropping objects left empty.
+void put(QJsonObject& all, PluginMemory::Scope scope, const QString& entry, const QString& key, const QJsonValue& value) {
+    const auto set = [&](QJsonObject& o) {
+        if (value.isUndefined()) o.remove(key);
+        else o[key] = value;
+    };
+    if (scope == PluginMemory::Scope::File) {
+        QJsonObject file = all[kFile].toObject();
+        set(file);
+        if (file.isEmpty()) all.remove(kFile);
+        else all[kFile] = file;
+        return;
+    }
+    QJsonObject entries = all[kEntries].toObject();
+    QJsonObject values = entries[entry].toObject();
+    set(values);
+    if (values.isEmpty()) entries.remove(entry);
+    else entries[entry] = values;
+    if (entries.isEmpty()) all.remove(kEntries);
+    else all[kEntries] = entries;
+}
+} // namespace
+
+void PluginMemory::setValue(const QString& key, const QJsonValue& value, Scope scope) const {
+    if (!available()) return;
+    QJsonObject all = host_->backend_.pluginMemory(id_);
+    put(all, scope, host_->backend_.memoryEntry(), key, value);
+    host_->backend_.setPluginMemory(id_, all);
+}
+
+void PluginMemory::remove(const QString& key, Scope scope) const { setValue(key, QJsonValue(QJsonValue::Undefined), scope); }
+
+QString PluginMemory::entry() const {
+    const PluginHost::Backend& b = host_->backend_;
+    return b.memoryEntry ? b.memoryEntry() : QString();
+}
+
+bool PluginMemory::fileChanged() const {
+    return available() && host_->backend_.memoryFileChanged && host_->backend_.memoryFileChanged();
 }
 
 } // namespace fv::ui

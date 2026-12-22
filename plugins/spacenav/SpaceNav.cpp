@@ -20,7 +20,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
-#include <QSettings>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -49,7 +48,6 @@ using fv::remote::RemoteError;
 constexpr double kFullScale = 350.0;   // spacenavd's typical full deflection (sensitivity 1)
 constexpr int kTickMs = 16;            // ~60 Hz while the cap is deflected
 constexpr int kRetryMs = 2000;
-constexpr auto kGroup = "spacenav/";
 
 // spacenavd protocol v0: every event is eight native ints.
 constexpr int kEventMotion = 0;
@@ -201,7 +199,8 @@ void Connection::readEvents() {
 
 // --- Panel -----------------------------------------------------------------------
 
-Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_(host) {
+Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget* parent)
+    : QWidget(parent), host_(host), store_(std::move(settings)) {
 #ifdef Q_OS_WIN
     source_ = new RawInputSource(host_.window(), this);
 #else
@@ -338,8 +337,8 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
 }
 
 void Panel::load() {
-    QSettings q;
-    const auto get = [&](const char* key, const QVariant& def) { return q.value(QString(kGroup) + key, def); };
+    store_.adoptGroup(QStringLiteral("spacenav"));   // where it saved before the SDK had settings
+    const auto get = [&](const char* key, const QVariant& def) { return store_.value(QString::fromLatin1(key), def); };
     Settings s;
     s.enabled = get("enabled", s.enabled).toBool();
     s.onlyWhenActive = get("onlyWhenActive", s.onlyWhenActive).toBool();
@@ -360,8 +359,7 @@ void Panel::load() {
 }
 
 void Panel::save() const {
-    QSettings q;
-    const auto set = [&](const char* key, const QVariant& v) { q.setValue(QString(kGroup) + key, v); };
+    const auto set = [&](const char* key, const QVariant& v) { store_.setValue(QString::fromLatin1(key), v); };
     const Settings& s = settings_;
     set("enabled", s.enabled);
     set("onlyWhenActive", s.onlyWhenActive);
@@ -601,7 +599,7 @@ void Panel::applyJson(const QJsonObject& p) {
 }
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
-    panel_ = new Panel(host);
+    panel_ = new Panel(host, host.settings(*this));
     QDockWidget* dock = host.addDock(panel_, tr("SpaceNavigator"), QStringLiteral("spacenavDock"));
     QAction* action = dock->toggleViewAction();
     action->setText(tr("Space&Navigator"));

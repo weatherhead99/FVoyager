@@ -22,6 +22,7 @@ add_library(fvui SHARED
   include/fv/ui/plugin/Plugin.h
   include/fv/ui/plugin/PluginHost.h
   include/fv/ui/plugin/PluginManager.h
+  include/fv/ui/plugin/PluginSettings.h
   BuildInfo.cpp
   CanvasView.cpp
   GradientEditor.cpp

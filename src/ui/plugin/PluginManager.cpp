@@ -87,6 +87,7 @@ void PluginManager::load(const QString& path) {
         info.error = QStringLiteral("does not implement fv::ui::Plugin");
     } else {
         try {
+            host_.registerPlugin(*plugin, info.id);   // for host.settings(*this), host.memory(*this)
             plugin->initialize(host_);
             info.loaded = true;
             loaded_.push_back(plugin);

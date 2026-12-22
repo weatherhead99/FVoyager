@@ -9,6 +9,7 @@
 #include "CcdLayout.h"
 
 #include "fv/ui/plugin/Plugin.h"
+#include "fv/ui/plugin/PluginSettings.h"
 
 #include <QJsonObject>
 #include <QMap>
@@ -52,7 +53,9 @@ class Panel : public QWidget {
     Q_OBJECT
 
 public:
-    explicit Panel(fv::ui::PluginHost& host, QWidget* parent = nullptr);
+    /// `settings` and `memory`: the plugin's (PluginHost::settings, memory).
+    Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::PluginMemory memory,
+          QWidget* parent = nullptr);
 
     /// Applies settings given as JSON (remote API); throws RemoteError.
     void applyJson(const QJsonObject& params);
@@ -67,10 +70,25 @@ private:
     void recompute();
     void updateTable();
     Corner cornerFor(const QString& layer) const;
+    /// Saves the settings as the last used (preferences) and, when there is
+    /// memory, for the open file.
     void save() const;
-    void load();
+    /// The last used settings (preferences).
+    Settings saved() const;
+    /// The settings remembered for the open file, else the last used; called
+    /// when the entry on screen changes (PluginHost::shownEntryChanged).
+    void recall();
+    /// `params` (JSON as for the remote API) applied to `base`; throws RemoteError.
+    Settings parse(const QJsonObject& params, Settings base) const;
+    static QJsonObject settingsJson(const Settings& settings);
+    /// Where the open file's settings are kept: the File scope, but the
+    /// Entry scope on a target made from an entry (an Archon split: its
+    /// taps are other images than the frame).
+    fv::ui::PluginMemory::Scope memoryScope() const;
 
     fv::ui::PluginHost& host_;
+    fv::ui::PluginSettings store_;   // preferences, QSettings plugins/<id>/
+    fv::ui::PluginMemory memory_;    // per file: {"settings": settingsJson} (memoryScope)
     Settings settings_;
     std::vector<LayerLayout> layers_;
     QString sentKey_;   // what was last handed to the window (avoids refresh loops)

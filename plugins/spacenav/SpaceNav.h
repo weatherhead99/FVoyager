@@ -13,6 +13,7 @@
 
 #include "HidReports.h"
 #include "fv/ui/plugin/Plugin.h"
+#include "fv/ui/plugin/PluginSettings.h"
 
 #include <QElapsedTimer>
 #include <QJsonObject>
@@ -113,7 +114,8 @@ class Panel : public QWidget {
     Q_OBJECT
 
 public:
-    explicit Panel(fv::ui::PluginHost& host, QWidget* parent = nullptr);
+    /// `settings`: the plugin's (PluginHost::settings).
+    Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget* parent = nullptr);
 
     QJsonObject statusJson() const;
     /// Applies settings given as JSON (remote API); throws RemoteError.
@@ -136,6 +138,7 @@ private:
     double shaped(int raw) const;
 
     fv::ui::PluginHost& host_;
+    fv::ui::PluginSettings store_;   // preferences, QSettings plugins/<id>/
     Settings settings_;
     Source* source_ = nullptr;
     Connection* connection_ = nullptr;   // spacenavd; null on Windows

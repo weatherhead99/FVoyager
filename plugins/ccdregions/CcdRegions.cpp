@@ -15,7 +15,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
-#include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -30,7 +29,6 @@ namespace {
 using fv::remote::RemoteError;
 
 constexpr Corner kCorners[] = {Corner::BottomLeft, Corner::BottomRight, Corner::TopLeft, Corner::TopRight};
-const char* const kSettingsGroup = "plugins/ccdregions";
 
 QString cornerText(Corner c) {
     switch (c) {
@@ -76,7 +74,8 @@ QSpinBox* countBox(const QString& tip, int max = 1000000) {
 
 } // namespace
 
-Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_(host) {
+Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::PluginMemory memory, QWidget* parent)
+    : QWidget(parent), host_(host), store_(std::move(settings)), memory_(std::move(memory)) {
     const QString physical = tr(" (physical pixels; divided by the binning, rounded down)");
     enabled_ = new QCheckBox(tr("Show CCD regions"));
     enabled_->setToolTip(tr("Add the readout regions of each layer to the region list"));
@@ -147,7 +146,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     layout->addWidget(table_, 1);
     layout->addWidget(info_);
 
-    load();
+    settings_ = saved();
     syncControls();
 
     connect(enabled_, &QCheckBox::toggled, this, &Panel::readControls);
@@ -161,6 +160,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
         setSettings(s);
     });
     connect(&host_, &fv::ui::PluginHost::dataChanged, this, &Panel::recompute);
+    connect(&host_, &fv::ui::PluginHost::shownEntryChanged, this, &Panel::recall);
     recompute();
 }
 
@@ -282,8 +282,9 @@ void Panel::updateTable() {
 }
 
 void Panel::save() const {
-    QSettings s;
-    s.beginGroup(kSettingsGroup);
+    if (memory_.available())   // this file's, for when it is opened again
+        memory_.setValue(QStringLiteral("settings"), settingsJson(settings_), memoryScope());
+    const fv::ui::PluginSettings& s = store_;   // and the last used, for files without their own
     const Geometry& g = settings_.geometry;
     s.setValue("enabled", settings_.enabled);
     s.setValue("serialPrescan", g.serialPrescan);
@@ -299,11 +300,11 @@ void Panel::save() const {
     s.setValue("corners", corners);
 }
 
-void Panel::load() {
-    QSettings s;
-    s.beginGroup(kSettingsGroup);
-    Geometry& g = settings_.geometry;
-    settings_.enabled = s.value("enabled", false).toBool();
+Settings Panel::saved() const {
+    const fv::ui::PluginSettings& s = store_;
+    Settings out;
+    Geometry& g = out.geometry;
+    out.enabled = s.value("enabled", false).toBool();
     g.serialPrescan = std::max(0LL, s.value("serialPrescan", 0).toLongLong());
     g.parallelPrescan = std::max(0LL, s.value("parallelPrescan", 0).toLongLong());
     g.columns = std::max(0LL, s.value("columns", 0).toLongLong());
@@ -311,14 +312,37 @@ void Panel::load() {
     g.binX = std::max(1, s.value("binX", 1).toInt());
     g.binY = std::max(1, s.value("binY", 1).toInt());
     g.serialAlongY = s.value("serialAxis", "x").toString() == "y";
-    settings_.corner = parseCorner(s.value("corner").toString().toStdString()).value_or(Corner::BottomLeft);
+    out.corner = parseCorner(s.value("corner").toString().toStdString()).value_or(Corner::BottomLeft);
     const QVariantMap corners = s.value("corners").toMap();
     for (auto it = corners.begin(); it != corners.end(); ++it)
-        if (const auto c = parseCorner(it.value().toString().toStdString())) settings_.corners[it.key()] = *c;
+        if (const auto c = parseCorner(it.value().toString().toStdString())) out.corners[it.key()] = *c;
+    return out;
 }
 
-void Panel::applyJson(const QJsonObject& p) {
-    Settings s = settings_;
+fv::ui::PluginMemory::Scope Panel::memoryScope() const {
+    return memory_.entry().contains(QLatin1Char('/')) ? fv::ui::PluginMemory::Scope::Entry
+                                                      : fv::ui::PluginMemory::Scope::File;
+}
+
+void Panel::recall() {
+    Settings s = saved();
+    const QJsonValue mine = memory_.value(QStringLiteral("settings"), memoryScope());
+    if (mine.isObject()) {
+        try {
+            s = parse(mine.toObject(), s);
+        } catch (const std::exception&) {
+            // Remembered by another version and no longer understood: the last used.
+        }
+    }
+    if (settingsJson(s) == settingsJson(settings_)) return;
+    settings_ = s;   // not saved: the file's own, or the last used, as they are
+    syncControls();
+    recompute();
+}
+
+void Panel::applyJson(const QJsonObject& p) { setSettings(parse(p, settings_)); }
+
+Settings Panel::parse(const QJsonObject& p, Settings s) const {
     const auto bad = [](const std::string& why) { throw RemoteError(RemoteError::Code::BadRequest, "ccdregions: " + why); };
     const auto count = [&](const QJsonValue& v, const std::string& key, long long lo) {
         const double d = v.toDouble(-1e300);
@@ -372,13 +396,25 @@ void Panel::applyJson(const QJsonObject& p) {
         }
     }
     s.enabled = enabled;
-    setSettings(s);
+    return s;
+}
+
+QJsonObject Panel::settingsJson(const Settings& settings) {
+    const Geometry& g = settings.geometry;
+    QJsonObject corners;
+    for (auto it = settings.corners.begin(); it != settings.corners.end(); ++it) corners[it.key()] = cornerKey(it.value());
+    return {{"enabled", settings.enabled},
+            {"serial_prescan", g.serialPrescan},
+            {"parallel_prescan", g.parallelPrescan},
+            {"columns", g.columns},
+            {"rows", g.rows},
+            {"binning", QJsonArray{g.binX, g.binY}},
+            {"serial_axis", g.serialAlongY ? "y" : "x"},
+            {"corner", cornerKey(settings.corner)},
+            {"corners", corners}};
 }
 
 QJsonObject Panel::stateJson() const {
-    const Geometry& g = settings_.geometry;
-    QJsonObject corners;
-    for (auto it = settings_.corners.begin(); it != settings_.corners.end(); ++it) corners[it.key()] = cornerKey(it.value());
     QJsonArray layers;
     for (const LayerLayout& l : layers_) {
         QJsonObject x{{"name", l.name},
@@ -403,20 +439,13 @@ QJsonObject Panel::stateJson() const {
         }
         layers.append(x);
     }
-    return {{"enabled", settings_.enabled},
-            {"serial_prescan", g.serialPrescan},
-            {"parallel_prescan", g.parallelPrescan},
-            {"columns", g.columns},
-            {"rows", g.rows},
-            {"binning", QJsonArray{g.binX, g.binY}},
-            {"serial_axis", g.serialAlongY ? "y" : "x"},
-            {"corner", cornerKey(settings_.corner)},
-            {"corners", corners},
-            {"layers", layers}};
+    QJsonObject out = settingsJson(settings_);
+    out[QStringLiteral("layers")] = layers;
+    return out;
 }
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
-    panel_ = new Panel(host);
+    panel_ = new Panel(host, host.settings(*this), host.memory(*this));
     QDockWidget* dock = host.addDock(panel_, tr("CCD Regions"), QStringLiteral("ccdRegionsDock"));
     QAction* action = dock->toggleViewAction();
     action->setText(tr("&CCD Regions"));

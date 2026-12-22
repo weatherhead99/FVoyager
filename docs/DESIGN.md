@@ -499,7 +499,7 @@ part that can be left out) to the next HDU, mosaic layer or target, for
 A/B viewing; View ▸ Swap with Previous blinks between the last two. See
 §8, Target settings and Keep View.
 
-### Settings and memory between runs (steps 1–2 written)
+### Settings and memory between runs (steps 1–3 written)
 What FVoyager keeps between runs today is uneven. The application's
 preferences are in QSettings under ad-hoc keys (`view/keep`,
 `view/keepParts`, `view/worldAxes`, the canvas background, the
@@ -523,9 +523,10 @@ convention instead of ad-hoc keys.
   `setValue`, `remove`, `keys`) scoped to `plugins/<plugin id>/`, so
   plugins never see or clash with each other's keys and need no QSettings
   of their own. The host is shared, so it is handed the plugin
-  (`*this`): `PluginManager` gives each plugin its id from its metadata
-  (`Plugin::id()`) before `initialize`. QVariant values, as QSettings. The four plugins that save
-  today move to it, reading their old keys once and removing them.
+  (`*this`): `PluginManager` tells the host each plugin's id from its
+  metadata before `initialize`. QVariant values, as QSettings. The four
+  plugins that save today move to it, reading their old keys once and
+  removing them.
 - The window's layout and geometry (`saveState`, `saveGeometry`) are saved
   on quit and restored at start-up, under `window/…`. View ▸ Reset Layout
   goes back to the default, as now.
@@ -596,14 +597,49 @@ As written (steps 1–2):
   shown, so opening a file again works like coming back to it within a
   run. `saveFileMemory` writes them, with what is on screen, whenever the
   window leaves one of the file's entries, when the file closes or
-  another opens, and when the window goes. Plugins' values read from the
-  file are kept and written back untouched until step 3.
+  another opens, and when the window goes.
 - A changed file: the status bar says its view and levels were not
   restored.
 - Settings ▸ Memory: *Remember how files were shown* (`memory/rememberFiles`;
   off reads and writes nothing, and leaves the store as it is), the count
   of files remembered and *Forget All* (asks first; also drops this run's
   records of the open file). The store is pruned just after start-up.
+
+As written (step 3):
+- `fv/ui/plugin/PluginSettings.h`: `PluginSettings` (`value`, `setValue`,
+  `contains`, `remove`, `keys`, `adoptGroup`) and `PluginMemory`
+  (`available`, `value`, `setValue`, `remove`, `fileChanged`). Writers are
+  const: they change QSettings or the host's memory, not the object.
+  `PluginHost::settings(*this)` and `memory(*this)` hand them out; instead
+  of a `Plugin::id()`, which would change the plugin interface's layout,
+  `PluginManager` calls `PluginHost::registerPlugin(plugin, id)` before
+  `initialize`, and the host looks the plugin up. Asking for a plugin the
+  host was not told of throws `std::logic_error`.
+- `PluginMemory` reads and writes the window's `filePluginMemory_` through
+  four new `Backend` functions; it is saved with the file's records.
+  `shownEntryChanged()` follows each `enterShown`, closing the file, Forget
+  All, and turning memory on or off.
+- Archon and CCD Regions already saved under `plugins/<id>/`, so their
+  keys carry over as they are; SpaceNavigator (`spacenav/…`) and FFT
+  (`fft/showSecond`) adopt their old groups on first start.
+- CCD Regions keeps its settings (as its remote `get` gives them, without
+  the layers) per file in the `File` scope. A change is saved both as the
+  last used and for the open file; on `shownEntryChanged` it takes the
+  file's own, else the last used, without saving either.
+- Targets plugins make from a file entry: `PluginHost::showTarget(command,
+  TargetMemory::OfShown)` ties the target to the entry shown (or to the
+  entry a target shown was made from), until the file closes or the
+  target goes. While it is shown, `PluginMemory::entry()` is
+  `"<entry>/<target>"` (e.g. `hdu:0/archon`): the Entry scope is the
+  target's own, the File scope the file's. (A Python client replacing such
+  a target keeps the tie; rare, not handled.)
+- Archon remembers each split in the file's memory (File scope,
+  `splits/<entry>`: configuration text, origin and options). With *Split
+  again* (a preference, on by default) the first time an entry is shown
+  after the file opens, a frame split before is split again with them;
+  going back to the frame afterwards shows the frame.
+- CCD Regions keeps its settings in the Entry scope on such a target (the
+  taps are other images than the frame), else in the File scope.
 
 ### Docks
 Header / attribute viewer, HDF5 dataset tree, layer list, pixel table, Python
@@ -1798,9 +1834,9 @@ layout descriptions and instrument plugins (milestone 6).
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
-- Settings and memory between runs (§5; how each file entry was shown is
-  written): plugin settings and per-file plugin memory through the SDK,
-  the window layout.
+- Settings and memory between runs (§5; how each file entry was shown,
+  plugin settings and per-file plugin memory are written): the window
+  layout.
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]

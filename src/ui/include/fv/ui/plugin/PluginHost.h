@@ -7,6 +7,7 @@
 #include "fv/core/Region.h"
 #include "fv/core/remote/RemoteApi.h"
 #include "fv/ui/export.h"
+#include "fv/ui/plugin/PluginSettings.h"
 
 #include <QJsonObject>
 #include <QObject>
@@ -34,6 +35,7 @@ namespace fv::ui {
 class CanvasTool;
 class CanvasView;
 class ImageView;
+class Plugin;
 
 /// A 1-D data series a plugin offers to others (a line profile, histogram
 /// counts), e.g. for the FFT plugin. Samples are equally spaced in x.
@@ -71,6 +73,19 @@ public:
         // The open file and the entry picked in its HDU list; unset: none.
         std::function<io::ImageFile*()> file;
         std::function<int()> selectedEntry;
+        // Memory of what was shown (PluginMemory); unset: never available.
+        /// The key of the local file's entry on screen ("hdu:2", "mosaic");
+        /// empty when none is shown or memory is off.
+        std::function<QString()> memoryEntry;
+        /// A plugin's memory of the open file: {"file": {...}, "entries":
+        /// {"<entry key>": {...}}}, empty if none.
+        std::function<QJsonObject(const QString& pluginId)> pluginMemory;
+        std::function<void(const QString& pluginId, const QJsonObject&)> setPluginMemory;
+        /// The open file changed since its memory was written.
+        std::function<bool()> memoryFileChanged;
+        /// Before a plugin shows `target`: it is made from the entry shown
+        /// (ofShown), or from nothing of the file.
+        std::function<void(const QString& target, bool ofShown)> setTargetMemory;
     };
 
     PluginHost(ImageView* view, Backend backend, QObject* parent = nullptr);
@@ -97,6 +112,15 @@ public:
     /// The entry of file() last picked in the HDU list or shown, -1 if none.
     int selectedEntry() const;
 
+    // --- kept between runs (docs/DESIGN.md §5) --------------------------------
+    /// The plugin's preferences: `host.settings(*this)` from the plugin.
+    /// Throws std::logic_error for a plugin the host was not told of.
+    PluginSettings settings(const Plugin& plugin) const;
+    /// The plugin's memory of the open file: `host.memory(*this)`.
+    PluginMemory memory(const Plugin& plugin);
+    /// The id (from its metadata) of a loaded plugin; empty if unknown.
+    QString pluginId(const Plugin& plugin) const;
+
     // --- adding things (call from Plugin::initialize) --------------------
     /// Wraps `content` in a dock (objectName: for saving the layout); hidden
     /// until the user shows it from the View menu, unless `show`.
@@ -115,10 +139,17 @@ public:
     void setPluginRegions(const QString& owner, std::vector<fv::Region> regions);
 
     // --- targets: images shown in the main window and reachable from Python ---
+    /// What a plugin's target remembers with (PluginMemory while it is shown).
+    enum class TargetMemory {
+        None,     ///< nothing: it is not made from the open file
+        OfShown,  ///< made from the file entry shown now (or from the image a
+                  ///< target made so was made from): its memory goes with that
+                  ///< entry's, under "<entry>/<target>" (Archon's split)
+    };
     /// Creates or updates a target. With display false (the usual for
     /// plugin results) the window keeps showing what it shows. Throws
     /// remote::RemoteError for bad data.
-    void showTarget(remote::ShowCommand command);
+    void showTarget(remote::ShowCommand command, TargetMemory memory = TargetMemory::None);
     void setTargetDisplay(const remote::DisplayCommand& command);
     void displayTarget(const QString& name);
     void closeTarget(const QString& name);
@@ -150,6 +181,11 @@ public:
     void notifyFileChanged() { emit fileChanged(); }
     /// Called by the application when the user picked an entry of the file.
     void notifyEntrySelected(int entry) { emit entrySelected(entry); }
+    /// PluginManager, before initialize(): `plugin` has id `id`.
+    void registerPlugin(const Plugin& plugin, const QString& id) { ids_[&plugin] = id; }
+    /// Called by the application when the entry on screen (PluginMemory's
+    /// Entry scope) changed: another HDU, the mosaic, a target, nothing.
+    void notifyShownEntryChanged() { emit shownEntryChanged(); }
     /// Plugins loaded (id, name), for "list".
     void setPluginList(std::vector<std::pair<QString, QString>> plugins) { pluginList_ = std::move(plugins); }
 
@@ -172,8 +208,13 @@ signals:
     void seriesChanged(const QString& id);
     /// requestSeries(): connected to by plugins that show series.
     void seriesRequested(const QString& id);
+    /// What PluginMemory's Entry scope refers to changed, or whether memory
+    /// is available: plugins with per-file memory read it again.
+    void shownEntryChanged();
 
 private:
+    friend class PluginMemory;
+    std::map<const Plugin*, QString> ids_;
     ImageView* view_;
     Backend backend_;
     std::map<std::pair<std::string, std::string>, RemoteMethod> methods_;
