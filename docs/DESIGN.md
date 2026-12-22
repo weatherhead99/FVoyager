@@ -492,6 +492,81 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
+### Auto levels: more methods, ROIs and a box (planned)
+
+Before: `fv::autoLevels(views, AutoLevelMode)` knows `MinMax` and
+`Percentile` (fixed at 0.5–99.5 %, from a grid sample of ~1 Mpixel over
+the visible layers). *Auto* and *Min/Max* are one-off buttons; a new HDU,
+file or plane reset always uses the percentiles. Python's
+`set_display(auto_levels=…)` takes `"percentile"` or `"minmax"`.
+
+**Methods** (fvcore, `Display.h`). `autoLevels` takes an `AutoLevels`
+value instead of the bare mode: the method and its parameters.
+
+- *Percentile*, with the low/high percent chosen: 99.5 % (default, i.e.
+  0.5–99.5), 99, 98, 95, 90 (as ds9's menu) or a custom pair.
+- *ZScale*, the IRAF/ds9 algorithm: a grid sample of ~1000 valid pixels,
+  sorted; a line fitted to value against rank with iterative ±2.5σ
+  rejection (at most 5 passes, stopping if more than half are rejected);
+  levels median ∓ the slope ÷ contrast over the ranks either side,
+  clamped to the sample's range; contrast 0.25 by default. Like ds9,
+  ZScale only sets the limits: the stretch stays separate.
+- *σ-clipped*: median ± k·σ, σ from iterated 3σ clipping about the
+  median (until stable, at most 10 passes); k = 3 by default. Meant for
+  bias, dark and flat frames, where hot pixels and cosmic rays spoil
+  min/max and the percentiles.
+- *Min/Max* as now.
+
+All use the same sampling as now (the budget shared across layers in
+proportion to their size) and return low < high. Unit tests on synthetic
+images: a ramp (each method's exact answer), Gaussian noise with
+outliers (ZScale and σ-clipped ignore them), a flat field with hot
+pixels.
+
+**Choosing the method.** The *Auto* button gets a drop-down arrow with
+the methods (percentiles as a submenu with *Custom…*); choosing one
+applies it and makes it *the* auto method, saved in the settings
+(`levels/autoMethod`). Every automatic reset (new file or HDU, per-layer
+levels, overviews of remote layers arriving) then uses it, not always the
+percentiles. *Min/Max* stays a separate one-off button. Per-file memory
+already keeps the levels themselves; the method is a preference.
+
+**Levels from an ROI.** Right-click an ROI (ROIs panel or canvas) ▸ *Set
+Levels from ROI*: the current auto method over only the pixels inside
+it, in each visible layer it covers (`layerPixelsInside`, as ROI
+statistics do), as sub-views of the layers' planes. It applies once and
+does not follow later edits of the ROI. With per-layer levels, only the
+layers it covers change.
+
+**Levels from a box.** A one-shot canvas tool like box zoom: the *Box*
+button beside *Auto* / *Min/Max*, or **L**. Drag a box; the levels are
+set from the pixels inside with the current method, and the tool turns
+itself off (Esc cancels; a click without a box does nothing). The canvas's
+box gesture is shared: `CanvasView` keeps one rubber band with a purpose
+(zoom or levels) and emits `boxPicked(QRectF frameRect)` for the levels
+one, which `ImageView` handles like an ROI.
+
+**Remote layers.** An ROI or box can only use the pixels already loaded:
+the most detailed pyramid level held for that area, as the readout
+does. Block means smooth the noise, so ZScale and σ-clipped levels from
+an overview come out narrower; the status bar says when levels came
+from a coarser level. Whole-image auto levels are unchanged (overviews).
+
+**Python and the remote API.** `DisplayCommand.autoLevels` takes
+`"zscale"` and `"sigma"` too, with optional `percent=(low, high)` and
+`sigma=k` (new `DisplayCommand` fields, sent only when set), and
+`levels_roi="<roi name>"` restricts it to an ROI. The server answers for
+its own targets the same way.
+
+**Order of work:**
+1. The methods in fvcore with their tests.
+2. The *Auto* drop-down, the saved method and its use in every reset.
+3. Python and the remote API.
+4. *Set Levels from ROI*.
+5. The box tool, sharing the box zoom gesture.
+
+Then USAGE.md (Levels bullet, ROIs, Python).
+
 ### Colour maps: loading, saving and your own (written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,
 magma, plasma, thermal, flame, bipolar, each also reversed as `_r`),
@@ -1998,6 +2073,9 @@ layout descriptions and instrument plugins (milestone 6).
   layout.
 - Colour maps (§5): ParaView XML files are not read yet (export JSON from
   ParaView instead).
+- Auto levels (§5): ZScale, σ-clipped and chosen percentiles, a saved
+  auto method, levels from an ROI and from a dragged box (designed; not
+  started).
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
