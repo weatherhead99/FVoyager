@@ -1,7 +1,20 @@
 #include "fv/ui/GradientEditor.h"
 
+#include "fv/core/ColorMapFile.h"
+#include "fv/core/ColorMapLibrary.h"
+
 #include <QApplication>
 #include <QColorDialog>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QInputDialog>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QSettings>
+#include <QUrl>
 #include <QContextMenuEvent>
 #include <QLinearGradient>
 #include <QMenu>
@@ -12,6 +25,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <filesystem>
+#include <memory>
 
 namespace fv::ui {
 
@@ -323,6 +339,139 @@ void GradientEditor::setLogCounts(bool log) {
     update();
 }
 
+namespace {
+
+namespace fs = std::filesystem;
+
+QString toQString(const fs::path& p) {
+#ifdef _WIN32
+    return QString::fromStdWString(p.wstring());
+#else
+    return QFile::decodeName(QByteArray::fromStdString(p.string()));
+#endif
+}
+
+fs::path toPath(const QString& s) {
+#ifdef _WIN32
+    return fs::path(s.toStdWString());
+#else
+    return fs::path(QFile::encodeName(s).toStdString());
+#endif
+}
+
+const QString kLastDirKey = QStringLiteral("colormaps/lastDirectory");
+
+/// A copy of the shared library to change; with the default folder when the
+/// process set up none (e.g. a plugin panel outside the viewer).
+std::shared_ptr<fv::ColorMapLibrary> editableLibrary() {
+    const auto shared = fv::ColorMapLibrary::shared();
+    if (shared->directory().empty())
+        return std::make_shared<fv::ColorMapLibrary>(fv::ColorMapLibrary::defaultDirectory());
+    return std::make_shared<fv::ColorMapLibrary>(*shared);
+}
+
+/// Asks for a name and saves `map` among one's own colour maps. Returns the
+/// name it was saved under, or an empty string when cancelled or failed.
+QString keepInLibrary(QWidget* parent, const fv::ColorMap& map, QString name) {
+    auto library = editableLibrary();
+    for (;;) {
+        bool ok = false;
+        name = QInputDialog::getText(parent, GradientEditor::tr("Save to My Colour Maps"),
+                                     GradientEditor::tr("Name:"), QLineEdit::Normal, name, &ok)
+                   .trimmed();
+        if (!ok || name.isEmpty()) return {};
+        const std::string n = name.toStdString();
+        if (!fv::ColorMapLibrary::isValidOwnName(n)) {
+            QMessageBox::warning(parent, GradientEditor::tr("Save to My Colour Maps"),
+                                 GradientEditor::tr("“%1” is a built-in colour map's name, or ends in “_r”, which "
+                                                    "names a map reversed. Choose another name.")
+                                     .arg(name));
+            continue;
+        }
+        if (library->isOwn(n) &&
+            QMessageBox::question(parent, GradientEditor::tr("Save to My Colour Maps"),
+                                  GradientEditor::tr("Replace your colour map “%1”?").arg(name)) != QMessageBox::Yes)
+            continue;
+        try {
+            library->save(map, n);
+        } catch (const std::exception& e) {
+            QMessageBox::warning(parent, GradientEditor::tr("Save to My Colour Maps"),
+                                 GradientEditor::tr("Could not save “%1”: %2").arg(name, QString::fromUtf8(e.what())));
+            return {};
+        }
+        fv::ColorMapLibrary::setShared(std::move(library));
+        return name;
+    }
+}
+
+/// A name to offer when saving: the map's own, unless it is a preset's.
+QString suggestedName(const fv::ColorMap& map) {
+    if (map.name().empty() || !fv::ColorMapLibrary::isValidOwnName(map.name())) return {};
+    return QString::fromStdString(map.name());
+}
+
+} // namespace
+
+void GradientEditor::loadColorMap() {
+    QSettings settings;
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Load Colour Map"), settings.value(kLastDirKey, QDir::homePath()).toString(),
+        tr("Colour maps (*.json *.sao *.lut *.cpt *.txt *.csv *.tsv *.dat);;All files (*)"));
+    if (path.isEmpty()) return;
+    settings.setValue(kLastDirKey, QFileInfo(path).absolutePath());
+    fv::ColorMap map;
+    try {
+        map = fv::readColorMap(toPath(path));
+    } catch (const std::exception& e) {
+        QMessageBox::warning(this, tr("Load Colour Map"), QString::fromUtf8(e.what()));
+        return;
+    }
+    dragIndex_ = -1;
+    setColorMap(map);
+    emit colorMapChanged(map_);
+    if (QMessageBox::question(this, tr("Load Colour Map"),
+                              tr("Keep “%1” in your colour maps, to pick it from this menu and by name from Python?")
+                                  .arg(QString::fromStdString(map.name()))) != QMessageBox::Yes)
+        return;
+    const QString name = keepInLibrary(this, map, suggestedName(map));
+    if (!name.isEmpty()) {
+        setColorMap(fv::ColorMap(map_.stops(), name.toStdString()));
+        emit colorMapChanged(map_);
+    }
+}
+
+void GradientEditor::saveColorMap() {
+    const QString name = keepInLibrary(this, map_, suggestedName(map_));
+    if (name.isEmpty()) return;
+    setColorMap(fv::ColorMap(map_.stops(), name.toStdString()));
+    emit colorMapChanged(map_);
+}
+
+void GradientEditor::exportColorMap() {
+    QSettings settings;
+    const QString stem = map_.name().empty() ? QStringLiteral("colormap") : QString::fromStdString(map_.name());
+    QString path = QFileDialog::getSaveFileName(
+        this, tr("Export Colour Map"),
+        QDir(settings.value(kLastDirKey, QDir::homePath()).toString()).filePath(stem + QStringLiteral(".json")),
+        tr("ParaView colour map (*.json)"));
+    if (path.isEmpty()) return;
+    if (!path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) path += QStringLiteral(".json");
+    settings.setValue(kLastDirKey, QFileInfo(path).absolutePath());
+    try {
+        fv::writeColorMap(map_.name().empty() ? fv::ColorMap(map_.stops(), "colormap") : map_, toPath(path));
+    } catch (const std::exception& e) {
+        QMessageBox::warning(this, tr("Export Colour Map"), QString::fromUtf8(e.what()));
+    }
+}
+
+void GradientEditor::openColorMapFolder() {
+    auto library = fv::ColorMapLibrary::shared();
+    const fs::path dir = library->directory().empty() ? fv::ColorMapLibrary::defaultDirectory() : library->directory();
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(dir)));
+}
+
 void GradientEditor::contextMenuEvent(QContextMenuEvent* event) {
     QMenu menu(this);
     const int index = stopAt(event->pos());
@@ -333,14 +482,30 @@ void GradientEditor::contextMenuEvent(QContextMenuEvent* event) {
     } else {
         menu.addAction(tr("Reverse"), this, &GradientEditor::reverse);
         menu.addSeparator();
-        for (const std::string& name : fv::ColorMap::presetNames()) {
-            const fv::ColorMap preset = fv::ColorMap::preset(name);
-            QAction* action = menu.addAction(QIcon(swatch(preset, QSize(48, 12))), QString::fromStdString(name));
-            connect(action, &QAction::triggered, this, [this, preset] {
-                setColorMap(preset);
+        const auto pick = [this](QMenu* into, const fv::ColorMap& map) {
+            QAction* action = into->addAction(QIcon(swatch(map, QSize(48, 12))), QString::fromStdString(map.name()));
+            action->setCheckable(true);
+            action->setChecked(map.name() == map_.name() && map == map_);
+            connect(action, &QAction::triggered, this, [this, map] {
+                dragIndex_ = -1;
+                setColorMap(map);
                 emit colorMapChanged(map_);
             });
-        }
+        };
+        for (const std::string& name : fv::ColorMap::presetNames()) pick(&menu, fv::ColorMap::preset(name));
+
+        const auto library = fv::ColorMapLibrary::shared();
+        QMenu* own = menu.addMenu(tr("My Colour Maps"));
+        for (const std::string& name : library->ownNames())
+            if (const auto map = library->find(name)) pick(own, *map);
+        if (library->ownNames().empty()) own->addAction(tr("None yet: save or load one"))->setEnabled(false);
+        own->addSeparator();
+        own->addAction(tr("Open Colour Map Folder"), this, &GradientEditor::openColorMapFolder);
+
+        menu.addSeparator();
+        menu.addAction(tr("Load Colour Map…"), this, &GradientEditor::loadColorMap);
+        menu.addAction(tr("Save to My Colour Maps…"), this, &GradientEditor::saveColorMap);
+        menu.addAction(tr("Export Colour Map…"), this, &GradientEditor::exportColorMap);
     }
     menu.exec(event->globalPos());
 }

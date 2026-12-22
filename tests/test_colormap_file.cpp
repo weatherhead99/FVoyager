@@ -224,12 +224,18 @@ int main() {
             FV_CHECK(junk.open(QIODevice::WriteOnly));
             junk.write("{nope");
         }
-        writeColorMap(lajolla, dir / "notes.txt");   // not a .json file: not looked at
+        writeColorMap(lajolla, dir / "notes.md");   // not a colour map format: not looked at
+        {
+            QFile sao(QFile::decodeName(QByteArray::fromStdString((dir / "heat.sao").string())));
+            FV_CHECK(sao.open(QIODevice::WriteOnly));
+            sao.write("PSEUDOCOLOR\nRED:\n(0,0)(1,1)\nGREEN:\n(0,0)(1,1)\nBLUE:\n(0,0)(1,1)\n");
+        }   // any format readColorMap() reads is taken in, named by its file
 
         ColorMapLibrary lib(dir);
-        FV_CHECK((lib.ownNames() == std::vector<std::string>{"b", "c", "lajolla"}));
+        FV_CHECK((lib.ownNames() == std::vector<std::string>{"b", "c", "heat", "lajolla"}));
         FV_CHECK(lib.problems().size() == 2);
-        FV_CHECK(lib.names().size() == ColorMap::presetNames().size() + 3);
+        FV_CHECK(lib.names().size() == ColorMap::presetNames().size() + 4);
+        FV_CHECK(lib.find("heat") == ColorMap::preset("grey"));
         FV_CHECK(lib.names().front() == ColorMap::presetNames().front() && lib.names().back() == "lajolla");
         FV_CHECK(lib.isOwn("lajolla") && !lib.isOwn("viridis") && !lib.isOwn("lajolla_r"));
 
@@ -259,7 +265,7 @@ int main() {
         const ColorMapLibrary again(dir);   // what was saved is read back
         FV_CHECK(again.find("my map/1") == blue);
         // e-2.json comes first and takes "e"; e.json then has no free name.
-        FV_CHECK((again.ownNames() == std::vector<std::string>{"b", "c", "e", "lajolla", "my map/1"}));
+        FV_CHECK((again.ownNames() == std::vector<std::string>{"b", "c", "e", "heat", "lajolla", "my map/1"}));
         FV_CHECK(again.problems().size() == 3);
 
         // The shared library resolves names for the remote API and the window.

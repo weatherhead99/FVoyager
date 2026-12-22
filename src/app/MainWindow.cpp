@@ -47,6 +47,7 @@
 #include <filesystem>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFont>
 #include <QKeySequence>
 #include <QLabel>
@@ -68,6 +69,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <system_error>
 #include <memory>
 #include <optional>
 #include <set>
@@ -321,12 +324,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     settings_ = AppSettings::load();
     viewMemory_.emplace(fv::ViewMemory::defaultDirectory());
+    // One's own colour maps: read now, and again when their folder changes
+    // (a map saved, or files added, edited or removed by hand).
     {
-        auto colorMaps = std::make_shared<fv::ColorMapLibrary>(fv::ColorMapLibrary::defaultDirectory());
-        for (const auto& problem : colorMaps->problems())
-            qWarning("Colour map %s not taken in: %s", qPrintable(QFile::decodeName(QByteArray::fromStdString(problem.file.string()))),
-                     problem.message.c_str());
-        fv::ColorMapLibrary::setShared(std::move(colorMaps));
+        std::error_code ec;
+        std::filesystem::create_directories(fv::ColorMapLibrary::defaultDirectory(), ec);
+        colorMapWatcher_ = new QFileSystemWatcher(this);
+        colorMapReload_ = new QTimer(this);
+        colorMapReload_->setSingleShot(true);
+        colorMapReload_->setInterval(300);
+        connect(colorMapWatcher_, &QFileSystemWatcher::directoryChanged, colorMapReload_, qOverload<>(&QTimer::start));
+        connect(colorMapWatcher_, &QFileSystemWatcher::fileChanged, colorMapReload_, qOverload<>(&QTimer::start));
+        connect(colorMapReload_, &QTimer::timeout, this, &MainWindow::reloadColorMaps);
+        reloadColorMaps();
     }
     QTimer::singleShot(0, this, [this] { viewMemory_->prune(); });
     applySettings();
@@ -1680,6 +1690,24 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
                                      (kept.isEmpty() ? QString() : QStringLiteral(" — ") + kept),
                                  8000);
     }
+}
+
+void MainWindow::reloadColorMaps() {
+    const std::filesystem::path dir = fv::ColorMapLibrary::defaultDirectory();
+    auto library = std::make_shared<fv::ColorMapLibrary>(dir);
+    for (const auto& problem : library->problems())
+        qWarning("Colour map %s not taken in: %s",
+                 qPrintable(QFile::decodeName(QByteArray::fromStdString(problem.file.string()))), problem.message.c_str());
+    // Watch the folder (files added or removed) and each map in it (edited in place).
+    if (const QStringList watched = colorMapWatcher_->files() + colorMapWatcher_->directories(); !watched.isEmpty())
+        colorMapWatcher_->removePaths(watched);
+    const QString folder = QFile::decodeName(QByteArray::fromStdString(dir.string()));
+    if (QFileInfo(folder).isDir()) {
+        colorMapWatcher_->addPath(folder);
+        const QStringList maps = QDir(folder).entryList(QDir::Files);
+        for (const QString& name : maps) colorMapWatcher_->addPath(QDir(folder).filePath(name));
+    }
+    fv::ColorMapLibrary::setShared(std::move(library));
 }
 
 void MainWindow::applyRemoteDisplay(const remote::TargetDisplay& display) {

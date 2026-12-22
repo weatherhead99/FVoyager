@@ -21,6 +21,14 @@ namespace fs = std::filesystem;
 
 constexpr std::string_view kReversed = "_r";
 
+/// Every format readColorMap() reads by extension; other files are left alone.
+bool isColorMapFile(const fs::path& file) {
+    static const std::vector<std::string> kExtensions{".json", ".sao", ".lut", ".cpt", ".txt", ".csv", ".tsv", ".dat"};
+    std::string ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return std::find(kExtensions.begin(), kExtensions.end(), ext) != kExtensions.end();
+}
+
 bool endsWithReversed(std::string_view name) {
     return name.size() > kReversed.size() && name.substr(name.size() - kReversed.size()) == kReversed;
 }
@@ -31,11 +39,6 @@ fs::path toPath(const QString& s) {
 #else
     return fs::path(QFile::encodeName(s).toStdString());
 #endif
-}
-
-std::string lower(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return s;
 }
 
 /// A file name for a map's name: characters that are not safe in file
@@ -67,7 +70,7 @@ ColorMapLibrary::ColorMapLibrary(fs::path directory) : directory_(std::move(dire
     if (!fs::is_directory(directory_, ec)) return;
     std::vector<fs::path> files;
     for (fs::directory_iterator it(directory_, ec), end; !ec && it != end; it.increment(ec))
-        if (lower(it->path().extension().string()) == ".json" && it->is_regular_file(ec)) files.push_back(it->path());
+        if (isColorMapFile(it->path()) && it->is_regular_file(ec)) files.push_back(it->path());
     if (ec) problems_.push_back(Problem{directory_, "could not list the folder: " + ec.message()});
     std::sort(files.begin(), files.end());
     for (const fs::path& file : files) {

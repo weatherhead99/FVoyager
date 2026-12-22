@@ -29,9 +29,11 @@
 class QAction;
 class QColor;
 class QDockWidget;
+class QFileSystemWatcher;
 class QLabel;
 class QListWidget;
 class QMenu;
+class QTimer;
 class QToolBar;
 
 namespace fv {
@@ -236,6 +238,8 @@ private:
     /// into records_. Returns true if the file changed since (its view,
     /// plane and levels were not kept).
     bool loadFileMemory(const QString& path);
+    /// Reads one's own colour maps again (ColorMapLibrary::shared()) and watches their folder.
+    void reloadColorMaps();
     /// Writes the open file's records (and what is on screen of it).
     void saveFileMemory();
     /// The file entry key ("hdu:2", "mosaic") of what is shown: the entry,
@@ -367,6 +371,8 @@ private:
 
     std::map<QString, fv::ViewRecord> records_;   // by key (see hduKey)
     std::optional<fv::ViewMemory> viewMemory_;    // set up in the constructor
+    QFileSystemWatcher* colorMapWatcher_ = nullptr;   // one's own colour maps' folder and files
+    QTimer* colorMapReload_ = nullptr;                // gathers the watcher's signals
     QString filePath_;                            // the open file's, for viewMemory_
     std::map<std::string, QJsonObject> filePluginMemory_;   // plugins' values for the open file (PluginMemory)
     bool fileMemoryChanged_ = false;              // the open file changed since its memory was written

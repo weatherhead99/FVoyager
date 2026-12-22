@@ -1,6 +1,7 @@
 #pragma once
-// The colour maps known by name: the presets, plus one's own maps kept as
-// ParaView JSON files in a folder. See DESIGN.md, §5 Colour maps.
+// The colour maps known by name: the presets, plus one's own maps kept in a
+// folder (saved as ParaView JSON; files of any format readColorMap() reads
+// may be dropped in). See DESIGN.md, §5 Colour maps.
 
 #include "fv/core/ColorMap.h"
 #include "fv/core/export.h"
@@ -24,8 +25,9 @@ public:
 
     /// The presets only.
     ColorMapLibrary() = default;
-    /// The presets plus the `*.json` maps in `directory`, read now. A
-    /// missing folder is an empty one.
+    /// The presets plus the maps in `directory` (files of the formats
+    /// readColorMap() reads, by extension), read now. A missing folder is
+    /// an empty one.
     explicit ColorMapLibrary(std::filesystem::path directory);
 
     /// `colormaps` in FVoyager's data folder (on Linux

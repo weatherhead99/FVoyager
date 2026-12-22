@@ -81,6 +81,10 @@ private:
     void applyStops(std::vector<fv::ColorStop> stops, const fv::ColorStop* track);
     void editStopColour(int index);
     void removeStop(int index);
+    void loadColorMap();         ///< from a file; offers to keep it in one's own maps
+    void saveColorMap();         ///< into one's own maps, under a name asked for
+    void exportColorMap();       ///< to a ParaView JSON file chosen
+    void openColorMapFolder();
 
     fv::ColorMap map_;
     int dragIndex_ = -1;
