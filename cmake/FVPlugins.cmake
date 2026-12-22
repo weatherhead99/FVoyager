@@ -3,8 +3,17 @@
 # executable (FV_PLUGIN_RELATIVE_DIRS, '|'-separated) and in $FV_PLUGIN_PATH.
 
 if(WIN32)
-  # DLLs next to fvoyager.exe, so fvui.dll and the third-party DLLs resolve.
-  set(FV_PLUGIN_BUILD_DIR "${CMAKE_BINARY_DIR}/bin/plugins")
+  # DLLs in plugins/ beside fvoyager.exe, so fvui.dll and the third-party DLLs
+  # resolve. A multi-config generator (Visual Studio, as Conan's
+  # conan-default uses) puts the executable in bin/<Config>/; without a
+  # generator expression it would also append <Config> after plugins/, out
+  # of the executable's reach, so name the folder per configuration here.
+  get_property(fv_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+  if(fv_multi_config)
+    set(FV_PLUGIN_BUILD_DIR "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/plugins")
+  else()
+    set(FV_PLUGIN_BUILD_DIR "${CMAKE_BINARY_DIR}/bin/plugins")
+  endif()
   set(FV_PLUGIN_INSTALL_DIR "${CMAKE_INSTALL_BINDIR}/plugins")
   set(FV_PLUGIN_RELATIVE_DIRS "plugins")
 else()
