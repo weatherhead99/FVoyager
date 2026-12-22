@@ -52,6 +52,7 @@
 #include <QMessageBox>
 #include <QTimer>
 #include <QMenu>
+#include <QLoggingCategory>
 #include <QMimeData>
 #include <QScopeGuard>
 #include <QSettings>
@@ -71,6 +72,10 @@
 #include <vector>
 
 namespace fv::app {
+
+// Syncing a server target's mirror with its settings there:
+// QT_LOGGING_RULES="fv.mirror.debug=true" shows each step.
+Q_LOGGING_CATEGORY(lcMirror, "fv.mirror", QtWarningMsg)
 
 namespace {
 /// Targets list: true on the open file's entry (Qt::UserRole holds target names).
@@ -209,7 +214,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                                });
     // A mirrored server target's settings go back to its server.
     connect(remote_, &RemoteController::targetSettingsChanged, this,
-            [this](const QString& name) { pushMirrorSettings(name); }, Qt::QueuedConnection);
+            [this](const QString& name) {
+                if (mirrors_.count(name)) qCDebug(lcMirror) << "settings of" << name << "changed in this viewer";
+                pushMirrorSettings(name);
+            },
+            Qt::QueuedConnection);
     // A client's levels, stretch or colour map for a target not on screen
     // win over how the window last showed it.
     connect(remote_, &RemoteController::targetDisplaySet, this, [this](const QString& name) {
@@ -2015,6 +2024,8 @@ void MainWindow::openServerTarget(ServerConnection* connection, const QString& t
 
 void MainWindow::serverTargetChanged(ServerConnection* connection, const QString& target,
                                      remote::TargetEvent event) {
+    qCDebug(lcMirror) << "event from" << (connection ? connection->label() : QString()) << "for" << target
+                      << "kind" << static_cast<int>(event) << "; mirrors:" << mirrors_.size();
     for (auto it = mirrors_.begin(); it != mirrors_.end();) {
         const auto& [name, mirror] = *it;
         if (!remote_->store().find(name.toStdString())) {   // closed here
@@ -2029,7 +2040,10 @@ void MainWindow::serverTargetChanged(ServerConnection* connection, const QString
                 statusBar()->showMessage(tr("%1 was closed on its server").arg(gone), 8000);
                 continue;
             }
-            if (event == remote::TargetEvent::Settings) fetchMirrorSettings(name);
+            if (event == remote::TargetEvent::Settings) {
+                qCDebug(lcMirror) << "settings event from the server for" << name;
+                fetchMirrorSettings(name);
+            }
             if (event == remote::TargetEvent::Updated || event == remote::TargetEvent::Added) {
                 // Coalesced: a stream of updates refetches the geometry once per pass.
                 if (staleMirrors_.isEmpty()) QTimer::singleShot(100, this, &MainWindow::refreshMirrors);
@@ -2115,23 +2129,41 @@ void MainWindow::fetchMirrorSettings(const QString& name) {
     const auto it = mirrors_.find(name);
     if (it == mirrors_.end() || !it->second.connection) return;
     const std::uint64_t fetch = ++it->second.settingsFetches;
+    qCDebug(lcMirror) << "fetching the settings of" << name << "from its server";
     it->second.connection->inBackground(
         this, std::chrono::seconds(20),
         [this, name, fetch, target = it->second.target](remote::RemoteClient& client) -> std::function<void()> {
             remote::FrameSettings settings;
             try {
                 settings = client.frameSettings(target).settings;
-            } catch (const std::exception&) {
-                return {};   // an older server, or not answering: nothing to follow
+            } catch (const std::exception& e) {
+                // An older server, or not answering: nothing to follow, nothing sent back.
+                return [this, name, error = QString::fromLocal8Bit(e.what())] {
+                    qCDebug(lcMirror) << "fetching the settings of" << name << "failed:" << error;
+                    statusBar()->showMessage(
+                        tr("Could not get the trims, orientation and world settings of %1 from its server: %2")
+                            .arg(name, error),
+                        8000);
+                };
             }
             return [this, name, fetch, settings] {
                 const auto m = mirrors_.find(name);
-                if (m == mirrors_.end() || m->second.settingsFetches != fetch) return;
+                if (m == mirrors_.end() || m->second.settingsFetches != fetch) {
+                    qCDebug(lcMirror) << "settings of" << name << "fetched, but a newer fetch is under way";
+                    return;
+                }
                 const std::string local = name.toStdString();
                 const remote::Target* t = remote_->store().find(local);
-                if (!t) return;
+                if (!t) {
+                    qCDebug(lcMirror) << "settings of" << name << "fetched, but the mirror is closed";
+                    return;
+                }
                 m->second.serverSettings = settings;
                 const remote::Target* shown = remote_->displayedTarget();
+                qCDebug(lcMirror) << "settings of" << name << "fetched:" << (settings.trims ? int(settings.trims->size()) : -1)
+                                  << "trims," << (settings.turns ? int(settings.turns->size()) : -1) << "turns,"
+                                  << (settings.world ? "world set" : "no world") << "; on screen:"
+                                  << (!fileShown() && shown && shown->name == local);
                 if (!fileShown() && shown && shown->name == local) {
                     if (hasParts(settingsToSend(settings, shownFrameSettings()))) {
                         applyClientSettings(local, settings);
@@ -2154,7 +2186,11 @@ void MainWindow::fetchMirrorSettings(const QString& name) {
 
 void MainWindow::pushMirrorSettings(const QString& name) {
     const auto it = mirrors_.find(name);
-    if (it == mirrors_.end() || !it->second.connection || !it->second.serverSettings) return;
+    if (it == mirrors_.end() || !it->second.connection) return;   // not a mirror
+    if (!it->second.serverSettings) {
+        qCDebug(lcMirror) << "settings of" << name << "changed here; not sent: the server's are not known yet";
+        return;
+    }
     const std::string local = name.toStdString();
     const remote::Target* t = remote_->store().find(local);
     if (!t) return;
@@ -2164,7 +2200,12 @@ void MainWindow::pushMirrorSettings(const QString& name) {
     remote::FrameSettingsCommand command;
     command.target = it->second.target;
     command.settings = settingsToSend(here, *it->second.serverSettings);
-    if (!hasParts(command.settings)) return;
+    if (!hasParts(command.settings)) {
+        qCDebug(lcMirror) << "settings of" << name << "changed here; the server has them already";
+        return;
+    }
+    qCDebug(lcMirror) << "sending to the server for" << name << ":" << (command.settings.trims ? "trims" : "")
+                      << (command.settings.turns ? "turns" : "") << (command.settings.world ? "world" : "");
     // Taken as sent; the server's Settings event brings back what it kept.
     remote::FrameSettings& known = *it->second.serverSettings;
     if (command.settings.trims) known.trims = command.settings.trims;
@@ -2177,6 +2218,7 @@ void MainWindow::pushMirrorSettings(const QString& name) {
                 return {};
             } catch (const std::exception& e) {
                 return [this, name, error = QString::fromLocal8Bit(e.what())] {
+                    qCDebug(lcMirror) << "sending the settings of" << name << "failed:" << error;
                     statusBar()->showMessage(tr("Could not send the settings of %1 to its server: %2").arg(name, error),
                                              8000);
                     fetchMirrorSettings(name);   // back to what the server has
