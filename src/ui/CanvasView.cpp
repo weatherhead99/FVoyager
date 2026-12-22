@@ -82,10 +82,8 @@ CanvasView::CanvasView(QWidget* parent) : QwtPlot(parent) {
     toolOverlay_ = new ToolOverlayItem(this);
     toolOverlay_->attach(this);
 
-    QwtText text(tr("No image loaded — File ▸ Open, or drop a FITS, HDF5, MATLAB or NumPy file here"));
-    text.setColor(Qt::gray);
     placeholder_ = new QwtPlotTextLabel;
-    placeholder_->setText(text);
+    setPlaceholderText({});
     placeholder_->attach(this);
 
     // Snapshot panner for when live panning is off. Our filter is installed
@@ -281,6 +279,14 @@ void CanvasView::showEditedRoi(const fv::Region& roi) {
     setView(axisScaleDiv(QwtAxis::XBottom).lowerBound(), axisScaleDiv(QwtAxis::XBottom).upperBound(),
             axisScaleDiv(QwtAxis::YLeft).lowerBound(), axisScaleDiv(QwtAxis::YLeft).upperBound(),
             /*deferred=*/true);   // coalesced replot
+}
+
+void CanvasView::setPlaceholderText(const QString& text) {
+    QwtText label(text.isEmpty() ? tr("No image loaded — File ▸ Open, or drop a FITS, HDF5, MATLAB or NumPy file here")
+                                 : text);
+    label.setColor(Qt::gray);
+    placeholder_->setText(label);
+    if (placeholder_->plot()) replot();
 }
 
 void CanvasView::clearImage() {

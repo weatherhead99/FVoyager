@@ -59,6 +59,9 @@ public:
     /// change).
     void setLayers(const std::vector<CanvasLayer>& layers, bool resetView);
     void clearImage();
+    /// The text shown while there is no image (default: how to open a
+    /// file), e.g. for a plugin's own views; empty restores the default.
+    void setPlaceholderText(const QString& text);
 
     /// Fits all visible layers in the canvas, keeping pixels square.
     void zoomToFit();

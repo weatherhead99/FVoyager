@@ -142,6 +142,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget*
         imageTitles_[i] = new QLabel;
         images_[i] = new fv::ui::ImageView;
         images_[i]->canvas()->setRoiDrawingEnabled(false);
+        images_[i]->canvas()->setPlaceholderText(tr("No spectrum yet"));
         l->addWidget(imageTitles_[i]);
         l->addWidget(images_[i], 1);
         l->addWidget(showButtons_[i], 0, Qt::AlignLeft);
@@ -435,6 +436,16 @@ void Panel::updateDisplay() {
     stack_->setCurrentIndex(r.twoD || sourceIsImage() ? 0 : 1);
     for (QPushButton* b : showButtons_) b->setEnabled(r.twoD && r.error.isEmpty());
     if (!r.error.isEmpty()) {
+        // No spectrum: an earlier one left on screen would look current.
+        for (fv::ui::ImageView* view : images_) {
+            view->canvas()->setPlaceholderText(tr("No spectrum — %1").arg(r.error));
+            view->setFrame(fv::Frame{});
+        }
+        shownSizes_ = {};   // the next one is fitted
+        for (std::size_t i = 0; i < 2; ++i) {
+            curves_[i]->setSamples(QVector<QPointF>{});
+            plots_[i]->replot();
+        }
         info_->setText(tr("FFT: %1").arg(r.error));
         return;
     }
