@@ -5,6 +5,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QInputDialog>
+#include <QSettings>
+#include <QLocale>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPen>
@@ -161,17 +164,24 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
         emit stretchedHistogramToggled(visible);
     });
 
-    auto* autoButton = new QToolButton(this);
+    // Auto: the chosen method; its arrow chooses (for every view, saved).
+    auto* autoButton = autoButton_ = new QToolButton(this);
     autoButton->setText(tr("Auto"));
-    autoButton->setToolTip(tr("Levels from the 0.5–99.5 percentiles"));
-    connect(autoButton, &QToolButton::clicked, this,
-            [this] { emit autoLevelsRequested(fv::AutoLevelMode::Percentile); });
+    autoButton->setPopupMode(QToolButton::MenuButtonPopup);
+    autoMenu_ = new QMenu(autoButton);
+    autoButton->setMenu(autoMenu_);
+    connect(autoMenu_, &QMenu::aboutToShow, this, &HistogramLUTWidget::fillAutoMenu);
+    autoButton->installEventFilter(this);   // its tooltip names the method in use
+    connect(autoButton, &QToolButton::clicked, this, [this] { emit autoLevelsRequested(autoMethod()); });
 
     auto* minMaxButton = new QToolButton(this);
     minMaxButton->setText(tr("Min/Max"));
     minMaxButton->setToolTip(tr("Levels from the data minimum and maximum"));
-    connect(minMaxButton, &QToolButton::clicked, this,
-            [this] { emit autoLevelsRequested(fv::AutoLevelMode::MinMax); });
+    connect(minMaxButton, &QToolButton::clicked, this, [this] {
+        fv::AutoLevels minMax;
+        minMax.mode = fv::AutoLevelMode::MinMax;
+        emit autoLevelsRequested(minMax);
+    });
 
     auto* top = new QHBoxLayout;
     top->setContentsMargins(0, 0, 0, 0);
@@ -385,7 +395,150 @@ HistogramLUTWidget::Drag HistogramLUTWidget::hitTest(double canvasY) const {
     return Drag::None;
 }
 
+namespace {
+
+const QString kAutoModeKey = QStringLiteral("levels/autoMethod");
+const QString kLowPercentKey = QStringLiteral("levels/lowPercent");
+const QString kHighPercentKey = QStringLiteral("levels/highPercent");
+const QString kContrastKey = QStringLiteral("levels/zscaleContrast");
+const QString kSigmaKey = QStringLiteral("levels/clipSigma");
+
+fv::AutoLevels& currentAutoMethod() {
+    static fv::AutoLevels method = [] {
+        const QSettings settings;
+        fv::AutoLevels m;
+        const std::string name = settings.value(kAutoModeKey).toString().toStdString();
+        if (const auto mode = fv::autoLevelModeFromName(name); mode && *mode != fv::AutoLevelMode::MinMax)
+            m.mode = *mode;
+        m.lowPercent = settings.value(kLowPercentKey, m.lowPercent).toDouble();
+        m.highPercent = settings.value(kHighPercentKey, m.highPercent).toDouble();
+        m.contrast = settings.value(kContrastKey, m.contrast).toDouble();
+        m.sigma = settings.value(kSigmaKey, m.sigma).toDouble();
+        if (!(m.lowPercent >= 0 && m.lowPercent < m.highPercent && m.highPercent <= 100)) {
+            m.lowPercent = 0.5;
+            m.highPercent = 99.5;
+        }
+        if (!(m.contrast > 0)) m.contrast = 0.25;
+        if (!(m.sigma > 0)) m.sigma = 3.0;
+        return m;
+    }();
+    return method;
+}
+
+QString number(double v) {
+    return QLocale().toString(v, 'g', 4);
+}
+
+} // namespace
+
+fv::AutoLevels HistogramLUTWidget::autoMethod() {
+    return currentAutoMethod();
+}
+
+void HistogramLUTWidget::setAutoMethod(const fv::AutoLevels& method) {
+    currentAutoMethod() = method;
+    QSettings settings;
+    const std::string_view mode = fv::autoLevelModeName(method.mode);
+    settings.setValue(kAutoModeKey, QString::fromUtf8(mode.data(), static_cast<qsizetype>(mode.size())));
+    settings.setValue(kLowPercentKey, method.lowPercent);
+    settings.setValue(kHighPercentKey, method.highPercent);
+    settings.setValue(kContrastKey, method.contrast);
+    settings.setValue(kSigmaKey, method.sigma);
+}
+
+QString HistogramLUTWidget::describe(const fv::AutoLevels& method) {
+    switch (method.mode) {
+    case fv::AutoLevelMode::MinMax: return tr("Min/Max");
+    case fv::AutoLevelMode::Percentile:
+        return tr("Percentiles %1–%2 %").arg(number(method.lowPercent), number(method.highPercent));
+    case fv::AutoLevelMode::ZScale: return tr("ZScale (contrast %1)").arg(number(method.contrast));
+    case fv::AutoLevelMode::SigmaClip: return tr("σ-clipped (median ± %1σ)").arg(number(method.sigma));
+    }
+    return {};
+}
+
+void HistogramLUTWidget::chooseAutoMethod(const fv::AutoLevels& method) {
+    setAutoMethod(method);
+    emit autoLevelsRequested(method);
+}
+
+void HistogramLUTWidget::fillAutoMenu() {
+    autoMenu_->clear();
+    const fv::AutoLevels current = autoMethod();
+    auto addChoice = [this, &current](QMenu* menu, const QString& label, const fv::AutoLevels& method) {
+        QAction* a = menu->addAction(label, this, [this, method] { chooseAutoMethod(method); });
+        a->setCheckable(true);
+        a->setChecked(method == current);
+    };
+
+    QMenu* percentiles = autoMenu_->addMenu(tr("Percentiles"));
+    bool presetPercentiles = false;
+    for (const auto& [low, high] : std::vector<std::pair<double, double>>{
+             {0.1, 99.9}, {0.25, 99.75}, {0.5, 99.5}, {1, 99}, {2, 98}, {5, 95}}) {
+        fv::AutoLevels m = current;
+        m.mode = fv::AutoLevelMode::Percentile;
+        m.lowPercent = low;
+        m.highPercent = high;
+        addChoice(percentiles, tr("%1–%2 %").arg(number(low), number(high)), m);
+        presetPercentiles = presetPercentiles || m == current;
+    }
+    percentiles->addSeparator();
+    QAction* custom = percentiles->addAction(tr("Custom…"), this, [this] {
+        fv::AutoLevels m = autoMethod();
+        bool ok = false;
+        const double low = QInputDialog::getDouble(this, tr("Auto Levels"), tr("Low percentile:"), m.lowPercent,
+                                                   0.0, 99.99, 2, &ok);
+        if (!ok) return;
+        const double high = QInputDialog::getDouble(this, tr("Auto Levels"), tr("High percentile:"),
+                                                    std::max(m.highPercent, low + 0.01), low + 0.01, 100.0, 2,
+                                                    &ok);
+        if (!ok) return;
+        m.mode = fv::AutoLevelMode::Percentile;
+        m.lowPercent = low;
+        m.highPercent = high;
+        chooseAutoMethod(m);
+    });
+    custom->setCheckable(true);
+    custom->setChecked(current.mode == fv::AutoLevelMode::Percentile && !presetPercentiles);
+    if (custom->isChecked()) custom->setText(tr("Custom (%1–%2 %)…").arg(number(current.lowPercent),
+                                                                         number(current.highPercent)));
+
+    fv::AutoLevels zscale = current;
+    zscale.mode = fv::AutoLevelMode::ZScale;
+    addChoice(autoMenu_, describe(zscale), zscale);
+    fv::AutoLevels clipped = current;
+    clipped.mode = fv::AutoLevelMode::SigmaClip;
+    addChoice(autoMenu_, describe(clipped), clipped);
+
+    autoMenu_->addSeparator();
+    autoMenu_->addAction(tr("ZScale Contrast…"), this, [this] {
+        fv::AutoLevels m = autoMethod();
+        bool ok = false;
+        const double c = QInputDialog::getDouble(
+            this, tr("ZScale"), tr("Contrast (larger narrows the levels; ds9 uses 0.25):"), m.contrast, 0.01, 10.0,
+            2, &ok);
+        if (!ok) return;
+        m.mode = fv::AutoLevelMode::ZScale;
+        m.contrast = c;
+        chooseAutoMethod(m);
+    });
+    autoMenu_->addAction(tr("σ-Clipped Width…"), this, [this] {
+        fv::AutoLevels m = autoMethod();
+        bool ok = false;
+        const double k = QInputDialog::getDouble(this, tr("σ-Clipped Levels"),
+                                                 tr("Levels at the median ± k·σ; k:"), m.sigma, 0.1, 100.0, 2, &ok);
+        if (!ok) return;
+        m.mode = fv::AutoLevelMode::SigmaClip;
+        m.sigma = k;
+        chooseAutoMethod(m);
+    });
+}
+
 bool HistogramLUTWidget::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == autoButton_ && event->type() == QEvent::ToolTip)
+        autoButton_->setToolTip(tr("Auto levels: %1, used for every view and whenever levels are reset; the "
+                                   "arrow chooses the method")
+                                    .arg(describe(autoMethod())));
     if (watched != plot_->canvas()) return QWidget::eventFilter(watched, event);
 
     switch (event->type()) {

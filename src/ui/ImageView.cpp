@@ -161,9 +161,9 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
         settings_.stretch = stretch;
         scheduleRender();
     });
-    connect(lut_, &HistogramLUTWidget::autoLevelsRequested, this, [this](fv::AutoLevelMode mode) {
+    connect(lut_, &HistogramLUTWidget::autoLevelsRequested, this, [this](const fv::AutoLevels& method) {
         if (frame_.empty()) return;
-        computeAutoLevels(mode);
+        computeAutoLevels(method);
         scheduleRender();
     });
     connect(lut_, &HistogramLUTWidget::viewRangeChanged, this, &ImageView::updateDetailHistogram);
@@ -333,8 +333,14 @@ void ImageView::setLevels(fv::Levels levels) {
 }
 
 void ImageView::applyAutoLevels(fv::AutoLevelMode mode) {
+    fv::AutoLevels method = HistogramLUTWidget::autoMethod();   // its parameters
+    method.mode = mode;
+    applyAutoLevels(method);
+}
+
+void ImageView::applyAutoLevels(const fv::AutoLevels& method) {
     if (frame_.empty()) return;
-    computeAutoLevels(mode);
+    computeAutoLevels(method);
     scheduleRender();
 }
 
@@ -380,7 +386,7 @@ void ImageView::setLayersVisible(const std::vector<bool>& visible, bool fit) {
 void ImageView::setPerLayerLevels(bool enabled) {
     if (enabled == perLayerLevels_) return;
     perLayerLevels_ = enabled;
-    if (enabled) computeAutoLevels(fv::AutoLevelMode::Percentile);
+    if (enabled) computeAutoLevels(HistogramLUTWidget::autoMethod());
     stretchedDirty_ = true;
     scheduleRender();
 }
@@ -424,26 +430,26 @@ void ImageView::showPlane(bool resetView, bool resetLevels) {
     }
     requestOverviews();
     planeLabel_->setText(tr("%1 / %2").arg(plane_ + 1).arg(frame_.planeCount()));
-    if (resetLevels || layerLevels_.size() != views_.size()) computeAutoLevels(fv::AutoLevelMode::Percentile);
+    if (resetLevels || layerLevels_.size() != views_.size()) computeAutoLevels(HistogramLUTWidget::autoMethod());
     updateHistogram();
     stretchedDirty_ = true;
     render(resetView);
     emit dataChanged();
 }
 
-void ImageView::computeAutoLevels(fv::AutoLevelMode mode) {
+void ImageView::computeAutoLevels(const fv::AutoLevels& method) {
     // Shared levels from all visible layers together; per-layer ones from each.
-    settings_.levels = fv::autoLevels(visibleViews(), mode);
+    settings_.levels = fv::autoLevels(visibleViews(), method);
     lut_->setLevels(settings_.levels);
     layerLevels_.assign(views_.size(), settings_.levels);
     if (perLayerLevels_) {
         for (std::size_t i = 0; i < views_.size(); ++i)
-            if (views_[i].valid()) layerLevels_[i] = fv::autoLevels(views_[i], mode);
+            if (views_[i].valid()) layerLevels_[i] = fv::autoLevels(views_[i], method);
     }
     stretchedDirty_ = true;
     // Remote layers whose overview has not arrived: redo these levels then.
     autoLevelsPending_ = false;
-    pendingAutoMode_ = mode;
+    pendingAuto_ = method;
     for (std::size_t i = 0; i < views_.size() && i < overviews_.size(); ++i)
         if (overviews_[i].source && frame_.layers()[i].visible && !views_[i].valid()) autoLevelsPending_ = true;
 }
@@ -484,7 +490,7 @@ void ImageView::overviewArrived() {
         changed = true;
     }
     if (!changed) return;
-    if (autoLevelsPending_) computeAutoLevels(pendingAutoMode_);
+    if (autoLevelsPending_) computeAutoLevels(pendingAuto_);
     updateHistogram();
     stretchedDirty_ = true;
     scheduleRender();

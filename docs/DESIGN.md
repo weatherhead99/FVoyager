@@ -492,7 +492,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
-### Auto levels: more methods, ROIs and a box (step 1 written)
+### Auto levels: more methods, ROIs and a box (steps 1–2 written)
 
 Before: `fv::autoLevels(views, AutoLevelMode)` knows `MinMax` and
 `Percentile` (fixed at 0.5–99.5 %, from a grid sample of ~1 Mpixel over
@@ -584,6 +584,23 @@ As written (step 1):
   and ZScale's exact answer at several contrasts), noise with 2 % hot
   pixels (the 99.5th percentile lands on them; ZScale and σ-clipping do
   not), a flat field with hot pixels, empty and one-pixel planes.
+
+As written (step 2):
+- The method lives in `HistogramLUTWidget::autoMethod()` /
+  `setAutoMethod()`, shared by every view (plugin panels too) and saved as
+  `levels/autoMethod`, `levels/lowPercent`, `levels/highPercent`,
+  `levels/zscaleContrast` and `levels/clipSigma`. Min/Max is never saved
+  as the method: it stays the separate button.
+- The *Auto* button is a menu button: a click applies the method, the
+  arrow opens *Percentiles* (0.1–99.9, 0.25–99.75, 0.5–99.5, 1–99, 2–98,
+  5–95 %, *Custom…*), *ZScale*, *σ-clipped*, *ZScale Contrast…* and
+  *σ-Clipped Width…*, the method in use ticked. Percentiles are named by
+  their range rather than ds9's central fraction (ds9's "99 %" is
+  0.5–99.5 here). The tooltip names the method in use.
+- `autoLevelsRequested` carries an `AutoLevels`; the plane and per-layer
+  resets and the redo when remote overviews arrive use the saved method.
+  `ImageView::applyAutoLevels(mode)` (the remote API) takes the saved
+  parameters with the requested mode, until step 3 sends its own.
 
 ### Colour maps: loading, saving and your own (written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,

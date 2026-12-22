@@ -109,6 +109,7 @@ public:
     // follows. Manual levels end per-layer levels.
     void setLevels(fv::Levels levels);
     void applyAutoLevels(fv::AutoLevelMode mode);
+    void applyAutoLevels(const fv::AutoLevels& method);
     void setStretch(fv::Stretch stretch);
     void setColorMap(const fv::ColorMap& map);
 
@@ -154,7 +155,7 @@ signals:
 private:
     void applyBackground();
     void showPlane(bool resetView, bool resetLevels);
-    void computeAutoLevels(fv::AutoLevelMode mode);
+    void computeAutoLevels(const fv::AutoLevels& method);
     std::vector<fv::PlaneView> visibleViews() const;
     void updateHistogram();
     /// Finer histogram of the range the LUT histogram is zoomed into.
@@ -216,7 +217,7 @@ private:
     };
     std::vector<Overview> overviews_;
     bool autoLevelsPending_ = false;   // auto levels computed before all overviews arrived
-    fv::AutoLevelMode pendingAutoMode_ = fv::AutoLevelMode::Percentile;
+    fv::AutoLevels pendingAuto_;   // the method to redo them with
     std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
     /// Asks for the remote layers' overviews (the coarsest level).
     void requestOverviews();

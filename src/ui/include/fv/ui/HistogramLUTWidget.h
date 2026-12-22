@@ -10,6 +10,7 @@
 #include <utility>
 
 class QComboBox;
+class QMenu;
 class QToolButton;
 class QwtPlot;
 class QwtPlotCurve;
@@ -67,6 +68,14 @@ public:
 
     /// Value-axis labels in compact scientific notation (default: plain).
     void setScientificLabels(bool scientific);
+
+    /// The auto-levels method used by the Auto button and by every
+    /// automatic reset of levels, in every view; chosen from the Auto
+    /// button's menu and saved between runs (levels/… in QSettings).
+    static fv::AutoLevels autoMethod();
+    static void setAutoMethod(const fv::AutoLevels& method);
+    /// A short description, e.g. "ZScale (contrast 0.25)".
+    static QString describe(const fv::AutoLevels& method);
     /// True while a level line or the band is being dragged.
     bool levelsDragging() const { return drag_ == Drag::Low || drag_ == Drag::High || drag_ == Drag::Both; }
     bool scientificLabels() const { return scientific_; }
@@ -77,7 +86,7 @@ signals:
     void levelsDragFinished();
     void colorMapChanged(const fv::ColorMap& map);
     void stretchChanged(fv::Stretch stretch);
-    void autoLevelsRequested(fv::AutoLevelMode mode);
+    void autoLevelsRequested(const fv::AutoLevels& method);
     /// The stretched-histogram checkbox was toggled.
     void stretchedHistogramToggled(bool visible);
     /// The zoom or pan of the data histogram changed (see zoomRange()).
@@ -95,6 +104,9 @@ private:
     /// Rebuilds the data-histogram curve and count axis from histogram_.
     void updateCurve();
     void showMenu(const QPoint& globalPos);
+    /// Fills the Auto button's menu, ticking the method in use.
+    void fillAutoMenu();
+    void chooseAutoMethod(const fv::AutoLevels& method);
     /// Sets the zoomed view, keeping a minimum span.
     void setView(double low, double high);
 
@@ -106,6 +118,8 @@ private:
     GradientEditor* gradient_ = nullptr;
     QComboBox* stretchBox_ = nullptr;
     QToolButton* logButton_ = nullptr;
+    QToolButton* autoButton_ = nullptr;
+    QMenu* autoMenu_ = nullptr;
 
     fv::Levels levels_;
     fv::Histogram histogram_;

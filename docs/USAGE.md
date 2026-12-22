@@ -341,8 +341,17 @@ fvoyager --list-plugins                        # which plugins load (and why not
   beside each colour bar with the colours it maps to. *Memory* is
   described above. Settings are saved between runs.
 - **Levels:** drag the yellow lines on the histogram to set the low/high
-  levels, or the band between them to move both. *Auto* uses the
-  0.5–99.5 percentiles, *Min/Max* the data range. The stretch (linear,
+  levels, or the band between them to move both. *Min/Max* uses the data
+  range. *Auto* uses the auto-levels method chosen from its arrow:
+  *Percentiles* (0.5–99.5 % by default; 0.1–99.9 to 5–95 %, or
+  *Custom…*), *ZScale* (as in ds9 and IRAF, good for sky images with
+  bright stars; *ZScale Contrast…* sets its contrast, 0.25 by default,
+  larger narrows the levels) or *σ-clipped* (the median ± 3σ after
+  clipping outliers, good for bias, dark and flat frames with hot pixels
+  or cosmic rays; *σ-Clipped Width…* sets the 3). The method chosen is
+  used for every view and whenever levels are set automatically (a new
+  file, HDU or plane reset, per-layer levels), and is kept between runs;
+  the *Auto* button's tooltip names it. The stretch (linear,
   sqrt, log, asinh) is chosen below the histogram. The *Log* button next
   to *Auto* / *Min/Max* switches both histograms between log counts (the
   default) and linear counts. Right-click the histogram's value axis for
