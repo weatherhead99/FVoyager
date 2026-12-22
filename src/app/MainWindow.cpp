@@ -61,6 +61,7 @@
 #include <QScopeGuard>
 #include <QSettings>
 #include <QSignalBlocker>
+#include <QToolButton>
 #include <QStatusBar>
 #include <QStringList>
 #include <QToolBar>
@@ -540,6 +541,24 @@ QWidget* MainWindow::createNavigationSelector() {
     }
     connect(group, &QButtonGroup::idClicked, canvas,
             [canvas](int id) { canvas->setNavigationMode(static_cast<ui::NavigationMode>(id)); });
+
+    // Box zoom: a one-shot tool beside the modes, so panning stays as it was.
+    boxZoomAction_ = new QAction(tr("&Box Zoom"), this);
+    boxZoomAction_->setCheckable(true);
+    boxZoomAction_->setShortcut(QKeySequence(Qt::Key_Z));
+    boxZoomAction_->setToolTip(tr("Box zoom (Z): drag a box on the image to zoom into it, or click to zoom in "
+                                  "2×; then dragging pans again. Esc cancels."));
+    connect(boxZoomAction_, &QAction::toggled, canvas, &ui::CanvasView::setBoxZoomTool);
+    connect(canvas, &ui::CanvasView::boxZoomToolChanged, this, [this](bool on) {
+        const QSignalBlocker blocker(boxZoomAction_);
+        boxZoomAction_->setChecked(on);
+    });
+    auto* boxButton = new QToolButton(box);
+    boxButton->setDefaultAction(boxZoomAction_);
+    boxButton->setText(tr("Box zoom"));
+    boxButton->setAutoRaise(true);
+    layout->addSpacing(8);
+    layout->addWidget(boxButton);
     return box;
 }
 
@@ -582,6 +601,7 @@ void MainWindow::createMenus() {
     QMenu* view = viewMenu_ = menuBar()->addMenu(tr("&View"));
     QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+    view->addAction(boxZoomAction_);
     QAction* showTiles = view->addAction(tr("Show Pyramid &Tiles"));
     showTiles->setCheckable(true);
     showTiles->setToolTip(tr("Outline the tiles drawn, labelled with their pyramid level (L0 = full resolution)"));

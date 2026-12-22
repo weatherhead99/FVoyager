@@ -19,6 +19,7 @@
 #include <qwt_scale_map.h>
 
 class QMouseEvent;
+class QRubberBand;
 class QwtPlotPanner;
 class QwtPlotTextLabel;
 
@@ -100,6 +101,11 @@ public:
     /// whose ROIs nobody stores (plugin panels). On by default.
     void setRoiDrawingEnabled(bool enabled) { roiDrawing_ = enabled; }
     bool roiTool() const { return roiTool_; }
+    /// Box zoom, a one-shot tool: while on, left-drag a box to zoom so it
+    /// fills the canvas (a click zooms in 2x about it), and the tool turns
+    /// itself off; Escape cancels. The ROI tool and box zoom exclude each other.
+    void setBoxZoomTool(bool on);
+    bool boxZoomTool() const { return boxZoomTool_; }
     /// Selects an ROI by name (empty: none); emits nothing.
     void selectRoi(const QString& name);
     QString selectedRoi() const;
@@ -131,6 +137,7 @@ signals:
     void clicked(QPointF position);
 
     void roiToolChanged(bool on);
+    void boxZoomToolChanged(bool on);
     /// setNavigationMode() changed the mode (plugins' image views follow the
     /// main canvas through this).
     void navigationModeChanged(fv::ui::NavigationMode mode);
@@ -204,6 +211,11 @@ private:
         double xMin = 0, xMax = 0, yMin = 0, yMax = 0;   // view at press
     };
     std::optional<DragZoom> dragZoom_;
+    bool boxZoomTool_ = false;
+    std::optional<QPointF> boxPress_;   // canvas pixels: a box is being dragged
+    QRubberBand* box_ = nullptr;
+    bool boxJustZoomed_ = false;   // a double-click's second press must not fit
+    void zoomToBox(const QRectF& canvasBox);
 
     // Live panning (left-drag): the view follows the cursor on every move,
     // unlike QwtPlotPanner, which slides a snapshot and redraws on release.

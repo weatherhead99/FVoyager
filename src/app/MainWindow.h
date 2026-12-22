@@ -307,6 +307,7 @@ private:
     std::vector<std::pair<std::string, fv::RoiStats>> roiStatsShown_;   ///< by ROI name
     QDockWidget* roiDock_ = nullptr;
     QAction* roiToolAction_ = nullptr;
+    QAction* boxZoomAction_ = nullptr;   // the canvas's one-shot box zoom (status bar, View menu)
     QMenu* toolsMenu_ = nullptr;
     QToolBar* toolsBar_ = nullptr;
     QMenu* viewMenu_ = nullptr;

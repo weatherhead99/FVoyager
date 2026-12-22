@@ -119,7 +119,11 @@ fvoyager --list-plugins                        # which plugins load (and why not
   as 0-based indices and 1-based FITS coordinates. The **Navigation** radio
   buttons in the status bar add a *Right-drag zoom* mode: hold the right
   button and drag right/up to zoom in or left/down to zoom out about the
-  point where you pressed. Over an image from a server (below), a value
+  point where you pressed. **Box zoom** (the *Box zoom* button beside the
+  Navigation buttons, View ▸ Box Zoom, or Z) works in either mode: drag a
+  box on the image to zoom so it fills the canvas (pixels stay square, so
+  the tighter side fits), or click to zoom in 2×; it then turns itself off,
+  so dragging pans again. Esc cancels it. Over an image from a server (below), a value
   the full-resolution pixels have not arrived for yet is shown as the
   mean of the block it lies in, e.g. `≈1234.5 (mean of 4×4 pixels; zoom
   in for the pixel's own)`; zoomed in, it is the pixel's own.
