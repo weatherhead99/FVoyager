@@ -2,6 +2,8 @@
 
 #include "fv/core/io/FitsSections.h"
 
+#include <exception>
+#include <optional>
 #include <utility>
 
 namespace fv::io {
@@ -24,10 +26,19 @@ Frame loadFitsMosaic(ImageFile& file, const std::vector<std::shared_ptr<ILayoutP
         frame.layers().push_back(std::move(layer));
     }
 
+    // The primary header, for layouts that name detectors by its keywords.
+    std::optional<Metadata> primary;
+    if (!file.hdus().empty()) {
+        try {
+            primary = file.readHeader(file.hdus().front().index);
+        } catch (const std::exception&) {
+        }
+    }
+
     std::vector<LayoutInput> inputs;
     inputs.reserve(frame.layers().size());
     for (const Layer& layer : frame.layers())
-        inputs.push_back({&layer.document->metadata(), layer.width(), layer.height()});
+        inputs.push_back({&layer.document->metadata(), layer.width(), layer.height(), primary ? &*primary : nullptr});
     LayoutResult layout = autoLayout(inputs, providers);
     for (std::size_t i = 0; i < frame.layers().size() && i < layout.placements.size(); ++i) {
         frame.layers()[i].toFrame = layout.placements[i].toFrame;

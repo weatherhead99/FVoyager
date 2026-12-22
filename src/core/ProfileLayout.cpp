@@ -1,0 +1,426 @@
+#include "fv/core/ProfileLayout.h"
+
+#include "fv/core/Metadata.h"
+#include "fv/core/Profile.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace fv {
+
+namespace {
+
+[[noreturn]] void fail(const std::string& where, const std::string& what) {
+    throw std::runtime_error(where + ": " + what);
+}
+
+QString qs(const char* s) { return QString::fromLatin1(s); }
+
+bool isInteger(const QJsonValue& v) {
+    if (!v.isDouble()) return false;
+    const double d = v.toDouble();
+    return std::isfinite(d) && std::floor(d) == d;
+}
+
+double number(const QJsonObject& o, const char* key, double fallback, const std::string& where) {
+    const QJsonValue v = o.value(qs(key));
+    if (v.isUndefined()) return fallback;
+    if (!v.isDouble() || !std::isfinite(v.toDouble())) fail(where, std::string(key) + " must be a number");
+    return v.toDouble();
+}
+
+long long integer(const QJsonObject& o, const char* key, long long fallback, const std::string& where) {
+    const QJsonValue v = o.value(qs(key));
+    if (v.isUndefined()) return fallback;
+    if (!isInteger(v)) fail(where, std::string(key) + " must be a whole number");
+    return static_cast<long long>(v.toDouble());
+}
+
+std::array<long long, 2> twoInts(const QJsonObject& o, const char* key, std::array<long long, 2> fallback,
+                              const std::string& where) {
+    const QJsonValue v = o.value(qs(key));
+    if (v.isUndefined()) return fallback;
+    const QJsonArray a = v.toArray();
+    if (!v.isArray() || a.size() != 2 || !isInteger(a[0]) || !isInteger(a[1]))
+        fail(where, std::string(key) + " must be two whole numbers");
+    return {static_cast<long long>(a[0].toDouble()), static_cast<long long>(a[1].toDouble())};
+}
+
+/// Substitutes `{KEYWORD}` from the source's header, then the primary.
+std::optional<QString> expand(const QString& text, const LayoutInput& input) {
+    QString out;
+    qsizetype i = 0;
+    while (i < text.size()) {
+        if (text[i] != u'{') {
+            out += text[i++];
+            continue;
+        }
+        const qsizetype end = text.indexOf(u'}', i + 1);
+        if (end < 0) return std::nullopt;
+        const std::string keyword = text.mid(i + 1, end - i - 1).trimmed().toStdString();
+        std::optional<std::string> value;
+        if (input.header) value = input.header->value(keyword);
+        if (!value && input.primary) value = input.primary->value(keyword);
+        if (!value) return std::nullopt;
+        out += QString::fromStdString(*value).trimmed();
+        i = end + 1;
+    }
+    return out.trimmed();
+}
+
+std::optional<long long> asInteger(const QString& s) {
+    bool ok = false;
+    const long long v = s.trimmed().toLongLong(&ok);
+    return ok ? std::optional<long long>(v) : std::nullopt;
+}
+
+} // namespace
+
+bool ProfileLayout::hasLayout(const Profile& profile) {
+    return !profile.part(qs("layout")).value(qs("detectors")).toObject().isEmpty();
+}
+
+ProfileLayout::ProfileLayout(const Profile& profile) : name_(profile.name().empty() ? profile.id() : profile.name()) {
+    const std::string where = profile.id() + ": layout";
+    const QJsonObject layout = profile.part(qs("layout"));
+    const QJsonObject types = profile.part(qs("detector_types"));
+
+    auto readKey = [](const QJsonValue& v, const std::string& at) {
+        Key key;
+        if (v.isString()) {
+            key.value = v.toString();
+        } else if (v.isObject()) {
+            const QJsonObject o = v.toObject();
+            const bool byKeyword = o.contains(qs("keyword"));
+            if (byKeyword == o.contains(qs("value"))) fail(at, "needs either keyword or value");
+            const QJsonValue text = o.value(byKeyword ? qs("keyword") : qs("value"));
+            if (!text.isString()) fail(at, byKeyword ? "keyword must be a string" : "value must be a string");
+            if (byKeyword)
+                key.value = QStringLiteral("{") + text.toString().trimmed() + QStringLiteral("}");
+            else
+                key.value = text.toString();
+            if (o.contains(qs("pattern"))) {
+                const QJsonValue p = o.value(qs("pattern"));
+                if (!p.isString() || p.toString().isEmpty()) fail(at, "pattern must be a regular expression");
+                key.pattern = QRegularExpression(QRegularExpression::anchoredPattern(p.toString()),
+                                                 QRegularExpression::CaseInsensitiveOption);
+                if (!key.pattern.isValid()) fail(at, "pattern: " + key.pattern.errorString().toStdString());
+            }
+        } else {
+            fail(at, "must be a string or a table");
+        }
+        if (key.value.trimmed().isEmpty()) fail(at, "is empty");
+        int depth = 0;
+        for (QChar c : key.value) {
+            depth += c == u'{' ? 1 : c == u'}' ? -1 : 0;
+            if (depth < 0 || depth > 1) fail(at, "has unbalanced braces");
+        }
+        if (depth != 0) fail(at, "has unbalanced braces");
+        return key;
+    };
+
+    if (layout.contains(qs("key"))) {
+        if (layout.contains(qs("detector")) || layout.contains(qs("output")))
+            fail(where, "key cannot be given with detector or output");
+        both_ = readKey(layout.value(qs("key")), where + ".key");
+    } else if (layout.contains(qs("detector"))) {
+        detectorKey_ = readKey(layout.value(qs("detector")), where + ".detector");
+        if (layout.contains(qs("output"))) outputKey_ = readKey(layout.value(qs("output")), where + ".output");
+    } else {
+        fail(where, "needs detector (or key) to name each source's detector");
+    }
+
+    if (layout.contains(qs("exclude"))) {
+        const QJsonValue v = layout.value(qs("exclude"));
+        if (!v.isArray()) fail(where, "exclude must be a list of EXTNAME patterns");
+        for (const QJsonValue& g : v.toArray()) {
+            if (!g.isString()) fail(where, "exclude must be a list of EXTNAME patterns");
+            exclude_.push_back(QRegularExpression::fromWildcard(g.toString().trimmed(), Qt::CaseInsensitive));
+        }
+    }
+
+    auto readType = [&](const std::string& typeName) {
+        const std::string at = profile.id() + ": detector_types." + typeName;
+        const QJsonValue v = types.value(QString::fromStdString(typeName));
+        if (!v.isObject()) fail(at, "must be a table");
+        const QJsonObject o = v.toObject();
+        Type t;
+        if (!o.contains(qs("size"))) fail(at, "needs size = [width, height]");
+        const auto size = twoInts(o, "size", {0, 0}, at);
+        if (size[0] <= 0 || size[1] <= 0) fail(at, "size must be positive");
+        t.width = size[0];
+        t.height = size[1];
+        t.pitchUm = number(o, "pitch_um", 0.0, at);
+        if (t.pitchUm <= 0.0) fail(at, "needs pitch_um > 0");
+        const QJsonValue outs = o.value(qs("outputs"));
+        if (!outs.isUndefined() && !outs.isObject()) fail(at, "outputs must be a table keyed by output name");
+        const QJsonObject outputs = outs.toObject();
+        for (auto it = outputs.begin(); it != outputs.end(); ++it) {
+            const std::string ow = at + ".outputs." + it.key().toStdString();
+            if (!it.value().isObject()) fail(ow, "must be a table");
+            const QJsonObject oo = it.value().toObject();
+            Output out;
+            const auto columns = twoInts(oo, "columns", {0, t.width - 1}, ow);
+            const auto rows = twoInts(oo, "rows", {0, t.height - 1}, ow);
+            if (columns[0] < 0 || columns[0] > columns[1] || columns[1] >= t.width)
+                fail(ow, "columns must lie within 0.." + std::to_string(t.width - 1) + ", in order");
+            if (rows[0] < 0 || rows[0] > rows[1] || rows[1] >= t.height)
+                fail(ow, "rows must lie within 0.." + std::to_string(t.height - 1) + ", in order");
+            out.c0 = columns[0];
+            out.c1 = columns[1];
+            out.r0 = rows[0];
+            out.r1 = rows[1];
+            const QJsonValue corner = oo.value(qs("corner"));
+            if (!corner.isUndefined()) {
+                const QString c = corner.toString().trimmed().toLower();
+                if (c == QLatin1String("bottom-left")) {
+                } else if (c == QLatin1String("bottom-right")) {
+                    out.right = true;
+                } else if (c == QLatin1String("top-left")) {
+                    out.top = true;
+                } else if (c == QLatin1String("top-right")) {
+                    out.right = out.top = true;
+                } else {
+                    fail(ow, "corner must be bottom-left, bottom-right, top-left or top-right");
+                }
+            }
+            out.serialPrescan = integer(oo, "serial_prescan", 0, ow);
+            out.parallelPrescan = integer(oo, "parallel_prescan", 0, ow);
+            if (out.serialPrescan < 0 || out.parallelPrescan < 0) fail(ow, "prescans cannot be negative");
+            t.outputs[it.key().toStdString()] = out;
+        }
+        return t;
+    };
+
+    const QJsonValue dv = layout.value(qs("detectors"));
+    if (!dv.isObject() || dv.toObject().isEmpty()) fail(where, "needs [layout.detectors]");
+    const QJsonObject detectors = dv.toObject();
+    for (auto it = detectors.begin(); it != detectors.end(); ++it) {
+        const std::string dw = where + ".detectors." + it.key().toStdString();
+        if (!it.value().isObject()) fail(dw, "must be a table");
+        const QJsonObject o = it.value().toObject();
+        Detector d;
+        if (!o.value(qs("type")).isString()) fail(dw, "needs type");
+        d.type = o.value(qs("type")).toString().toStdString();
+        if (!types.contains(QString::fromStdString(d.type)))
+            fail(dw, "type \"" + d.type + "\" is not defined");
+        d.xMm = number(o, "x_mm", 0.0, dw);
+        d.yMm = number(o, "y_mm", 0.0, dw);
+        d.turns = static_cast<int>(((integer(o, "turns", 0, dw) % 4) + 4) % 4);
+        if (!types_.count(d.type)) types_[d.type] = readType(d.type);
+        detectors_[it.key().toStdString()] = d;
+    }
+
+    if (layout.contains(qs("pitch_um"))) {
+        pitchUm_ = number(layout, "pitch_um", 0.0, where);
+        if (pitchUm_ <= 0.0) fail(where, "pitch_um must be positive");
+    } else {
+        pitchUm_ = types_.begin()->second.pitchUm;
+        for (const auto& [typeName, t] : types_)
+            if (t.pitchUm != pitchUm_) fail(where, "needs pitch_um: its detector types' pitches differ");
+    }
+}
+
+bool ProfileLayout::excluded(const LayoutInput& input) const {
+    if (exclude_.empty() || !input.header) return false;
+    const auto extName = input.header->value("EXTNAME");
+    if (!extName) return false;
+    const QString name = QString::fromStdString(*extName).trimmed();
+    return std::any_of(exclude_.begin(), exclude_.end(),
+                       [&](const QRegularExpression& re) { return re.match(name).hasMatch(); });
+}
+
+std::optional<QStringList> ProfileLayout::captures(const Key& key, const LayoutInput& input) const {
+    const std::optional<QString> value = expand(key.value, input);
+    if (!value || value->isEmpty()) return std::nullopt;
+    if (key.pattern.pattern().isEmpty()) return QStringList{*value};
+    const QRegularExpressionMatch m = key.pattern.match(*value);
+    if (!m.hasMatch()) return std::nullopt;
+    QStringList parts;
+    for (int i = 1; i <= m.lastCapturedIndex(); ++i) parts << m.captured(i).trimmed();
+    if (parts.isEmpty()) parts << m.captured(0).trimmed();
+    return parts;
+}
+
+std::optional<ProfileLayout::Slot> ProfileLayout::slot(const LayoutInput& input) const {
+    std::optional<QString> detector, output;
+    if (both_) {
+        const auto parts = captures(*both_, input);
+        if (!parts) return std::nullopt;
+        detector = parts->at(0);
+        if (parts->size() > 1) output = parts->at(1);
+    } else {
+        const auto parts = captures(*detectorKey_, input);
+        if (!parts) return std::nullopt;
+        detector = parts->at(0);
+        if (outputKey_)
+            if (const auto out = captures(*outputKey_, input)) output = out->at(0);
+    }
+
+    // The detector by its name, else by number ("05" is detector 5).
+    auto d = detectors_.find(detector->toStdString());
+    if (d == detectors_.end()) {
+        if (const auto n = asInteger(*detector))
+            d = std::find_if(detectors_.begin(), detectors_.end(), [&](const auto& entry) {
+                return asInteger(QString::fromStdString(entry.first)) == n;
+            });
+    }
+    if (d == detectors_.end()) return std::nullopt;
+
+    Slot result{d->first, {}};
+    const Type& type = types_.at(d->second.type);
+    if (type.outputs.empty()) return result;
+    if (!output) return std::nullopt;
+    auto o = type.outputs.find(output->toStdString());
+    if (o == type.outputs.end())
+        o = std::find_if(type.outputs.begin(), type.outputs.end(), [&](const auto& entry) {
+            return QString::fromStdString(entry.first).compare(*output, Qt::CaseInsensitive) == 0;
+        });
+    if (o == type.outputs.end()) return std::nullopt;
+    result.output = o->first;
+    return result;
+}
+
+std::optional<Placement> ProfileLayout::placeOne(const LayoutInput& input, const Slot& at) const {
+    const Detector& d = detectors_.at(at.detector);
+    const Type& t = types_.at(d.type);
+    Output o;
+    if (t.outputs.empty()) {
+        o.c1 = t.width - 1;
+        o.r1 = t.height - 1;
+    } else {
+        o = t.outputs.at(at.output);
+    }
+
+    // The output's pixels in the source, after its prescans.
+    const PixelRect crop{o.serialPrescan, o.serialPrescan + (o.c1 - o.c0), o.parallelPrescan,
+                         o.parallelPrescan + (o.r1 - o.r0)};
+    if (crop.x1 >= static_cast<long long>(input.width) || crop.y1 >= static_cast<long long>(input.height))
+        return std::nullopt;
+
+    // Source pixels -> the detector's own pixels: the first data pixel is
+    // the one at the readout corner.
+    const double sx = o.right ? -1.0 : 1.0;
+    const double sy = o.top ? -1.0 : 1.0;
+    const Affine2D toDetector{sx,
+                              0.0,
+                              0.0,
+                              sy,
+                              static_cast<double>(o.right ? o.c1 : o.c0) - sx * static_cast<double>(o.serialPrescan),
+                              static_cast<double>(o.top ? o.r1 : o.r0) - sy * static_cast<double>(o.parallelPrescan)};
+
+    // Quarter turns anticlockwise, keeping the footprint's lower left at 0.
+    const double w = static_cast<double>(t.width - 1);
+    const double h = static_cast<double>(t.height - 1);
+    Affine2D turn;
+    switch (d.turns) {
+    case 1: turn = {0.0, -1.0, 1.0, 0.0, h, 0.0}; break;
+    case 2: turn = {-1.0, 0.0, 0.0, -1.0, w, h}; break;
+    case 3: turn = {0.0, 1.0, -1.0, 0.0, 0.0, w}; break;
+    default: break;
+    }
+
+    // Into the focal plane, in frame pixels of pitchUm_: a footprint whose
+    // lower-left edge is at x_mm has its first pixel's centre at
+    // x_mm / pitch + (0.5 s - 0.5); with the reference pitch, rounded to a
+    // whole frame pixel so the image stays on the pixel grid.
+    const double s = t.pitchUm / pitchUm_;
+    const bool reference = std::abs(s - 1.0) < 1e-9;
+    auto origin = [&](double mm) {
+        const double px = mm * 1000.0 / pitchUm_;
+        return reference ? std::round(px) : px + 0.5 * s - 0.5;
+    };
+    const Affine2D toPlane{reference ? 1.0 : s, 0.0, 0.0, reference ? 1.0 : s, origin(d.xMm), origin(d.yMm)};
+
+    Placement p;
+    p.toFrame = toPlane * turn * toDetector;
+    p.crop = crop;
+    return p;
+}
+
+std::optional<std::vector<Placement>> ProfileLayout::place(const std::vector<LayoutInput>& inputs) const {
+    if (inputs.empty() || detectors_.empty()) return std::nullopt;
+    std::vector<Placement> placements(inputs.size());
+    std::vector<bool> aside(inputs.size(), false);
+    double maxX = -std::numeric_limits<double>::infinity();
+    double minY = std::numeric_limits<double>::infinity();
+    bool any = false;
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        if (excluded(inputs[i])) {
+            aside[i] = true;
+            continue;
+        }
+        const auto at = slot(inputs[i]);
+        if (!at) return std::nullopt;
+        auto p = placeOne(inputs[i], *at);
+        if (!p) return std::nullopt;
+        const PixelRect& c = *p->crop;
+        for (const auto& [x, y] : {std::pair{c.x0 - 0.5, c.y0 - 0.5}, std::pair{c.x1 + 0.5, c.y0 - 0.5},
+                                   std::pair{c.x0 - 0.5, c.y1 + 0.5}, std::pair{c.x1 + 0.5, c.y1 + 0.5}}) {
+            const auto [fx, fy] = p->toFrame.apply(x, y);
+            maxX = std::max(maxX, fx);
+            minY = std::min(minY, fy);
+        }
+        placements[i] = std::move(*p);
+        any = true;
+    }
+    if (!any) return std::nullopt;
+
+    // Sources that are no part of the focal plane go to its right, bottom up.
+    constexpr double kGap = 64.0;
+    double y = minY + 0.5;
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        if (!aside[i]) continue;
+        placements[i].toFrame = Affine2D::translation(std::round(maxX + kGap + 0.5), std::round(y));
+        y += static_cast<double>(inputs[i].height) + kGap;
+    }
+    return placements;
+}
+
+ProfileWorld profileWorld(const Profile& profile) {
+    const std::string where = profile.id() + ": world";
+    const QJsonObject world = profile.part(qs("world"));
+    ProfileWorld result;
+    if (world.contains(qs("use_header"))) {
+        if (!world.value(qs("use_header")).isBool()) fail(where, "use_header must be true or false");
+        result.useHeader = world.value(qs("use_header")).toBool();
+    }
+    if (!ProfileLayout::hasLayout(profile)) return result;
+
+    const ProfileLayout layout(profile);
+    LinearWorld map;
+    map.unit = "mm";
+    double perMm = 1.0;
+    if (world.contains(qs("unit"))) {
+        const QString unit = world.value(qs("unit")).toString().trimmed();
+        if (unit == QLatin1String("mm")) {
+        } else if (unit == QLatin1String("um") || unit == QStringLiteral("µm")) {
+            perMm = 1000.0;
+            map.unit = "µm";
+        } else {
+            fail(where, "unit must be \"mm\" or \"um\"");
+        }
+    }
+    if (world.contains(qs("names"))) {
+        const QJsonArray names = world.value(qs("names")).toArray();
+        if (names.size() != 2 || !names[0].isString() || !names[1].isString())
+            fail(where, "names must be two strings");
+        map.nameX = names[0].toString().toStdString();
+        map.nameY = names[1].toString().toStdString();
+    }
+    // Frame pixel centre k is at (k + 0.5) pitch: see ProfileLayout::placeOne.
+    const double pitch = layout.pitchUm() / 1000.0 * perMm;
+    map.scaleX = map.scaleY = pitch;
+    map.offsetX = map.offsetY = 0.5 * pitch;
+    result.map = map;
+    return result;
+}
+
+} // namespace fv

@@ -390,7 +390,7 @@ milestone 6"). Choices to settle when it is built:
 - No overscan/bias correction at display time: the Overscan plugin (§7)
   makes a corrected copy as a target; a processing-graph node later.
 
-### Instrument profiles (milestone 6; step 1 written)
+### Instrument profiles (milestone 6; steps 1–2 written)
 A profile is everything FVoyager needs to know about one instrument to
 open its files right the first time: where each detector sits, how its
 headers are written, which world coordinates to use, and the settings
@@ -443,8 +443,11 @@ this, YAML would read better; nothing planned does.
   `[row0:row1:step,col0:col1:step]` with negative indices, as the
   DEIMOS-upgrade files write them; or a parser an instrument plugin
   registers), which keyword holds the data section, keywords to ignore
-  (a malformed BIASSEC), and fixed sections per detector when headers
-  have none.
+  (the DEIMOS DTU files' DETSEC and BIASSEC, wrong until fixed
+  upstream), and fixed sections per detector when headers have none.
+  Only `ignore` is written in a profile so far, and nothing reads it yet
+  (step 3); the DEIMOS DTU profile does not need the syntax, since its
+  detector types give each output's pixels.
 - `detector_types`: each detector design (above): size, pitch (µm),
   binning keyword, and its outputs with their readout corners, the
   pixels each covers, prescan and overscan.
@@ -472,45 +475,42 @@ this, YAML would read better; nothing planned does.
   its taps. CCD Regions reads the outputs' prescan, overscan and corners
   from the detector types instead, so the geometry is written once.
 
-An example, cut down:
+An example, cut down from the shipped `profiles/deimos-dtu.toml` (one
+DEIMOS science CCD per file from the upgrade's detector test units):
 ```toml
 version = 1
-id = "deimos-upgrade"
-name = "DEIMOS (upgrade)"
+id = "deimos-dtu"
+name = "DEIMOS DTU (science CCD)"
 
 [match.header]
-INSTRUME = "DEIMOS*"
+INSTR = "DEIMOS_DTU"
+DTU_FPTYPE = "SCI"
 
 [sections]
-syntax = "numpy"        # [row0:row1:step,col0:col1:step], negative indices
-ignore = ["BIASSEC"]    # malformed in these files
+ignore = ["DETSEC", "BIASSEC"]   # wrong in these files for now
 
-[detector_types.deimos-ccd]      # one CCD design, used by every slot
-size = [4096, 6144]               # pixels, x × y
+[detector_types.deimos-sci]      # one CCD design, used by every position
+size = [2048, 4104]               # imaging pixels, x × y
 pitch_um = 15
 
-[detector_types.deimos-ccd.outputs]   # keyed by output name
-L = { corner = "bottom-left",  columns = [0, 2047],    serial_prescan = 50 }
-R = { corner = "bottom-right", columns = [2048, 4095], serial_prescan = 50 }
+[detector_types.deimos-sci.outputs]   # keyed by output name
+F = { corner = "bottom-left",  columns = [0, 1023],    serial_prescan = 50 }
+E = { corner = "bottom-right", columns = [1024, 2047], serial_prescan = 50 }
 
 [layout]
-key = { keyword = "EXTNAME", pattern = 'CCD(\d)_AMP([LR])' }   # detector, output
+detector = "{DTU_POS}"                                  # primary header
+output = { keyword = "EXTNAME", pattern = 'AMP(.+)' }   # AMPE, AMPF
+exclude = ["ARCHON_RAW"]
 pitch_um = 15                     # one frame pixel (the reference pitch)
 
-[layout.detectors]                # one line per detector
-1 = { type = "deimos-ccd", x_mm = -92.4, y_mm = 0.0, turns = 0 }
-2 = { type = "deimos-ccd", x_mm = -61.6, y_mm = 0.0, turns = 0 }
+[layout.detectors]                # one line per detector: lower-left corner in mm
+1 = { type = "deimos-sci", x_mm = -63.82, y_mm = 0.24,  turns = 2 }
+5 = { type = "deimos-sci", x_mm = 33.11,  y_mm = -61.8, turns = 0 }
 
 [world]
-unit = "mm"
 names = ["x", "y"]
 use_header = false
-
-[defaults]
-trim = "DATASEC"
 ```
-(Keyword names and positions here are placeholders until checked against
-the test data.)
 
 **Where profiles live.** Shipped ones under `profiles/` in the install
 (next to the plugins); the user's in the app's data folder under
@@ -560,14 +560,16 @@ library is `fv::ProfileLibrary` in fvcore (toml++ and Qt Core, no GUI), so
   shows which one in the Servers dock. Plugin parts (CCD Regions, Archon)
   apply in the viewer; Archon's split stays viewer-side until its core
   (plain C++ already) moves to fvcore.
-- `viewer.profiles()` lists them; `open(path, profile="deimos-upgrade")`
+- `viewer.profiles()` lists them; `open(path, profile="deimos-dtu")`
   and `show(..., profile=...)` pick one; `target.info().profile` says
   which is in use.
 
 **Open questions.**
-- The DEIMOS-upgrade keywords: which one names the detector and output,
-  and whether AMPF's offset is a header bug to correct in the profile or
-  in an instrument plugin.
+- DEIMOS DTU: which way each output reads (the profile assumes each HDU
+  is in readout order, F from the CCD's bottom-left corner and E from its
+  bottom-right) is to be checked against real frames; the focus CCDs
+  (`DTU_FPTYPE = "FCS"`) are not described yet; and a whole focal plane
+  is several DTU files, one per CCD (step 5).
 - Display defaults in profiles (colour map, stretch, auto-levels method):
   useful per instrument, but they overlap the user's own preferences.
 - A profile editor in the GUI, or only *Save Current Settings as
@@ -583,9 +585,11 @@ library is `fv::ProfileLibrary` in fvcore (toml++ and Qt Core, no GUI), so
 1. `fv::Profile` (read from TOML) and `fv::ProfileLibrary` (folders, matching,
    precedence by specificity) in fvcore, with unit tests on synthetic
    headers.
-2. Placement and sections from a profile: `ProfileLayout`, the `numpy`
-   section syntax, the world map from slots; tests with the DEIMOS-upgrade
-   test file, which should then open laid out and in mm.
+2. Placement from a profile: `ProfileLayout`, the world map from the
+   detector table, and a shipped DEIMOS DTU profile; tests on synthetic
+   DTU headers. (The `numpy` section syntax is dropped for now: the DTU
+   files' sections are being fixed upstream, and the profile ignores
+   them.)
 3. The window: the profile on open, View ▸ Profile, the status bar, the
    choice in the file's memory, defaults applied under per-file memory,
    *Save Current Settings as Profile…*.
@@ -629,6 +633,48 @@ As written (step 1):
   guide, the Containerfile and CI) and Conan's `tomlplusplus/3.4.0` on
   Windows; `fv::tomlplusplus` in `FVDependencies.cmake`, private to
   fvcore.
+
+As written (step 2):
+- `fv/core/ProfileLayout.h`: `ProfileLayout(profile)` is an
+  `ILayoutProvider` named after the profile; it throws
+  `std::runtime_error` ("<id>: layout.detectors.3: what") on a malformed
+  layout or detector type, so step 3 can report it. Malformed layouts
+  are not yet reported by `ProfileLibrary` itself.
+- Naming each source: `detector` and `output` are each a template of
+  keywords (`"{DTU_POS}"`, looked up in the source's own header, then the
+  file's primary header, now passed in `LayoutInput::primary` by
+  `loadFitsMosaic`), or `{ keyword | value, pattern }`, whose first
+  capture is used; `key` gives both from one pattern's first and second
+  captures. A detector is found by its name in `[layout.detectors]`,
+  else by number (`05` is `5`); an output by name, then in any case.
+- Placing: each output's HDU is taken to be in readout order, so its
+  first pixel after `serial_prescan` columns and `parallel_prescan` rows
+  is the pixel at `corner` of the `columns` and `rows` it covers
+  (defaults: the whole detector, bottom-left, no prescans); only those
+  pixels are shown (the crop), so prescan and overscan do not overlap
+  neighbours. A type without outputs is one HDU covering the whole
+  detector. The detector is then turned (`turns` quarter turns
+  anticlockwise) and its footprint's lower-left corner put at
+  (`x_mm`, `y_mm`). A type of another pitch is scaled to the reference
+  pitch; with the reference pitch, positions are rounded to whole frame
+  pixels (at most half a pixel, 7.5 µm for DEIMOS) so images stay on the
+  pixel grid. Binning is not handled yet.
+- The layout applies only if every source (not `exclude`d by EXTNAME) is
+  named a known detector and output and holds the output's pixels;
+  otherwise the next layout (DETSEC, then grid) is tried. Excluded
+  sources (DEIMOS's `ARCHON_RAW`) go to the right of the focal plane.
+- `profileWorld(profile)`: a `LinearWorld` in mm (or `unit = "um"`)
+  with frame pixel centre k at (k + ½) × pitch, axis names from
+  `world.names`, and `world.use_header`.
+- `profiles/deimos-dtu.toml`: matches `INSTR = DEIMOS_DTU` and
+  `DTU_FPTYPE = SCI`; the CCD261-84 type (2048 × 4104 pixels of 15 µm,
+  outputs F and E of 1024 columns with 50 prescan columns) and the eight
+  positions from the output corners in the test bench's
+  `deimos_wcs_vals.py` (bottom row as read, top row half a turn).
+  Nothing uses profiles in the window yet: the app reading shipped and
+  user profiles, and installing `profiles/`, are step 3.
+- Tested in `core.profile` (turns, offsets, scales, both key forms,
+  errors, and the DEIMOS DTU profile on synthetic headers).
 
 ## 4. Rendering
 
@@ -2089,13 +2135,13 @@ layout descriptions and instrument plugins (milestone 6).
    profiles (§3, Instrument profiles), which hold the layout descriptions; multi-file Open Mosaic…; instrument plugin directory;
    save/load mosaic definitions; File ▸ Add File as Layers… (§3,
    Mosaics). Target: DEIMOS upgrade (8 detectors × 2
-   outputs). *(Formerly "3b", then 5.)* The DEIMOS-upgrade test data write their
-   sections numpy-style, `[row0:row1:step,col0:col1:step]` (1-based,
-   inclusive), with negative indices for the mirrored amplifier and no
-   DATASEC (DETSEC holds the data section in amplifier pixels); the AMPF
-   values look off by one and its BIASSEC malformed. Read them through an
-   instrument plugin, not the core parser; until then such keywords are
-   listed greyed out with the reason (`io::unreadableHeaderSections`).
+   outputs). *(Formerly "3b", then 5.)* The DEIMOS DTU test files' DETSEC
+   and BIASSEC are wrong and are being fixed upstream; the DEIMOS DTU
+   profile places outputs from its detector types instead and ignores
+   them, and the core parser lists them greyed out with the reason
+   (`io::unreadableHeaderSections`). *(Profiles steps 1–2 written: the
+   format, the library, placement and world coordinates in fvcore; the
+   window does not use them yet.)*
 7. Tile pyramid for local files, `FitsFileCache` and background loading,
    so large mosaics (ZTF, DEIMOS at full resolution) stay interactive.
    *(Formerly "3c", then 6. The pyramid came with milestone 5 and
@@ -2471,9 +2517,11 @@ layout descriptions and instrument plugins (milestone 6).
 - Auto levels (§5): for a remote layer, an ROI or box uses its overview
   rather than the most detailed level already loaded.
 - Trimming: saving trimmed data.
-- Instrument profiles (§3; designed, not started), and their open
-  questions: the DEIMOS-upgrade keywords, display defaults, an editor,
-  tilted detectors.
+- Instrument profiles (§3; steps 1–2 written: fvcore reads them, picks
+  one for a file and places its detectors; the window, plugins, several
+  files, the server and Python are next), and their open questions: the
+  DEIMOS DTU output directions and focus CCDs, display defaults, an
+  editor, tilted detectors.
 - Several views in one window, side by side or blinked, with linked pan,
   zoom and levels, as operands for Image Math (§5; not started).
 - Adding a file as layers to the frame on screen, and opening several

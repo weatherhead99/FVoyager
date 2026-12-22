@@ -144,4 +144,5 @@ endif()
 
 add_executable(test_profile test_profile.cpp testing.h)
 target_link_libraries(test_profile PRIVATE fv::core fv::warnings)
+target_compile_definitions(test_profile PRIVATE FV_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
 add_test(NAME core.profile COMMAND test_profile)

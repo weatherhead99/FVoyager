@@ -1,7 +1,7 @@
 #pragma once
 // Placement of layers in a frame (docs/DESIGN.md §3, "Mosaics"). Only
 // instrument-neutral layouts live here; instrument layouts plug in from
-// outside the core (JSON descriptions or plugins, milestone 6).
+// outside the core (instrument profiles, ProfileLayout.h, or plugins).
 
 #include "fv/core/Geometry.h"
 #include "fv/core/Metadata.h"
@@ -15,11 +15,13 @@
 
 namespace fv {
 
-/// What a layout may look at for one source: its header and image size.
+/// What a layout may look at for one source: its header and image size,
+/// and the file's primary header when there is one.
 struct LayoutInput {
     const Metadata* header = nullptr;
     std::size_t width = 0;
     std::size_t height = 0;
+    const Metadata* primary = nullptr;
 };
 
 struct Placement {
