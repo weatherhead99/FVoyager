@@ -492,6 +492,84 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
+### Colour maps: loading, saving and your own (planned)
+Today the colour maps are the built-in presets (grey, viridis, inferno,
+magma, plasma, thermal, flame, bipolar, each also reversed as `_r`),
+picked from the gradient bar's right-click menu and editable there by
+their stops. A map can be neither read from a file nor saved, there is no
+place for one's own maps, and only presets have names: the remote API's
+`colormap` (`DisplayCommand`, proto `Display.colormap`) takes a preset
+name only, and per-file memory keeps other maps by their stops.
+
+No library is needed. The C++ colour map libraries (tinycolormap,
+cppcolormap) only bundle built-in maps and read no files; the formats
+worth reading are small text or byte formats, and `fv::ColorMap` (sorted
+RGBA stops, piecewise linear) represents all of them exactly, or as
+closely as the source allows.
+
+**Reading** (`fv::readColorMap(path)` in fvcore, Qt Core only; throws
+`std::invalid_argument` saying what is wrong). The format is chosen by
+extension, else by content:
+- ds9 / SAOimage `.sao`: text starting with `PSEUDOCOLOR`; RED, GREEN,
+  BLUE (and optional ALPHA) sections of `(position, level)` pairs, each
+  channel piecewise linear on its own: the stops are the union of the
+  channels' positions.
+- ds9 / XImtool `.lut`: one `r g b [a]` line per entry, values 0–1.
+- Plain tables (`.txt`, `.csv`, `.tsv`, `.dat`): N rows of 3 or 4
+  numbers, separated by spaces, commas or tabs; 0–1, or 0–255 when any
+  value is above 1. Comments (`#`) and a header line are skipped. Covers
+  Crameri's Scientific colour maps, colorcet, maps exported from
+  matplotlib and ImageJ's text LUTs.
+- ImageJ / Fiji binary `.lut`: 768 bytes (256 reds, greens, blues), or 800
+  with a 32-byte header.
+- GMT `.cpt`: `z0 r g b z1 r g b` lines (RGB 0–255; `r/g/b` and `-`
+  separators as GMT writes them), positions rescaled from the z range to
+  0–1; the B, F and N lines (below, above, NaN) are noted and ignored,
+  since levels set the range. HSV and named colours: not read (error).
+- ParaView JSON: `[{"Name", "ColorSpace", "RGBPoints": [x, r, g, b, …],
+  "Points": [x, alpha, …]}]`, x rescaled to 0–1. ParaView XML (the same
+  in `<ColorMap><Point x= r= g= b= o=/>`) through QXmlStreamReader, later
+  if wanted.
+A table of many entries would make as many stops, too many to edit in the
+gradient bar: stops are thinned to the fewest that reproduce every entry
+within one colour level (8-bit), by a Douglas–Peucker pass over (position,
+r, g, b, a). The name is the file's own (`Name`, a .cpt's comment) or the
+file name without extension.
+
+**Saving** (`fv::writeColorMap(map, path)`): ParaView JSON, as above, one
+map per file, with alpha in `Points`. Stops map onto `RGBPoints` one to
+one, so nothing is lost and ParaView can open what FVoyager saves. The
+same format is the native one for the library below.
+
+**One's own maps** (`fv::ColorMapLibrary` in fvcore): the presets plus the
+maps in a folder, `AppDataLocation/colormaps/` (`*.json`), read at
+start-up and again when the folder changes (QFileSystemWatcher in the
+app). A map's name is its file's `Name`; a name that is a preset's, or
+another map's, gets the file name instead, and presets always win. Every
+map also exists reversed as `<name>_r`. Lookups by name go through the
+library, so own maps work wherever presets do:
+- the gradient bar's right-click menu: the presets, then *My Colour Maps*
+  (with swatches), then *Load Colour Map…* (any format above: applies it,
+  and offers to keep it in the folder), *Save Colour Map…* (the map shown:
+  into the folder under a name asked for, or to a file chosen) and *Open
+  Colour Map Folder*;
+- the remote API and Python: `colormap` takes any library name
+  (`set_display(colormap="lajolla")`); `colormaps()` lists them
+  (presets first). A headless server uses its own host's folder.
+- per-file memory and records: a map that is a library map unchanged is
+  kept by name, as presets are now; otherwise by its stops, so a record
+  still shows the right colours when the folder's map was edited or
+  removed since.
+
+Not planned: GIMP `.ggr` gradients (rarely used for data), HSV
+interpolation (stops are interpolated in RGB, as now), and editing a
+library map in place (save it again under the same name to replace it).
+
+Order of work: (1) readers, writer and thinning in fvcore with unit tests
+on small files of each format; (2) `ColorMapLibrary` and name lookups
+(remote API, `ViewMemory`, the window); (3) the gradient bar's menu and
+the folder watcher; (4) Python's `colormaps()` and docs.
+
 ### Keep View
 View ▸ Keep View carries the window's view, plane, levels, stretch and
 colour map, layers shown, trims, orientation and world settings (each a
@@ -1837,6 +1915,9 @@ layout descriptions and instrument plugins (milestone 6).
 - Settings and memory between runs (§5; how each file entry was shown,
   plugin settings and per-file plugin memory are written): the window
   layout.
+- Colour maps: reading ds9, plain-table, ImageJ, GMT and ParaView files,
+  saving as ParaView JSON, and a folder of one's own maps usable by name
+  (designed in §5, Colour maps; not started).
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
