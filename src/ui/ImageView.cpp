@@ -1,5 +1,7 @@
 #include "fv/ui/ImageView.h"
 
+#include "fv/core/Analysis.h"
+
 #include "fv/ui/ImageLayerItem.h"
 
 #include "fv/core/Display.h"
@@ -336,6 +338,30 @@ void ImageView::applyAutoLevels(fv::AutoLevelMode mode) {
     fv::AutoLevels method = HistogramLUTWidget::autoMethod();   // its parameters
     method.mode = mode;
     applyAutoLevels(method);
+}
+
+bool ImageView::applyAutoLevelsInside(const fv::Region& rect, const fv::AutoLevels& method, bool* coarse) {
+    if (coarse) *coarse = false;
+    if (frame_.empty()) return false;
+    const std::vector<fv::PlaneView> inside = fv::viewsInside(frame_, views_, rect, coarse);
+    std::vector<fv::PlaneView> covered;
+    for (const fv::PlaneView& v : inside)
+        if (v.valid()) covered.push_back(v);
+    if (covered.empty() || fv::planeStats(covered).validCount == 0) return false;
+    autoLevelsPending_ = false;   // late overviews must not undo them
+    if (perLayerLevels_) {
+        if (layerLevels_.size() != views_.size()) layerLevels_.assign(views_.size(), settings_.levels);
+        for (std::size_t i = 0; i < inside.size() && i < layerLevels_.size(); ++i)
+            if (inside[i].valid() && fv::planeStats(inside[i]).validCount > 0)
+                layerLevels_[i] = fv::autoLevels(inside[i], method);
+    } else {
+        settings_.levels = fv::autoLevels(covered, method);
+        lut_->setLevels(settings_.levels);
+        layerLevels_.assign(views_.size(), settings_.levels);
+    }
+    stretchedDirty_ = true;
+    scheduleRender();
+    return true;
 }
 
 void ImageView::applyAutoLevels(const fv::AutoLevels& method) {

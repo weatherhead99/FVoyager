@@ -138,6 +138,7 @@ message SetDisplayRequest {
   optional double percent_high = 8;
   optional double contrast = 9;       // "zscale", > 0
   optional double sigma = 10;         // "sigma": levels at median ± sigma·σ, > 0
+  string levels_roi = 11;             // with auto_levels: from this ROI's pixels only
 }
 
 message AddRegionsRequest {

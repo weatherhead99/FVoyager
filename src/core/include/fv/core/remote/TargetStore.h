@@ -29,6 +29,7 @@ namespace fv::remote {
 struct TargetDisplay {
     std::optional<Levels> levels;           ///< manual levels
     std::optional<AutoLevels> autoLevels;   ///< auto levels asked for; neither: the viewer's own
+    std::string levelsRoi;                  ///< with autoLevels: from this ROI only (whole image if gone)
     std::optional<Stretch> stretch;
     std::string colormap;                   ///< ColorMap preset; empty = unset
 };

@@ -2,6 +2,7 @@
 
 #include "SettingsDialog.h"
 
+#include "fv/core/Display.h"
 #include "fv/core/Frame.h"
 #include "fv/core/Render.h"
 #include "fv/core/Trim.h"
@@ -287,6 +288,8 @@ private:
     void copyRoisToAll(const QString& name);
     void convertToRois(const std::vector<fv::Region>& regions);
     void renameRoi(const QString& name, const QString& newName);
+    /// Auto levels from an ROI of what is shown; false if it has none there.
+    bool setLevelsFromRoi(const QString& name, const fv::AutoLevels& method);
     void setRoiColor(const QString& name, const QColor& color);
     void setRoiStyle(const QString& name, const fv::RegionStyle& style);
     bool multiLayer() const;

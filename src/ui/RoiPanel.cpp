@@ -181,13 +181,15 @@ void RoiPanel::contextMenuEvent(QContextMenuEvent* event) {
     if (const auto style = styles_.find(name); !name.isEmpty() && style != styles_.end())
         addRegionStyleMenus(
             menu, style->second, [this, name](const fv::RegionStyle& s) { emit styleRequested(name, s); }, this);
+    QAction* levels = menu.addAction(tr("Set Levels from ROI"), this, [this, name] { emit levelsRequested(name); });
+    levels->setToolTip(tr("Auto levels (the Auto button's method) from only the pixels inside this ROI"));
     QAction* remove = menu.addAction(tr("Delete"), this, [this, name] { emit deleteRequested(name); });
     QAction* copy = menu.addAction(tr("Copy Row"), this, [this] { copyRows(false); });
     QAction* toAll = menu.addAction(tr("Copy to All Images"), this, [this, name] { emit copyToAllRequested(name); });
     toAll->setToolTip(tr("Put this ROI on every other open image (the file and each target, e.g. the\n"
                          "overscan-corrected one) at the same place, replacing ROIs of the same name"));
     menu.setToolTipsVisible(true);
-    for (QAction* a : {rename, colour, remove, copy, toAll}) a->setEnabled(!name.isEmpty());
+    for (QAction* a : {rename, colour, levels, remove, copy, toAll}) a->setEnabled(!name.isEmpty());
     menu.addSeparator();
     QAction* copyAll = menu.addAction(tr("Copy All Rows"), this, [this] { copyRows(true); });
     QAction* allToAll =

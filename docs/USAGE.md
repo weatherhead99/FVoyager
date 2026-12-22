@@ -168,7 +168,10 @@ fvoyager --list-plugins                        # which plugins load (and why not
   std, MAD, min, max, sum; NaN and BLANK pixels are skipped), updating live
   while you drag. Right-click a row to rename, recolour, restyle (line
   style, width, fill and opacity), delete or copy it (copied as
-  tab-separated text), or to delete all; double-click its name to change
+  tab-separated text), or to delete all. Right-click ▸ *Set Levels from
+  ROI* sets the levels from only that ROI's pixels with the *Auto*
+  button's method (once: moving the ROI later leaves them; with per-layer
+  levels only the layers it covers change). Double-click its name to change
   its colour (also from the Regions panel). Python sees the colour and
   style (`roi.set_style(line_style="dotted", fill=True, opacity=0.3)`;
   moving an ROI keeps them). ROIs belong to the target or file
@@ -431,6 +434,7 @@ dark = v.show(np.random.normal(size=(512, 512)), "dark")
 dark.set_display(stretch="asinh", colormap="viridis")  # "grey_r": reversed grey
 dark.set_display(auto_levels="zscale")       # or "sigma" (sigma=3), "minmax",
 dark.set_display(auto_levels="percentile", percent=(1, 99))   # contrast= for zscale
+dark.set_display(auto_levels="zscale", levels_roi="roi1")      # from that ROI's pixels
 v.colormaps()                              # the names colormap= takes: presets, then your own
 v.show({"amp0": a0, "amp1": a1}, "ccd")    # several arrays: a mosaic (grid, or
                                            # DETSEC from metadata=...)

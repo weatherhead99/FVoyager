@@ -21,6 +21,7 @@
 #include "fv/ui/GradientEditor.h"
 #include "fv/ui/HduList.h"
 #include "fv/ui/ImageLayerItem.h"
+#include "fv/ui/HistogramLUTWidget.h"
 #include "fv/ui/ImageView.h"
 #include "fv/ui/LayerPanel.h"
 #include "fv/ui/MetadataTable.h"
@@ -311,6 +312,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(roiPanel_, &ui::RoiPanel::deleteAllRequested, this, [this] { removeRois(QString()); });
     connect(roiPanel_, &ui::RoiPanel::copyToAllRequested, this, &MainWindow::copyRoisToAll);
     connect(roiPanel_, &ui::RoiPanel::renameRequested, this, &MainWindow::renameRoi);
+    connect(roiPanel_, &ui::RoiPanel::levelsRequested, this,
+            [this](const QString& name) { setLevelsFromRoi(name, ui::HistogramLUTWidget::autoMethod()); });
     connect(roiPanel_, &ui::RoiPanel::colorRequested, this, &MainWindow::setRoiColor);
     connect(roiPanel_, &ui::RoiPanel::styleRequested, this, &MainWindow::setRoiStyle);
     connect(imageView_, &ui::ImageView::dataChanged, this, &MainWindow::updateRoiStats);
@@ -1735,7 +1738,11 @@ void MainWindow::applyRemoteDisplay(const remote::TargetDisplay& display) {
     if (!display.colormap.empty())
         if (const auto map = fv::namedColorMap(display.colormap)) imageView_->setColorMap(*map);
     if (display.levels) imageView_->setLevels(*display.levels);
-    else if (display.autoLevels) imageView_->applyAutoLevels(*display.autoLevels);
+    else if (display.autoLevels) {
+        if (display.levelsRoi.empty() ||
+            !setLevelsFromRoi(QString::fromStdString(display.levelsRoi), *display.autoLevels))
+            imageView_->applyAutoLevels(*display.autoLevels);   // no such ROI (any more): the whole image
+    }
 }
 
 void MainWindow::showRemoteRegions() {
@@ -2082,6 +2089,24 @@ void MainWindow::setRoiStyle(const QString& name, const fv::RegionStyle& style) 
         statusBar()->showMessage(QString::fromStdString(e.what()), 5000);
     }
     refreshRegions();
+}
+
+bool MainWindow::setLevelsFromRoi(const QString& name, const fv::AutoLevels& method) {
+    const std::vector<fv::Region> rois = remote_->currentRois();
+    const auto it = std::find_if(rois.begin(), rois.end(),
+                                 [&](const fv::Region& r) { return QString::fromStdString(r.name) == name; });
+    if (it == rois.end()) return false;
+    bool coarse = false;
+    if (!imageView_->applyAutoLevelsInside(*it, method, &coarse)) {
+        statusBar()->showMessage(tr("ROI %1 covers no valid pixels here.").arg(name), 4000);
+        return false;
+    }
+    statusBar()->showMessage(
+        coarse ? tr("Levels from ROI %1 (%2), from the overview: zoom in and set them again for full resolution.")
+                     .arg(name, ui::HistogramLUTWidget::describe(method))
+               : tr("Levels from ROI %1 (%2).").arg(name, ui::HistogramLUTWidget::describe(method)),
+        6000);
+    return true;
 }
 
 void MainWindow::renameRoi(const QString& name, const QString& newName) {

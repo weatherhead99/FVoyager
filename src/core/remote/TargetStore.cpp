@@ -587,7 +587,12 @@ void TargetStore::setDisplay(const DisplayCommand& command) {
     const bool percent = command.lowPercent || command.highPercent;
     if (command.autoLevels.empty() && (percent || command.contrast || command.sigma))
         throw badRequest("percent, contrast and sigma go with auto_levels");
-    if (command.low) d.autoLevels.reset();
+    if (!command.levelsRoi.empty() && command.autoLevels.empty())
+        throw badRequest("levels_roi goes with auto_levels");
+    if (command.low) {
+        d.autoLevels.reset();
+        d.levelsRoi.clear();
+    }
     if (!command.autoLevels.empty()) {
         if (command.low) throw badRequest("give either levels or auto_levels, not both");
         const auto mode = autoLevelModeFromName(command.autoLevels);
@@ -606,7 +611,11 @@ void TargetStore::setDisplay(const DisplayCommand& command) {
         if (!(a.contrast > 0.0)) throw badRequest("contrast must be above 0");
         a.sigma = command.sigma.value_or(a.sigma);
         if (!(a.sigma > 0.0)) throw badRequest("sigma must be above 0");
+        if (!command.levelsRoi.empty() &&
+            std::none_of(t.rois.begin(), t.rois.end(), [&](const Region& r) { return r.name == command.levelsRoi; }))
+            throw badRequest("no ROI '" + command.levelsRoi + "' on this target");
         d.autoLevels = a;
+        d.levelsRoi = command.levelsRoi;
         d.levels.reset();
     }
     if (!command.stretch.empty()) {

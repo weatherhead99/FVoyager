@@ -146,6 +146,8 @@ def test_display_errors(viewer):
     t.set_display(auto_levels="zscale", contrast=0.5)
     t.set_display(auto_levels="sigma", sigma=2)
     t.set_display(auto_levels="percentile", percent=(1, 99))
+    t.add_roi(1, 3, 1, 3, name="box")
+    t.set_display(auto_levels="zscale", levels_roi="box")
     for kwargs in (
         {"stretch": "cubic"},
         {"colormap": "rainbow"},
@@ -156,6 +158,8 @@ def test_display_errors(viewer):
         {"auto_levels": "zscale", "sigma": 2},  # another method's parameter
         {"auto_levels": "percentile", "percent": (60, 40)},
         {"auto_levels": "sigma", "sigma": 0},
+        {"levels_roi": "box"},  # without auto_levels
+        {"auto_levels": "minmax", "levels_roi": "nope"},  # no such ROI
     ):
         with pytest.raises(fv.FVoyagerError) as err:
             t.set_display(**kwargs)

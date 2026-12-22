@@ -29,8 +29,8 @@ FV_CORE_EXPORT Region snappedToPixels(Region region);
 FV_CORE_EXPORT std::string nextRoiName(const std::vector<Region>& rois);
 
 /// Pixels of `layer` whose centres lie in the frame-coordinate rectangle,
-/// clipped to the layer's shown pixels; empty if none. Exact for
-/// axis-aligned placements, the bounding box otherwise.
+/// clipped to the layer's shown pixels; empty if none (or no pixels, local
+/// or remote). Exact for axis-aligned placements, the bounding box otherwise.
 FV_CORE_EXPORT PixelRect layerPixelsInside(const Layer& layer, const Region& rect);
 
 /// Statistics of an ROI's pixels on one plane, over the visible layers.

@@ -492,7 +492,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
-### Auto levels: more methods, ROIs and a box (steps 1–3 written)
+### Auto levels: more methods, ROIs and a box (steps 1–4 written)
 
 Before: `fv::autoLevels(views, AutoLevelMode)` knows `MinMax` and
 `Percentile` (fixed at 0.5–99.5 %, from a grid sample of ~1 Mpixel over
@@ -616,6 +616,26 @@ As written (step 3):
   sigma=…)`. Tested in `test_remote` ("target store") and the client's
   `test_display_errors`.
 - `levels_roi` waits for step 4.
+
+As written (step 4):
+- `fv::viewsInside(frame, planes, rect, &coarse)` (Analysis.h): crops of
+  each layer's plane inside a frame rectangle, one per layer (invalid
+  where hidden or outside), no copy. A plane smaller than the layer is
+  taken as a pyramid level (power-of-two factor from the sizes) and the
+  area widened to its whole cells; `coarse` says so. `layerPixelsInside`
+  now works for remote layers too (by size). Tested in `core.analysis`.
+- `ImageView::applyAutoLevelsInside(rect, method)`: from the crops of its
+  own views (full resolution, or a remote layer's overview); with
+  per-layer levels only the covered layers change; false if nothing
+  valid is covered.
+- *Set Levels from ROI* is in the ROIs panel's right-click menu only:
+  the canvas's right button belongs to the navigation modes. The status
+  bar says when an overview was used ("zoom in and set them again"); the
+  most detailed loaded level is not used yet.
+- `SetDisplayRequest.levels_roi` (with `auto_levels`; the ROI must exist
+  on the target) is kept in `TargetDisplay.levelsRoi`; the viewer falls
+  back to the whole image if that ROI has gone. Tested in `test_remote`
+  and the client's `test_display_errors`.
 
 ### Colour maps: loading, saving and your own (written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,

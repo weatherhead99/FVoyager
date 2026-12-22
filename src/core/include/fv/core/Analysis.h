@@ -5,6 +5,7 @@
 // plane; NaN, Inf and BLANK pixels are skipped.
 
 #include "fv/core/Frame.h"
+#include "fv/core/ImagePlane.h"
 #include "fv/core/Region.h"
 #include "fv/core/export.h"
 
@@ -21,6 +22,17 @@ namespace fv {
 /// Layers without that plane are skipped.
 FV_CORE_EXPORT std::vector<double> frameValues(const Frame& frame, std::size_t plane,
                                                const std::optional<Region>& area = std::nullopt);
+
+/// The parts of the layers' planes inside a frame-coordinate rectangle, as
+/// views (no copy), e.g. for levels from an ROI. `planes[i]` is layer i's
+/// plane: its full-resolution pixels, or a pyramid level of them (a
+/// remote layer's overview), whose power-of-two factor is worked out from
+/// the sizes; the area is widened to whole cells of it. The result has one
+/// view per layer, invalid where the layer is hidden, has no valid plane or
+/// lies outside. `coarse`, if given, says whether any came from a level
+/// coarser than full resolution.
+FV_CORE_EXPORT std::vector<PlaneView> viewsInside(const Frame& frame, const std::vector<PlaneView>& planes,
+                                                  const Region& rect, bool* coarse = nullptr);
 
 struct ValueHistogram {
     std::vector<double> edges;     ///< bins + 1 edges, increasing

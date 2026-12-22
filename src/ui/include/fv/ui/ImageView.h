@@ -110,6 +110,11 @@ public:
     void setLevels(fv::Levels levels);
     void applyAutoLevels(fv::AutoLevelMode mode);
     void applyAutoLevels(const fv::AutoLevels& method);
+    /// Auto levels from only the pixels inside a frame-coordinate rectangle
+    /// (an ROI, a dragged box); with per-layer levels, only the layers it
+    /// covers change. False, changing nothing, if it covers no valid pixels.
+    /// `coarse`: set if a remote layer's pixels came from its overview.
+    bool applyAutoLevelsInside(const fv::Region& rect, const fv::AutoLevels& method, bool* coarse = nullptr);
     void setStretch(fv::Stretch stretch);
     void setColorMap(const fv::ColorMap& map);
 

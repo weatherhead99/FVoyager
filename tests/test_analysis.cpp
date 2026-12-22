@@ -4,7 +4,9 @@
 
 #include "fv/core/Analysis.h"
 #include "fv/core/Frame.h"
+#include "fv/core/Display.h"
 #include "fv/core/ImageDocument.h"
+#include "fv/core/ImagePlane.h"
 
 #include <algorithm>
 #include <cmath>
@@ -43,6 +45,32 @@ void testFrameValues() {
     FV_CHECK(frameValues(f, 1).empty());   // no such plane
     f.layers()[0].visible = false;
     FV_CHECK(frameValues(f, 0).empty());
+}
+
+void testViewsInside() {
+    Frame f = Frame::single(grid(4, 3));
+    const std::vector<PlaneView> planes{planeView(*f.layers()[0].document)};
+    bool coarse = true;
+    // Pixels 1..2 x 1..2: 11 12 21 22.
+    std::vector<PlaneView> in = viewsInside(f, planes, Region::pixelRect("a", 1, 2, 1, 2), &coarse);
+    FV_CHECK(in.size() == 1 && in[0].valid() && in[0].width == 2 && in[0].height == 2 && !coarse);
+    const Levels mm = autoLevels(in, AutoLevelMode::MinMax);
+    FV_CHECK(mm.low == 11.0 && mm.high == 22.0);
+    // Outside, hidden, or no plane: an invalid view.
+    FV_CHECK(!viewsInside(f, planes, Region::pixelRect("b", 10, 12, 10, 12))[0].valid());
+    FV_CHECK(!viewsInside(f, {PlaneView{}}, Region::pixelRect("a", 1, 2, 1, 2))[0].valid());
+    f.layers()[0].visible = false;
+    FV_CHECK(!viewsInside(f, planes, Region::pixelRect("a", 1, 2, 1, 2))[0].valid());
+    f.layers()[0].visible = true;
+
+    // A coarser level (here a 2x decimation of an 8 x 6 image): the area
+    // is widened to whole cells of it.
+    Frame big = Frame::single(grid(8, 6));
+    const PlaneView half = decimatedView(planeView(*big.layers()[0].document), 2);   // 4 x 3
+    in = viewsInside(big, {half}, Region::pixelRect("c", 3, 4, 2, 2), &coarse);
+    FV_CHECK(coarse && in[0].valid() && in[0].width == 2 && in[0].height == 1);   // cells x 1..2, y 1
+    const Levels cm = autoLevels(in, AutoLevelMode::MinMax);
+    FV_CHECK(cm.low == 22.0 && cm.high == 24.0);   // decimated pixels (2, 2) and (4, 2)
 }
 
 void testHistogram() {
@@ -207,6 +235,7 @@ void testLineProfile() {
 
 int main() {
     test::run("frame values", testFrameValues);
+    test::run("views inside", testViewsInside);
     test::run("histogram", testHistogram);
     test::run("binning", testBinning);
     test::run("entropy binning", testEntropy);

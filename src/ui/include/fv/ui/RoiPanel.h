@@ -35,6 +35,8 @@ public:
 signals:
     void roiSelected(const QString& name);
     void deleteRequested(const QString& name);
+    /// Set Levels from ROI: auto levels from this ROI's pixels.
+    void levelsRequested(const QString& name);
     void deleteAllRequested();
     void renameRequested(const QString& name, const QString& newName);
     void colorRequested(const QString& name, const QColor& color);

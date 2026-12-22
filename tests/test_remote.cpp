@@ -422,6 +422,19 @@ void testTargetStore() {
     bad(c4);
     bad({.autoLevels = "median"});
     FV_CHECK(store.find("dark")->display.levels);   // refused commands change nothing
+    // From an ROI of the target: it must exist, and goes with auto_levels.
+    const std::size_t regionEventsBefore = regionEvents.size();
+    store.setRoi("dark", Region::pixelRect("box", 1, 3, 1, 3));
+    store.setDisplay({.autoLevels = "minmax", .levelsRoi = "box"});
+    FV_CHECK(store.find("dark")->display.levelsRoi == "box" && store.find("dark")->display.autoLevels);
+    store.setDisplay({.autoLevels = "minmax"});   // a new request without it: the whole image
+    FV_CHECK(store.find("dark")->display.levelsRoi.empty());
+    bad({.levelsRoi = "box"});
+    bad({.autoLevels = "minmax", .levelsRoi = "nope"});
+    // Put things back for what follows: manual levels, no ROI, its events.
+    store.removeRoi("dark", "box");
+    regionEvents.resize(regionEventsBefore);
+    store.setDisplay({"", 0.0, 10.0, "", "", ""});
 
     // Update in place keeps display settings unless asked.
     events.clear();

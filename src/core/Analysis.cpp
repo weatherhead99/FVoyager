@@ -11,6 +11,30 @@
 
 namespace fv {
 
+std::vector<PlaneView> viewsInside(const Frame& frame, const std::vector<PlaneView>& planes, const Region& rect,
+                                   bool* coarse) {
+    if (coarse) *coarse = false;
+    std::vector<PlaneView> out(frame.layers().size());
+    for (std::size_t i = 0; i < frame.layers().size() && i < planes.size(); ++i) {
+        const Layer& layer = frame.layers()[i];
+        const PlaneView& plane = planes[i];
+        if (!layer.visible || !plane.valid()) continue;
+        const PixelRect p = layerPixelsInside(layer, rect);
+        if (p.empty()) continue;
+        std::size_t factor = 1;   // full-resolution pixels per pixel of `plane`
+        while (factor < (std::size_t{1} << 30) &&
+               (layer.width() > plane.width * factor || layer.height() > plane.height * factor))
+            factor *= 2;
+        const auto x0 = static_cast<std::size_t>(p.x0) / factor;
+        const auto y0 = static_cast<std::size_t>(p.y0) / factor;
+        const auto x1 = static_cast<std::size_t>(p.x1) / factor;
+        const auto y1 = static_cast<std::size_t>(p.y1) / factor;
+        out[i] = cropView(plane, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+        if (coarse && factor > 1 && out[i].valid()) *coarse = true;
+    }
+    return out;
+}
+
 std::vector<double> frameValues(const Frame& frame, std::size_t plane, const std::optional<Region>& area) {
     std::vector<double> values;
     for (const Layer& layer : frame.layers()) {

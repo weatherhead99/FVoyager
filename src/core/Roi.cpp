@@ -41,7 +41,7 @@ std::string nextRoiName(const std::vector<Region>& rois) {
 }
 
 PixelRect layerPixelsInside(const Layer& layer, const Region& rect) {
-    if (!layer.document || !layer.toFrame.invertible()) return {};
+    if (!layer.hasPixels() || !layer.toFrame.invertible()) return {};
     const Bounds inLayer = mapBounds(layer.toFrame.inverse(), Bounds{rect.xMin, rect.xMax, rect.yMin, rect.yMax, true});
     // Centres i with lo <= i <= hi; a small tolerance absorbs rounding in the map.
     constexpr double eps = 1e-9;

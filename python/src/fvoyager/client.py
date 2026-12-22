@@ -1526,12 +1526,14 @@ class Target:
         percent: Optional[Tuple[float, float]] = None,
         contrast: Optional[float] = None,
         sigma: Optional[float] = None,
+        levels_roi: Optional[str] = None,
     ) -> None:
         """levels=(low, high), or auto_levels: "percentile" (percent=(low,
         high), default (0.5, 99.5)), "minmax", "zscale" (as ds9; contrast,
         default 0.25, larger narrows the levels) or "sigma" (median ± sigma·σ
         after clipping outliers; sigma default 3). Unset parameters take
-        these defaults, not the viewer's own choice.
+        these defaults, not the viewer's own choice. levels_roi="roi1" takes
+        the auto levels from only that ROI's pixels.
         stretch: linear, sqrt, log, asinh; colormap: a preset name (grey,
         viridis, inferno, magma, plasma, thermal, flame, bipolar) or one of
         your own (Viewer.colormaps() lists them), with "_r" to reverse it
@@ -1550,6 +1552,7 @@ class Target:
             s.contrast = float(contrast)
         if sigma is not None:
             s.sigma = float(sigma)
+        s.levels_roi = levels_roi or ""
         self.viewer._call(request)
 
     def view(self) -> View:

@@ -75,19 +75,21 @@ struct TargetSummary {
     std::uint64_t revision = 0;
 };
 
+// Every member has an initializer, so commands can name only the fields
+// they set ({.autoLevels = "zscale"}) without -Wmissing-field-initializers.
 struct DisplayCommand {
-    std::string target;          ///< empty = the displayed target
-    std::optional<double> low;
-    std::optional<double> high;
-    std::string autoLevels;      ///< "" or an autoLevelModeName(): "percentile", "minmax", "zscale", "sigma"
-    std::string stretch;         ///< "" or a stretchName()
-    std::string colormap;        ///< "" or a colour map's name (namedColorMap)
+    std::string target = {};             ///< empty = the displayed target
+    std::optional<double> low = std::nullopt;
+    std::optional<double> high = std::nullopt;
+    std::string autoLevels = {};         ///< "" or an autoLevelModeName(): "percentile", "minmax", "zscale", "sigma"
+    std::string stretch = {};            ///< "" or a stretchName()
+    std::string colormap = {};           ///< "" or a colour map's name (namedColorMap)
     /// Parameters of autoLevels' method (only with it); unset: AutoLevels' defaults.
-    /// (Initialised, so commands written without them stay complete.)
     std::optional<double> lowPercent = std::nullopt;
     std::optional<double> highPercent = std::nullopt;
     std::optional<double> contrast = std::nullopt;
     std::optional<double> sigma = std::nullopt;
+    std::string levelsRoi = {};   ///< with autoLevels: the name of an ROI of the target to take them from
 };
 
 struct RegionsCommand {

@@ -182,6 +182,7 @@ void RemoteClient::setDisplay(const DisplayCommand& c) {
     if (c.highPercent) s->set_percent_high(*c.highPercent);
     if (c.contrast) s->set_contrast(*c.contrast);
     if (c.sigma) s->set_sigma(*c.sigma);
+    s->set_levels_roi(c.levelsRoi);
     impl_->call(req);
 }
 
