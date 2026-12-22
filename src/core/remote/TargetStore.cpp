@@ -370,6 +370,13 @@ PluginResult TargetStore::callPlugin(const std::string& plugin, const std::strin
 }
 
 ViewState TargetStore::view(const std::string& target) {
+    ViewState s = viewOf(target);
+    s.keepView = keepView_;
+    s.keepParts = keepParts_;
+    return s;
+}
+
+ViewState TargetStore::viewOf(const std::string& target) {
     if (windowFrame(target)) {
         const std::optional<WindowFrame> w = windowFrameSource_();
         if (!w->shown || !displayed_.empty()) throw badRequest("file '" + target + "' is not on screen");

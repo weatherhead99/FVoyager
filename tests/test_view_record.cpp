@@ -124,6 +124,14 @@ void testReplacedAndMissing() {
     FV_CHECK(std::string(keepPartName(KeepPart::StretchColor)) == "stretch and colour map");
 }
 
+void testPartIds() {
+    FV_CHECK((keepPartIds(kAllKeepParts) == std::vector<std::string>{"view", "plane", "levels", "stretch_color",
+                                                                      "layers", "trims", "orientation", "world"}));
+    const unsigned some = static_cast<unsigned>(KeepPart::World) | static_cast<unsigned>(KeepPart::View);
+    FV_CHECK((keepPartIds(some) == std::vector<std::string>{"view", "world"}));
+    FV_CHECK(keepPartIds(0).empty());
+}
+
 } // namespace
 
 int main() {
@@ -133,5 +141,6 @@ int main() {
     fv::test::run("layers by name", testLayersByName);
     fv::test::run("single layers match any name", testSingleLayersMatchAnyName);
     fv::test::run("replaced and missing", testReplacedAndMissing);
+    fv::test::run("part ids", testPartIds);
     return fv::test::report();
 }

@@ -108,6 +108,8 @@ void toPb(const ViewState& v, fvpb::ViewReply* out) {
     out->set_y_max(v.yMax);
     out->set_plane(static_cast<std::uint32_t>(v.plane));
     out->set_planes(static_cast<std::uint32_t>(v.planes));
+    out->set_keep_view(v.keepView);
+    for (const std::string& part : v.keepParts) out->add_keep_parts(part);
 }
 
 ViewState fromPb(const fvpb::ViewReply& in) {
@@ -123,6 +125,8 @@ ViewState fromPb(const fvpb::ViewReply& in) {
     v.yMax = in.y_max();
     v.plane = in.plane();
     v.planes = in.planes();
+    v.keepView = in.keep_view();
+    v.keepParts.assign(in.keep_parts().begin(), in.keep_parts().end());
     return v;
 }
 

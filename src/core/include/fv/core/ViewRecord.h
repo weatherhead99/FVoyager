@@ -52,6 +52,11 @@ inline constexpr unsigned kAllKeepParts = 0xFFu;
 FV_CORE_EXPORT const std::vector<KeepPart>& keepParts();
 /// "view", "plane", "levels", ... (status bar, QSettings).
 FV_CORE_EXPORT const char* keepPartName(KeepPart part);
+/// "view", "plane", "levels", "stretch_color", "layers", "trims",
+/// "orientation", "world": the names the remote API uses.
+FV_CORE_EXPORT const char* keepPartId(KeepPart part);
+/// keepPartId of each part in `parts`, in menu order.
+FV_CORE_EXPORT std::vector<std::string> keepPartIds(unsigned parts);
 inline bool keeps(unsigned parts, KeepPart part) { return (parts & static_cast<unsigned>(part)) != 0; }
 
 /// What a frame is like, for deciding what can carry over.

@@ -343,6 +343,8 @@ def test_frame_settings(viewer):
     assert s.target == "pysettings" and s.shown
     assert s.trims is None and s.turns is None and s.world.settings is None
     assert s.world.source == "" and t.info().world_source == ""   # no header WCS
+    v = t.view()
+    assert v.keep_view is False and v.keep_parts == ()            # headless: no Keep View
 
     # World coordinates set by hand.
     w = t.set_world(fv.LinearWorld.at((0, 0), (-61.4, 30.2), 0.015, "mm", ("FX", "FY")))

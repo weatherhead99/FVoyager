@@ -1030,7 +1030,7 @@ choice).
   says where a target's world comes from.
 - `show(..., world=..., trims=..., turns=...)` sends the data and then
   the settings, so a new target appears with them.
-- `View.keep_view`, `View.keep_parts` (not written yet).
+- `View.keep_view`, `View.keep_parts`.
 
 **Order of work** (1–4 done):
 1. `FrameSettings` in `TargetStore`, the proto messages, server side and
@@ -1064,7 +1064,10 @@ choice).
 - Levels, stretch or colour map a client sets on a target not on screen
   clear those parts of the window's record for it, so the client's values
   win when it is next shown (Keep View on still carries the window's).
-- Not written: `ViewReply.keep_view` / `keep_parts`.
+- `ViewReply.keep_view` / `keep_parts` come from `TargetStore::setKeepView`,
+  which the window calls when Keep View or its parts change; the parts
+  use the ids of `fv::keepPartId` ("view", "plane", "levels",
+  "stretch_color", "layers", "trims", "orientation", "world").
 
 Remembering records between runs (keyed by file path and entry) is a
 separate step: it wants the common settings store listed in §12.
@@ -1653,10 +1656,8 @@ layout descriptions and instrument plugins (milestone 6).
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
-- Per-target settings and Keep View (§8): `ViewReply.keep_view` /
-  `keep_parts` so scripts can see that Keep View will win; remembering a
-  target's or file entry's settings between runs (wants the common
-  settings store).
+- Per-target settings and Keep View (§8): remembering a target's or file
+  entry's settings between runs (wants the common settings store).
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]

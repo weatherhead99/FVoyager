@@ -246,6 +246,10 @@ void RemoteController::setWindowSettings(
     store_->setWindowSettings(std::move(settings));
 }
 
+void RemoteController::setKeepView(bool on, std::vector<std::string> parts) {
+    store_->setKeepView(on, std::move(parts));
+}
+
 void RemoteController::storeTargetSettings(const std::string& target, const remote::FrameSettings& settings) {
     store_->storeSettings(target, settings);
 }

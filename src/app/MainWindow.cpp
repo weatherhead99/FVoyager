@@ -1408,6 +1408,7 @@ void MainWindow::setKeepView(bool on) {
         keepViewAction_->setChecked(on);
     }
     QSettings().setValue(QStringLiteral("view/keep"), on);
+    if (remote_) remote_->setKeepView(keepView_, fv::keepPartIds(keepParts_));
 }
 
 void MainWindow::setKeepParts(unsigned parts) {
@@ -1417,6 +1418,7 @@ void MainWindow::setKeepParts(unsigned parts) {
         action->setChecked(fv::keeps(keepParts_, part));
     }
     QSettings().setValue(QStringLiteral("view/keepParts"), keepParts_);
+    if (remote_) remote_->setKeepView(keepView_, fv::keepPartIds(keepParts_));
 }
 
 void MainWindow::swapWithPrevious() {

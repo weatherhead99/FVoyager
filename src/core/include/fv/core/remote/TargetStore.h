@@ -105,6 +105,14 @@ public:
     };
     void setWindowSettings(WindowSettings settings) { windowSettings_ = std::move(settings); }
 
+    /// The window's View ▸ Keep View and its checked parts (keepPartId
+    /// names), reported in every view() so a script can see that the
+    /// window's settings will win. Off with no parts until set (headless).
+    void setKeepView(bool on, std::vector<std::string> parts) {
+        keepView_ = on;
+        keepParts_ = std::move(parts);
+    }
+
     /// What `settings` give for `frame`: its layers turned and trimmed (on a
     /// copy), the world coordinates resolved and the trim notes; `target`
     /// and `shown` are left unset. `regions` gives the regions to trim by
@@ -221,6 +229,7 @@ protected:
     static const Region& findRoi(const std::vector<Region>& rois, const std::string& name);
 
 private:
+    ViewState viewOf(const std::string& target);   // view() without the Keep View fields
     bool replaceStyle_ = false;   // inside setRoiStyle
     std::vector<Target> targets_;
     std::string displayed_;
@@ -229,6 +238,8 @@ private:
     WindowFrameSource windowFrameSource_;
     WindowView windowView_;
     WindowSettings windowSettings_;
+    bool keepView_ = false;
+    std::vector<std::string> keepParts_;
     PluginHandler pluginHandler_;
     std::vector<Region> fileRois_;   ///< ROIs of the window's file
     std::vector<std::filesystem::path> roots_;   ///< canonical

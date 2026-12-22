@@ -217,7 +217,14 @@ class View:
     with y = 0 the bottom row (pixel centres at integers). `zoom` is screen
     pixels per image pixel. When the target is not on screen (`shown` is
     False), this is the view kept for when it is shown: NaN zoom means it
-    will be fitted, and `bounds` are NaN."""
+    will be fitted, and `bounds` are NaN.
+
+    `keep_view` is the viewer's View ▸ Keep View: when on, moving to another
+    target carries the window's `keep_parts` over, so settings sent to a
+    target not on screen give way to the window's when it is shown.
+    `keep_parts` lists the checked parts ("view", "plane", "levels",
+    "stretch_color", "layers", "trims", "orientation", "world") whether or
+    not Keep View is on; a headless server reports it off with none."""
 
     target: str
     shown: bool
@@ -226,6 +233,8 @@ class View:
     bounds: Tuple[float, float, float, float]  # (x_min, x_max, y_min, y_max): visible pixel edges
     plane: int
     planes: int
+    keep_view: bool = False
+    keep_parts: Tuple[str, ...] = ()
 
     @classmethod
     def _from_pb(cls, v: "pb.ViewReply") -> "View":
@@ -237,6 +246,8 @@ class View:
             (v.x_min, v.x_max, v.y_min, v.y_max),
             int(v.plane),
             int(v.planes),
+            v.keep_view,
+            tuple(v.keep_parts),
         )
 
 

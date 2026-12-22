@@ -427,7 +427,8 @@ for frame in camera:                       # live data: newer frames replace
   otherwise when it is next shown. With **View ▸ Keep View** (Ctrl+K) on,
   switching keeps the window's settings instead and writes them to the
   target shown; *Keep View Parts* picks which, and **Swap with Previous**
-  (Ctrl+B) blinks between the last two.
+  (Ctrl+B) blinks between the last two. `view().keep_view` and
+  `view().keep_parts` tell a script whether that will happen.
 - Several viewers: each gets a name (`fvoyager`, `fvoyager-2`, … or
   `--name`); `fv.connect("fvoyager-2")` picks one, `fv.list_viewers()` lists
   them. The status bar shows this viewer's name.

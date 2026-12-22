@@ -111,6 +111,13 @@ struct ViewState {
     double yMax = kNaN;
     std::size_t plane = 0;
     std::size_t planes = 1;          ///< plane count of the frame
+    /// The window's View ▸ Keep View (docs/DESIGN.md §8, "Target settings
+    /// and Keep View"): when on, moving to another target carries the
+    /// window's `keepParts` over, replacing the target's own settings.
+    /// Off with no parts on a headless server.
+    bool keepView = false;
+    std::vector<std::string> keepParts;   ///< checked parts: "view", "plane", "levels", "stretch_color",
+                                          ///< "layers", "trims", "orientation", "world"
 };
 
 /// How a target is shown beyond its pixels and view (docs/DESIGN.md §8,

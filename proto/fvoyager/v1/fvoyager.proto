@@ -205,6 +205,14 @@ message ViewReply {
   double y_max = 9;
   uint32 plane = 10;
   uint32 planes = 11;
+  // The window's View > Keep View: when on, moving to another target carries
+  // the checked parts over, replacing that target's own settings (so a
+  // setting sent to a target not on screen gives way). keep_parts lists the
+  // checked parts whether or not Keep View is on: "view", "plane", "levels",
+  // "stretch_color", "layers", "trims", "orientation", "world". Off and
+  // empty on a headless server.
+  bool keep_view = 12;
+  repeated string keep_parts = 13;
 }
 
 // --- trims, turns and world settings (docs/DESIGN.md §8, Target settings

@@ -1282,6 +1282,31 @@ void testFrameSettingsOverServer() {
              s.settings.world->headerAlt == ' ');
     FV_CHECK(s.worldSource == WorldSource::None);
 
+    // Keep View travels with every view reply: off with no parts headless,
+    // then as the window sets it, for a target on screen or not.
+    ViewState v = client.view("ccd");
+    FV_CHECK(!v.keepView && v.keepParts.empty());
+    {
+        std::lock_guard lock(hostMutex);
+        store.setKeepView(true, {"view", "trims"});
+    }
+    v = client.view("ccd");
+    FV_CHECK(v.keepView && (v.keepParts == std::vector<std::string>{"view", "trims"}));
+    client.show({"other", {layer("", ramp(4, 4))}, ""});   // "ccd" is no longer shown
+    ViewCommand vc;
+    vc.target = "ccd";
+    vc.zoom = 2;
+    v = client.setView(vc);
+    FV_CHECK(!v.shown && v.zoom == 2 && v.keepView && v.keepParts.size() == 2);
+    {
+        std::lock_guard lock(hostMutex);
+        store.setKeepView(false, {"levels"});
+    }
+    v = client.view("ccd");
+    FV_CHECK(!v.keepView && (v.keepParts == std::vector<std::string>{"levels"}));
+    while (client.nextEvent(std::chrono::milliseconds(300))) {
+    }
+
     // Errors come back as errors.
     c.settings = FrameSettings{};
     c.settings.turns = std::map<std::string, Affine2D>{{"A", {1, 1, 0, 1, 0, 0}}};

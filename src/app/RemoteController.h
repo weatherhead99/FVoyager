@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace fv::app {
 
@@ -78,6 +79,8 @@ public:
     void setPluginHandler(remote::TargetStore::PluginHandler handler);
     /// The window's trims, turns and world settings for clients (see
     /// TargetStore::WindowSettings); pending updates are shown first.
+    /// The window's Keep View state for view() replies (see TargetStore::setKeepView).
+    void setKeepView(bool on, std::vector<std::string> parts);
     void setWindowSettings(std::function<remote::FrameSettingsState(const std::string& target)> get,
                            std::function<void(const std::string& target, const remote::FrameSettings&)> set);
     /// Stores a target's settings as the window had them (when it moves on);

@@ -11,6 +11,27 @@ const std::vector<KeepPart>& keepParts() {
     return parts;
 }
 
+const char* keepPartId(KeepPart part) {
+    switch (part) {
+    case KeepPart::View: return "view";
+    case KeepPart::Plane: return "plane";
+    case KeepPart::Levels: return "levels";
+    case KeepPart::StretchColor: return "stretch_color";
+    case KeepPart::Layers: return "layers";
+    case KeepPart::Trims: return "trims";
+    case KeepPart::Orientation: return "orientation";
+    case KeepPart::World: return "world";
+    }
+    return "";
+}
+
+std::vector<std::string> keepPartIds(unsigned parts) {
+    std::vector<std::string> ids;
+    for (KeepPart part : keepParts())
+        if (keeps(parts, part)) ids.emplace_back(keepPartId(part));
+    return ids;
+}
+
 const char* keepPartName(KeepPart part) {
     switch (part) {
     case KeepPart::View: return "view";
