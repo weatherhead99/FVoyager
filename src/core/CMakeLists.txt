@@ -6,6 +6,7 @@ configure_file(version.h.in "${FV_CORE_GENERATED_INCLUDE}/fv/core/version.h" @ON
 add_library(fvcore SHARED
   include/fv/core/BuildInfo.h
   include/fv/core/ColorMap.h
+  include/fv/core/ColorMapFile.h
   include/fv/core/Display.h
   include/fv/core/Frame.h
   include/fv/core/Geometry.h
@@ -45,6 +46,7 @@ add_library(fvcore SHARED
   PlaneAccess.h
   BuildInfo.cpp
   ColorMap.cpp
+  ColorMapFile.cpp
   Display.cpp
   Frame.cpp
   ImageDocument.cpp

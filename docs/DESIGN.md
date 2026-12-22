@@ -492,7 +492,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
-### Colour maps: loading, saving and your own (planned)
+### Colour maps: loading, saving and your own (step 1 written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,
 magma, plasma, thermal, flame, bipolar, each also reversed as `_r`),
 picked from the gradient bar's right-click menu and editable there by
@@ -569,6 +569,32 @@ Order of work: (1) readers, writer and thinning in fvcore with unit tests
 on small files of each format; (2) `ColorMapLibrary` and name lookups
 (remote API, `ViewMemory`, the window); (3) the gradient bar's menu and
 the folder watcher; (4) Python's `colormaps()` and docs.
+
+As written (step 1):
+- `fv/core/ColorMapFile.h`: `readColorMap(path)`, `parseColorMap(bytes,
+  fileName)`, `colorMapJson(map)`, `writeColorMap(map, path)` (QSaveFile)
+  and `thinColorStops(stops, tolerance = 1)`; tested by
+  `core.colormap_file`. Numbers are read in the C locale.
+- Tables, ImageJ LUTs and `.cpt` files are thinned (Douglas–Peucker,
+  within one level in every channel, both stops of a step kept); `.sao`
+  and ParaView maps keep their stops as given. A `.cpt`'s name is its file
+  name.
+- Tables: an index column first is recognised by a header naming it, or by
+  a first column counting 0, 1, 2… while the fourth is not constant (a
+  grey RGBA table, where red also counts up, keeps its alpha). Comments
+  start with `#`, `%`, `!` or `//`.
+- `.sao`: words other than the channel names and pairs (`gamma`) are
+  skipped, not applied.
+- ParaView: positions already within 0–1 are kept (as FVoyager saves
+  them), others are rescaled to 0–1; alpha points at the colour points'
+  positions are paired with them (so steps survive), others are
+  interpolated onto the union of positions. `ColorSpace` other than RGB
+  (Diverging, Lab) is read but interpolated in RGB. The saved file also
+  has `"Creator": "FVoyager"`.
+- `.cpt`: `r g b`, `r/g/b` or a grey level; HSV and CMYK models, `h-s-v`
+  colours and colour names are refused with a message saying so.
+- Unknown extensions: JSON, then `PSEUDOCOLOR`, then an ImageJ binary,
+  then a table, then a `.cpt`. Files over 8 MB are refused.
 
 ### Keep View
 View ▸ Keep View carries the window's view, plane, levels, stretch and
@@ -1918,7 +1944,8 @@ layout descriptions and instrument plugins (milestone 6).
   layout.
 - Colour maps: reading ds9, plain-table, ImageJ, GMT and ParaView files,
   saving as ParaView JSON, and a folder of one's own maps usable by name
-  (designed in §5, Colour maps; not started).
+  (designed in §5, Colour maps; reading and saving written, the library
+  and menus next).
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
