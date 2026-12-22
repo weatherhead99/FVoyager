@@ -1,0 +1,159 @@
+# Building FVoyager
+
+Building on Linux from distro packages or in a container, on Windows with
+Conan, and how versions are set. Commands are run from the top of the
+repository.
+
+## Building on Linux (distro packages)
+
+Requirements: CMake ≥ 3.25, Ninja, a C++20 compiler, and development packages
+for Qt 6 (Widgets), Qwt for Qt 6, CFITSIO, HDF5 (C and C++), ZeroMQ, Protobuf
+and Python 3 (≥ 3.10). DIPlib, pybind11 and cppzmq are downloaded and built
+automatically if they are not installed (see below for choosing DIPlib's
+source explicitly).
+
+openSUSE Tumbleweed:
+
+```bash
+sudo zypper install cmake ninja gcc-c++ pkg-config qt6-base-devel qwt6-qt6-devel cfitsio-devel hdf5-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
+```
+
+Configure, build, test:
+
+```bash
+cmake --preset linux-release
+```
+
+```bash
+cmake --build --preset linux-release
+```
+
+```bash
+ctest --preset linux-release
+```
+
+Python client tests (start the built `fvoyager-test-server` themselves; they
+find it under `build/`):
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e "./python[test]"
+```
+
+```bash
+.venv/bin/python -m pytest python/tests
+```
+
+Run:
+
+```bash
+./build/linux-release/bin/fvoyager
+```
+
+If Qwt is installed somewhere unusual, pass `-DQWT_ROOT=/path/to/qwt`.
+
+### Building in a container (podman)
+
+The `Containerfile` builds, installs and tests FVoyager on openSUSE
+Tumbleweed with the same packages as above, without touching the host:
+
+```bash
+podman build -t fvoyager .
+```
+
+Add `--build-arg PYTHON_TESTS=1` to run the Python client tests too, or
+`--build-arg CMAKE_ARGS=-DFV_WARNINGS_AS_ERRORS=ON` to fail on warnings.
+To copy the installed program (`bin/`, `lib64/`) to `./out` instead, for
+running on an openSUSE host with the same libraries:
+
+```bash
+podman build --target artifacts -o out .
+```
+
+```bash
+./out/bin/fvoyager
+```
+
+To run the GUI from the image on a Wayland desktop (use `-e DISPLAY -v
+/tmp/.X11-unix:/tmp/.X11-unix` for X11), with the current directory mounted
+for files (SELinux labelling is turned off so the container can reach the
+display socket):
+
+```bash
+podman run --rm -it --userns=keep-id --security-opt label=disable -e WAYLAND_DISPLAY -e XDG_RUNTIME_DIR=/tmp/xdg -v $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY:/tmp/xdg/$WAYLAND_DISPLAY -e QT_QPA_PLATFORM=wayland -v "$PWD":/data -w /data fvoyager fvoyager
+```
+
+The Python API inside the container is only reachable from the container
+(viewers listen on 127.0.0.1).
+
+### DIPlib: distro package or built from source
+
+`FV_DIPLIB_PROVIDER` controls where DIPlib comes from:
+
+| Value | Behaviour |
+|---|---|
+| `AUTO` (default) | Use an installed DIPlib ≥ `FV_DIPLIB_MIN_VERSION` (3.5) if found, otherwise build `FV_DIPLIB_GIT_TAG` (3.6.1) from source |
+| `SYSTEM` | Installed DIPlib only; configure fails if it is missing |
+| `FETCH` | Always build from source, even if DIPlib is installed |
+
+The configure log states which one was used. To use the openSUSE package,
+install its development package (`zypper search diplib` shows the exact name)
+and, to make sure it is never silently rebuilt:
+
+```bash
+cmake --fresh --preset linux-release -DFV_DIPLIB_PROVIDER=SYSTEM
+```
+
+DIPlib installed outside the standard prefixes is found with
+`-DCMAKE_PREFIX_PATH=<prefix>` or `-DDIPlib_DIR=<prefix>/lib64/cmake/DIPlib`.
+
+## Building on Windows (Conan)
+
+Requirements: Visual Studio 2022, CMake ≥ 3.25, Python 3.10+ (also used as the
+embedded interpreter's headers for now), and Conan 2 (`pip install conan`).
+All C++ dependencies, including Qt, are built by Conan. The first build of Qt
+takes a long time; set `CONAN_HOME` to a short path such as `C:\c` to avoid
+path-length failures.
+
+```bash
+conan profile detect
+```
+
+```bash
+conan install . --build=missing -s build_type=Release -s compiler.cppstd=20
+```
+
+```bash
+cmake --preset conan-default
+```
+
+(With a Ninja profile, `tools.cmake.cmaketoolchain:generator=Ninja`, the
+configure preset is `conan-release` and the build goes to `build\Release`.)
+
+```bash
+cmake --build --preset conan-release
+```
+
+The build runs `windeployqt` (`cmake/FVDeployQt.cmake`), which copies Qt's
+DLLs and plugins next to `fvoyager.exe`, so the app starts from the build tree
+even when another Qt (MiKTeX, Anaconda, ...) is on `PATH`. `cmake --install`
+does the same in the install prefix. Set `-DFV_DEPLOY_QT=OFF` to skip it.
+
+Run tests with the Conan runtime environment so the remaining Conan DLLs are
+found. From PowerShell (the script is under `build\generators` or
+`build\Release\generators`, depending on the generator):
+
+```powershell
+. .\build\Release\generators\conanrun.ps1; ctest --preset conan-release
+```
+
+## Versions
+
+Versions come from git tags: tag a release `vX.Y.Z` (`git tag -a v0.2.0
+-m "FVoyager 0.2.0"`). The viewer (`cmake/FVGitVersion.cmake`, at
+configure time) and the Python package (setuptools-scm, at install time)
+then both report `X.Y.Z` on that commit, `X.Y.Z.postN+g<hash>` N commits
+after it, with `.dYYYYMMDD` added for uncommitted changes. Before the first
+tag the version is `0.0.postN+g<hash>`. A `git archive` tarball keeps its
+version in `.git_archival.txt`; `-DFV_VERSION=…` overrides it for
+packaging. A shallow clone without tags gets `0.0.post…`: fetch the tags
+(`git fetch --tags`, or `fetch-depth: 0` in CI).

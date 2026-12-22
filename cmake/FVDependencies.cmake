@@ -82,7 +82,7 @@ function(fv_dependency_target name)
   endforeach()
   message(FATAL_ERROR
     "FVoyager: no usable target found for '${name}' (tried: ${ARG_CANDIDATES}).\n"
-    "Install the development package, or on Windows run 'conan install' first (see README.md).")
+    "Install the development package, or on Windows run 'conan install' first (see docs/BUILDING.md).")
 endfunction()
 
 # fv_any_target(<out-var> <target>...): TRUE if any of the targets exists.
