@@ -519,10 +519,12 @@ convention instead of ad-hoc keys.
 - The application's under `app/…` groups as now (`view/…`, `pyramid/…`,
   `canvas/…`); a `settingsVersion` key lets later renames migrate.
 - Each plugin gets its own group through the SDK:
-  `PluginHost::settings()` returns a `PluginSettings` (`value`,
+  `PluginHost::settings(plugin)` returns a `PluginSettings` (`value`,
   `setValue`, `remove`, `keys`) scoped to `plugins/<plugin id>/`, so
   plugins never see or clash with each other's keys and need no QSettings
-  of their own. QVariant values, as QSettings. The four plugins that save
+  of their own. The host is shared, so it is handed the plugin
+  (`*this`): `PluginManager` gives each plugin its id from its metadata
+  (`Plugin::id()`) before `initialize`. QVariant values, as QSettings. The four plugins that save
   today move to it, reading their old keys once and removing them.
 - The window's layout and geometry (`saveState`, `saveGeometry`) are saved
   on quit and restored at start-up, under `window/…`. View ▸ Reset Layout
@@ -552,6 +554,20 @@ own, `fv::ViewMemory` in fvcore (Qt Core's JSON; headless and testable).
   dropped when found missing. Settings ▸ *Remember how files were shown*
   (on by default) turns it off, and *Forget All* empties the store. Paths
   are kept on this computer only.
+- **Plugins** keep their own per-file memory in the same store, through
+  the SDK: `PluginHost::memory(plugin)` returns a `PluginMemory` with
+  `value(key, scope)`, `setValue(key, QJsonValue, scope)` and
+  `remove(key, scope)`, where `scope` is `Entry` (the HDU or mosaic on
+  screen) or `File` (the whole file). It is kept in the file's JSON under
+  `plugins/<plugin id>/` (`file` and one object per entry key), so it is
+  pruned and forgotten with the file. `available()` is false while no
+  local file is shown (a remote target) or memory is off; the host's
+  `shownEntryChanged()` signal says when the `Entry` scope changes, so a
+  plugin reloads then. The usual pattern: per-file memory when there is
+  some, else the plugin's global settings (CCD Regions: the geometry
+  saved for this file, else the last one used). A changed file keeps its
+  plugin memory; `PluginMemory::fileChanged()` tells the plugin, which
+  decides.
 - **Not remembered:** remote targets. Their names are chosen by scripts and
   reused for unrelated data from one run to the next; a script that wants
   settings back sets them (`set_trims`, `set_world`, ...), and a server's
@@ -565,11 +581,10 @@ own, `fv::ViewMemory` in fvcore (Qt Core's JSON; headless and testable).
 Order of work: (1) JSON for `ViewRecord` and `FrameSettings`, and
 `ViewMemory` (load, save, prune, forget) with a unit test; (2) the window
 reading and writing it, the Settings dialog options; (3) `PluginSettings`
-in the SDK and the four plugins moved to it; (4) the window layout.
-Open questions: whether plugins should also get per-file memory (CCD
-Regions' geometry per file, say) through the same store; and whether the
-view should be kept when only the window's size changed between runs
-(kept as a centre and zoom, it is).
+and `PluginMemory` in the SDK, the four plugins moved to their settings
+and CCD Regions to per-file memory; (4) the window layout. Open question:
+whether the view should be kept when only the window's size changed
+between runs (kept as a centre and zoom, it is).
 
 ### Docks
 Header / attribute viewer, HDF5 dataset tree, layer list, pixel table, Python
@@ -1765,8 +1780,8 @@ layout descriptions and instrument plugins (milestone 6).
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
 - Settings and memory between runs (designed in §5; not started):
-  plugin settings through the SDK, how each file entry was shown, the
-  window layout.
+  plugin settings and per-file plugin memory through the SDK, how each
+  file entry was shown, the window layout.
 - Trimming: saving trimmed data.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
