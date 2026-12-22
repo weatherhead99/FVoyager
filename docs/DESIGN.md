@@ -492,7 +492,7 @@ Modelled on `pg.ImageView` / `pg.show()`:
 - **ROI** and **Menu** buttons, ROI profile plot below the image.
 - Difference from pyqtgraph: optional physical axes on the canvas.
 
-### Auto levels: more methods, ROIs and a box (steps 1–2 written)
+### Auto levels: more methods, ROIs and a box (steps 1–3 written)
 
 Before: `fv::autoLevels(views, AutoLevelMode)` knows `MinMax` and
 `Percentile` (fixed at 0.5–99.5 %, from a grid sample of ~1 Mpixel over
@@ -601,6 +601,21 @@ As written (step 2):
   resets and the redo when remote overviews arrive use the saved method.
   `ImageView::applyAutoLevels(mode)` (the remote API) takes the saved
   parameters with the requested mode, until step 3 sends its own.
+
+As written (step 3):
+- `SetDisplayRequest` gains `percent_low`, `percent_high`, `contrast` and
+  `sigma` (optional; `DisplayCommand` likewise), and `auto_levels` takes
+  any `autoLevelModeName`. Unset parameters take `AutoLevels`' defaults,
+  not the viewer's saved method, so a script gets the same levels
+  everywhere. A parameter without `auto_levels`, or of another method,
+  and out-of-range values are refused.
+- `TargetDisplay.autoLevels` is an optional `AutoLevels` (it was a mode
+  defaulting to percentile, which the viewer read as "nothing asked", so
+  a script's explicit percentiles were ignored); manual levels clear it.
+- Python: `set_display(auto_levels=…, percent=(low, high), contrast=…,
+  sigma=…)`. Tested in `test_remote` ("target store") and the client's
+  `test_display_errors`.
+- `levels_roi` waits for step 4.
 
 ### Colour maps: loading, saving and your own (written)
 Today the colour maps are the built-in presets (grey, viridis, inferno,

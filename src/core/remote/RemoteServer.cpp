@@ -468,6 +468,10 @@ void RemoteServer::Impl::handleCommand() {
             cmd.autoLevels = s.auto_levels();
             cmd.stretch = s.stretch();
             cmd.colormap = s.colormap();
+            if (s.has_percent_low()) cmd.lowPercent = s.percent_low();
+            if (s.has_percent_high()) cmd.highPercent = s.percent_high();
+            if (s.has_contrast()) cmd.contrast = s.contrast();
+            if (s.has_sigma()) cmd.sigma = s.sigma();
             hostCall(env, id, [a, cmd](fvpb::Reply& r, std::vector<zmq::message_t>&) {
                 a->setDisplay(cmd);
                 r.mutable_ack();

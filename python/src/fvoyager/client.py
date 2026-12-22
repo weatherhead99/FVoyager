@@ -1523,8 +1523,15 @@ class Target:
         auto_levels: Optional[str] = None,
         stretch: Optional[str] = None,
         colormap: Optional[str] = None,
+        percent: Optional[Tuple[float, float]] = None,
+        contrast: Optional[float] = None,
+        sigma: Optional[float] = None,
     ) -> None:
-        """levels=(low, high) or auto_levels="percentile"/"minmax";
+        """levels=(low, high), or auto_levels: "percentile" (percent=(low,
+        high), default (0.5, 99.5)), "minmax", "zscale" (as ds9; contrast,
+        default 0.25, larger narrows the levels) or "sigma" (median ± sigma·σ
+        after clipping outliers; sigma default 3). Unset parameters take
+        these defaults, not the viewer's own choice.
         stretch: linear, sqrt, log, asinh; colormap: a preset name (grey,
         viridis, inferno, magma, plasma, thermal, flame, bipolar) or one of
         your own (Viewer.colormaps() lists them), with "_r" to reverse it
@@ -1537,6 +1544,12 @@ class Target:
         s.auto_levels = auto_levels or ""
         s.stretch = stretch or ""
         s.colormap = colormap or ""
+        if percent is not None:
+            s.percent_low, s.percent_high = (float(v) for v in percent)
+        if contrast is not None:
+            s.contrast = float(contrast)
+        if sigma is not None:
+            s.sigma = float(sigma)
         self.viewer._call(request)
 
     def view(self) -> View:

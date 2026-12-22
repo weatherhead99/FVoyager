@@ -584,11 +584,29 @@ void TargetStore::setDisplay(const DisplayCommand& command) {
         if (!(*command.low < *command.high)) throw badRequest("level_low must be below level_high");
         d.levels = Levels{*command.low, *command.high};
     }
+    const bool percent = command.lowPercent || command.highPercent;
+    if (command.autoLevels.empty() && (percent || command.contrast || command.sigma))
+        throw badRequest("percent, contrast and sigma go with auto_levels");
+    if (command.low) d.autoLevels.reset();
     if (!command.autoLevels.empty()) {
         if (command.low) throw badRequest("give either levels or auto_levels, not both");
-        if (command.autoLevels == "percentile") d.autoMode = AutoLevelMode::Percentile;
-        else if (command.autoLevels == "minmax") d.autoMode = AutoLevelMode::MinMax;
-        else throw badRequest("unknown auto_levels '" + command.autoLevels + "' (percentile, minmax)");
+        const auto mode = autoLevelModeFromName(command.autoLevels);
+        if (!mode)
+            throw badRequest("unknown auto_levels '" + command.autoLevels + "' (percentile, minmax, zscale, sigma)");
+        AutoLevels a;
+        a.mode = *mode;
+        if (percent && *mode != AutoLevelMode::Percentile) throw badRequest("percent goes with auto_levels='percentile'");
+        if (command.contrast && *mode != AutoLevelMode::ZScale) throw badRequest("contrast goes with auto_levels='zscale'");
+        if (command.sigma && *mode != AutoLevelMode::SigmaClip) throw badRequest("sigma goes with auto_levels='sigma'");
+        a.lowPercent = command.lowPercent.value_or(a.lowPercent);
+        a.highPercent = command.highPercent.value_or(a.highPercent);
+        if (!(a.lowPercent >= 0.0 && a.lowPercent < a.highPercent && a.highPercent <= 100.0))
+            throw badRequest("percent must be (low, high) with 0 <= low < high <= 100");
+        a.contrast = command.contrast.value_or(a.contrast);
+        if (!(a.contrast > 0.0)) throw badRequest("contrast must be above 0");
+        a.sigma = command.sigma.value_or(a.sigma);
+        if (!(a.sigma > 0.0)) throw badRequest("sigma must be above 0");
+        d.autoLevels = a;
         d.levels.reset();
     }
     if (!command.stretch.empty()) {

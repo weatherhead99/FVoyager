@@ -142,7 +142,21 @@ def test_display_errors(viewer):
     t.set_display(levels=(1, 2), stretch="asinh", colormap="viridis")
     t.set_display(auto_levels="minmax")
     t.set_display(colormap="grey_r")  # reversed preset
-    for kwargs in ({"stretch": "cubic"}, {"colormap": "rainbow"}, {"colormap": "rainbow_r"}, {"levels": (5, 1)}, {"auto_levels": "zz"}):
+    t.set_display(auto_levels="zscale")
+    t.set_display(auto_levels="zscale", contrast=0.5)
+    t.set_display(auto_levels="sigma", sigma=2)
+    t.set_display(auto_levels="percentile", percent=(1, 99))
+    for kwargs in (
+        {"stretch": "cubic"},
+        {"colormap": "rainbow"},
+        {"colormap": "rainbow_r"},
+        {"levels": (5, 1)},
+        {"auto_levels": "zz"},
+        {"sigma": 2},  # a parameter without a method
+        {"auto_levels": "zscale", "sigma": 2},  # another method's parameter
+        {"auto_levels": "percentile", "percent": (60, 40)},
+        {"auto_levels": "sigma", "sigma": 0},
+    ):
         with pytest.raises(fv.FVoyagerError) as err:
             t.set_display(**kwargs)
         assert err.value.code == "bad_request"

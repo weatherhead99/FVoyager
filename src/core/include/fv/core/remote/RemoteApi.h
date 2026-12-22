@@ -79,9 +79,15 @@ struct DisplayCommand {
     std::string target;          ///< empty = the displayed target
     std::optional<double> low;
     std::optional<double> high;
-    std::string autoLevels;      ///< "", "percentile", "minmax"
+    std::string autoLevels;      ///< "" or an autoLevelModeName(): "percentile", "minmax", "zscale", "sigma"
     std::string stretch;         ///< "" or a stretchName()
     std::string colormap;        ///< "" or a colour map's name (namedColorMap)
+    /// Parameters of autoLevels' method (only with it); unset: AutoLevels' defaults.
+    /// (Initialised, so commands written without them stay complete.)
+    std::optional<double> lowPercent = std::nullopt;
+    std::optional<double> highPercent = std::nullopt;
+    std::optional<double> contrast = std::nullopt;
+    std::optional<double> sigma = std::nullopt;
 };
 
 struct RegionsCommand {

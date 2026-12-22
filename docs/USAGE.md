@@ -429,6 +429,8 @@ import fvoyager as fv
 v = fv.connect()                           # the viewer running on this machine
 dark = v.show(np.random.normal(size=(512, 512)), "dark")
 dark.set_display(stretch="asinh", colormap="viridis")  # "grey_r": reversed grey
+dark.set_display(auto_levels="zscale")       # or "sigma" (sigma=3), "minmax",
+dark.set_display(auto_levels="percentile", percent=(1, 99))   # contrast= for zscale
 v.colormaps()                              # the names colormap= takes: presets, then your own
 v.show({"amp0": a0, "amp1": a1}, "ccd")    # several arrays: a mosaic (grid, or
                                            # DETSEC from metadata=...)

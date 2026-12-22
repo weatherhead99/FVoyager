@@ -178,6 +178,10 @@ void RemoteClient::setDisplay(const DisplayCommand& c) {
     s->set_auto_levels(c.autoLevels);
     s->set_stretch(c.stretch);
     s->set_colormap(c.colormap);
+    if (c.lowPercent) s->set_percent_low(*c.lowPercent);
+    if (c.highPercent) s->set_percent_high(*c.highPercent);
+    if (c.contrast) s->set_contrast(*c.contrast);
+    if (c.sigma) s->set_sigma(*c.sigma);
     impl_->call(req);
 }
 

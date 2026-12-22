@@ -387,6 +387,42 @@ void testTargetStore() {
     FV_CHECK_THROWS(store.setDisplay({"", std::nullopt, std::nullopt, "", "", "rainbow"}), RemoteError);
     FV_CHECK_THROWS(store.setDisplay({"nope", std::nullopt, std::nullopt, "", "", ""}), RemoteError);
 
+    // Auto levels: a method with its parameters, defaults for unset ones.
+    FV_CHECK(!store.find("dark")->display.autoLevels);
+    DisplayCommand zs{.autoLevels = "zscale"};
+    zs.contrast = 0.5;
+    store.setDisplay(zs);
+    t = store.find("dark");
+    FV_CHECK(t->display.autoLevels && t->display.autoLevels->mode == AutoLevelMode::ZScale);
+    FV_CHECK(t->display.autoLevels->contrast == 0.5 && !t->display.levels);
+    DisplayCommand pc{.autoLevels = "percentile"};
+    pc.lowPercent = 1.0;
+    store.setDisplay(pc);
+    t = store.find("dark");
+    FV_CHECK(t->display.autoLevels->mode == AutoLevelMode::Percentile);
+    FV_CHECK(t->display.autoLevels->lowPercent == 1.0 && t->display.autoLevels->highPercent == 99.5);
+    FV_CHECK(t->display.autoLevels->contrast == 0.25);   // not carried over
+    store.setDisplay({.autoLevels = "sigma"});
+    FV_CHECK(store.find("dark")->display.autoLevels->sigma == 3.0);
+    store.setDisplay({"", 0.0, 10.0, "", "", ""});   // manual levels end auto levels
+    FV_CHECK(!store.find("dark")->display.autoLevels && store.find("dark")->display.levels);
+    auto bad = [&](DisplayCommand c) { FV_CHECK_THROWS(store.setDisplay(c), RemoteError); };
+    DisplayCommand c1;   // a parameter without a method
+    c1.sigma = 2.0;
+    bad(c1);
+    DisplayCommand c2{.autoLevels = "percentile"};   // a parameter of another method
+    c2.contrast = 0.3;
+    bad(c2);
+    DisplayCommand c3{.autoLevels = "percentile"};
+    c3.lowPercent = 60.0;
+    c3.highPercent = 40.0;
+    bad(c3);
+    DisplayCommand c4{.autoLevels = "sigma"};
+    c4.sigma = 0.0;
+    bad(c4);
+    bad({.autoLevels = "median"});
+    FV_CHECK(store.find("dark")->display.levels);   // refused commands change nothing
+
     // Update in place keeps display settings unless asked.
     events.clear();
     store.show({"dark", {layer("", filled(8, 6, 2), md)}, "", false, false});

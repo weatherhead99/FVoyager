@@ -27,8 +27,8 @@ namespace fv::remote {
 /// Display settings requested through the API. Unset ones leave whatever
 /// the viewer shows (e.g. the colour map the user picked).
 struct TargetDisplay {
-    std::optional<Levels> levels;           ///< manual levels; auto if unset
-    AutoLevelMode autoMode = AutoLevelMode::Percentile;
+    std::optional<Levels> levels;           ///< manual levels
+    std::optional<AutoLevels> autoLevels;   ///< auto levels asked for; neither: the viewer's own
     std::optional<Stretch> stretch;
     std::string colormap;                   ///< ColorMap preset; empty = unset
 };

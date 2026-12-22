@@ -129,9 +129,15 @@ message SetDisplayRequest {
   string target = 1;            // empty = the displayed target
   optional double level_low = 2;
   optional double level_high = 3;
-  string auto_levels = 4;       // "", "percentile", "minmax", "zscale"
+  string auto_levels = 4;       // "", "percentile", "minmax", "zscale", "sigma"
   string stretch = 5;           // "", "linear", "sqrt", "log", "asinh", ...
   string colormap = 6;          // "" or a colour map's name (a preset or one in the colour map folder); "<name>_r" reversed
+  // Parameters of auto_levels, only with its method; unset ones take their
+  // defaults (0.5 and 99.5, 0.25, 3), not the viewer's saved method.
+  optional double percent_low = 7;    // "percentile": 0 <= low < high <= 100
+  optional double percent_high = 8;
+  optional double contrast = 9;       // "zscale", > 0
+  optional double sigma = 10;         // "sigma": levels at median ± sigma·σ, > 0
 }
 
 message AddRegionsRequest {

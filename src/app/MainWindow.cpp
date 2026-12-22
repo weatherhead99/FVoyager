@@ -1735,7 +1735,7 @@ void MainWindow::applyRemoteDisplay(const remote::TargetDisplay& display) {
     if (!display.colormap.empty())
         if (const auto map = fv::namedColorMap(display.colormap)) imageView_->setColorMap(*map);
     if (display.levels) imageView_->setLevels(*display.levels);
-    else if (display.autoMode != fv::AutoLevelMode::Percentile) imageView_->applyAutoLevels(display.autoMode);
+    else if (display.autoLevels) imageView_->applyAutoLevels(*display.autoLevels);
 }
 
 void MainWindow::showRemoteRegions() {
