@@ -1,5 +1,7 @@
 #include "Histogram.h"
 
+#include "FitDialog.h"
+
 #include "fv/core/FrameServer.h"
 #include "fv/ui/ImageView.h"
 #include "fv/ui/PlotNavigator.h"
@@ -16,6 +18,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
@@ -35,6 +38,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 namespace fv::plugins::histogram {
 
@@ -85,9 +89,89 @@ void computeHistogram(Result& r, const fv::Frame& frame, const std::optional<fv:
     }
 }
 
+/// "fit: no bins in the fit range" -> "no bins in the fit range".
+QString fitMessage(const std::exception& e) {
+    QString text = QString::fromStdString(e.what());
+    if (text.startsWith(QStringLiteral("fit: "))) text = text.mid(5);
+    return text;
+}
+
+std::optional<double> numberOrNone(const QJsonValue& v) {
+    if (v.isDouble() && std::isfinite(v.toDouble())) return v.toDouble();
+    return std::nullopt;
+}
+
 } // namespace
 
-Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_(host) {
+const std::map<std::string, fv::FitParameterSpec>& FitSettings::specs() const {
+    static const std::map<std::string, fv::FitParameterSpec> none;
+    const auto it = parameters.find(model);
+    return it == parameters.end() ? none : it->second;
+}
+
+QJsonObject FitSettings::toJson() const {
+    QJsonObject json{{"model", QString::fromStdString(model)},
+                     {"statistic", fv::fitStatisticName(statistic)},
+                     {"integrate", integrate},
+                     {"auto_refit", autoRefit}};
+    if (range) json["range"] = QJsonArray{range->first, range->second};
+    QJsonObject models;
+    for (const auto& [id, specs] : parameters) {
+        QJsonObject params;
+        for (const auto& [name, spec] : specs) {
+            if (spec == fv::FitParameterSpec{}) continue;
+            QJsonObject p{{"fixed", spec.fixed}};
+            if (spec.value) p["value"] = *spec.value;
+            if (spec.lower) p["lower"] = *spec.lower;
+            if (spec.upper) p["upper"] = *spec.upper;
+            params[QString::fromStdString(name)] = p;
+        }
+        if (!params.isEmpty()) models[QString::fromStdString(id)] = params;
+    }
+    if (!models.isEmpty()) json["parameters"] = models;
+    return json;
+}
+
+FitSettings FitSettings::fromJson(const QJsonObject& json, FitSettings f) {
+    if (const std::string id = json.value("model").toString().toStdString(); fv::findFitModel(id)) f.model = id;
+    if (auto s = fv::fitStatisticFromName(json.value("statistic").toString().toStdString())) f.statistic = *s;
+    if (json.value("integrate").isBool()) f.integrate = json.value("integrate").toBool();
+    if (json.value("auto_refit").isBool()) f.autoRefit = json.value("auto_refit").toBool();
+    f.range.reset();
+    if (const QJsonArray r = json.value("range").toArray(); r.size() == 2) {
+        const std::optional<double> lo = numberOrNone(r[0]), hi = numberOrNone(r[1]);
+        if (lo && hi && *lo < *hi) f.range = FitRangeValue{*lo, *hi};
+    }
+    f.parameters.clear();
+    const QJsonObject models = json.value("parameters").toObject();
+    for (auto m = models.begin(); m != models.end(); ++m) {
+        const fv::FitModelInfo* info = fv::findFitModel(m.key().toStdString());
+        if (!info) continue;
+        const QJsonObject params = m.value().toObject();
+        for (const fv::FitParameterInfo& p : info->parameters) {
+            const QJsonObject o = params.value(QString::fromStdString(p.name)).toObject();
+            if (o.isEmpty()) continue;
+            fv::FitParameterSpec spec;
+            spec.value = numberOrNone(o.value("value"));
+            spec.fixed = o.value("fixed").toBool() && spec.value;
+            spec.lower = numberOrNone(o.value("lower"));
+            spec.upper = numberOrNone(o.value("upper"));
+            f.parameters[info->id][p.name] = spec;
+        }
+    }
+    return f;
+}
+
+Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::PluginMemory memory, QWidget* parent)
+    : QWidget(parent), host_(host), store_(std::move(store)), memory_(std::move(memory)) {
+    // The last fit choices; the range and parameters come with each file.
+    if (const std::string id = store_.value("fit/model").toString().toStdString(); fv::findFitModel(id))
+        fit_.model = id;
+    if (auto s = fv::fitStatisticFromName(store_.value("fit/statistic").toString().toStdString()))
+        fit_.statistic = *s;
+    fit_.integrate = store_.value("fit/integrate", false).toBool();
+    fit_.autoRefit = store_.value("fit/autoRefit", true).toBool();
+
     task_ = new fv::ui::LatestTask(this);
     timer_ = new QTimer(this);
     timer_->setSingleShot(true);
@@ -166,8 +250,15 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     auto* copyButton = new QToolButton;
     copyButton->setText(tr("Copy"));
     copyButton->setToolTip(tr("Copy the histogram as tab-separated text"));
+    auto* fitButton = new QToolButton;
+    fitButton->setText(tr("Fit…"));
+    fitButton->setToolTip(tr("Fit a model (Gaussian, Poisson, …) to the histogram, e.g. to measure read noise"));
     info_ = new QLabel;
     info_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    fitInfo_ = new QLabel;
+    fitInfo_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    fitInfo_->setWordWrap(true);
+    fitInfo_->setVisible(false);
 
     plot_ = new QwtPlot;
     plot_->setCanvasBackground(Qt::black);
@@ -182,6 +273,13 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     curve_->setCurveAttribute(QwtPlotCurve::Inverted, true);   // step at each left edge
     curve_->setPen(QColor(0, 220, 255), 1.0);
     curve_->attach(plot_);
+    fitCurve_ = new QwtPlotCurve;
+    fitCurve_->setPen(QColor(255, 80, 80), 1.5);
+    fitCurve_->setRenderHint(QwtPlotItem::RenderAntialiased);
+    fitCurve_->setItemAttribute(QwtPlotItem::AutoScale, false);   // its tails would stretch a log axis
+    fitCurve_->setZ(25.0);
+    fitCurve_->setVisible(false);
+    fitCurve_->attach(plot_);
     lowMarker_ = new QwtPlotMarker;
     highMarker_ = new QwtPlotMarker;
     for (QwtPlotMarker* m : {lowMarker_, highMarker_}) {
@@ -197,6 +295,15 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
             QMessageBox::information(this, tr("FFT"), tr("The FFT plugin is not loaded."));
     });
     navigator_->addMenuActions({fft});
+    rangeOverlay_ = new RangeOverlay(plot_);   // after the navigator: picks and edge drags come first
+    connect(rangeOverlay_, &RangeOverlay::rangeChosen, this, [this](double lo, double hi) {
+        setPicking(false);
+        FitSettings f = fit_;
+        f.range = FitRangeValue{lo, hi};
+        setFitSettings(f);
+    });
+    connect(rangeOverlay_, &RangeOverlay::pickCancelled, this, [this] { setPicking(false); });
+    connect(this, &Panel::pickingChanged, rangeOverlay_, &RangeOverlay::setPicking);
 
     auto* controls = new QHBoxLayout;
     controls->addWidget(source_);
@@ -211,6 +318,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     controls->addWidget(log_);
     controls->addWidget(cumulative_);
     controls->addStretch(1);
+    controls->addWidget(fitButton);
     controls->addWidget(exportButton);
     controls->addWidget(copyButton);
     auto* layout = new QVBoxLayout(this);
@@ -218,6 +326,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     layout->addLayout(controls);
     layout->addWidget(plot_, 1);
     layout->addWidget(info_);
+    layout->addWidget(fitInfo_);
 
     refreshSources();
     syncControls();
@@ -235,6 +344,8 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     connect(cumulative_, &QCheckBox::toggled, this, &Panel::readControls);
     connect(exportButton, &QToolButton::clicked, this, &Panel::exportCsv);
     connect(copyButton, &QToolButton::clicked, this, &Panel::copy);
+    connect(fitButton, &QToolButton::clicked, this, &Panel::openFitDialog);
+    connect(&host_, &fv::ui::PluginHost::shownEntryChanged, this, &Panel::recallFit);
 
     connect(&host_, &fv::ui::PluginHost::dataChanged, this, [this] { invalidate(); });
     connect(&host_, &fv::ui::PluginHost::displayChanged, this, [this] {
@@ -408,6 +519,15 @@ void Panel::apply(Result r) {
     syncControls();
     updatePlot();
     host_.notifySeriesChanged(QStringLiteral("histogram"));
+    emit histogramChanged();
+    if (!fitShown_) return;
+    if (fit_.autoRefit) {
+        runFit();
+    } else {
+        fitStale_ = true;
+        updateFitPlot();
+        emit fitChanged();
+    }
 }
 
 const Result& Panel::result() {
@@ -424,6 +544,7 @@ void Panel::updatePlot() {
     curve_->setSamples(points);
     if (settings_.log) plot_->setAxisScaleEngine(QwtAxis::YLeft, new QwtLogScaleEngine);
     else plot_->setAxisScaleEngine(QwtAxis::YLeft, new QwtLinearScaleEngine);
+    updateFitPlot();
     updateLevelMarkers();   // replots; a zoomed view is kept across data updates
 
     if (!result_.error.isEmpty()) {
@@ -452,6 +573,139 @@ void Panel::updateLevelMarkers() {
     lowMarker_->setVisible(show);
     highMarker_->setVisible(show);
     plot_->replot();
+}
+
+void Panel::setFitSettings(const FitSettings& fit) {
+    fit_ = fit;
+    store_.setValue(QStringLiteral("fit/model"), QString::fromStdString(fit_.model));
+    store_.setValue(QStringLiteral("fit/statistic"), QString::fromLatin1(fv::fitStatisticName(fit_.statistic)));
+    store_.setValue(QStringLiteral("fit/integrate"), fit_.integrate);
+    store_.setValue(QStringLiteral("fit/autoRefit"), fit_.autoRefit);
+    if (memory_.available()) memory_.setValue(QStringLiteral("fit"), fit_.toJson());
+    emit fitSettingsChanged();
+    if (fitShown_ && fit_.autoRefit) {
+        runFit();
+    } else {
+        updateFitPlot();
+        plot_->replot();
+    }
+}
+
+void Panel::recallFit() {
+    if (!memory_.available()) return;
+    const QJsonValue saved = memory_.value(QStringLiteral("fit"));
+    if (!saved.isObject()) return;
+    fit_ = FitSettings::fromJson(saved.toObject(), fit_);
+    emit fitSettingsChanged();
+    updateFitPlot();
+    plot_->replot();
+}
+
+std::vector<double> Panel::guessFit() const {
+    const fv::ValueHistogram& h = result_.histogram;
+    if (h.counts.empty() || h.cumulative) throw std::invalid_argument("fit: no histogram to fit");
+    const double lo = fit_.range ? fit_.range->first : 0.0;
+    const double hi = fit_.range ? fit_.range->second : 0.0;
+    return fv::guessFit(fit_.model, h.edges, h.counts, lo, hi);
+}
+
+FitRangeValue Panel::displayLevels() const {
+    const fv::Levels levels = host_.imageView()->displaySettings().levels;
+    return {std::min(levels.low, levels.high), std::max(levels.low, levels.high)};
+}
+
+void Panel::runFit() {
+    fitShown_ = true;
+    fitStale_ = false;
+    fitError_.clear();
+    fitResult_.reset();
+    const fv::ValueHistogram& h = result_.histogram;
+    if (h.counts.empty()) {
+        fitError_ = result_.error.isEmpty() ? tr("no histogram to fit") : result_.error;
+    } else if (h.cumulative) {
+        fitError_ = tr("a cumulative histogram cannot be fitted: untick Cumulative");
+    } else {
+        try {
+            fv::FitOptions options;
+            options.model = fit_.model;
+            options.statistic = fit_.statistic;
+            options.integrate = fit_.integrate;
+            if (fit_.range) {
+                options.low = fit_.range->first;
+                options.high = fit_.range->second;
+            }
+            options.parameters = fit_.specs();
+            // A parameter fixed without a value is held at its guess.
+            std::optional<std::vector<double>> guess;
+            const fv::FitModelInfo* info = fv::findFitModel(fit_.model);
+            for (std::size_t i = 0; info && i < info->parameters.size(); ++i) {
+                auto it = options.parameters.find(info->parameters[i].name);
+                if (it == options.parameters.end() || !it->second.fixed || it->second.value) continue;
+                if (!guess) guess = guessFit();
+                it->second.value = (*guess)[i];
+            }
+            fitResult_ = fv::fitHistogram(h.edges, h.counts, options);
+        } catch (const std::exception& e) {
+            fitError_ = fitMessage(e);
+        }
+    }
+    updateFitPlot();
+    plot_->replot();
+    emit fitChanged();
+}
+
+void Panel::clearFit() {
+    fitShown_ = false;
+    fitStale_ = false;
+    fitResult_.reset();
+    fitError_.clear();
+    updateFitPlot();
+    plot_->replot();
+    emit fitChanged();
+}
+
+void Panel::setPicking(bool picking) {
+    emit pickingChanged(picking);
+    updateFitPlot();   // the range is shown while picking
+    plot_->replot();
+}
+
+void Panel::openFitDialog() {
+    if (!fitDialog_) {
+        fitDialog_ = new FitDialog(*this, this);
+        connect(fitDialog_, &QDialog::finished, this, [this] {
+            setPicking(false);
+            updateFitPlot();
+            plot_->replot();
+        });
+    }
+    fitDialog_->show();
+    fitDialog_->raise();
+    fitDialog_->activateWindow();
+    updateFitPlot();
+    plot_->replot();
+}
+
+void Panel::updateFitPlot() {
+    const fv::ValueHistogram& h = result_.histogram;
+    const bool dialogOpen = fitDialog_ && fitDialog_->isVisible();
+    rangeOverlay_->setRange(fitShown_ || dialogOpen || rangeOverlay_->picking() ? fit_.range : std::nullopt);
+    const bool curve = fitShown_ && fitResult_ && !h.cumulative && !h.counts.empty();
+    if (curve) {
+        const double width = (h.edges.back() - h.edges.front()) / static_cast<double>(h.counts.size());
+        fitCurve_->setSamples(fitCurvePoints(*fitResult_, fitResult_->values, fitResult_->low, fitResult_->high,
+                                             width, settings_.log ? 1e-3 : 0.0));
+    }
+    fitCurve_->setVisible(curve);
+    fitInfo_->setVisible(fitShown_);
+    if (!fitShown_) return;
+    if (!fitError_.isEmpty() || !fitResult_) {
+        fitInfo_->setText(tr("Fit: %1").arg(fitError_));
+        return;
+    }
+    QString text = fitSummary(*fitResult_);
+    if (fitStale_) text += tr(" (out of date: the histogram changed)");
+    fitInfo_->setText(text);
 }
 
 QString Panel::csv(QChar separator) const {
@@ -567,7 +821,7 @@ QJsonObject Panel::resultJson() {
 }
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
-    panel_ = new Panel(host);
+    panel_ = new Panel(host, host.settings(*this), host.memory(*this));
     QDockWidget* dock = host.addDock(panel_, tr("Histogram"), QStringLiteral("histogramDock"));
     auto* action = dock->toggleViewAction();
     action->setText(tr("&Histogram"));

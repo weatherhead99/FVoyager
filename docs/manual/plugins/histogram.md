@@ -14,3 +14,46 @@ if they would need more than 100,000 bins (the status line says so).
 Range: *Data range*, the *Display levels* (marked by dashed lines) or
 *Manual*; *Log* count axis; *Cumulative*. *Export…* saves CSV, *Copy* puts tab-separated text on the clipboard. It follows
 the image, plane, levels, view and ROIs as they change.
+
+## Fitting
+
+*Fit…* opens the Fit dialog, which fits a model to the histogram: for
+example a Gaussian to a bias frame, whose σ is the read noise in ADU (or
+σ/√2 of a bias difference).
+
+- **Model:** Gaussian, Gaussian on a constant or a sloped background, two
+  Gaussians, Poisson (for whole-number data), Poisson ⊗ Gaussian (photon
+  counting: offset, gain per photon, read noise and mean photons),
+  gamma, log-normal and Lorentzian. A peak's *area* is the number of
+  pixels under it.
+- **Statistic:** *Poisson likelihood* (the default, right for any counts,
+  including the few in a peak's tails) or *Least squares (χ²)*.
+  *Integrate bins* integrates the model over each bin, which matters when
+  bins are wide compared with the peak.
+- **Range:** type it, or click *Pick Range* and then click either side of
+  the peak, on the dialog's plot or the panel's (Escape or a right click
+  cancels). Drag the range's edges to adjust it. *Levels* uses the
+  display levels; *All* (or empty fields) fits every bin.
+- **Parameters:** for each one, a *Start* value (empty: guessed from the
+  data), *Fixed* to hold it there, and *Lower* and *Upper* bounds (empty:
+  the model's own, such as σ > 0). *Guess* fills the start values from the
+  data, *Use Results* copies the last fit's results into them to refine
+  it, *Reset* clears them.
+- **Fit** fits; *Auto refit* fits again whenever the histogram or the
+  settings change, for example as an ROI is moved or another HDU shown.
+  The dialog's plot shows the bins around the range, the start (dashed)
+  and the fit, with the residuals (n − m)/√m below. The residuals follow
+  the plot's zoom sideways; on their own, right-drag up and down (or the
+  wheel) zooms them vertically, left-drag scrolls, and a double-click goes
+  back to the automatic scale, symmetric about 0. Drag the divider to
+  give them more room.
+- **Results:** each parameter's value and 1σ error, the statistic per
+  degree of freedom (D/ndf for the Poisson likelihood, χ²/ndf, both near 1
+  for a good fit), the iterations and derived values such as the FWHM.
+  *Copy* puts them on the clipboard as tab-separated text; *Export…*
+  saves a CSV that adds each bin's count, model and residual.
+
+The fit is drawn in red on the panel's plot, with its range shaded, and
+summarised below it, until *Clear Fit*. The model, statistic and options
+are kept as preferences; the range and parameters are also remembered with
+each file.

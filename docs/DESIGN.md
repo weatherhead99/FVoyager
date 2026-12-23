@@ -1802,7 +1802,8 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     histograms with known answers, fixed parameters and bounds; 2. the
     dialog with range picking and the parameter table, the panel's curve
     and summary; 3. the other models; 4. Python and the remote API;
-    5. later, typed-in functions.
+    5. later, typed-in functions; 6. later, several named fits on one
+    histogram (see the open items).
 
   As written (step 1):
   - Build: `find_package(Ceres CONFIG)` (`Ceres::ceres`, as `fv::ceres`),
@@ -1828,6 +1829,27 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     σ/√N), ranges, fixed parameters, bounds, backgrounds, two Gaussians,
     Poisson, photon counting, gamma, log-normal, Lorentzian, and the
     errors thrown.
+
+  As written (step 2):
+  - The panel keeps the fit (`FitSettings`: model, statistic, integrate,
+    auto refit, range, and parameter specs by model then name) and the
+    result; `Panel::runFit` fits the histogram shown (refused for a
+    cumulative one) and draws the curve (not autoscaled, so its tails do
+    not stretch a log axis) and a summary line. A parameter fixed with no
+    value is held at its guess. Without Auto refit a changed histogram
+    marks the fit out of date.
+  - `FitDialog` (non-modal, one per panel, hidden on close) edits those
+    settings through the panel and redraws on its signals, so the two
+    plots and the dialog stay in step. `RangeOverlay` (`FitRange.h`) draws
+    the range on either plot and handles Pick Range and edge drags; it is
+    an event filter installed after the plot's `PlotNavigator`, so it sees
+    clicks first and passes the rest on. The panel shows the range only
+    while a fit is shown, the dialog is open or a pick is under way.
+  - Saved: model, statistic, integrate and auto refit in the plugin's
+    settings (`fit/…`); everything, as JSON, under `fit` in the file's
+    entry memory, recalled when the entry is shown again.
+  - Residuals use the same bin expectation as the fit (centre or Simpson).
+    Derived values are shown without errors.
 - **Planned: Image Math** (not started). Quick arithmetic on images already
   open, without Python: the user types a numpy-like expression over
   operands (other targets or layers) and gets a new target, e.g. `A**2`,
@@ -2744,7 +2766,22 @@ layout descriptions and instrument plugins (milestone 6).
     toggle clears the mark, so a panel asked for opens unfolded).
   - **Fitting in the Histogram plugin:** designed (§7, "Planned:
     Histogram fitting"): Ceres Solver, a model registry in the core, a
-    Fit dialog opened from the panel, Python.
+    Fit dialog opened from the panel, Python. Steps 1 and 2 written.
+  - **Several named fits on one histogram (future):** for Fe-55 and
+    similar analyses, where one histogram holds several peaks (Kα, Kβ,
+    the escape peaks, the noise peak at zero) each fitted on its own
+    range, possibly with a different model. Each fit gets a name ("Kα",
+    "noise"), its own model, range, statistic and parameter specs; the
+    Fit dialog lists them (add, rename, duplicate, remove, fit one or
+    all) and edits the one chosen; the panel draws every fit in its own
+    colour with its range shaded and labelled, and the summary line lists
+    them. Results can be combined, e.g. the gain from the Kα centre
+    (1620 e⁻ for Fe-55 in silicon) or the ratio of two centres, perhaps as
+    derived values written as expressions over named results (with the
+    typed-in functions' ExprTk). Saved per file as a list of named
+    `FitSettings`; Python: `histogram(fits={"Ka": {...}, "noise":
+    {...}})` returning results by name. A later step could fit peaks
+    jointly, sharing parameters (one gain and offset across all lines).
   - **ROI statistics:** done. `fv::RoiStats` gains `madStd` (mad ×
     1.4826, shown as σ MAD in the panel instead of the MAD), `skewness`
     and `kurtosis` (population, excess; NaN for constant data). The
