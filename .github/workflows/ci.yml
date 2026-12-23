@@ -122,3 +122,96 @@ jobs:
           echo Test server: %FVOYAGER_TEST_SERVER%
           "%PY%" -c "import sys, zmq; print(sys.executable, sys.prefix, 'pyzmq', zmq.__version__)" || exit /b 1
           "%PY%" -m pytest -v -rs -p no:cacheprovider python/tests
+
+  macos:
+    name: macOS (Apple silicon, Conan)
+    runs-on: macos-15
+    env:
+      CONAN_HOME: ${{ github.workspace }}/../conan-home
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags, for the version (cmake/FVGitVersion.cmake)
+
+      - uses: actions/setup-python@v5
+        id: setup-python
+        with:
+          python-version: "3.12"
+
+      - name: Install Conan and Ninja
+        run: |
+          pip install "conan>=2.0" ninja
+          conan profile detect --force
+
+      # Restored and saved separately (not actions/cache), so the packages
+      # built so far are kept even when a later step, or Conan itself,
+      # fails: otherwise each failed run builds Qt again from source.
+      - name: Restore Conan cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/../conan-home/p
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+          restore-keys: |
+            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-
+            conan-${{ runner.os }}-${{ runner.arch }}-
+
+      # As on Windows, the first run builds Qt (and the rest) from source.
+      # The runner has Homebrew installed; conanfile.py keeps its prefixes out
+      # of CMake's searches, and the check after the build makes sure.
+      # CONFIG_64 for cpython: see the mpdecimal override in conanfile.py.
+      - name: Install dependencies
+        run: |
+          conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
+            -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja \
+            -c:h "cpython/*:tools.build:defines=['CONFIG_64=1']"
+
+      - name: Save Conan cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/../conan-home/p
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+
+      # _decimal is built against mpdecimal 2.5.1 with CONFIG_64 defined by
+      # hand (conanfile.py says why). Conan's Python (first on PATH after
+      # conanrun.sh) must import it, and must be Conan's, not setup-python's.
+      - name: Conan's Python imports _decimal
+        run: |
+          source build/Release/generators/conanrun.sh
+          python3 -c "import sys, _decimal; print(sys.prefix, 'libmpdec', _decimal.__libmpdec_version__); sys.exit('not Conan\'s Python' if 'conan-home' not in sys.prefix else 0)"
+
+      - name: Configure
+        run: cmake --preset conan-release
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      # Nothing may link a library from Homebrew: it would not be on users' Macs.
+      - name: No Homebrew libraries linked
+        run: |
+          found=0
+          for f in $(find build/Release/bin build/Release/lib -type f \( -perm -u+x -o -name '*.dylib' -o -name '*.so' \)); do
+            if otool -L "$f" 2>/dev/null | grep -E '/opt/homebrew|/usr/local' ; then
+              echo "::error::$f links a Homebrew library"; found=1
+            fi
+          done
+          exit $found
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen   # no window server session for the tests
+        run: |
+          source build/Release/generators/conanrun.sh
+          ctest --preset conan-release --output-on-failure
+
+      # As on Windows, the client runs on setup-python's interpreter (a full
+      # install, where pyzmq's wheel loads), against the test server just built.
+      - name: Python tests
+        env:
+          PY: ${{ steps.setup-python.outputs.python-path }}
+        run: |
+          "$PY" -m pip install -e "./python[test]"
+          server="$GITHUB_WORKSPACE/build/Release/bin/fvoyager-test-server"
+          test -x "$server"
+          source build/Release/generators/conanrun.sh
+          FVOYAGER_TEST_SERVER="$server" "$PY" -m pytest -v -rs -p no:cacheprovider python/tests

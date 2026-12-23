@@ -151,3 +151,10 @@ add_executable(test_profile test_profile.cpp testing.h)
 target_link_libraries(test_profile PRIVATE fv::core fv::warnings)
 target_compile_definitions(test_profile PRIVATE FV_PROFILES_DIR="${PROJECT_SOURCE_DIR}/profiles")
 add_test(NAME core.profile COMMAND test_profile)
+
+# Locale-independent number parsing, with the strtod_l fallback that Apple's
+# libc++ needs forced on (src/core/ParseNumber.h is internal to fvcore).
+add_executable(test_parse_number test_parse_number.cpp testing.h)
+target_include_directories(test_parse_number PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
+target_link_libraries(test_parse_number PRIVATE fv::warnings)
+add_test(NAME core.parse_number COMMAND test_parse_number)

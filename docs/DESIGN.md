@@ -2332,6 +2332,16 @@ v.on("regions_changed", callback)     # events, on a background thread
   provides Qt 6, Qwt, cfitsio, hdf5, zeromq + cppzmq, protobuf, pybind11, and
   the bundled CPython. Qt is built through Conan (slow first build; use a
   shared Conan cache / binary remote).
+- **macOS:** Conan as on Windows, for every build (not Homebrew, even
+  where it is installed: `conanfile.py` keeps its prefixes out of CMake's
+  searches). Apple silicon only; deployment target from Conan's
+  `os.version`. Apple's libc++ lacks floating-point `std::from_chars`, so
+  `src/core/ParseNumber.h` falls back to `strtod_l` in the C locale.
+  Stage 1 (build, ctest and the Python client tests in CI, Linux layout in
+  the build tree) is written and not yet run on a Mac; next are an `.app` bundle with `macdeployqt` and the libraries it
+  needs, Conan's Python inside it, an ad-hoc signature and a `.dmg`
+  checked in CI (`otool -L`, `--self-test`), then trackpad, Retina and
+  menu checks on a real Mac, and Developer ID signing and notarization.
 - **Linux:** distro packages where possible (Qt 6, Qwt for Qt 6, cfitsio,
   hdf5, zeromq, cppzmq, protobuf, pybind11). `cmake/FindQwt.cmake` is needed
   because Qwt ships no CMake config.

@@ -176,6 +176,50 @@ found. From PowerShell (the script is under `build\generators` or
 . .\build\Release\generators\conanrun.ps1; ctest --preset conan-release
 ```
 
+## Building on macOS (Conan)
+
+As on Windows, every dependency, Qt included, is built by Conan; Homebrew is
+not used, even where it is installed. Requirements: Xcode or its Command
+Line Tools (Apple clang), CMake ≥ 3.25, Python 3.10+ for Conan and the
+Python client, and Conan 2 and Ninja (`pip install conan ninja`). Builds are
+for Apple silicon (arm64). The first build of Qt takes a long time.
+
+```bash
+conan profile detect
+```
+
+```bash
+conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja -c:h "cpython/*:tools.build:defines=['CONFIG_64=1']"
+```
+
+`compiler.cppstd=20` for the same reason as on Windows (the detected profile
+says `gnu17`); `os.version` is the deployment target, the oldest macOS the
+build runs on. `CONFIG_64` lets Python's `_decimal` build against mpdecimal
+2.5.1: `conanfile.py` uses 2.5.1 on macOS because the 2.5.0 that Conan's
+`cpython` asks for can no longer be downloaded, and 2.5.1 renamed the
+macro to `MPD_CONFIG_64`, which CPython 3.12's `_decimal.c` does not know
+(on Linux, CPython's `configure` defines `CONFIG_64` itself). `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
+`/usr/local`) out of CMake's searches, so nothing of Homebrew's is linked,
+and points FindPython at Conan's `cpython` for the embedded interpreter.
+
+```bash
+cmake --preset conan-release
+```
+
+```bash
+cmake --build --preset conan-release
+```
+
+```bash
+source build/Release/generators/conanrun.sh && ctest --preset conan-release
+```
+
+The build tree has the Linux layout (`bin/`, `lib/fvoyager/plugins`); there
+is no `.app` bundle yet. As on Windows, there is no wcslib from Conan, so no
+world coordinates from FITS headers. For the Python client tests, install
+the client into a virtual environment of an ordinary Python (not Conan's)
+and point `FVOYAGER_TEST_SERVER` at `build/Release/bin/fvoyager-test-server`.
+
 ## Building the manual
 
 The manual (`docs/`) is written in Markdown and built with Sphinx and MyST;

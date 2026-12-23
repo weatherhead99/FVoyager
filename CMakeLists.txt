@@ -30,7 +30,14 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 include(GNUInstallDirs)
-set(CMAKE_INSTALL_RPATH "$ORIGIN/../${CMAKE_INSTALL_LIBDIR}")
+# Installed binaries find fvcore and fvui relative to themselves: $ORIGIN is
+# ELF's name for "this file's folder", @loader_path is Mach-O's.
+if(APPLE)
+  set(FV_RPATH_ORIGIN "@loader_path")
+else()
+  set(FV_RPATH_ORIGIN "$ORIGIN")
+endif()
+set(CMAKE_INSTALL_RPATH "${FV_RPATH_ORIGIN}/../${CMAKE_INSTALL_LIBDIR}")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
