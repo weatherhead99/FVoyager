@@ -115,7 +115,8 @@ target_link_libraries(fvcore
     fv::cppzmq
     fv::tomlplusplus
     fv::ceres
-    fv::python_embed)
+    fv::pybind11
+    Python::Python)
 if(FV_HAVE_WCSLIB)
   target_link_libraries(fvcore PRIVATE fv::wcslib)
   target_compile_definitions(fvcore PRIVATE FV_HAVE_WCSLIB=1)
