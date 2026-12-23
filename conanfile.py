@@ -14,7 +14,6 @@ Windows (Visual Studio generator, multi-config):
 macOS (Apple silicon, Ninja; os.version is the deployment target):
 
     conan profile detect
-    conan export conan/recipes/mpdecimal --version 2.5.0    # see conan/recipes/README.md
     conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
         -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
     cmake --preset conan-release
@@ -79,6 +78,12 @@ class FVoyagerRecipe(ConanFile):
 
         if self.settings.os == "Windows":
             self.requires("zlib/1.4")
+        if self.settings.os == "Macos":
+            # cpython's recipe pins mpdecimal 2.5.0 on macOS (its FIXME says
+            # newer versions broke _decimal there), but bytereef.org no longer
+            # serves 2.5.0. 2.5.1 is said to work now; CI checks that _decimal
+            # imports.
+            self.requires("mpdecimal/2.5.1", override=True)
 
         
     def layout(self):

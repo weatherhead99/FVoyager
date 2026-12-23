@@ -150,15 +150,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/../conan-home/p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'conan/recipes/**') }}-${{ github.run_id }}
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
           restore-keys: |
-            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'conan/recipes/**') }}-
+            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-
             conan-${{ runner.os }}-${{ runner.arch }}-
-
-      # Our own copies of ConanCenter recipes whose sources moved
-      # (conan/recipes/README.md); in the cache, they are used instead.
-      - name: Export patched recipes
-        run: conan export conan/recipes/mpdecimal --version 2.5.0
 
       # As on Windows, the first run builds Qt (and the rest) from source.
       # The runner has Homebrew installed; conanfile.py keeps its prefixes out
@@ -173,7 +168,16 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/../conan-home/p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'conan/recipes/**') }}-${{ github.run_id }}
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+
+      # conanfile.py overrides cpython's pinned mpdecimal 2.5.0 (no longer
+      # downloadable) with 2.5.1, which cpython's recipe once found to break
+      # _decimal on macOS. Conan's Python (first on PATH after conanrun.sh)
+      # must import it, and must be Conan's, not setup-python's.
+      - name: Conan's Python imports _decimal
+        run: |
+          source build/Release/generators/conanrun.sh
+          python3 -c "import sys, _decimal; print(sys.prefix, 'libmpdec', _decimal.__libmpdec_version__); sys.exit('not Conan\'s Python' if 'conan-home' not in sys.prefix else 0)"
 
       - name: Configure
         run: cmake --preset conan-release

@@ -171,14 +171,6 @@ for Apple silicon (arm64). The first build of Qt takes a long time.
 conan profile detect
 ```
 
-ConanCenter's `cpython` needs mpdecimal 2.5.0 on macOS, whose source is no
-longer where ConanCenter's recipe looks; export our copy of the recipe
-(`conan/recipes/README.md`), with a mirror, into the local cache first:
-
-```bash
-conan export conan/recipes/mpdecimal --version 2.5.0
-```
-
 ```bash
 conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
 ```
