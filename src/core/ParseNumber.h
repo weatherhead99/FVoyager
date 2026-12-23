@@ -4,8 +4,8 @@
 //
 // std::from_chars for floating point is missing from Apple's libc++ (it
 // came late to libc++, and Xcode lags behind it), so there this falls back
-// to strtod_l in the "C" locale, made to accept what from_chars accepts: no
-// leading whitespace, no '+', no hexadecimal.
+// to strtod_l in the "C" locale (_strtod_l on Windows), made to accept what
+// from_chars accepts: no leading whitespace, no '+', no hexadecimal.
 
 #include <charconv>
 #include <string_view>
@@ -41,11 +41,18 @@ inline bool parseDouble(std::string_view text, double& out) {
     if (first == '+' || std::isspace(first)) return false;
     for (char c : text)
         if (c == 'x' || c == 'X') return false;   // strtod reads hex; from_chars does not
-    static const locale_t c_locale = newlocale(LC_ALL_MASK, "C", static_cast<locale_t>(nullptr));
     const std::string s(text);                    // strtod needs the terminating NUL
     char* end = nullptr;
     errno = 0;
+#if defined(_WIN32)
+    // The CRT's names for the same thing (the tests force this path on
+    // every platform, MSVC included).
+    static const _locale_t c_locale = _create_locale(LC_ALL, "C");
+    const double value = _strtod_l(s.c_str(), &end, c_locale);
+#else
+    static const locale_t c_locale = newlocale(LC_ALL_MASK, "C", static_cast<locale_t>(nullptr));
     const double value = strtod_l(s.c_str(), &end, c_locale);
+#endif
     if (end != s.c_str() + s.size() || errno == ERANGE) return false;
     out = value;
     return true;
