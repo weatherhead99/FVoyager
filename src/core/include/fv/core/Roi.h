@@ -42,10 +42,15 @@ struct RoiStats {
     double mean = kNaN;
     double median = kNaN;     ///< mean of the two middle values for an even count
     double stddev = kNaN;     ///< population standard deviation (numpy's default)
-    double mad = kNaN;        ///< median absolute deviation from the median (unscaled;
-                              ///< × 1.4826 estimates σ for Gaussian noise)
+    double mad = kNaN;        ///< median absolute deviation from the median (unscaled)
+    double madStd = kNaN;     ///< mad × kMadToSigma: estimates σ for Gaussian noise
+    double skewness = kNaN;   ///< population skewness, m3 / m2^1.5; NaN if all values are equal
+    double kurtosis = kNaN;   ///< excess kurtosis, m4 / m2² − 3 (0 for a Gaussian); NaN if all are equal
     double min = kNaN;
     double max = kNaN;
+
+    /// 1 / Φ⁻¹(3/4): the MAD of Gaussian noise times this is its σ.
+    static constexpr double kMadToSigma = 1.482602218505602;
 };
 
 /// Pixels of layers without plane `plane` are skipped.

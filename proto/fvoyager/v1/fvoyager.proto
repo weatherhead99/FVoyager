@@ -610,7 +610,9 @@ message Ack {}
 
 // Statistics of the valid pixels (not NaN/Inf/BLANK) inside an ROI on one
 // plane; NaN when count is 0. stddev is the population standard deviation;
-// mad the median absolute deviation from the median (unscaled).
+// mad the median absolute deviation from the median (unscaled); skewness
+// the population skewness and kurtosis the excess kurtosis, absent from
+// older servers and NaN when every value is the same.
 message RoiStats {
   uint64 pixels = 1;            // pixel centres inside, valid or not
   uint64 count = 2;
@@ -621,6 +623,8 @@ message RoiStats {
   double min = 7;
   double max = 8;
   double mad = 9;
+  optional double skewness = 10;
+  optional double kurtosis = 11;
 }
 
 message Reply {

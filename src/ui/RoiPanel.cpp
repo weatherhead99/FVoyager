@@ -26,7 +26,7 @@ namespace {
 
 constexpr int kColorRole = Qt::UserRole + 1;   // the ROI's colour, on the name cell
 
-enum Column { Name, XRange, YRange, Size, Count, Mean, Median, StdDev, Mad, Min, Max, Sum, ColumnCount };
+enum Column { Name, XRange, YRange, Size, Count, Mean, Median, StdDev, Mad, Skew, Kurt, Min, Max, Sum, ColumnCount };
 
 QString number(double v) {
     return std::isnan(v) ? QStringLiteral("—") : QString::number(v, 'g', 7);
@@ -39,13 +39,16 @@ QIcon swatch(const fv::Region& roi) { return regionSwatch(roi.style, 12); }
 RoiPanel::RoiPanel(QWidget* parent) : QWidget(parent) {
     table_ = new QTableWidget(0, ColumnCount, this);
     table_->setHorizontalHeaderLabels({tr("ROI"), tr("x"), tr("y"), tr("Size"), tr("N"), tr("Mean"), tr("Median"),
-                                       tr("Std"), tr("MAD"), tr("Min"), tr("Max"), tr("Sum")});
+                                       tr("Std"), tr("σ MAD"), tr("Skew"), tr("Kurt"), tr("Min"), tr("Max"), tr("Sum")});
     table_->horizontalHeaderItem(XRange)->setToolTip(tr("First and last pixel column (0-based, inclusive)"));
     table_->horizontalHeaderItem(YRange)->setToolTip(tr("First and last pixel row (0-based, inclusive; 0 = bottom)"));
     table_->horizontalHeaderItem(Count)->setToolTip(tr("Valid pixels (not NaN, Inf or BLANK) on the shown plane"));
     table_->horizontalHeaderItem(StdDev)->setToolTip(tr("Population standard deviation"));
     table_->horizontalHeaderItem(Mad)->setToolTip(
-        tr("Median absolute deviation from the median (unscaled; ×1.4826 estimates σ for Gaussian noise)"));
+        tr("Median absolute deviation from the median × 1.4826: a robust estimate of σ for Gaussian noise"));
+    table_->horizontalHeaderItem(Skew)->setToolTip(tr("Skewness (population): 0 for symmetric data"));
+    table_->horizontalHeaderItem(Kurt)->setToolTip(
+        tr("Excess kurtosis (population): 0 for Gaussian noise, positive for heavy tails (e.g. hot pixels)"));
     table_->verticalHeader()->hide();
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -108,7 +111,9 @@ void RoiPanel::fillRow(int row, const fv::Region& roi, const fv::RoiStats& stats
         number(stats.mean),
         number(stats.median),
         number(stats.stddev),
-        number(stats.mad),
+        number(stats.madStd),
+        number(stats.skewness),
+        number(stats.kurtosis),
         number(stats.min),
         number(stats.max),
         number(stats.sum),

@@ -46,8 +46,13 @@ it, then drag inside to move it or drag a handle to resize it; Esc
 cancels a drag, Delete removes the selected ROI. The **ROIs** panel
 (View ▸ ROIs, Ctrl+Shift+R) lists each ROI's position, size and
 statistics of the visible layers on the current plane (N, mean, median,
-std, MAD, min, max, sum; NaN and BLANK pixels are skipped), updating live
-while you drag. Right-click a row to rename, recolour, restyle (line
+std, σ MAD, skew, kurtosis, min, max, sum; NaN and BLANK pixels are
+skipped), updating live
+while you drag. Std is the population standard deviation; σ MAD is the
+median absolute deviation times 1.4826, an estimate of the noise σ that
+hot pixels and cosmic rays barely move; skew is the population skewness
+and kurt the excess kurtosis, both 0 for Gaussian noise (a positive
+kurtosis means heavy tails, such as hot pixels). Right-click a row to rename, recolour, restyle (line
 style, width, fill and opacity), delete or copy it (copied as
 tab-separated text), or to delete all. Right-click ▸ *Set Levels from
 ROI* sets the levels from only that ROI's pixels with the *Auto*

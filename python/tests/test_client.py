@@ -202,6 +202,11 @@ def test_rois(viewer):
     assert s.median == pytest.approx(np.median(block))
     assert s.std == pytest.approx(block.std())
     assert s.mad == pytest.approx(np.median(np.abs(block - np.median(block))))
+    assert s.mad_std == pytest.approx(1.482602218505602 * s.mad)
+    d = block - block.mean()
+    m2 = (d**2).mean()
+    assert s.skew == pytest.approx((d**3).mean() / m2**1.5, abs=1e-12)
+    assert s.kurtosis == pytest.approx((d**4).mean() / m2**2 - 3)
     assert (s.min, s.max, s.sum) == (block.min(), block.max(), pytest.approx(block.sum()))
 
     # Edit: move keeps name and colour; set_roi with a Region; ROIs listed.

@@ -78,6 +78,8 @@ void toPb(const RoiStats& s, fvpb::RoiStats* out) {
     out->set_median(s.median);
     out->set_stddev(s.stddev);
     out->set_mad(s.mad);
+    out->set_skewness(s.skewness);
+    out->set_kurtosis(s.kurtosis);
     out->set_min(s.min);
     out->set_max(s.max);
 }
@@ -91,6 +93,9 @@ RoiStats fromPb(const fvpb::RoiStats& in) {
     s.median = in.median();
     s.stddev = in.stddev();
     s.mad = in.mad();
+    s.madStd = s.mad * RoiStats::kMadToSigma;
+    if (in.has_skewness()) s.skewness = in.skewness();
+    if (in.has_kurtosis()) s.kurtosis = in.kurtosis();
     s.min = in.min();
     s.max = in.max();
     return s;

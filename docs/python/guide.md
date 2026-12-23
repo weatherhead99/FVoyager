@@ -28,7 +28,7 @@ img = v.frame().data()                     # whatever is on screen, opened files
 raw = v.frame("raw").data()                # an opened file you named "raw" (see below)
 roi = v.frame().add_roi(100, 149, 200, 239) # pixels x 100–149, y 200–239
 print(roi.pixels, roi.size, roi.bounds)    # (100, 149, 200, 239) (50, 40) edges
-print(roi.stats().mean)                    # also count, median, std, mad, min, max, sum
+print(roi.stats().mean)                    # also count, median, std, mad, mad_std, skew, kurtosis, min, max, sum
 cut = roi.data()                           # numpy cut-out ({layer: array} for mosaics)
 for r in v.frame().rois():                 # ROIs drawn in the viewer too
     print(r.name, r.pixels)

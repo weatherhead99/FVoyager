@@ -863,6 +863,10 @@ void testRois() {
     FV_CHECK_NEAR(st.max, 13, 0);
     FV_CHECK_NEAR(st.stddev, std::sqrt(154.0 / 6.0), 1e-12);
     FV_CHECK_NEAR(st.mad, 5, 1e-12);   // |deviations| 6 5 4 4 5 6
+    FV_CHECK_NEAR(st.madStd, 5 * RoiStats::kMadToSigma, 1e-12);
+    // Deviations ±6, ±5, ±4: symmetric, so no skew; m4 / m2² = (2·(1296+625+256)/6) / (154/6)².
+    FV_CHECK_NEAR(st.skewness, 0, 1e-12);
+    FV_CHECK_NEAR(st.kurtosis, (2.0 * (1296 + 625 + 256) / 6.0) / ((154.0 / 6.0) * (154.0 / 6.0)) - 3.0, 1e-12);
     FV_CHECK_THROWS(store.roiStats("", "roi1", 1), RemoteError);   // one plane
     FV_CHECK_THROWS(store.roiStats("", "nope", 0), RemoteError);
 

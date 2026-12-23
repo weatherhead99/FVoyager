@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import threading
 import time
 import traceback
@@ -193,8 +194,11 @@ class RoiStats:
     one plane, as shown in the viewer's ROI panel. `pixels` counts all pixels
     inside; the rest are NaN when `count` is 0. `std` is the population
     standard deviation (numpy's default, ddof=0); `mad` the median absolute
-    deviation from the median, unscaled (multiply by 1.4826 to estimate the
-    standard deviation of Gaussian noise)."""
+    deviation from the median, unscaled, and `mad_std` the same times 1.4826,
+    a robust estimate of the standard deviation of Gaussian noise (the ROI
+    panel's σ MAD). `skew` is the population skewness and `kurtosis` the
+    excess kurtosis (0 for Gaussian noise; scipy.stats' defaults); both are
+    NaN when every value is the same, or from an older server."""
 
     pixels: int
     count: int
@@ -205,10 +209,16 @@ class RoiStats:
     min: float
     max: float
     mad: float
+    mad_std: float = math.nan
+    skew: float = math.nan
+    kurtosis: float = math.nan
 
     @classmethod
     def _from_pb(cls, s: "pb.RoiStats") -> "RoiStats":
-        return cls(int(s.pixels), int(s.count), s.sum, s.mean, s.median, s.stddev, s.min, s.max, s.mad)
+        return cls(int(s.pixels), int(s.count), s.sum, s.mean, s.median, s.stddev, s.min, s.max, s.mad,
+                   s.mad * 1.482602218505602,
+                   s.skewness if s.HasField("skewness") else math.nan,
+                   s.kurtosis if s.HasField("kurtosis") else math.nan)
 
 
 @dataclass

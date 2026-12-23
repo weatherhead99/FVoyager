@@ -2645,10 +2645,12 @@ layout descriptions and instrument plugins (milestone 6).
     errors in the panel and from Python (`histogram(fit="gauss")`); read
     noise is then σ of a bias frame's (or a bias difference's /√2) fit.
     Fit range from the display levels or a range dragged on the plot.
-  - **ROI statistics:** the MAD shown scaled to a Gaussian σ (×1.4826,
-    labelled σ_MAD; `RoiStats.mad` stays unscaled for compatibility, with
-    a new `mad_std`), plus skewness and kurtosis (excess), in the ROIs
-    panel, its copy, and `roi.stats()`.
+  - **ROI statistics:** done. `fv::RoiStats` gains `madStd` (mad ×
+    1.4826, shown as σ MAD in the panel instead of the MAD), `skewness`
+    and `kurtosis` (population, excess; NaN for constant data). The
+    protocol carries skewness and kurtosis as `optional` fields (NaN from
+    older servers); `madStd` is derived from `mad` on the client. Python:
+    `RoiStats.mad` stays unscaled, with `mad_std`, `skew`, `kurtosis`.
   - **A gain plugin (photon transfer, roughly):** pick an area (an ROI) on
     two flats of the same level and two biases; gain K = (mean₁ + mean₂ −
     2·bias) / (var(flat₁ − flat₂) − var(bias₁ − bias₂)) e⁻/ADU, read noise

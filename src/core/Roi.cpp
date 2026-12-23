@@ -83,8 +83,13 @@ RoiStats roiStats(const Frame& frame, const Region& roi, std::size_t plane) {
     }
     const double n = static_cast<double>(values.size());
     const double mean = sum / n;
-    double squares = 0.0;   // two-pass: stable for large offsets
-    for (double v : values) squares += (v - mean) * (v - mean);
+    double squares = 0.0, cubes = 0.0, fourths = 0.0;   // two-pass: stable for large offsets
+    for (double v : values) {
+        const double d = v - mean, d2 = d * d;
+        squares += d2;
+        cubes += d2 * d;
+        fourths += d2 * d2;
+    }
 
     const std::size_t mid = values.size() / 2;
     std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid), values.end());
@@ -108,6 +113,12 @@ RoiStats roiStats(const Frame& frame, const Region& roi, std::size_t plane) {
     stats.median = median;
     stats.stddev = std::sqrt(squares / n);
     stats.mad = mad;
+    stats.madStd = mad * RoiStats::kMadToSigma;
+    const double m2 = squares / n;
+    if (m2 > 0.0) {
+        stats.skewness = (cubes / n) / std::pow(m2, 1.5);
+        stats.kurtosis = (fourths / n) / (m2 * m2) - 3.0;
+    }
     stats.min = lo;
     stats.max = hi;
     return stats;
