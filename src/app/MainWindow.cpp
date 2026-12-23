@@ -394,6 +394,7 @@ void MainWindow::restoreWindowLayout() {
     const QByteArray state = QSettings().value(QStringLiteral("window/state")).toByteArray();
     if (!state.isEmpty()) restoreState(state, kLayoutVersion);
     layoutReady_ = true;
+    if (settings_.foldPanels) dockAreas_->foldAll();   // the image gets the room; a tab click unfolds
 }
 
 void MainWindow::saveWindowLayout() {
@@ -466,6 +467,7 @@ void MainWindow::resetPanelLayout() {
         if (d->toggleViewAction()->isChecked()) open.push_back(d);
     restoreState(defaultLayout_);   // all docks hidden, as at start-up
     for (QDockWidget* d : open) d->show();
+    if (settings_.foldPanels) QTimer::singleShot(0, this, [this] { dockAreas_->foldAll(); });
     statusBar()->showMessage(tr("Panels reset to their default places."), 4000);
 }
 

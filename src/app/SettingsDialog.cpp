@@ -30,6 +30,7 @@ const QString kPyramidMemory = QStringLiteral("pyramid/memoryMB");
 const QString kColouredTiles = QStringLiteral("pyramid/colouredTilesMB");
 const QString kRememberFiles = QStringLiteral("memory/rememberFiles");
 const QString kColoredHistogram = QStringLiteral("canvas/coloredHistogram");
+const QString kFoldPanels = QStringLiteral("window/foldPanels");
 } // namespace
 
 AppSettings AppSettings::load() {
@@ -42,6 +43,7 @@ AppSettings AppSettings::load() {
     s.colouredTilesMB = std::max(16, store.value(kColouredTiles, s.colouredTilesMB).toInt());
     s.rememberFiles = store.value(kRememberFiles, s.rememberFiles).toBool();
     s.coloredHistogram = store.value(kColoredHistogram, s.coloredHistogram).toBool();
+    s.foldPanels = store.value(kFoldPanels, s.foldPanels).toBool();
     s.background = fv::ui::ImageView::canvasBackground();
     return s;
 }
@@ -55,6 +57,7 @@ void AppSettings::save() const {
     store.setValue(kColouredTiles, colouredTilesMB);
     store.setValue(kRememberFiles, rememberFiles);
     store.setValue(kColoredHistogram, coloredHistogram);
+    store.setValue(kFoldPanels, foldPanels);
     fv::ui::ImageView::setCanvasBackground(background);   // stores it and updates every view
 }
 
@@ -111,6 +114,11 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     coloredHistogram_->setToolTip(tr("Each bin of the histogram beside the colour bar in the colour its pixels "
                                      "get on screen; off: one neutral colour"));
 
+    foldPanels_ = new QCheckBox(tr("Start with the panels folded"), this);
+    foldPanels_->setChecked(settings_.foldPanels);
+    foldPanels_->setToolTip(tr("At start-up, fold every dock area down to its tabs so the image has the room; "
+                               "click a tab to unfold its area. Off: panels open as they were left."));
+
     auto* canvasGroup = new QGroupBox(tr("Canvas"), this);
     auto* canvasLayout = new QVBoxLayout(canvasGroup);
     canvasLayout->addWidget(livePanning_);
@@ -118,6 +126,7 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     canvasLayout->addLayout(backgroundRow);
     canvasLayout->addWidget(backgroundHelp);
     canvasLayout->addWidget(coloredHistogram_);
+    canvasLayout->addWidget(foldPanels_);
 
     remoteApi_ = new QCheckBox(tr("Accept connections from Python"), this);
     remoteApi_->setChecked(settings_.remoteApi);
@@ -229,6 +238,7 @@ AppSettings SettingsDialog::settings() const {
     s.remoteApi = remoteApi_->isChecked();
     s.rememberFiles = rememberFiles_->isChecked();
     s.coloredHistogram = coloredHistogram_->isChecked();
+    s.foldPanels = foldPanels_->isChecked();
     s.pyramid = pyramid_->isChecked();
     s.pyramidMemoryMB = pyramidMemory_->value();
     s.colouredTilesMB = colouredTiles_->value();

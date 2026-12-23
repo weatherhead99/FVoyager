@@ -2633,10 +2633,12 @@ layout descriptions and instrument plugins (milestone 6).
 ## 12. Open items
 
 - Nice to have (asked for 2026-12-23, not designed yet):
-  - **Start with the panels out of the way:** on a first run (no saved
-    layout), and after *Reset Panel Layout*, the dock areas start folded
-    to their tabs (or hidden), so small screens show the image; a saved
-    layout still comes back as it was. Perhaps a setting for every start.
+  - **Start with the panels out of the way:** done. Settings ▸ *Start
+    with the panels folded* (on by default, `window/foldPanels`):
+    `DockAreas::foldAll()` after the saved layout is restored and after
+    *Reset Panel Layout* folds every area with open docks, and marks empty
+    ones to fold once the program first opens a dock there (a View-menu
+    toggle clears the mark, so a panel asked for opens unfolded).
   - **Fitting in the Histogram plugin:** a Gaussian (and others: two
     Gaussians, Poisson, a Gaussian on a sloped background) fitted to the
     bins, drawn over them, with the fit's centre, σ, amplitude and their

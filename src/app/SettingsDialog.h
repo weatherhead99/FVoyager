@@ -23,6 +23,7 @@ struct AppSettings {
     int colouredTilesMB = 256;    ///< coloured tiles, all layers (ImageLayerItem::setTileCacheBudget)
     bool rememberFiles = true;    ///< remember how each file was shown, between runs (fv::ViewMemory)
     bool coloredHistogram = true; ///< stretched histograms in the colour map's colours (GradientEditor)
+    bool foldPanels = true;       ///< panels start folded to their tabs (DockAreas::foldAll)
     /// Kept by ImageView (it applies to plugin views too); save() sets it.
     fv::ui::CanvasBackground background;
 
@@ -50,6 +51,7 @@ private:
     AppSettings settings_;
     QCheckBox* livePanning_ = nullptr;
     QCheckBox* coloredHistogram_ = nullptr;
+    QCheckBox* foldPanels_ = nullptr;
     QCheckBox* remoteApi_ = nullptr;
     QCheckBox* rememberFiles_ = nullptr;
     QCheckBox* pyramid_ = nullptr;

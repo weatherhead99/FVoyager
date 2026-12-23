@@ -30,8 +30,13 @@ of them at once; a panel on its own folds to its title bar, which
 unfolds it when clicked. *Reset Panel Layout* puts every panel back in
 its starting place — docked, undone from floating or dragging — and
 keeps the open ones open. The window's size and place and which panels
-are open, and where, are kept between runs (folded areas open
-unfolded).
+are open, and where, are kept between runs. By default the viewer
+starts with every dock area folded, so even a small screen shows the
+image: panels that open when a file does (HDUs, Layers, Header…) appear
+as tabs, and a click on one unfolds its area; a panel opened from the
+View menu opens unfolded. Untick File ▸ Settings ▸ *Start with the
+panels folded* to have them open as they were left. *Reset Panel
+Layout* folds them again too.
 
 ## Cubes
 

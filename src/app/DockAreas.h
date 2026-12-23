@@ -30,6 +30,10 @@ public:
     void setCollapsed(Qt::DockWidgetArea area, bool collapse);
     /// Unfolds every area (e.g. before the layout is reset).
     void expandAll();
+    /// Folds every area: those with open docks now, the others as soon as
+    /// the program opens a dock there (opening one from the View menu
+    /// shows it unfolded). For starting with the image given the room.
+    void foldAll();
     /// Follows a dock: View menu toggles, moves, floating. Call for every
     /// dock of the window, including ones plugins add later.
     void watch(QDockWidget* dock);
@@ -63,6 +67,7 @@ private:
 
     QMainWindow* window_;
     std::map<Qt::DockWidgetArea, std::vector<Folded>> folded_;
+    std::map<Qt::DockWidgetArea, bool> foldWhenFilled_;   ///< foldAll() on an empty area: true until it folds
     bool changing_ = false;
     // A click on a tab: pressed and released on the same tab without a drag.
     QPointer<QTabBar> pressedBar_;

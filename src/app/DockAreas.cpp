@@ -121,7 +121,17 @@ void DockAreas::setCollapsed(Qt::DockWidgetArea area, bool collapse) {
 }
 
 void DockAreas::expandAll() {
+    foldWhenFilled_.clear();
     while (!folded_.empty()) setCollapsed(folded_.begin()->first, false);
+}
+
+void DockAreas::foldAll() {
+    for (Qt::DockWidgetArea area : {Qt::LeftDockWidgetArea, Qt::RightDockWidgetArea, Qt::TopDockWidgetArea,
+                                    Qt::BottomDockWidgetArea}) {
+        if (collapsed(area)) continue;
+        if (docksIn(area).isEmpty()) foldWhenFilled_[area] = true;
+        else setCollapsed(area, true);
+    }
 }
 
 int DockAreas::findFolded(Qt::DockWidgetArea area, const QDockWidget* dock) const {
@@ -153,6 +163,7 @@ void DockAreas::watch(QDockWidget* dock) {
         if (!on) return;
         dock->raise();   // the dock asked for comes to the front of its tabs
         const Qt::DockWidgetArea area = window_->dockWidgetArea(dock);
+        foldWhenFilled_.erase(area);   // asked for: shown unfolded
         if (!dock->isFloating() && collapsed(area)) setCollapsed(area, false);
     });
     connect(dock, &QDockWidget::visibilityChanged, this, [this, dock](bool visible) {
@@ -160,6 +171,15 @@ void DockAreas::watch(QDockWidget* dock) {
         // menu, which unfolds the area right after): fold it too.
         if (!visible || changing_ || dock->isFloating()) return;
         const Qt::DockWidgetArea area = window_->dockWidgetArea(dock);
+        if (foldWhenFilled_.count(area)) {
+            // The first docks the program opens in an area foldAll() left
+            // empty: fold them once they are all in (after a View-menu
+            // toggle, which unfolds, has had its say).
+            QTimer::singleShot(0, this, [this, area] {
+                if (foldWhenFilled_.erase(area) && !collapsed(area)) setCollapsed(area, true);
+            });
+            return;
+        }
         if (!collapsed(area) || findFolded(area, dock) >= 0) return;
         changing_ = true;
         folded_[area].push_back(fold(dock, area));
