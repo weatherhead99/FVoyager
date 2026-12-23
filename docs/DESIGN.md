@@ -27,12 +27,19 @@ entry keeps its own trims, layer turns and world settings, which Python
 and the remote API set and read, and View ▸ Keep View carries the
 window's settings across for A/B viewing (§8). How each file was shown
 comes back when it is opened again, and plugins have their own settings
-and memory per file (§5, Settings and memory between runs; the window
-layout is left). Colour maps can be read from ds9, ImageJ, GMT, table and
+and memory per file, and the window keeps its size, place and panel
+layout (§5, Settings and memory between runs). Colour maps can be read from ds9, ImageJ, GMT, table and
 ParaView files, saved as ParaView JSON and kept in a folder of your own,
 usable by name from Python (§5). Auto levels offer chosen percentiles,
 ZScale and σ-clipping, from the whole image, an ROI or a dragged box, in
-the GUI and from Python (§5); box zoom is a one-shot canvas tool. On
+the GUI and from Python (§5); box zoom is a one-shot canvas tool.
+Milestone 6 is under way: instrument profiles (TOML, §3) are read and
+matched to files, place each detector output from one or several files
+on the focal plane in mm, group an exposure's files (File ▸ Open Whole
+Exposure), and give CCD Regions each output's readout; the DEIMOS DTU
+science CCDs are the first profile, tried on a real exposure. The user
+guide is a Sphinx manual (`docs/index.md`) with Python and C++ API
+references, built and published by CI. On
 Windows, commit e277ef0 built with MSVC and passed ctest (checked
 2026-12-17), before world coordinates and without wcslib; the Windows CI
 job has changed since (C++20 for Conan's build context, plugins beside
@@ -2605,6 +2612,36 @@ layout descriptions and instrument plugins (milestone 6).
 
 ## 12. Open items
 
+- Nice to have (asked for 2026-12-23, not designed yet):
+  - **Start with the panels out of the way:** on a first run (no saved
+    layout), and after *Reset Panel Layout*, the dock areas start folded
+    to their tabs (or hidden), so small screens show the image; a saved
+    layout still comes back as it was. Perhaps a setting for every start.
+  - **Fitting in the Histogram plugin:** a Gaussian (and others: two
+    Gaussians, Poisson, a Gaussian on a sloped background) fitted to the
+    bins, drawn over them, with the fit's centre, σ, amplitude and their
+    errors in the panel and from Python (`histogram(fit="gauss")`); read
+    noise is then σ of a bias frame's (or a bias difference's /√2) fit.
+    Fit range from the display levels or a range dragged on the plot.
+  - **ROI statistics:** the MAD shown scaled to a Gaussian σ (×1.4826,
+    labelled σ_MAD; `RoiStats.mad` stays unscaled for compatibility, with
+    a new `mad_std`), plus skewness and kurtosis (excess), in the ROIs
+    panel, its copy, and `roi.stats()`.
+  - **A gain plugin (photon transfer, roughly):** pick an area (an ROI) on
+    two flats of the same level and two biases; gain K = (mean₁ + mean₂ −
+    2·bias) / (var(flat₁ − flat₂) − var(bias₁ − bias₂)) e⁻/ADU, read noise
+    = K·σ(bias₁ − bias₂)/√2. With one flat only, mean / variance (fixed
+    pattern noise inflates the variance). Results per layer of a mosaic,
+    from targets or files, and from Python.
+  - **More DIPlib-based plugins:** contours (iso-level lines drawn over the
+    image, levels from the display levels or listed), image moments of an
+    ROI (centroid, second moments, size, ellipticity and angle; DIPlib's
+    measurement features), perhaps a radial profile and FWHM of a star.
+  - **An overview panel:** the whole image small (from the pyramid's
+    coarsest level, so it is cheap and works for server targets), with the
+    visible area outlined; drag or click the outline to pan, wheel to
+    zoom; it follows levels, colour map and orientation (as ginga's pan
+    window).
 - Plugins: export the SDK as a CMake package (`find_package(FVoyager)`) for
   out-of-tree plugins; cut-line drawing/editing from Python. (Saving
   plugin settings between runs: designed in §5, Settings and memory
