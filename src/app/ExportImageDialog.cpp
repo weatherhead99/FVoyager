@@ -92,9 +92,19 @@ QStringList exportFormats() {
 }
 
 QSize exportOutputSize(const ui::CanvasView& canvas, const ui::CanvasView::ExportOptions& options, QSize imageSize) {
-    const int bar = static_cast<int>(canvas.colorBarWidth(options, imageSize.height()));
-    return {imageSize.width() + bar, imageSize.height()};
+    const QMargins m = canvas.exportMargins(options, QSizeF(imageSize));
+    return {imageSize.width() + m.left() + m.right(), imageSize.height() + m.top() + m.bottom()};
 }
+
+namespace {
+
+/// Where the image goes on the device: inside the colour bar's and axes' margins.
+QRectF exportImageRect(const ui::CanvasView& canvas, const ui::CanvasView::ExportOptions& options, QSize imageSize) {
+    const QMargins m = canvas.exportMargins(options, QSizeF(imageSize));
+    return {QPointF(m.left(), m.top()), QSizeF(imageSize)};
+}
+
+} // namespace
 
 std::optional<QImage> renderExportImage(ui::CanvasView& canvas, const ui::CanvasView::ExportOptions& options,
                                         QSize imageSize, const ExportWait& wait, QString& error) {
@@ -106,7 +116,7 @@ std::optional<QImage> renderExportImage(ui::CanvasView& canvas, const ui::Canvas
         return std::nullopt;
     }
     QPainter painter(&image);
-    const bool done = canvas.renderExport(painter, QRectF(QPointF(0, 0), QSizeF(size)), options, wait);
+    const bool done = canvas.renderExport(painter, exportImageRect(canvas, options, imageSize), options, wait);
     painter.end();
     if (!done) return std::nullopt;
     return image;
@@ -135,7 +145,7 @@ bool writeExport(QIODevice& device, const QString& format, ui::CanvasView& canva
             error = QObject::tr("cannot write the PDF");
             return false;
         }
-        const bool done = canvas.renderExport(painter, QRectF(QPointF(0, 0), QSizeF(size)), options, wait);
+        const bool done = canvas.renderExport(painter, exportImageRect(canvas, options, imageSize), options, wait);
         painter.end();
         return done;
     }
@@ -151,14 +161,14 @@ bool writeExport(QIODevice& device, const QString& format, ui::CanvasView& canva
     return true;
 }
 
-remote::PluginResult remoteExport(ui::CanvasView& canvas, const DisplaySettings& display,
-                                  const QJsonObject& params, bool& busy) {
+remote::PluginResult remoteExport(ui::ImageView& view, const QJsonObject& params, bool& busy) {
     using remote::RemoteError;
+    ui::CanvasView& canvas = *view.canvas();
     const auto bad = [](const std::string& message) {
         return RemoteError(RemoteError::Code::BadRequest, "export: " + message);
     };
-    static const QStringList known{"area",           "zoom",     "width",  "height", "overlays",
-                                   "scale_overlays", "colorbar", "format", "timeout"};
+    static const QStringList known{"area",     "zoom", "width",     "height", "overlays", "scale_overlays",
+                                   "colorbar", "axes", "scale_bar", "format", "timeout"};
     for (auto it = params.begin(); it != params.end(); ++it)
         if (!known.contains(it.key()))
             throw bad("unknown parameter '" + it.key().toStdString() + "' (" + known.join(", ").toStdString() + ")");
@@ -186,7 +196,9 @@ remote::PluginResult remoteExport(ui::CanvasView& canvas, const DisplaySettings&
     if (!(a.width() > 0.0 && a.height() > 0.0)) throw RemoteError(RemoteError::Code::NotFound, "export: no image is shown");
     options.overlays = flag("overlays", true);
     options.scaleOverlays = flag("scale_overlays", true);
-    if (flag("colorbar", false)) options.colorBar = display;
+    if (flag("colorbar", false)) options.colorBar = view.displaySettings();
+    options.axes = flag("axes", false);
+    if (flag("scale_bar", false)) options.scaleBar = view.exportScaleBar(a);
 
     const std::optional<double> zoomParam = positive("zoom"), width = positive("width"), height = positive("height");
     if (int(zoomParam.has_value()) + int(width.has_value()) + int(height.has_value()) > 1)
@@ -268,9 +280,8 @@ remote::PluginResult remoteExport(ui::CanvasView& canvas, const DisplaySettings&
     return result;
 }
 
-ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, std::optional<DisplaySettings> display,
-                                     QString directory, QWidget* parent)
-    : QDialog(parent), canvas_(canvas), display_(std::move(display)), directory_(std::move(directory)) {
+ExportImageDialog::ExportImageDialog(ui::ImageView& view, QString directory, QWidget* parent)
+    : QDialog(parent), view_(view), canvas_(*view.canvas()), directory_(std::move(directory)) {
     setWindowTitle(tr("Export Image"));
 
     area_ = new QComboBox;
@@ -297,7 +308,11 @@ ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, std::optional<Displ
                                   "unticked they keep their screen sizes (thin lines on a large export)"));
     colorBar_ = new QCheckBox(tr("Colour bar"));
     colorBar_->setToolTip(tr("The colour map beside the image, with ticks in data values at the levels and stretch shown"));
-    colorBar_->setEnabled(display_.has_value());
+    axes_ = new QCheckBox(tr("Axes"));
+    axes_->setToolTip(tr("Ticks, labels and titles below and left of the image, in world units where the canvas shows them"));
+    scaleBar_ = new QCheckBox(tr("Scale bar"));
+    scaleBar_->setToolTip(tr("A bar of a round length in the lower left corner: in arcseconds, arcminutes or degrees\n"
+                             "with a celestial WCS, in the world unit of a map with one, else in pixels"));
     info_ = new QLabel;
     info_->setWordWrap(true);
 
@@ -313,6 +328,8 @@ ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, std::optional<Displ
     form->addRow(QString(), overlays_);
     form->addRow(QString(), scaleOverlays_);
     form->addRow(QString(), colorBar_);
+    form->addRow(QString(), axes_);
+    form->addRow(QString(), scaleBar_);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     exportButton_ = buttons->addButton(tr("Export…"), QDialogButtonBox::AcceptRole);
     auto* layout = new QVBoxLayout(this);
@@ -326,7 +343,9 @@ ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, std::optional<Displ
     overlays_->setChecked(settings.value("export/overlays", true).toBool());
     scaleOverlays_->setChecked(settings.value("export/scaleOverlays", true).toBool());
     scaleOverlays_->setEnabled(overlays_->isChecked());
-    colorBar_->setChecked(display_.has_value() && settings.value("export/colorBar", false).toBool());
+    colorBar_->setChecked(settings.value("export/colorBar", false).toBool());
+    axes_->setChecked(settings.value("export/axes", false).toBool());
+    scaleBar_->setChecked(settings.value("export/scaleBar", false).toBool());
     areaChanged();
 
     connect(area_, &QComboBox::currentIndexChanged, this, &ExportImageDialog::areaChanged);
@@ -342,6 +361,7 @@ ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, std::optional<Displ
     connect(overlays_, &QCheckBox::toggled, scaleOverlays_, &QWidget::setEnabled);
     connect(scaleOverlays_, &QCheckBox::toggled, this, &ExportImageDialog::updateSize);
     connect(colorBar_, &QCheckBox::toggled, this, &ExportImageDialog::updateSize);
+    connect(axes_, &QCheckBox::toggled, this, &ExportImageDialog::updateSize);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(exportButton_, &QPushButton::clicked, this, &ExportImageDialog::exportImage);
 }
@@ -351,7 +371,9 @@ ui::CanvasView::ExportOptions ExportImageDialog::options() const {
     options.area = area();
     options.overlays = overlays_->isChecked();
     options.scaleOverlays = scaleOverlays_->isChecked();
-    if (colorBar_->isChecked()) options.colorBar = display_;
+    if (colorBar_->isChecked()) options.colorBar = view_.displaySettings();
+    options.axes = axes_->isChecked();
+    if (scaleBar_->isChecked()) options.scaleBar = view_.exportScaleBar(options.area);
     return options;
 }
 
@@ -388,8 +410,8 @@ void ExportImageDialog::updateSize() {
         exportButton_->setEnabled(false);
         return;
     }
-    const double w = a.width() * zoom_->value() + canvas_.colorBarWidth(options(), height_->value());
-    const double h = a.height() * zoom_->value();
+    const QSize output = exportOutputSize(canvas_, options(), QSize(width_->value(), height_->value()));
+    const double w = output.width(), h = output.height();
     if (w > kMaxSide || h > kMaxSide || w * h > kMaxPixels) {
         info_->setText(tr("<span style='color:#e05050'>Too large: at most %L1 pixels per side and %L2 megapixels.</span>")
                            .arg(kMaxSide)
@@ -402,9 +424,9 @@ void ExportImageDialog::updateSize() {
                        .arg(a.height(), 0, 'g', 6)
                        .arg(a.left() + 0.5, 0, 'g', 6)
                        .arg(a.top() + 0.5, 0, 'g', 6)
-                       .arg(static_cast<int>(std::lround(w)))
-                       .arg(height_->value())
-                       .arg(static_cast<int>(std::ceil(w * height_->value() * 4 / (1024 * 1024)))));
+                       .arg(output.width())
+                       .arg(output.height())
+                       .arg(static_cast<int>(std::ceil(w * h * 4 / (1024 * 1024)))));
     exportButton_->setEnabled(true);
 }
 
@@ -425,7 +447,9 @@ void ExportImageDialog::exportImage() {
     settings.setValue("export/area", area_->currentData().toString());
     settings.setValue("export/overlays", overlays_->isChecked());
     settings.setValue("export/scaleOverlays", scaleOverlays_->isChecked());
-    if (display_) settings.setValue("export/colorBar", colorBar_->isChecked());
+    settings.setValue("export/colorBar", colorBar_->isChecked());
+    settings.setValue("export/axes", axes_->isChecked());
+    settings.setValue("export/scaleBar", scaleBar_->isChecked());
 
     // Written beside the file and moved over it on commit(): a cancelled or
     // failed export leaves a file of the same name as it was.

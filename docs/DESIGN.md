@@ -2885,7 +2885,33 @@ layout descriptions and instrument plugins (milestone 6).
       request waits for the export's timeout. Other remote requests can
       run during the wait (the event loop is the GUI's): one that changes
       the image changes what is drawn from then on.
-    - Not yet: SVG (needs Qt Svg), the scale bar and axes, plugin plots.
+  - As written (step 2, part 2):
+    - `renderExport` now takes the image's own rectangle, and
+      `exportMargins(options, imageSize)` says how much room the colour
+      bar (right) and axes (left, bottom, and the end labels' overhang at
+      the top and right) need around it; the app sizes the device as the
+      image grown by those (`exportOutputSize`), so *Size* and Python's
+      `width`/`height` stay the image's. The colour bar spans the image's
+      height. Colour bar, axes and scale bar share one scale, the image's
+      height against the canvas's (clamped 0.5–32, 1 with *Scale overlays*
+      off).
+    - Axes (`ExportOptions::axes`): drawn with `QwtScaleDraw`s divided by
+      the canvas's own scale engines and labelled by its own scale draws,
+      so they match the screen: world units for an axis-aligned world
+      (`WorldScaleEngine`/`WorldScaleDraw`), else pixels; the canvas's
+      axis titles; ink black or white by the background, a frame round the
+      image.
+    - Scale bar (`ExportOptions::scaleBar`, a `CanvasView::ScaleBar` of
+      units per frame unit): `ImageView::exportScaleBar(area)` gives the
+      angle across one frame unit in x at the area's centre for a
+      celestial world (haversine; the bar picks ″, ′ or °), the x scale of
+      an axis-aligned world with a unit, else px. A round 1/2/5 length
+      near a fifth of the image's width, white and outlined in black, in
+      the lower left corner.
+    - The dialog (*Axes*, *Scale bar*, remembered) and `remoteExport` now
+      take the `ImageView`; Python's `export_image(axes=, scale_bar=)`.
+    - Not yet: SVG (needs Qt Svg), plugin plots, a world grid for rotated
+      or celestial maps (the axes stay in pixels there, as on screen).
   - **Exporting other data in more formats:** today regions and plugin
     data export as CSV or JSON only. Regions and ROIs to ds9 `.reg` (and
     reading them back, already listed as "later" in §5), CRTF, and

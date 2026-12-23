@@ -17,6 +17,8 @@
 #include <QTimer>
 #include <QWheelEvent>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPalette>
 #include <QPen>
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_item.h>
@@ -30,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <utility>
 
 namespace fv::ui {
@@ -395,10 +398,157 @@ ColorBarLayout colorBarLayout(const DisplaySettings& display, double s) {
     return l;
 }
 
-/// The bar's scale: as the overlays', from the export's height against the screen's.
-double colorBarScale(const CanvasView::ExportOptions& options, double height, double screenHeight) {
+/// The scale of the colour bar, axes and scale bar: as the overlays', from
+/// the image's height against the screen's.
+double decorationScale(const CanvasView::ExportOptions& options, double height, double screenHeight) {
     if (!options.scaleOverlays || screenHeight <= 0.0) return 1.0;
     return std::clamp(height / screenHeight, 0.5, 32.0);
+}
+
+QFont decorationFont(double s) {
+    QFont font;
+    font.setPixelSize(std::max(6, static_cast<int>(std::lround(12.0 * s))));
+    return font;
+}
+
+/// Black or white, whichever reads on `background`.
+QColor inkFor(const QColor& background) {
+    return background.lightnessF() < 0.5 ? QColor(Qt::white) : QColor(Qt::black);
+}
+
+/// An export axis labelled as the canvas's own (world or pixels).
+class ExportAxisDraw final : public QwtScaleDraw {
+public:
+    explicit ExportAxisDraw(const QwtAbstractScaleDraw* labels) : labels_(labels) {}
+    QwtText label(double value) const override { return labels_ ? labels_->label(value) : QwtScaleDraw::label(value); }
+
+private:
+    const QwtAbstractScaleDraw* labels_;
+};
+
+/// An export's axes at scale `s`, divided by the canvas's own scale
+/// engines, and the room they need around the image.
+struct ExportAxes {
+    std::unique_ptr<ExportAxisDraw> x, y;
+    QString xTitle, yTitle;
+    QFont font;
+    double gap = 0.0, titleHeight = 0.0;
+    double left = 0.0, top = 0.0, right = 0.0, bottom = 0.0;
+};
+
+ExportAxes exportAxes(const QwtPlot& plot, const QRectF& area, QSizeF image, double s) {
+    ExportAxes a;
+    a.font = decorationFont(s);
+    a.gap = 4.0 * s;
+    a.titleHeight = QFontMetricsF(a.font).height();
+    const auto make = [&](QwtAxisId axis, double lo, double hi, double length, QwtScaleDraw::Alignment alignment) {
+        auto draw = std::make_unique<ExportAxisDraw>(plot.axisScaleDraw(axis));
+        draw->setAlignment(alignment);
+        const int maxMajor = std::clamp(static_cast<int>(length / (90.0 * s)), 2, 10);
+        draw->setScaleDiv(plot.axisScaleEngine(axis)->divideScale(lo, hi, maxMajor, 5));
+        draw->setTickLength(QwtScaleDiv::MinorTick, 4.0 * s);
+        draw->setTickLength(QwtScaleDiv::MediumTick, 6.0 * s);
+        draw->setTickLength(QwtScaleDiv::MajorTick, 8.0 * s);
+        draw->setSpacing(3.0 * s);
+        draw->setPenWidthF(std::max(1.0, s));
+        draw->move(0.0, 0.0);
+        draw->setLength(length);
+        return draw;
+    };
+    a.x = make(QwtAxis::XBottom, area.left(), area.right(), image.width(), QwtScaleDraw::BottomScale);
+    a.y = make(QwtAxis::YLeft, area.top(), area.bottom(), image.height(), QwtScaleDraw::LeftScale);
+    a.xTitle = plot.axisTitle(QwtAxis::XBottom).text();
+    a.yTitle = plot.axisTitle(QwtAxis::YLeft).text();
+    const double margin = 6.0 * s;
+    a.bottom = a.x->extent(a.font) + a.gap + a.titleHeight + margin;
+    a.left = a.y->extent(a.font) + a.gap + a.titleHeight + margin;
+    // The end labels reach past the ends of their axes.
+    int start = 0, end = 0;
+    a.x->getBorderDistHint(a.font, start, end);
+    a.right = std::max(0, std::max(start, end)) + margin;
+    a.y->getBorderDistHint(a.font, start, end);
+    a.top = std::max(0, std::max(start, end)) + margin;
+    return a;
+}
+
+void drawAxes(QPainter& painter, const ExportAxes& a, const QRectF& image, const QColor& ink, double s) {
+    painter.save();
+    painter.setFont(a.font);
+    QPalette palette;
+    palette.setColor(QPalette::WindowText, ink);
+    palette.setColor(QPalette::Text, ink);
+    a.x->move(image.left(), image.bottom());
+    a.x->setLength(image.width());
+    a.x->draw(&painter, palette);
+    a.y->move(image.left(), image.top());
+    a.y->setLength(image.height());
+    a.y->draw(&painter, palette);
+    painter.setPen(QPen(ink, std::max(1.0, s)));
+    painter.setBrush(Qt::NoBrush);
+    painter.drawRect(image);
+    const double xTitleTop = image.bottom() + a.x->extent(a.font) + a.gap;
+    painter.drawText(QRectF(image.left(), xTitleTop, image.width(), a.titleHeight), Qt::AlignCenter, a.xTitle);
+    const double yTitleCentre = image.left() - a.y->extent(a.font) - a.gap - a.titleHeight / 2.0;
+    painter.translate(yTitleCentre, image.center().y());
+    painter.rotate(-90.0);
+    painter.drawText(QRectF(-image.height() / 2.0, -a.titleHeight / 2.0, image.height(), a.titleHeight), Qt::AlignCenter,
+                     a.yTitle);
+    painter.restore();
+}
+
+/// A scale bar's round length near a fifth of `frameWidth` (frame units):
+/// that length in frame units, and its label.
+std::optional<std::pair<double, QString>> scaleBarLength(const CanvasView::ScaleBar& bar, double frameWidth) {
+    const double want = 0.2 * frameWidth * bar.perFrameUnit;   // world units (degrees for an angle)
+    if (!(want > 0.0) || !std::isfinite(want)) return std::nullopt;
+    double factor = 1.0;
+    QString unit = bar.unit;
+    if (bar.angle) {
+        if (want >= 1.0) {
+            unit = QStringLiteral("°");
+        } else if (want >= 1.0 / 60.0) {
+            factor = 60.0;
+            unit = QStringLiteral("′");
+        } else {
+            factor = 3600.0;
+            unit = QStringLiteral("″");
+        }
+    }
+    const double w = want * factor;
+    const double power = std::pow(10.0, std::floor(std::log10(w)));
+    double length = power;
+    for (double m : {5.0, 2.0, 1.0}) {
+        if (m * power <= w) {
+            length = m * power;
+            break;
+        }
+    }
+    QString label = QLocale().toString(length, 'g', 6);
+    if (!unit.isEmpty()) label += (bar.angle ? QString() : QStringLiteral(" ")) + unit;
+    return std::pair{length / factor / bar.perFrameUnit, label};
+}
+
+/// A white bar with its length above it, outlined in black to read on any
+/// image, in the lower left corner of `image`.
+void drawScaleBar(QPainter& painter, const CanvasView::ScaleBar& bar, const QRectF& area, const QRectF& image, double s) {
+    const auto length = scaleBarLength(bar, area.width());
+    if (!length) return;
+    const double width = length->first * image.width() / area.width();
+    const double inset = 16.0 * s, thickness = 4.0 * s;
+    const QFont font = decorationFont(s);
+    const QFontMetricsF metrics(font);
+    QPainterPath path;
+    const QPointF start(image.left() + inset, image.bottom() - inset);
+    path.addRect(QRectF(start.x(), start.y() - thickness, width, thickness));
+    const double textWidth = metrics.horizontalAdvance(length->second);
+    path.addText(QPointF(start.x() + (width - textWidth) / 2.0, start.y() - thickness - 3.0 * s - metrics.descent()), font,
+                 length->second);
+    painter.save();
+    painter.setClipRect(image, Qt::IntersectClip);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.strokePath(path, QPen(QColor(0, 0, 0, 200), 2.5 * s, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.fillPath(path, Qt::white);
+    painter.restore();
 }
 
 void drawColorBar(QPainter& painter, const QRectF& strip, const DisplaySettings& display, double s,
@@ -406,7 +556,7 @@ void drawColorBar(QPainter& painter, const QRectF& strip, const DisplaySettings&
     const ColorBarLayout l = colorBarLayout(display, s);
     painter.save();
     painter.fillRect(strip, background);
-    const QColor ink = background.lightnessF() < 0.5 ? QColor(Qt::white) : QColor(Qt::black);
+    const QColor ink = inkFor(background);
     const double inset = l.margin + l.textHeight / 2.0;
     const QRectF bar(strip.left() + l.margin, strip.top() + inset, l.bar, strip.height() - 2.0 * inset);
     if (bar.height() >= 2.0) {
@@ -439,18 +589,25 @@ void drawColorBar(QPainter& painter, const QRectF& strip, const DisplaySettings&
 
 } // namespace
 
-double CanvasView::colorBarWidth(const ExportOptions& options, double height) const {
-    if (!options.colorBar) return 0.0;
-    const double s = colorBarScale(options, height, static_cast<double>(canvas()->height()));
-    return std::ceil(colorBarLayout(*options.colorBar, s).width());
+QMargins CanvasView::exportMargins(const ExportOptions& options, QSizeF image) const {
+    if (!options.colorBar && !options.axes) return {};
+    const double s = decorationScale(options, image.height(), static_cast<double>(canvas()->height()));
+    const double bar = options.colorBar ? colorBarLayout(*options.colorBar, s).width() : 0.0;
+    if (!options.axes) return {0, 0, static_cast<int>(std::ceil(bar)), 0};
+    const QRectF area = options.area.isValid() ? options.area : viewRect();
+    const ExportAxes a = exportAxes(*this, area, image, s);
+    return {static_cast<int>(std::ceil(a.left)), static_cast<int>(std::ceil(a.top)),
+            static_cast<int>(std::ceil(std::max(bar, a.right))), static_cast<int>(std::ceil(a.bottom))};
 }
 
-bool CanvasView::renderExport(QPainter& painter, const QRectF& output, const ExportOptions& options,
+bool CanvasView::renderExport(QPainter& painter, const QRectF& image, const ExportOptions& options,
                               const std::function<bool(int, int)>& wait) const {
     const QRectF area = options.area.isValid() ? options.area : viewRect();
-    if (!area.isValid() || output.width() < 1.0 || output.height() < 1.0) return true;
-    const double barWidth = std::min(colorBarWidth(options, output.height()), output.width() - 1.0);
-    const QRectF target = output.adjusted(0.0, 0.0, -barWidth, 0.0);
+    if (!area.isValid() || image.width() < 1.0 || image.height() < 1.0) return true;
+    const QRectF& target = image;
+    const double s = decorationScale(options, image.height(), static_cast<double>(canvas()->height()));
+    if (const QMargins m = exportMargins(options, image.size()); !m.isNull())
+        painter.fillRect(image.adjusted(-m.left(), -m.top(), m.right(), m.bottom()), canvasBackground());
 
     // Frame -> target maps (y up in the frame, down on the device).
     QwtScaleMap xMap, yMap;
@@ -528,13 +685,16 @@ bool CanvasView::renderExport(QPainter& painter, const QRectF& output, const Exp
         }
     }
     painter.restore();
-    if (!cancelled && options.colorBar && barWidth > 0.0) {
-        const QRectF strip(target.right(), output.top(), barWidth, output.height());
-        drawColorBar(painter, strip, *options.colorBar,
-                     colorBarScale(options, output.height(), static_cast<double>(canvas()->height())),
-                     canvasBackground().color());
+    if (cancelled) return false;
+    if (options.scaleBar) drawScaleBar(painter, *options.scaleBar, area, image, s);
+    const QColor background = canvasBackground().color();
+    if (options.colorBar) {
+        const double barWidth = colorBarLayout(*options.colorBar, s).width();
+        drawColorBar(painter, QRectF(image.right(), image.top(), barWidth, image.height()), *options.colorBar, s,
+                     background);
     }
-    return !cancelled;
+    if (options.axes) drawAxes(painter, exportAxes(*this, area, image.size(), s), image, inkFor(background), s);
+    return true;
 }
 
 void CanvasView::clearImage() {

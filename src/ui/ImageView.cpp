@@ -707,6 +707,33 @@ void ImageView::updateWorld() {
     emit worldChanged();
 }
 
+CanvasView::ScaleBar ImageView::exportScaleBar(const QRectF& area) const {
+    const QPointF c = area.center();
+    if (world_.celestial()) {
+        const fv::Wcs* wcs = world_.wcs();
+        const auto lon = static_cast<std::size_t>(wcs->longitudeAxis());
+        const auto lat = static_cast<std::size_t>(wcs->latitudeAxis());
+        const auto a = world_.toWorld(c.x(), c.y(), plane_);
+        const auto b = world_.toWorld(c.x() + 1.0, c.y(), plane_);
+        if (a && b && lon < a->size() && lat < a->size() && lon < b->size() && lat < b->size()) {
+            // Haversine: the angle between the two points, in degrees.
+            constexpr double rad = 3.14159265358979323846 / 180.0;
+            const double lat1 = (*a)[lat] * rad, lat2 = (*b)[lat] * rad;
+            const double dLat = lat2 - lat1, dLon = ((*b)[lon] - (*a)[lon]) * rad;
+            const double h = std::pow(std::sin(dLat / 2.0), 2) +
+                             std::cos(lat1) * std::cos(lat2) * std::pow(std::sin(dLon / 2.0), 2);
+            const double degrees = 2.0 * std::asin(std::sqrt(std::min(1.0, h))) / rad;
+            if (degrees > 0.0 && std::isfinite(degrees)) return {degrees, QString(), true};
+        }
+    } else if (world_.axisAligned()) {
+        const fv::Affine2D map = *world_.linearMap();
+        const std::vector<fv::WorldAxisInfo> axes = world_.axes();
+        if (!axes.empty() && !axes[0].unit.empty() && map.a != 0.0 && std::isfinite(map.a))
+            return {std::abs(map.a), QString::fromStdString(axes[0].unit), false};
+    }
+    return {1.0, tr("px"), false};
+}
+
 void ImageView::applyWorldAxes() {
     std::optional<CanvasView::AxisWorld> x, y;
     if (worldAxes_ && world_.axisAligned()) {

@@ -6,10 +6,12 @@
 #include "fv/core/Pyramid.h"
 #include "fv/core/Render.h"
 #include "fv/core/World.h"
+#include "fv/ui/CanvasView.h"
 #include "fv/ui/export.h"
 
 #include <QColor>
 #include <QPointF>
+#include <QRectF>
 #include <QString>
 #include <QWidget>
 
@@ -140,6 +142,11 @@ public:
     /// axis-aligned (true, the default), or always in pixels.
     bool worldAxes() const { return worldAxes_; }
     void setWorldAxes(bool on);
+    /// The units of an exported scale bar for `area` (frame coordinates):
+    /// the angle per frame unit along x at its centre for a celestial
+    /// world, the x scale of an axis-aligned world that has a unit, else
+    /// pixels.
+    CanvasView::ScaleBar exportScaleBar(const QRectF& area) const;
 
 signals:
     /// Human-readable cursor position and pixel value; empty when the

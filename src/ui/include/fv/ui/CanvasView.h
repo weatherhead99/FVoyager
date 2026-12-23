@@ -7,10 +7,13 @@
 #include "fv/ui/plugin/CanvasTool.h"
 
 #include <QImage>
+#include <QMargins>
 #include <QPoint>
 #include <QPointF>
 #include <QPointer>
 #include <QRectF>
+#include <QSizeF>
+#include <QString>
 #include <QTransform>
 #include <functional>
 #include <memory>
@@ -70,6 +73,16 @@ public:
     /// The frame rectangle the visible layers cover (empty if none).
     QRectF layersBounds() const;
 
+    /// A scale bar's units: `perFrameUnit` world units per frame unit along
+    /// x, near the middle of the exported area. With `angle` they are
+    /// degrees, and the bar picks ″, ′ or °; otherwise `unit` names them
+    /// (e.g. "mm", "px").
+    struct ScaleBar {
+        double perFrameUnit = 1.0;
+        QString unit;
+        bool angle = false;
+    };
+
     /// What renderExport() draws.
     struct ExportOptions {
         QRectF area;              ///< in frame coordinates, as viewRect(); empty: the view
@@ -81,22 +94,29 @@ public:
         /// ticks in data values, placed with the stretch. Sized like the
         /// overlays: grown with the export when scaleOverlays.
         std::optional<DisplaySettings> colorBar;
+        /// Axes below and left of the image, as the canvas's: ticks and
+        /// labels in world units where the canvas shows them, else pixels,
+        /// with the axis titles. Sized like the colour bar.
+        bool axes = false;
+        /// A scale bar in the image's lower left corner: a round length,
+        /// about a fifth of the image's width, labelled in these units.
+        std::optional<ScaleBar> scaleBar;
     };
-    /// How wide the colour bar renderExport puts to the right of an image
-    /// `height` device pixels tall is (0 without one): a target that wide
-    /// more than the image leaves the image its own size.
-    double colorBarWidth(const ExportOptions& options, double height) const;
-    /// Draws the layers of `options.area` over `target` (device pixels of
+    /// The room renderExport() needs around an image `image` device pixels
+    /// in size, for the colour bar (right) and the axes (left, bottom, and
+    /// a little at the top and right for the end labels): the device is the
+    /// image grown by these, rounded up to whole pixels.
+    QMargins exportMargins(const ExportOptions& options, QSizeF image) const;
+    /// Draws the layers of `options.area` over `image` (device pixels of
     /// `painter`), re-rendered at that size rather than copied from the
     /// screen: in pieces, each drawn once every tile it needs at the right
     /// pyramid level is ready. While tiles are missing `wait(done, total)`
     /// is called (pieces done so far, of total) and should process events
     /// for a moment; it returns false to cancel. The image layers are drawn
-    /// as pixels (also on a vector device such as PDF), overlays with the
-    /// painter. With options.colorBar the image takes `target` less
-    /// colorBarWidth() on the right, and the bar that strip. Returns false
-    /// if cancelled.
-    bool renderExport(QPainter& painter, const QRectF& target, const ExportOptions& options,
+    /// as pixels (also on a vector device such as PDF), overlays and the
+    /// scale bar with the painter; the colour bar and axes go in
+    /// exportMargins() around `image`. Returns false if cancelled.
+    bool renderExport(QPainter& painter, const QRectF& image, const ExportOptions& options,
                       const std::function<bool(int done, int total)>& wait) const;
 
     /// The data rectangle on screen (left/right = x range, top/bottom = the

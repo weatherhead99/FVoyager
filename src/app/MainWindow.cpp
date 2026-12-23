@@ -547,7 +547,7 @@ void MainWindow::loadPlugins() {
     });
     // Python: viewer.export_image(...).
     pluginHost_->addRemoteMethod(QStringLiteral("canvas"), QStringLiteral("export"), [this](const QJsonObject& params) {
-        return remoteExport(*imageView_->canvas(), imageView_->displaySettings(), params, remoteExporting_);
+        return remoteExport(*imageView_, params, remoteExporting_);
     });
 }
 
@@ -646,7 +646,7 @@ void MainWindow::createMenus() {
                                  "(over SSH); tiles are fetched as you view them"));
     file->addSeparator();
     QAction* exportImage = file->addAction(tr("E&xport Image…"), this, [this] {
-        ExportImageDialog dialog(*imageView_->canvas(), imageView_->displaySettings(), lastDirectory_, this);
+        ExportImageDialog dialog(*imageView_, lastDirectory_, this);
         if (dialog.exec() == QDialog::Accepted) lastDirectory_ = dialog.directory();
     });
     exportImage->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));

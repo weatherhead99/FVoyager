@@ -468,7 +468,7 @@ def test_fit_models(viewer):
 
 
 def test_export_image(viewer, tmp_path):
-    rgba = viewer.export_image(zoom=2, colorbar=True)
+    rgba = viewer.export_image(zoom=2, colorbar=True, axes=True, scale_bar=True)
     assert rgba.shape == (1, 2, 4) and rgba.dtype == np.uint8
     np.testing.assert_array_equal(rgba[0, 0], [255, 0, 0, 255])
     assert viewer.export_image(format="png") == b"\x89PNG"

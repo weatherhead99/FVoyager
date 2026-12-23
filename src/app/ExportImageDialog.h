@@ -6,6 +6,7 @@
 
 #include "fv/core/remote/RemoteApi.h"
 #include "fv/ui/CanvasView.h"
+#include "fv/ui/ImageView.h"
 
 #include <QDialog>
 #include <QImage>
@@ -56,22 +57,22 @@ QStringList exportFormats();
 
 /// Python's viewer.export_image(): the remote method canvas.export. Params:
 /// area ("view" or "image"), zoom or width or height, overlays,
-/// scale_overlays, colorbar, format (an exportFormats() name, or "rgba" for
-/// raw pixels) and timeout (seconds to wait for tiles). Replies with the
-/// width, height and format, and the bytes as the uint8 array "data": the
-/// encoded file, or RGBA rows from the top. `display`: the colour bar's
-/// settings. `busy` is set while one is drawn: a second one is refused.
-remote::PluginResult remoteExport(ui::CanvasView& canvas, const DisplaySettings& display,
-                                  const QJsonObject& params, bool& busy);
+/// scale_overlays, colorbar, axes, scale_bar, format (an exportFormats() name,
+/// or "rgba" for raw pixels) and timeout (seconds to wait for tiles). Replies
+/// with the width, height and format, and the bytes as the uint8 array
+/// "data": the encoded file, or RGBA rows from the top. The colour bar and
+/// scale bar come from `view`'s display settings and world coordinates.
+/// `busy` is set while one is drawn: a second one is refused.
+remote::PluginResult remoteExport(ui::ImageView& view, const QJsonObject& params, bool& busy);
 
 class ExportImageDialog : public QDialog {
     Q_OBJECT
 
 public:
-    /// `directory`: where the save dialog starts. `display`: the image's
-    /// levels, stretch and colour map, for a colour bar (none: not offered).
-    ExportImageDialog(ui::CanvasView& canvas, std::optional<DisplaySettings> display, QString directory,
-                      QWidget* parent = nullptr);
+    /// Exports `view`'s canvas, with its levels and colour map for the colour
+    /// bar and its world coordinates for the scale bar. `directory`: where
+    /// the save dialog starts.
+    ExportImageDialog(ui::ImageView& view, QString directory, QWidget* parent = nullptr);
 
     /// The folder of the last file written (for the caller to remember).
     const QString& directory() const { return directory_; }
@@ -89,8 +90,8 @@ private:
 
     ui::CanvasView::ExportOptions options() const;
 
+    ui::ImageView& view_;
     ui::CanvasView& canvas_;
-    std::optional<DisplaySettings> display_;
     QString directory_;
     bool syncing_ = false;
 
@@ -101,6 +102,8 @@ private:
     QCheckBox* overlays_ = nullptr;
     QCheckBox* scaleOverlays_ = nullptr;
     QCheckBox* colorBar_ = nullptr;
+    QCheckBox* axes_ = nullptr;
+    QCheckBox* scaleBar_ = nullptr;
     QLabel* info_ = nullptr;
     QPushButton* exportButton_ = nullptr;
 };

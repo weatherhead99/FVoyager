@@ -40,6 +40,16 @@ it, with its levels, colour map and orientation:
 - **Colour bar:** the colour map to the right of the image, with ticks in
   data values placed by the levels and stretch shown. It grows with the
   export like the overlays, and widens the file by its own width.
+- **Axes:** ticks, labels and titles below and to the left of the image,
+  as the canvas shows them: in world units when the canvas axes are (an
+  axis-aligned world map, View ▸ World Coordinates), otherwise in pixels.
+  They grow with the export like the colour bar, and the file grows by
+  the room they need; *Size* still gives the image's own size.
+- **Scale bar:** a white bar of a round length, about a fifth of the
+  image's width, in its lower left corner: in arcseconds, arcminutes or
+  degrees with a celestial WCS (measured across the middle of the
+  exported area), in the unit of a world map that has one (e.g. mm from
+  an instrument profile), otherwise in pixels.
 - **Formats:** by the file's extension: PNG, JPEG, TIFF and WebP (where
   Qt can write them), or PDF, which holds the image as pixels at 300 dpi
   with the overlays as vector lines.

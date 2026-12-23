@@ -1376,6 +1376,8 @@ class Viewer:
         overlays: bool = True,
         scale_overlays: bool = True,
         colorbar: bool = False,
+        axes: bool = False,
+        scale_bar: bool = False,
         format: Optional[str] = None,
         timeout: float = 60.0,
     ) -> Union[np.ndarray, bytes, None]:
@@ -1392,6 +1394,10 @@ class Viewer:
         scale_overlays  overlays grow with the export, as on a magnified
                         screen; False keeps their screen sizes
         colorbar        add a colour bar on the right
+        axes            add axes below and left, as the canvas's: in
+                        world units where it shows them, else pixels
+        scale_bar       add a scale bar in the lower left corner (″, ′ or °
+                        with a celestial WCS, a world map's unit, else px)
         format          "png", "jpg", "tiff", "webp" or "pdf"; by default
                         from the path's suffix
         timeout         seconds to wait for tiles (a server's take longer)
@@ -1414,6 +1420,8 @@ class Viewer:
             "overlays": overlays,
             "scale_overlays": scale_overlays,
             "colorbar": colorbar,
+            "axes": axes,
+            "scale_bar": scale_bar,
             "format": format or "rgba",
             "timeout": timeout,
         }
