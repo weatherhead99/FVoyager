@@ -1727,6 +1727,82 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `archon_split`. The GUI's `.raw` frames open through `ArchonRawFile`
   (§3) and split like its FITS files. Not yet: the raw ADC captures, and
   the DAQ-side files where taps are already separate HDUs.
+- **Planned: Histogram fitting** (designed 2026-12-23, not started).
+  Fitting a model to the Histogram plugin's bins, first for read noise
+  (σ of a bias frame's Gaussian, or of a bias difference's /√2) and
+  photon-counting data, later for any distribution and, longer term, a
+  function typed in.
+  - **Library: [Ceres Solver](http://ceres-solver.org)** (BSD-3):
+    nonlinear least squares with parameter bounds, fixed parameters
+    (`SubsetManifold`), automatic derivatives for models written in C++,
+    numeric ones for typed-in functions, and errors from
+    `ceres::Covariance`. ConanCenter's `ceres-solver` on Windows, the
+    distro's package on Linux (it needs Eigen). Considered: Minuit2
+    (LGPL; MINOS asymmetric errors, the physics standard, but not on
+    ConanCenter and seldom packaged alone: kept in mind if asymmetric
+    errors are wanted for low-count fits), GSL (GPL), dlib and NLopt
+    (no errors), Eigen's LevenbergMarquardt (no bounds).
+  - **Core (`fv/core/Fit.h`, fvcore, no GUI):** a model registry. A model
+    has an id and name, named parameters (with their units relative to
+    the data: counts, data units, none), its density as one C++ template
+    (so Ceres differentiates it), and a guess of the starting values from
+    the bins in range (moments, peak height). First models: Gaussian
+    (amplitude, μ, σ); Gaussian plus a constant or a linear background;
+    two Gaussians; Poisson with a gain and offset (data = gain·k +
+    offset: photon counting, conversion gain from the peaks); gamma
+    (amplitude, shape k, scale θ, offset); log-normal; Lorentzian. More
+    are a template each.
+  - **Fit statistic:** Poisson likelihood by default (the Cash statistic,
+    written to Ceres as deviance residuals, sign(m − n)·√(2(m − n +
+    n ln(n/m))), whose squares sum to it), right for the few counts in a
+    histogram's tails; weighted least squares (χ², σ = √max(n, 1)) as an
+    option. The model is evaluated at the bin centres × the bin width, or
+    integrated over each bin (Simpson over a few points) for wide bins.
+    The fit uses the bins of the plotted histogram, non-cumulative, in
+    the fit range; a log count axis only changes the plot.
+  - **Parameters:** each has a starting value (guessed, or typed), may be
+    fixed, and may have a lower and upper bound. Results: value ± error
+    (from the covariance, scaled by √(χ²/ndf) for least squares), the
+    statistic per degree of freedom, the number of iterations, whether it
+    converged and why not. Derived values per model (FWHM = 2.3548 σ for
+    a Gaussian; the gain for Poisson).
+  - **Later: a function typed in,** e.g. `a*exp(-(x-m)^2/(2*s^2)) + b`:
+    read with ExprTk (as Image Math), its free symbols other than `x`
+    become parameters, fitted with numeric derivatives. Fits that are not
+    of a histogram (a cut line's profile, an FFT's spectrum) can use the
+    same core later.
+  - **UI: a Fit dialog,** so the Histogram panel stays small. The panel
+    gets a *Fit…* button, a one-line result under the plot (e.g. "Gaussian:
+    σ = 4.12 ± 0.03 ADU, χ²/ndf = 1.04"), the fitted curve over the bins
+    and the fit range shaded. The dialog is non-modal, one per Histogram
+    panel, and follows it (source, plane, bins):
+    - model and statistic drop-downs; *Fit* and *Auto refit* (refits
+      whenever the histogram changes, e.g. while an ROI is dragged);
+    - the fit range: *Pick Range* then two clicks, left and right of the
+      peak, on the dialog's plot or the panel's; the edges can be dragged
+      afterwards, typed in, or set from the display levels;
+    - its own larger plot of the range: bins, the starting curve (dashed)
+      and the fit, with residuals ((n − m)/√m) below;
+    - a parameter table, one row per parameter: start value, *Fixed*,
+      lower and upper bound, result and error; *Guess* refills the start
+      values from the data in range; a result can be copied into the start
+      values to refine a fit;
+    - the results (statistic, ndf, iterations, convergence, derived
+      values), *Copy* (tab-separated) and *Export…* (CSV with the curve).
+    The model, statistic, range and parameter settings are saved with the
+    plugin's settings and per-file memory (§5, plugin memory).
+  - **Python and the remote API:** `viewer.histogram(..., fit="gauss",
+    fit_range=(lo, hi), params={"sigma": {"value": 3, "fixed": True},
+    "mu": {"min": 0}}, statistic="poisson")` returns the bins with a
+    `HistogramFit` (values, errors, covariance, statistic, ndf,
+    converged, the fitted curve); `fit_models()` lists the models and
+    their parameters. Through `call_plugin` as the histogram is now.
+  - **Order of work:** 1. Ceres in the build (Linux, Containerfile, CI,
+    Conan) and the core fitter, tested on synthetic Gaussian and Poisson
+    histograms with known answers, fixed parameters and bounds; 2. the
+    dialog with range picking and the parameter table, the panel's curve
+    and summary; 3. the other models; 4. Python and the remote API;
+    5. later, typed-in functions.
 - **Planned: Image Math** (not started). Quick arithmetic on images already
   open, without Python: the user types a numpy-like expression over
   operands (other targets or layers) and gets a new target, e.g. `A**2`,
@@ -2200,6 +2276,8 @@ v.on("regions_changed", callback)     # events, on a background thread
   on Linux (`tomlplusplus-devel` on openSUSE), Conan's `tomlplusplus` on
   Windows. No `FetchContent` fallback: Windows dependencies come from
   Conan wherever ConanCenter has them.
+- **Ceres Solver** (histogram fitting, §7; planned): the distro package
+  on Linux (with Eigen), Conan's `ceres-solver` on Windows.
 - **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
   found through pkg-config). ConanCenter has no wcslib recipe, so on
   Windows it has to be vendored: a pinned wcslib release fetched with
@@ -2639,12 +2717,9 @@ layout descriptions and instrument plugins (milestone 6).
     *Reset Panel Layout* folds every area with open docks, and marks empty
     ones to fold once the program first opens a dock there (a View-menu
     toggle clears the mark, so a panel asked for opens unfolded).
-  - **Fitting in the Histogram plugin:** a Gaussian (and others: two
-    Gaussians, Poisson, a Gaussian on a sloped background) fitted to the
-    bins, drawn over them, with the fit's centre, σ, amplitude and their
-    errors in the panel and from Python (`histogram(fit="gauss")`); read
-    noise is then σ of a bias frame's (or a bias difference's /√2) fit.
-    Fit range from the display levels or a range dragged on the plot.
+  - **Fitting in the Histogram plugin:** designed (§7, "Planned:
+    Histogram fitting"): Ceres Solver, a model registry in the core, a
+    Fit dialog opened from the panel, Python.
   - **ROI statistics:** done. `fv::RoiStats` gains `madStd` (mad ×
     1.4826, shown as σ MAD in the panel instead of the MAD), `skewness`
     and `kurtosis` (population, excess; NaN for constant data). The
