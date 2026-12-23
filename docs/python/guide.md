@@ -119,6 +119,16 @@ for frame in camera:                       # live data: newer frames replace
   `v.plugins()` lists the plugins and the methods
   `call_plugin()` reaches; `cutline.get` returns the drawn lines and their
   profiles (`<name>.distance`, `.value`, `.x`, `.y`).
+- `export_image(path=None, **options)` draws the image as the viewer shows
+  it, again at any size, as File ▸ Export Image… does: `area` ("view" or
+  "image"), `zoom` (file pixels per image pixel) or `width` / `height`,
+  `overlays`, `scale_overlays`, `colorbar`, `format` ("png", "jpg",
+  "tiff", "webp", "pdf"; by default from the path's suffix) and `timeout`
+  (seconds to wait for tiles, 60). With a path the file is written on
+  this machine, also over SSH; without one it returns the file's bytes if
+  a format is given, else a (height, width, 4) uint8 RGBA array, e.g.
+  `plt.imshow(v.export_image())` or
+  `v.export_image("ccd.pdf", area="image", colorbar=True)`.
 - `fft(**settings)` returns the FFT panel's transform as a `Spectrum`:
   complex `values` (unnormalised, zero frequency at index `n // 2`), with
   `fx`/`fy` (2-D, cycles per image pixel) or `frequency` (1-D, cycles per

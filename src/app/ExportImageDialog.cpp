@@ -6,12 +6,16 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QEventLoop>
-#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QBuffer>
+#include <QElapsedTimer>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QImageWriter>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPageSize>
@@ -20,6 +24,8 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTimer>
@@ -27,6 +33,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <utility>
 
@@ -34,18 +41,18 @@ namespace fv::app {
 
 namespace {
 
-constexpr int kMaxSide = 16384;                  // pixels per side
-constexpr double kMaxPixels = 200.0 * 1024 * 1024;   // ~800 MB as 32-bit pixels
+constexpr int kMaxSide = kExportMaxSide;
+constexpr double kMaxPixels = kExportMaxPixels;
 constexpr double kPdfDpi = 300.0;                // PDF: an output pixel is 1/300 inch
 
-/// Renders with a progress dialog while tiles are fetched or computed.
-bool renderWithProgress(ui::CanvasView& canvas, QPainter& painter, const QRectF& target,
-            const ui::CanvasView::ExportOptions& options, QWidget* parent) {
+/// Runs `render` with a progress dialog while tiles are fetched or computed.
+template <class Render>
+auto withProgress(QWidget* parent, Render render) {
     QProgressDialog progress(QObject::tr("Rendering the image…"), QObject::tr("Cancel"), 0, 1, parent);
     progress.setWindowModality(Qt::WindowModal);
     progress.setMinimumDuration(400);
     progress.setValue(0);
-    return canvas.renderExport(painter, target, options, [&](int done, int total) {
+    return render([&](int done, int total) {
         progress.setMaximum(total);
         progress.setValue(done);
         // Let tiles arrive: a short pause in an event loop, not a busy wait.
@@ -54,6 +61,13 @@ bool renderWithProgress(ui::CanvasView& canvas, QPainter& painter, const QRectF&
         loop.exec();
         return !progress.wasCanceled();
     });
+}
+
+QString normalFormat(const QString& format) {
+    const QString f = format.toLower();
+    if (f == QLatin1String("jpeg")) return QStringLiteral("jpg");
+    if (f == QLatin1String("tif")) return QStringLiteral("tiff");
+    return f;
 }
 
 /// "PNG (*.png);;…" for the formats this Qt can write, PDF last.
@@ -68,8 +82,195 @@ QStringList filters() {
 
 } // namespace
 
-ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, QString directory, QWidget* parent)
-    : QDialog(parent), canvas_(canvas), directory_(std::move(directory)) {
+QStringList exportFormats() {
+    const QList<QByteArray> formats = QImageWriter::supportedImageFormats();
+    QStringList list{QStringLiteral("png"), QStringLiteral("jpg")};
+    if (formats.contains("tiff")) list << QStringLiteral("tiff");
+    if (formats.contains("webp")) list << QStringLiteral("webp");
+    list << QStringLiteral("pdf");
+    return list;
+}
+
+QSize exportOutputSize(const ui::CanvasView& canvas, const ui::CanvasView::ExportOptions& options, QSize imageSize) {
+    const int bar = static_cast<int>(canvas.colorBarWidth(options, imageSize.height()));
+    return {imageSize.width() + bar, imageSize.height()};
+}
+
+std::optional<QImage> renderExportImage(ui::CanvasView& canvas, const ui::CanvasView::ExportOptions& options,
+                                        QSize imageSize, const ExportWait& wait, QString& error) {
+    error.clear();
+    const QSize size = exportOutputSize(canvas, options, imageSize);
+    QImage image(size, QImage::Format_ARGB32_Premultiplied);
+    if (image.isNull()) {
+        error = QObject::tr("not enough memory for a %1 × %2 image").arg(size.width()).arg(size.height());
+        return std::nullopt;
+    }
+    QPainter painter(&image);
+    const bool done = canvas.renderExport(painter, QRectF(QPointF(0, 0), QSizeF(size)), options, wait);
+    painter.end();
+    if (!done) return std::nullopt;
+    return image;
+}
+
+bool writeExport(QIODevice& device, const QString& format, ui::CanvasView& canvas,
+                 const ui::CanvasView::ExportOptions& options, QSize imageSize, const ExportWait& wait,
+                 QString& error, const QString& title) {
+    error.clear();
+    const QString f = normalFormat(format);
+    if (!exportFormats().contains(f)) {
+        error = QObject::tr("cannot write '%1' images (%2)").arg(format, exportFormats().join(QStringLiteral(", ")));
+        return false;
+    }
+    if (f == QLatin1String("pdf")) {
+        const QSize size = exportOutputSize(canvas, options, imageSize);
+        QPdfWriter pdf(&device);
+        pdf.setCreator(QStringLiteral("FVoyager"));
+        if (!title.isEmpty()) pdf.setTitle(title);
+        pdf.setResolution(static_cast<int>(kPdfDpi));
+        pdf.setPageMargins(QMarginsF(0, 0, 0, 0));
+        pdf.setPageSize(QPageSize(QSizeF(size.width() * 72.0 / kPdfDpi, size.height() * 72.0 / kPdfDpi),
+                                  QPageSize::Point, QString(), QPageSize::ExactMatch));
+        QPainter painter;
+        if (!painter.begin(&pdf)) {
+            error = QObject::tr("cannot write the PDF");
+            return false;
+        }
+        const bool done = canvas.renderExport(painter, QRectF(QPointF(0, 0), QSizeF(size)), options, wait);
+        painter.end();
+        return done;
+    }
+    std::optional<QImage> image = renderExportImage(canvas, options, imageSize, wait, error);
+    if (!image) return false;
+    if (f == QLatin1String("jpg")) *image = image->convertToFormat(QImage::Format_RGB32);
+    QImageWriter writer(&device, f.toLatin1());
+    if (f == QLatin1String("jpg") || f == QLatin1String("webp")) writer.setQuality(95);
+    if (!writer.write(*image)) {
+        error = writer.errorString();
+        return false;
+    }
+    return true;
+}
+
+remote::PluginResult remoteExport(ui::CanvasView& canvas, const DisplaySettings& display,
+                                  const QJsonObject& params, bool& busy) {
+    using remote::RemoteError;
+    const auto bad = [](const std::string& message) {
+        return RemoteError(RemoteError::Code::BadRequest, "export: " + message);
+    };
+    static const QStringList known{"area",           "zoom",     "width",  "height", "overlays",
+                                   "scale_overlays", "colorbar", "format", "timeout"};
+    for (auto it = params.begin(); it != params.end(); ++it)
+        if (!known.contains(it.key()))
+            throw bad("unknown parameter '" + it.key().toStdString() + "' (" + known.join(", ").toStdString() + ")");
+    const auto flag = [&](const char* key, bool fallback) {
+        const QJsonValue v = params.value(QLatin1String(key));
+        if (v.isUndefined() || v.isNull()) return fallback;
+        if (!v.isBool()) throw bad(std::string("'") + key + "' must be true or false");
+        return v.toBool();
+    };
+    const auto positive = [&](const char* key) -> std::optional<double> {
+        const QJsonValue v = params.value(QLatin1String(key));
+        if (v.isUndefined() || v.isNull()) return std::nullopt;
+        if (!v.isDouble() || !std::isfinite(v.toDouble()) || v.toDouble() <= 0.0)
+            throw bad(std::string("'") + key + "' must be a positive number");
+        return v.toDouble();
+    };
+
+    const QString areaName = params.value(QLatin1String("area")).toString(QStringLiteral("view"));
+    if (areaName != QLatin1String("view") && areaName != QLatin1String("image"))
+        throw bad("'area' must be \"view\" or \"image\"");
+    if (canvas.layersBounds().isEmpty()) throw RemoteError(RemoteError::Code::NotFound, "export: no image is shown");
+    ui::CanvasView::ExportOptions options;
+    options.area = areaName == QLatin1String("image") ? canvas.layersBounds() : canvas.viewRect();
+    const QRectF a = options.area;
+    if (!(a.width() > 0.0 && a.height() > 0.0)) throw RemoteError(RemoteError::Code::NotFound, "export: no image is shown");
+    options.overlays = flag("overlays", true);
+    options.scaleOverlays = flag("scale_overlays", true);
+    if (flag("colorbar", false)) options.colorBar = display;
+
+    const std::optional<double> zoomParam = positive("zoom"), width = positive("width"), height = positive("height");
+    if (int(zoomParam.has_value()) + int(width.has_value()) + int(height.has_value()) > 1)
+        throw bad("give at most one of 'zoom', 'width' and 'height'");
+    double zoom = areaName == QLatin1String("view") ? canvas.canvas()->width() / a.width() : 1.0;
+    if (zoomParam) zoom = *zoomParam;
+    if (width) zoom = *width / a.width();
+    if (height) zoom = *height / a.height();
+    const QSize imageSize(std::max(1, static_cast<int>(std::lround(a.width() * zoom))),
+                          std::max(1, static_cast<int>(std::lround(a.height() * zoom))));
+    const QSize outputSize = exportOutputSize(canvas, options, imageSize);
+    if (outputSize.width() > kMaxSide || outputSize.height() > kMaxSide ||
+        double(outputSize.width()) * outputSize.height() > kMaxPixels)
+        throw bad("too large: " + std::to_string(outputSize.width()) + " x " + std::to_string(outputSize.height()) +
+                  " pixels, at most " + std::to_string(kMaxSide) + " per side and " +
+                  std::to_string(static_cast<int>(kMaxPixels / (1024 * 1024))) + " megapixels");
+
+    const QJsonValue formatValue = params.value(QLatin1String("format"));
+    if (!formatValue.isUndefined() && !formatValue.isNull() && !formatValue.isString())
+        throw bad("'format' must be a string");
+    const QString format = normalFormat(formatValue.toString(QStringLiteral("png")));
+    if (format != QLatin1String("rgba") && !exportFormats().contains(format))
+        throw bad("unknown format '" + format.toStdString() + "' (rgba, " +
+                  exportFormats().join(QStringLiteral(", ")).toStdString() + ")");
+    const double timeout = positive("timeout").value_or(60.0);
+
+    if (busy) throw RemoteError(RemoteError::Code::Unsupported, "export: another export is being drawn");
+    busy = true;
+    const auto release = qScopeGuard([&busy] { busy = false; });
+    QElapsedTimer clock;
+    clock.start();
+    bool timedOut = false;
+    const ExportWait wait = [&](int, int) {
+        if (clock.elapsed() > timeout * 1000.0) {
+            timedOut = true;
+            return false;
+        }
+        QEventLoop loop;   // let tiles arrive
+        QTimer::singleShot(25, &loop, &QEventLoop::quit);
+        loop.exec();
+        return true;
+    };
+
+    QByteArray bytes;
+    QString error;
+    bool done = false;
+    if (format == QLatin1String("rgba")) {
+        if (std::optional<QImage> image = renderExportImage(canvas, options, imageSize, wait, error)) {
+            const QImage rgba = image->convertToFormat(QImage::Format_RGBA8888);
+            const qsizetype row = qsizetype(rgba.width()) * 4;
+            bytes.resize(row * rgba.height());
+            for (int y = 0; y < rgba.height(); ++y)
+                std::memcpy(bytes.data() + row * y, rgba.constScanLine(y), static_cast<std::size_t>(row));
+            done = true;
+        }
+    } else {
+        QBuffer buffer(&bytes);
+        buffer.open(QIODevice::WriteOnly);
+        done = writeExport(buffer, format, canvas, options, imageSize, wait, error);
+    }
+    if (timedOut)
+        throw RemoteError(RemoteError::Code::Internal,
+                          "export: the tiles were not ready within " + std::to_string(int(std::lround(timeout))) +
+                              " s (pass a longer timeout)");
+    if (!done || bytes.isEmpty())
+        throw RemoteError(RemoteError::Code::Internal,
+                          "export: " + (error.isEmpty() ? std::string("cancelled") : error.toStdString()));
+
+    dip::Image data({static_cast<dip::uint>(bytes.size())}, 1, dip::DT_UINT8);
+    std::memcpy(data.Origin(), bytes.constData(), static_cast<std::size_t>(bytes.size()));
+    const QJsonObject reply{{"width", outputSize.width()},
+                            {"height", outputSize.height()},
+                            {"format", format},
+                            {"zoom", zoom},
+                            {"area", QJsonArray{a.left(), a.top(), a.width(), a.height()}}};
+    remote::PluginResult result;
+    result.json = QJsonDocument(reply).toJson(QJsonDocument::Compact).toStdString();
+    result.arrays.push_back({"data", data, {}, {}, {}});
+    return result;
+}
+
+ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, std::optional<DisplaySettings> display,
+                                     QString directory, QWidget* parent)
+    : QDialog(parent), canvas_(canvas), display_(std::move(display)), directory_(std::move(directory)) {
     setWindowTitle(tr("Export Image"));
 
     area_ = new QComboBox;
@@ -94,6 +295,9 @@ ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, QString directory, 
     scaleOverlays_ = new QCheckBox(tr("Scale overlays with the image"));
     scaleOverlays_->setToolTip(tr("Lines, handles and labels grow with the export as on a magnified screen;\n"
                                   "unticked they keep their screen sizes (thin lines on a large export)"));
+    colorBar_ = new QCheckBox(tr("Colour bar"));
+    colorBar_->setToolTip(tr("The colour map beside the image, with ticks in data values at the levels and stretch shown"));
+    colorBar_->setEnabled(display_.has_value());
     info_ = new QLabel;
     info_->setWordWrap(true);
 
@@ -108,6 +312,7 @@ ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, QString directory, 
     form->addRow(tr("Size"), sizeRow);
     form->addRow(QString(), overlays_);
     form->addRow(QString(), scaleOverlays_);
+    form->addRow(QString(), colorBar_);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     exportButton_ = buttons->addButton(tr("Export…"), QDialogButtonBox::AcceptRole);
     auto* layout = new QVBoxLayout(this);
@@ -121,6 +326,7 @@ ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, QString directory, 
     overlays_->setChecked(settings.value("export/overlays", true).toBool());
     scaleOverlays_->setChecked(settings.value("export/scaleOverlays", true).toBool());
     scaleOverlays_->setEnabled(overlays_->isChecked());
+    colorBar_->setChecked(display_.has_value() && settings.value("export/colorBar", false).toBool());
     areaChanged();
 
     connect(area_, &QComboBox::currentIndexChanged, this, &ExportImageDialog::areaChanged);
@@ -134,8 +340,19 @@ ExportImageDialog::ExportImageDialog(ui::CanvasView& canvas, QString directory, 
         if (!syncing_ && area().height() > 0.0) setZoom(h / area().height());
     });
     connect(overlays_, &QCheckBox::toggled, scaleOverlays_, &QWidget::setEnabled);
+    connect(scaleOverlays_, &QCheckBox::toggled, this, &ExportImageDialog::updateSize);
+    connect(colorBar_, &QCheckBox::toggled, this, &ExportImageDialog::updateSize);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(exportButton_, &QPushButton::clicked, this, &ExportImageDialog::exportImage);
+}
+
+ui::CanvasView::ExportOptions ExportImageDialog::options() const {
+    ui::CanvasView::ExportOptions options;
+    options.area = area();
+    options.overlays = overlays_->isChecked();
+    options.scaleOverlays = scaleOverlays_->isChecked();
+    if (colorBar_->isChecked()) options.colorBar = display_;
+    return options;
 }
 
 QRectF ExportImageDialog::area() const {
@@ -171,7 +388,8 @@ void ExportImageDialog::updateSize() {
         exportButton_->setEnabled(false);
         return;
     }
-    const double w = a.width() * zoom_->value(), h = a.height() * zoom_->value();
+    const double w = a.width() * zoom_->value() + canvas_.colorBarWidth(options(), height_->value());
+    const double h = a.height() * zoom_->value();
     if (w > kMaxSide || h > kMaxSide || w * h > kMaxPixels) {
         info_->setText(tr("<span style='color:#e05050'>Too large: at most %L1 pixels per side and %L2 megapixels.</span>")
                            .arg(kMaxSide)
@@ -184,9 +402,9 @@ void ExportImageDialog::updateSize() {
                        .arg(a.height(), 0, 'g', 6)
                        .arg(a.left() + 0.5, 0, 'g', 6)
                        .arg(a.top() + 0.5, 0, 'g', 6)
-                       .arg(width_->value())
+                       .arg(static_cast<int>(std::lround(w)))
                        .arg(height_->value())
-                       .arg(static_cast<int>(std::ceil(double(width_->value()) * height_->value() * 4 / (1024 * 1024)))));
+                       .arg(static_cast<int>(std::ceil(w * height_->value() * 4 / (1024 * 1024)))));
     exportButton_->setEnabled(true);
 }
 
@@ -207,53 +425,29 @@ void ExportImageDialog::exportImage() {
     settings.setValue("export/area", area_->currentData().toString());
     settings.setValue("export/overlays", overlays_->isChecked());
     settings.setValue("export/scaleOverlays", scaleOverlays_->isChecked());
+    if (display_) settings.setValue("export/colorBar", colorBar_->isChecked());
 
-    ui::CanvasView::ExportOptions options;
-    options.area = area();
-    options.overlays = overlays_->isChecked();
-    options.scaleOverlays = scaleOverlays_->isChecked();
-    const int w = width_->value(), h = height_->value();
-    const QRectF target(0.0, 0.0, w, h);
-
-    QString error;
-    if (suffix == QLatin1String("pdf")) {
-        QPdfWriter pdf(path);
-        pdf.setCreator(QStringLiteral("FVoyager"));
-        pdf.setTitle(QFileInfo(path).completeBaseName());
-        pdf.setResolution(static_cast<int>(kPdfDpi));
-        pdf.setPageMargins(QMarginsF(0, 0, 0, 0));
-        pdf.setPageSize(QPageSize(QSizeF(w * 72.0 / kPdfDpi, h * 72.0 / kPdfDpi), QPageSize::Point,
-                                  QString(), QPageSize::ExactMatch));
-        QPainter painter;
-        if (!painter.begin(&pdf)) {
-            error = tr("cannot write the PDF");
-        } else {
-            const bool done = renderWithProgress(canvas_, painter, target, options, this);
-            painter.end();
-            if (!done) {
-                QFile::remove(path);
-                return;
-            }
-        }
-    } else {
-        QImage image(w, h, QImage::Format_ARGB32_Premultiplied);
-        if (image.isNull()) {
-            QMessageBox::warning(this, tr("Export Image"), tr("Not enough memory for a %1 × %2 image.").arg(w).arg(h));
-            return;
-        }
-        QPainter painter(&image);
-        const bool done = renderWithProgress(canvas_, painter, target, options, this);
-        painter.end();
-        if (!done) return;
-        if (suffix == QLatin1String("jpg") || suffix == QLatin1String("jpeg"))
-            image = image.convertToFormat(QImage::Format_RGB32);
-        QImageWriter writer(path);
-        if (suffix == QLatin1String("jpg") || suffix == QLatin1String("jpeg") || suffix == QLatin1String("webp"))
-            writer.setQuality(95);
-        if (!writer.write(image)) error = writer.errorString();
+    // Written beside the file and moved over it on commit(): a cancelled or
+    // failed export leaves a file of the same name as it was.
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        QMessageBox::warning(this, tr("Export Image"), tr("Cannot write %1: %2").arg(path, file.errorString()));
+        return;
     }
-    if (!error.isEmpty()) {
-        QMessageBox::warning(this, tr("Export Image"), tr("Cannot write %1: %2").arg(path, error));
+    const ui::CanvasView::ExportOptions opts = options();
+    const QSize size(width_->value(), height_->value());
+    const QString title = QFileInfo(path).completeBaseName();
+    QString error;
+    const bool done = withProgress(this, [&](const ExportWait& wait) {
+        return writeExport(file, suffix, canvas_, opts, size, wait, error, title);
+    });
+    if (!done) {
+        file.cancelWriting();
+        if (!error.isEmpty()) QMessageBox::warning(this, tr("Export Image"), tr("Cannot write %1: %2").arg(path, error));
+        return;
+    }
+    if (!file.commit()) {
+        QMessageBox::warning(this, tr("Export Image"), tr("Cannot write %1: %2").arg(path, file.errorString()));
         return;
     }
     accept();
@@ -262,13 +456,11 @@ void ExportImageDialog::exportImage() {
 std::optional<QImage> ExportImageDialog::renderVisible(ui::CanvasView& canvas, QWidget* parent) {
     const QSize size = canvas.canvas()->size();
     if (canvas.layersBounds().isEmpty() || size.isEmpty()) return std::nullopt;
-    QImage image(size, QImage::Format_ARGB32_Premultiplied);
-    QPainter painter(&image);
-    ui::CanvasView::ExportOptions options;   // the view, overlays as shown
-    const bool done = renderWithProgress(canvas, painter, QRectF(QPointF(0, 0), QSizeF(size)), options, parent);
-    painter.end();
-    if (!done) return std::nullopt;
-    return image;
+    const ui::CanvasView::ExportOptions options;   // the view, overlays as shown
+    QString error;
+    return withProgress(parent, [&](const ExportWait& wait) {
+        return renderExportImage(canvas, options, size, wait, error);
+    });
 }
 
 } // namespace fv::app

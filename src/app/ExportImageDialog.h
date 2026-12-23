@@ -4,30 +4,74 @@
 // (CanvasView::renderExport) and saved as PNG, JPEG, TIFF, WebP or PDF, or
 // put on the clipboard.
 
+#include "fv/core/remote/RemoteApi.h"
 #include "fv/ui/CanvasView.h"
 
 #include <QDialog>
 #include <QImage>
 #include <QRectF>
+#include <QSize>
 #include <QString>
 
+#include <functional>
 #include <optional>
 
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QIODevice;
+class QJsonObject;
 class QLabel;
 class QPushButton;
 class QSpinBox;
 
 namespace fv::app {
 
+/// Waits for tiles during an export, as CanvasView::renderExport's `wait`.
+using ExportWait = std::function<bool(int done, int total)>;
+
+/// Largest export: pixels per side, and pixels in all.
+inline constexpr int kExportMaxSide = 16384;
+inline constexpr double kExportMaxPixels = 200.0 * 1024 * 1024;   // ~800 MB as 32-bit pixels
+
+/// The file's size for an image `imageSize`: wider by the colour bar, if any.
+QSize exportOutputSize(const ui::CanvasView& canvas, const ui::CanvasView::ExportOptions& options, QSize imageSize);
+
+/// Renders the export with the image `imageSize` (the colour bar added on
+/// the right), as ARGB32 premultiplied pixels; nothing if cancelled or out
+/// of memory (`error` says which).
+std::optional<QImage> renderExportImage(ui::CanvasView& canvas, const ui::CanvasView::ExportOptions& options,
+                                        QSize imageSize, const ExportWait& wait, QString& error);
+
+/// Renders and writes the export to `device` as `format`: png, jpg/jpeg,
+/// tiff/tif, webp (if this Qt writes it) or pdf (the image as pixels at
+/// 300 dpi, overlays as vectors, `title` its document title if given).
+/// Returns false if cancelled or failed, `error` empty if cancelled.
+bool writeExport(QIODevice& device, const QString& format, ui::CanvasView& canvas,
+                 const ui::CanvasView::ExportOptions& options, QSize imageSize, const ExportWait& wait,
+                 QString& error, const QString& title = QString());
+
+/// The formats writeExport() takes, in this build.
+QStringList exportFormats();
+
+/// Python's viewer.export_image(): the remote method canvas.export. Params:
+/// area ("view" or "image"), zoom or width or height, overlays,
+/// scale_overlays, colorbar, format (an exportFormats() name, or "rgba" for
+/// raw pixels) and timeout (seconds to wait for tiles). Replies with the
+/// width, height and format, and the bytes as the uint8 array "data": the
+/// encoded file, or RGBA rows from the top. `display`: the colour bar's
+/// settings. `busy` is set while one is drawn: a second one is refused.
+remote::PluginResult remoteExport(ui::CanvasView& canvas, const DisplaySettings& display,
+                                  const QJsonObject& params, bool& busy);
+
 class ExportImageDialog : public QDialog {
     Q_OBJECT
 
 public:
-    /// `directory`: where the save dialog starts.
-    ExportImageDialog(ui::CanvasView& canvas, QString directory, QWidget* parent = nullptr);
+    /// `directory`: where the save dialog starts. `display`: the image's
+    /// levels, stretch and colour map, for a colour bar (none: not offered).
+    ExportImageDialog(ui::CanvasView& canvas, std::optional<DisplaySettings> display, QString directory,
+                      QWidget* parent = nullptr);
 
     /// The folder of the last file written (for the caller to remember).
     const QString& directory() const { return directory_; }
@@ -43,7 +87,10 @@ private:
     void updateSize();
     void exportImage();
 
+    ui::CanvasView::ExportOptions options() const;
+
     ui::CanvasView& canvas_;
+    std::optional<DisplaySettings> display_;
     QString directory_;
     bool syncing_ = false;
 
@@ -53,6 +100,7 @@ private:
     QSpinBox* height_ = nullptr;
     QCheckBox* overlays_ = nullptr;
     QCheckBox* scaleOverlays_ = nullptr;
+    QCheckBox* colorBar_ = nullptr;
     QLabel* info_ = nullptr;
     QPushButton* exportButton_ = nullptr;
 };

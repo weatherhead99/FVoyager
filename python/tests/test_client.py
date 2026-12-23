@@ -467,6 +467,20 @@ def test_fit_models(viewer):
     assert (sigma.label, sigma.unit, sigma.lower, sigma.upper) == ("σ", "data", 0.0, None)
 
 
+def test_export_image(viewer, tmp_path):
+    rgba = viewer.export_image(zoom=2, colorbar=True)
+    assert rgba.shape == (1, 2, 4) and rgba.dtype == np.uint8
+    np.testing.assert_array_equal(rgba[0, 0], [255, 0, 0, 255])
+    assert viewer.export_image(format="png") == b"\x89PNG"
+    path = tmp_path / "view.png"
+    assert viewer.export_image(path, area="image") is None
+    assert path.read_bytes() == b"\x89PNG"
+    with pytest.raises(ValueError):
+        viewer.export_image(tmp_path / "view.xyz")
+    with pytest.raises(ValueError):
+        viewer.export_image(path, format="rgba")
+
+
 def test_fft(viewer):
     s = viewer.fft(source="histogram")
     assert isinstance(s, fv.Spectrum)

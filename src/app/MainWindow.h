@@ -414,6 +414,7 @@ private:
     QSet<QString> staleMirrors_;          // updated on their servers, refetch pending
     QString viewerName_;          // requested with --name
     bool remoteDisabled_ = false;   // --no-remote
+    bool remoteExporting_ = false;  // viewer.export_image() is drawing
     bool remoteConfigured_ = false; // startRemote() was called
 
     std::unique_ptr<io::ImageFile> file_;   // kept open, also behind remote targets

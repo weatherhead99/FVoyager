@@ -77,7 +77,15 @@ public:
         /// Overlays drawn as on screen, magnified with the image (line widths,
         /// handles and labels scale); off: at their screen sizes.
         bool scaleOverlays = true;
+        /// A colour bar for these settings, to the right of the image: its
+        /// ticks in data values, placed with the stretch. Sized like the
+        /// overlays: grown with the export when scaleOverlays.
+        std::optional<DisplaySettings> colorBar;
     };
+    /// How wide the colour bar renderExport puts to the right of an image
+    /// `height` device pixels tall is (0 without one): a target that wide
+    /// more than the image leaves the image its own size.
+    double colorBarWidth(const ExportOptions& options, double height) const;
     /// Draws the layers of `options.area` over `target` (device pixels of
     /// `painter`), re-rendered at that size rather than copied from the
     /// screen: in pieces, each drawn once every tile it needs at the right
@@ -85,7 +93,9 @@ public:
     /// is called (pieces done so far, of total) and should process events
     /// for a moment; it returns false to cancel. The image layers are drawn
     /// as pixels (also on a vector device such as PDF), overlays with the
-    /// painter. Returns false if cancelled.
+    /// painter. With options.colorBar the image takes `target` less
+    /// colorBarWidth() on the right, and the bar that strip. Returns false
+    /// if cancelled.
     bool renderExport(QPainter& painter, const QRectF& target, const ExportOptions& options,
                       const std::function<bool(int done, int total)>& wait) const;
 

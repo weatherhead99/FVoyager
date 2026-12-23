@@ -1110,7 +1110,9 @@ class Viewer:
 
     # --- transport ------------------------------------------------------------
 
-    def _call(self, request: "pb.Request", buffers: Sequence[Any] = ()) -> Tuple["pb.Reply", List[zmq.Frame]]:
+    def _call(
+        self, request: "pb.Request", buffers: Sequence[Any] = (), timeout: Optional[float] = None
+    ) -> Tuple["pb.Reply", List[zmq.Frame]]:
         if self._closed:
             raise RuntimeError("viewer connection is closed")
         with self._lock:
@@ -1119,11 +1121,12 @@ class Viewer:
             self._dealer.send_multipart([request.SerializeToString(), *buffers], copy=False)
             poller = zmq.Poller()
             poller.register(self._dealer, zmq.POLLIN)
-            deadline = time.monotonic() + self.timeout
+            wait = self.timeout if timeout is None else timeout
+            deadline = time.monotonic() + wait
             while True:
                 left = deadline - time.monotonic()
                 if left <= 0 or not poller.poll(int(left * 1000)):
-                    raise TimeoutError(f"no reply from viewer {self.info.name!r} within {self.timeout} s")
+                    raise TimeoutError(f"no reply from viewer {self.info.name!r} within {wait} s")
                 frames = self._dealer.recv_multipart(copy=False)
                 reply = pb.Reply()
                 reply.ParseFromString(frames[0].bytes)
@@ -1275,11 +1278,16 @@ class Viewer:
         """Calls a method a viewer plugin offers (see plugins()). Parameters
         go as JSON; returns the reply's JSON object and its named arrays
         (empty arrays may be left out)."""
+        return self._call_plugin(plugin, method, params)
+
+    def _call_plugin(
+        self, plugin: str, method: str, params: Mapping[str, Any], timeout: Optional[float] = None
+    ) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
         request = pb.Request()
         request.call_plugin.plugin = plugin
         request.call_plugin.method = method
-        request.call_plugin.params_json = json.dumps(params)
-        reply, frames = self._call(request)
+        request.call_plugin.params_json = json.dumps(dict(params))
+        reply, frames = self._call(request, timeout=timeout)
         headers = reply.plugin.arrays
         if len(frames) != len(headers):
             raise FVoyagerError("internal", "reply has a different number of headers and buffers")
@@ -1353,6 +1361,73 @@ class Viewer:
             fit=HistogramFit._from_reply(result["fit"], data) if "fit" in result else None,
             fit_error=result.get("fit_error", ""),
         )
+
+    _EXPORT_SUFFIXES = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg", ".tif": "tiff", ".tiff": "tiff",
+                        ".webp": "webp", ".pdf": "pdf"}
+
+    def export_image(
+        self,
+        path: Union[str, Path, None] = None,
+        *,
+        area: str = "view",
+        zoom: Optional[float] = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+        overlays: bool = True,
+        scale_overlays: bool = True,
+        colorbar: bool = False,
+        format: Optional[str] = None,
+        timeout: float = 60.0,
+    ) -> Union[np.ndarray, bytes, None]:
+        """The image as the viewer shows it, drawn again at any size (as
+        File ▸ Export Image… does).
+
+        area            "view" (what is on screen) or "image" (every
+                        visible layer)
+        zoom            output pixels per image pixel; or give width or
+                        height (of the image, without the colour bar).
+                        By default the view at screen size, or the whole
+                        image at 1:1
+        overlays        regions, ROIs, cut lines and other drawings
+        scale_overlays  overlays grow with the export, as on a magnified
+                        screen; False keeps their screen sizes
+        colorbar        add a colour bar on the right
+        format          "png", "jpg", "tiff", "webp" or "pdf"; by default
+                        from the path's suffix
+        timeout         seconds to wait for tiles (a server's take longer)
+
+        With a path the file is written there (on this machine, also over
+        SSH) and None is returned. Without one: the encoded file's bytes if
+        a format is given, else the pixels as a (height, width, 4) uint8
+        RGBA array.
+        """
+        if path is not None:
+            suffix = Path(path).suffix.lower()
+            if format is None:
+                if suffix not in self._EXPORT_SUFFIXES:
+                    raise ValueError(f"cannot tell the format from {str(path)!r}: pass format=")
+                format = self._EXPORT_SUFFIXES[suffix]
+            if format == "rgba":
+                raise ValueError("format='rgba' gives an array: leave out the path")
+        params: Dict[str, Any] = {
+            "area": area,
+            "overlays": overlays,
+            "scale_overlays": scale_overlays,
+            "colorbar": colorbar,
+            "format": format or "rgba",
+            "timeout": timeout,
+        }
+        for key, value in (("zoom", zoom), ("width", width), ("height", height)):
+            if value is not None:
+                params[key] = value
+        result, data = self._call_plugin("canvas", "export", params, timeout=timeout + max(self.timeout, 10.0))
+        raw = np.ascontiguousarray(data["data"], dtype=np.uint8).reshape(-1)
+        if result["format"] == "rgba":
+            return raw.reshape(int(result["height"]), int(result["width"]), 4)
+        if path is None:
+            return raw.tobytes()
+        Path(path).write_bytes(raw.tobytes())
+        return None
 
     def fit_models(self) -> List[FitModel]:
         """The models histogram(fit=...) can fit, with their parameters."""

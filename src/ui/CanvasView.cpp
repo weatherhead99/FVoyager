@@ -6,6 +6,9 @@
 
 #include "fv/core/Roi.h"
 
+#include <QColor>
+#include <QFont>
+#include <QFontMetricsF>
 #include <QKeyEvent>
 #include <QLocale>
 #include <QMouseEvent>
@@ -14,6 +17,7 @@
 #include <QTimer>
 #include <QWheelEvent>
 #include <QPainter>
+#include <QPen>
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_item.h>
 #include <qwt_plot_panner.h>
@@ -25,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace fv::ui {
@@ -348,10 +353,104 @@ void CanvasView::setPlaceholderText(const QString& text) {
     if (placeholder_->plot()) replot();
 }
 
-bool CanvasView::renderExport(QPainter& painter, const QRectF& target, const ExportOptions& options,
+namespace {
+
+/// The sizes of an export's colour bar at scale `s` (1: as screen text).
+struct ColorBarLayout {
+    QFont font;
+    double margin = 0, bar = 0, tick = 0, gap = 0, labelWidth = 0, textHeight = 0;
+    std::vector<double> values;   ///< ticks, data values
+    QStringList labels;
+
+    double width() const { return margin + bar + tick + gap + labelWidth + margin; }
+};
+
+ColorBarLayout colorBarLayout(const DisplaySettings& display, double s) {
+    ColorBarLayout l;
+    l.font.setPixelSize(std::max(6, static_cast<int>(std::lround(12.0 * s))));
+    l.margin = 10.0 * s;
+    l.bar = 20.0 * s;
+    l.tick = 5.0 * s;
+    l.gap = 4.0 * s;
+    const QFontMetricsF metrics(l.font);
+    l.textHeight = metrics.height();
+    const double lo = std::min(display.levels.low, display.levels.high);
+    const double hi = std::max(display.levels.low, display.levels.high);
+    if (std::isfinite(lo) && std::isfinite(hi)) {
+        if (hi > lo) {
+            QwtLinearScaleEngine engine;
+            const QwtScaleDiv div = engine.divideScale(lo, hi, 6, 0, 0.0);
+            for (double v : div.ticks(QwtScaleDiv::MajorTick))
+                if (v >= lo - 1e-9 * (hi - lo) && v <= hi + 1e-9 * (hi - lo)) l.values.push_back(v);
+        } else {
+            l.values.push_back(lo);
+        }
+    }
+    for (double v : l.values) {
+        if (std::abs(v) < 1e-12 * std::max(std::abs(lo), std::abs(hi))) v = 0.0;   // not 1e-17
+        const QString label = QString::number(v, 'g', 6);
+        l.labels << label;
+        l.labelWidth = std::max(l.labelWidth, metrics.horizontalAdvance(label));
+    }
+    return l;
+}
+
+/// The bar's scale: as the overlays', from the export's height against the screen's.
+double colorBarScale(const CanvasView::ExportOptions& options, double height, double screenHeight) {
+    if (!options.scaleOverlays || screenHeight <= 0.0) return 1.0;
+    return std::clamp(height / screenHeight, 0.5, 32.0);
+}
+
+void drawColorBar(QPainter& painter, const QRectF& strip, const DisplaySettings& display, double s,
+                  const QColor& background) {
+    const ColorBarLayout l = colorBarLayout(display, s);
+    painter.save();
+    painter.fillRect(strip, background);
+    const QColor ink = background.lightnessF() < 0.5 ? QColor(Qt::white) : QColor(Qt::black);
+    const double inset = l.margin + l.textHeight / 2.0;
+    const QRectF bar(strip.left() + l.margin, strip.top() + inset, l.bar, strip.height() - 2.0 * inset);
+    if (bar.height() >= 2.0) {
+        // The colour map from bottom (0) to top (1): the stretch is in the tick positions.
+        const int rows = std::clamp(static_cast<int>(bar.height()), 2, 1024);
+        QImage ramp(1, rows, QImage::Format_ARGB32);
+        for (int y = 0; y < rows; ++y) {
+            const Rgba c = display.colorMap.colorAt(1.0 - double(y) / (rows - 1));
+            ramp.setPixel(0, y, qRgba(c.r, c.g, c.b, c.a));
+        }
+        painter.drawImage(bar, ramp);
+        painter.setPen(QPen(ink, std::max(1.0, s)));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(bar);
+        painter.setFont(l.font);
+        const double span = display.levels.high - display.levels.low;
+        double lastY = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < l.values.size(); ++i) {
+            const double t = span != 0.0 ? applyStretch(display.stretch, (l.values[i] - display.levels.low) / span) : 0.5;
+            const double y = bar.bottom() - t * bar.height();
+            if (std::abs(y - lastY) < l.textHeight) continue;   // crowded (e.g. log): skip
+            lastY = y;
+            painter.drawLine(QPointF(bar.right(), y), QPointF(bar.right() + l.tick, y));
+            painter.drawText(QRectF(bar.right() + l.tick + l.gap, y - l.textHeight / 2.0, l.labelWidth + 2.0, l.textHeight),
+                             Qt::AlignLeft | Qt::AlignVCenter, l.labels[static_cast<int>(i)]);
+        }
+    }
+    painter.restore();
+}
+
+} // namespace
+
+double CanvasView::colorBarWidth(const ExportOptions& options, double height) const {
+    if (!options.colorBar) return 0.0;
+    const double s = colorBarScale(options, height, static_cast<double>(canvas()->height()));
+    return std::ceil(colorBarLayout(*options.colorBar, s).width());
+}
+
+bool CanvasView::renderExport(QPainter& painter, const QRectF& output, const ExportOptions& options,
                               const std::function<bool(int, int)>& wait) const {
     const QRectF area = options.area.isValid() ? options.area : viewRect();
-    if (!area.isValid() || target.width() < 1.0 || target.height() < 1.0) return true;
+    if (!area.isValid() || output.width() < 1.0 || output.height() < 1.0) return true;
+    const double barWidth = std::min(colorBarWidth(options, output.height()), output.width() - 1.0);
+    const QRectF target = output.adjusted(0.0, 0.0, -barWidth, 0.0);
 
     // Frame -> target maps (y up in the frame, down on the device).
     QwtScaleMap xMap, yMap;
@@ -429,6 +528,12 @@ bool CanvasView::renderExport(QPainter& painter, const QRectF& target, const Exp
         }
     }
     painter.restore();
+    if (!cancelled && options.colorBar && barWidth > 0.0) {
+        const QRectF strip(target.right(), output.top(), barWidth, output.height());
+        drawColorBar(painter, strip, *options.colorBar,
+                     colorBarScale(options, output.height(), static_cast<double>(canvas()->height())),
+                     canvasBackground().color());
+    }
     return !cancelled;
 }
 

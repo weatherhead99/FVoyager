@@ -2859,8 +2859,27 @@ layout descriptions and instrument plugins (milestone 6).
       through `QPdfWriter` at 300 dpi with the image as pixels and
       overlays as vectors. A progress dialog waits for tiles, with Cancel.
       *Copy Image* renders the visible area at canvas size.
-    - Not yet: SVG (needs Qt Svg), the colour bar, scale bar and axes,
-      Python, plugin plots.
+  - As written (step 2, part 1):
+    - Colour bar: `ExportOptions::colorBar` (the image's
+      `DisplaySettings`) adds a strip on the right, `colorBarWidth()` wide,
+      that `renderExport` draws after the image: the colour map as a ramp,
+      ticks from Qwt's linear scale engine at data values placed through
+      the stretch (crowded ones skipped, as with a log stretch), text in
+      black or white by the background. It scales like the overlays, from
+      the export's height against the canvas's. A *Colour bar* box in the
+      dialog (remembered).
+    - Python: the window registers the remote method `canvas.export`
+      (`remoteExport` in `ExportImageDialog.cpp`, beside the shared
+      `renderExportImage` / `writeExport` the dialog also uses), reached
+      through `call_plugin` without a protocol change. It waits for tiles
+      in a nested event loop with a time limit, refuses a second export
+      while one is drawn, and replies with the file's bytes, or raw RGBA
+      rows, as one uint8 array. `Viewer.export_image()` writes the file
+      locally (so it works over SSH) or returns bytes or an array; its
+      request waits for the export's timeout. Other remote requests can
+      run during the wait (the event loop is the GUI's): one that changes
+      the image changes what is drawn from then on.
+    - Not yet: SVG (needs Qt Svg), the scale bar and axes, plugin plots.
   - **Exporting other data in more formats:** today regions and plugin
     data export as CSV or JSON only. Regions and ROIs to ds9 `.reg` (and
     reading them back, already listed as "later" in §5), CRTF, and

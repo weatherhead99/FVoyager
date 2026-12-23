@@ -37,12 +37,18 @@ it, with its levels, colour map and orientation:
   drawings, as shown. *Scale overlays with the image* draws them as on a
   magnified screen, so lines keep their weight on a large export;
   unticked they keep their screen sizes.
+- **Colour bar:** the colour map to the right of the image, with ticks in
+  data values placed by the levels and stretch shown. It grows with the
+  export like the overlays, and widens the file by its own width.
 - **Formats:** by the file's extension: PNG, JPEG, TIFF and WebP (where
   Qt can write them), or PDF, which holds the image as pixels at 300 dpi
   with the overlays as vector lines.
 
 File ▸ *Copy Image* (Ctrl+Shift+C) copies the visible area, as shown, to
 the clipboard.
+
+From Python, `viewer.export_image(...)` does the same (see the Python
+guide).
 
 ## Panels
 

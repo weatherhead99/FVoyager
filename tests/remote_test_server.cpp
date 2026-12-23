@@ -10,6 +10,8 @@
 #include "fv/core/remote/RemoteServer.h"
 #include "fv/core/remote/TargetStore.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <initializer_list>
 #include <exception>
@@ -62,6 +64,19 @@ int main(int argc, char** argv) {
                         R"({"id":"fft","name":"FFT","methods":["get"]}]})",
                         {}};
             if (plugin == "test" && method == "echo") return {params, {vector("ramp", {0, 1, 2})}};
+            // A 2 × 1 RGBA image (red, green), or the bytes of a "file" of the format.
+            if (plugin == "canvas" && method == "export") {
+                const bool rgba = params.find("\"format\": \"rgba\"") != std::string::npos ||
+                                  params.find("\"format\":\"rgba\"") != std::string::npos;
+                const std::vector<std::uint8_t> bytes =
+                    rgba ? std::vector<std::uint8_t>{255, 0, 0, 255, 0, 255, 0, 255}
+                         : std::vector<std::uint8_t>{0x89, 'P', 'N', 'G'};
+                dip::Image image({bytes.size()}, 1, dip::DT_UINT8);
+                std::copy(bytes.begin(), bytes.end(), static_cast<std::uint8_t*>(image.Origin()));
+                return {std::string(R"({"width":2,"height":1,"zoom":1,"area":[0,0,2,1],"format":")") +
+                            (rgba ? "rgba" : "png") + "\"}",
+                        {LayerData{"data", image, {}, {}, {}}}};
+            }
             // With "fit" in the parameters, a Gaussian fit as the plugin sends it
             // (null for an unknown error), its curve and its covariance.
             if (plugin == "histogram" && method == "get" && params.find("\"fit\"") != std::string::npos)

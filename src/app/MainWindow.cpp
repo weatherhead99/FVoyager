@@ -58,6 +58,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QJsonObject>
 #include <QFont>
 #include <QKeySequence>
 #include <QLabel>
@@ -544,6 +545,10 @@ void MainWindow::loadPlugins() {
     remote_->setPluginHandler([this](const std::string& plugin, const std::string& method, const std::string& params) {
         return pluginHost_->callRemote(plugin, method, params);
     });
+    // Python: viewer.export_image(...).
+    pluginHost_->addRemoteMethod(QStringLiteral("canvas"), QStringLiteral("export"), [this](const QJsonObject& params) {
+        return remoteExport(*imageView_->canvas(), imageView_->displaySettings(), params, remoteExporting_);
+    });
 }
 
 void MainWindow::showPlugins() {
@@ -641,7 +646,7 @@ void MainWindow::createMenus() {
                                  "(over SSH); tiles are fetched as you view them"));
     file->addSeparator();
     QAction* exportImage = file->addAction(tr("E&xport Image…"), this, [this] {
-        ExportImageDialog dialog(*imageView_->canvas(), lastDirectory_, this);
+        ExportImageDialog dialog(*imageView_->canvas(), imageView_->displaySettings(), lastDirectory_, this);
         if (dialog.exec() == QDialog::Accepted) lastDirectory_ = dialog.directory();
     });
     exportImage->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
