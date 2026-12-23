@@ -198,7 +198,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         // mosaic (a target): show that layer alone.
         const auto& layers = imageView_->frame().layers();
         if (layer >= layers.size()) return;
-        if (fileShown()) showHdu(layers[layer].source.hdu);
+        // A layer from a file added to the mosaic is not one of the open file's HDUs.
+        const bool ownHdu = file_ && layers[layer].source.path == file_->path();
+        if (fileShown() && ownHdu) showHdu(layers[layer].source.hdu);
+        else if (fileShown() && multiLayer()) showOnlyLayers({layer});
         else if (multiLayer()) showOnlyLayers({layer});
     });
 
@@ -619,7 +622,12 @@ void MainWindow::createMenus() {
     open->setShortcut(QKeySequence::Open);
     QAction* openMosaic = file->addAction(tr("Open &Mosaic…"), this, [this] { showOpenDialog(true); });
     openMosaic->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
-    openMosaic->setToolTip(tr("Open a file with all its image HDUs placed as one mosaic"));
+    openMosaic->setToolTip(tr("Open one or more files with all their image HDUs placed as one mosaic"));
+    addFilesAction_ = file->addAction(tr("&Add Files as Layers…"), this, &MainWindow::addFilesAsLayers);
+    addFilesAction_->setToolTip(tr("Add other files' image HDUs to the open file's mosaic"));
+    exposureAction_ = file->addAction(tr("Open Whole &Exposure"), this, &MainWindow::openWholeExposure);
+    exposureAction_->setToolTip(tr("Show the open file with the other files of its exposure, as its profile's "
+                                   "[group] finds them in the same folder"));
     QAction* connectServer = file->addAction(tr("Connect to &Server…"), this, [this] {
         serverDock_->show();
         serverPanel_->connectToServer();
@@ -795,17 +803,53 @@ void MainWindow::createMenus() {
     updateModeActions();
 }
 
+namespace {
+/// `chosen` as the entry in `folder` that leads to it. Symlinks must stay as
+/// chosen (e.g. git-annex): their names and folder are what profiles' [group]
+/// globs and layer names go by, not their targets'. KDE's file dialog hands
+/// back the target of a link, so when the path is not in the folder the user
+/// was browsing, the link there that points to the same file is used.
+QString linkInFolder(const QString& chosen, const QString& folder) {
+    namespace fs = std::filesystem;
+    if (folder.isEmpty() || QFileInfo(chosen).absolutePath() == QDir(folder).absolutePath()) return chosen;
+    const fs::path target(QFile::encodeName(chosen).toStdString());
+    std::error_code error;
+    for (const fs::directory_entry& entry : fs::directory_iterator(fs::path(QFile::encodeName(folder).toStdString()), error)) {
+        std::error_code e;
+        if (entry.is_symlink(e) && fs::equivalent(entry.path(), target, e))
+            return QFile::decodeName(QByteArray::fromStdString(entry.path().string()));
+    }
+    return chosen;   // not found: as the dialog gave it
+}
+} // namespace
+
+QStringList MainWindow::chooseImageFiles(const QString& caption, const QString& filters, bool several) {
+    QFileDialog dialog(this, caption, lastDirectory_, filters);
+    dialog.setAcceptMode(QFileDialog::AcceptOpen);
+    dialog.setFileMode(several ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
+    dialog.setOption(QFileDialog::DontResolveSymlinks);
+    if (dialog.exec() != QDialog::Accepted) return {};
+    const QString folder = dialog.directory().absolutePath();
+    QStringList paths;
+    for (const QString& chosen : dialog.selectedFiles()) paths << linkInFolder(chosen, folder);
+    return paths;
+}
+
 void MainWindow::showOpenDialog(bool asMosaic) {
-    // Milestone 6: several files per mosaic (multi-selection + grouping).
-    const QString path = QFileDialog::getOpenFileName(
-        this, asMosaic ? tr("Open file as mosaic") : tr("Open file"), lastDirectory_,
-        tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy *.h5 *.hdf5 *.he5 *.nxs *.mat *.raw);;"
+    const QString filters = tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy *.h5 *.hdf5 *.he5 *.nxs *.mat *.raw);;"
            "FITS files (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz);;"
            "HDF5 files (*.h5 *.hdf5 *.he5 *.nxs);;"
            "MATLAB v7.3 files (*.mat);;"
            "NumPy arrays (*.npy);;"
-           "Archon GUI frames (*.raw);;All files (*)"));
-    if (!path.isEmpty()) openFile(path, asMosaic);
+           "Archon GUI frames (*.raw);;All files (*)");
+    if (asMosaic) {
+        const QStringList paths = chooseImageFiles(tr("Open files as one mosaic"), filters, /*several=*/true);
+        if (paths.size() == 1) openFile(paths.front(), true);
+        else if (paths.size() > 1) openFilesAsMosaic(paths);
+        return;
+    }
+    const QStringList paths = chooseImageFiles(tr("Open file"), filters, /*several=*/false);
+    if (!paths.isEmpty()) openFile(paths.front(), false);
 }
 
 bool MainWindow::openFile(const QString& path, bool asMosaic) {
@@ -825,6 +869,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
             leaving_.reset();   // Keep View is for moving within what is open
             forgetFileRecords();
             imageView_->forgetOrientation();   // flips belong to what was shown before
+            extraFiles_.clear();
             file_ = std::move(file);
             loadFileMemory(path);
             showingFile_ = true;
@@ -852,6 +897,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 auto previousFile = std::move(file_);
                 const QString previousPath = filePath_;
                 const int previousHdu = displayedHdu_;
+                extraFiles_.clear();
                 file_ = std::move(file);
                 const bool changed = loadFileMemory(path);
                 displayedHdu_ = hdu;
@@ -877,6 +923,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                     return true;
                 }
                 forgetFileRecords(/*save=*/false);   // the new file's, as read
+                extraFiles_.clear();
                 file_ = std::move(previousFile);   // keep showing what was there
                 if (file_) loadFileMemory(previousPath);   // its records, as saved when it was left
                 else filePath_.clear();
@@ -892,6 +939,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         leaving_.reset();
         forgetFileRecords();
         imageView_->forgetOrientation();   // flips belong to what was shown before
+        extraFiles_.clear();
         file_ = std::move(file);
         const bool changed = loadFileMemory(path);
         showingFile_ = true;
@@ -1065,7 +1113,9 @@ bool MainWindow::showMosaic() {
                 profile = nullptr;
             }
         }
-        fv::Frame frame = io::loadFitsMosaic(*file_, providers);
+        std::vector<io::ImageFile*> files{file_.get()};
+        for (const auto& extra : extraFiles_) files.push_back(extra.get());
+        fv::Frame frame = io::loadFitsMosaic(files, providers);
         if (frame.layers().size() < 2) {
             updateModeActions();
             return false;
@@ -1103,8 +1153,9 @@ bool MainWindow::showMosaic() {
         applyProfileWorld(mosaicKey());
         const QString placedBy = profilePlaced ? tr("profile %1").arg(QString::fromStdString(profile->name()))
                                                : QString::fromStdString(frame.layoutName());
+        const QString of = extraFiles_.empty() ? name : tr("%1 and %n more file(s)", "", int(extraFiles_.size())).arg(name);
         QString message = tr("Mosaic of %1: %2 layers placed by %3, %4 x %5 pixels")
-                              .arg(name)
+                              .arg(of)
                               .arg(frame.layers().size())
                               .arg(placedBy)
                               .arg(b.xMax - b.xMin)
@@ -1169,10 +1220,14 @@ void MainWindow::updateModeActions() {
         const bool step = (entries && m->hdu.has_value()) || stepsLayers();
         nextHduAction_->setEnabled(step);
         previousHduAction_->setEnabled(step);
+        addFilesAction_->setEnabled(false);
+        exposureAction_->setEnabled(false);
         return;
     }
-    const bool canMosaic = fileShown() && io::mosaicHdus(*file_).size() >= 2;
+    const bool canMosaic = fileShown() && (io::mosaicHdus(*file_).size() >= 2 || !extraFiles_.empty());
     mosaicAction_->setEnabled(canMosaic);
+    addFilesAction_->setEnabled(fileShown());
+    exposureAction_->setEnabled(fileShown());
     mosaicAction_->setChecked(fileShown() && mosaicMode_);
     const bool step = (fileShown() && !mosaicMode_) || stepsLayers();
     nextHduAction_->setEnabled(step);
@@ -1221,12 +1276,24 @@ void MainWindow::dragEnterEvent(QDragEnterEvent* event) {
 }
 
 void MainWindow::dropEvent(QDropEvent* event) {
-    for (const QUrl& url : event->mimeData()->urls()) {
-        if (url.isLocalFile()) {
-            openFile(url.toLocalFile());
-            break;   // one file per window for now; multi-file mosaics in milestone 6
+    // KDE (Dolphin) puts symlinks' targets in text/uri-list and the URLs as
+    // chosen in its own list: take those, so a link into a git-annex store
+    // keeps its own name and folder ([group] globs and layer names go by them).
+    const QMimeData* mime = event->mimeData();
+    QList<QUrl> urls;
+    const QString kdeList = QStringLiteral("application/x-kde4-urilist");
+    if (mime->hasFormat(kdeList)) {
+        for (const QByteArray& line : mime->data(kdeList).split('\n')) {
+            const QByteArray l = line.trimmed();
+            if (!l.isEmpty() && !l.startsWith('#')) urls << QUrl::fromEncoded(l);
         }
     }
+    if (urls.isEmpty()) urls = mime->urls();
+    QStringList paths;
+    for (const QUrl& url : urls)
+        if (url.isLocalFile()) paths << url.toLocalFile();
+    if (paths.size() == 1) openFile(paths.front());
+    else if (paths.size() > 1) openFilesAsMosaic(paths);   // several files: one mosaic
 }
 
 void MainWindow::showWorldStatus() {
@@ -2935,6 +3002,112 @@ fv::Frame MainWindow::singleHduFrame(std::shared_ptr<fv::ImageDocument> document
         // A malformed profile, or an unreadable primary header: no readout.
     }
     return frame;
+}
+
+bool MainWindow::openFilesAsMosaic(const QStringList& paths) {
+    if (paths.isEmpty()) return false;
+    if (!openFile(paths.front(), false)) return false;
+    return addFiles(paths.mid(1));
+}
+
+bool MainWindow::addFiles(const QStringList& paths) {
+    if (!file_ || !showingFile_) return false;
+    QStringList failed;
+    int added = 0;
+    for (const QString& path : paths) {
+        const std::string narrow = QFile::encodeName(path).toStdString();
+        std::error_code same;
+        const bool present = std::filesystem::equivalent(std::filesystem::path(narrow), std::filesystem::path(file_->path()), same) ||
+                             std::any_of(extraFiles_.begin(), extraFiles_.end(), [&](const auto& f) {
+                                 std::error_code e;
+                                 return std::filesystem::equivalent(std::filesystem::path(narrow),
+                                                                    std::filesystem::path(f->path()), e);
+                             });
+        if (present) continue;
+        try {
+            auto file = io::openImageFile(narrow);
+            if (io::mosaicHdus(*file).empty()) {
+                failed << tr("%1 (no image)").arg(QFileInfo(path).fileName());
+                continue;
+            }
+            extraFiles_.push_back(std::move(file));
+            ++added;
+        } catch (const std::exception& e) {
+            failed << tr("%1 (%2)").arg(QFileInfo(path).fileName(), QString::fromLocal8Bit(e.what()));
+        }
+    }
+    if (!failed.isEmpty())
+        QMessageBox::warning(this, tr("Files not added"), tr("These files were not added:\n%1").arg(failed.join(u'\n')));
+    if (added == 0 && !mosaicMode_) return false;
+    if (mosaicMode_) relayoutMosaic();
+    else showMosaic();
+    return mosaicMode_;
+}
+
+void MainWindow::addFilesAsLayers() {
+    if (!file_ || !showingFile_) return;
+    const QStringList paths = chooseImageFiles(
+        tr("Add files as layers"),
+        tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy *.h5 *.hdf5 *.he5 *.nxs *.mat *.raw);;"
+           "All files (*)"),
+        /*several=*/true);
+    if (!paths.isEmpty()) addFiles(paths);
+}
+
+std::optional<fv::Metadata> MainWindow::cachedPrimaryHeader(const std::filesystem::path& path) {
+    std::error_code e;
+    const std::uintmax_t size = std::filesystem::file_size(path, e);
+    if (e) return std::nullopt;
+    const auto time = std::filesystem::last_write_time(path, e);
+    if (e) return std::nullopt;
+    if (const auto it = primaryHeaders_.find(path);
+        it != primaryHeaders_.end() && it->second.size == size && it->second.time == time)
+        return it->second.header;
+    std::optional<fv::Metadata> header;
+    try {
+        auto file = io::openImageFile(path.string());
+        if (!file->hdus().empty()) header = file->readHeader(file->hdus().front().index);
+    } catch (const std::exception&) {
+    }
+    primaryHeaders_[path] = {size, time, header};
+    return header;
+}
+
+void MainWindow::openWholeExposure() {
+    if (!file_ || !showingFile_) return;
+    QString note;
+    const fv::Profile* profile = profileForFile(note);
+    if (!profile) {
+        statusBar()->showMessage(tr("No profile for this file, so nothing says which files belong with it"), 8000);
+        return;
+    }
+    std::optional<fv::ProfileGroup> group;
+    try {
+        group = fv::ProfileGroup::of(*profile);
+    } catch (const std::exception& e) {
+        statusBar()->showMessage(QString::fromLocal8Bit(e.what()), 10000);
+        return;
+    }
+    if (!group) {
+        statusBar()->showMessage(tr("Profile %1 has no [group], so nothing says which files belong with this one")
+                                     .arg(QString::fromStdString(profile->name())),
+                                 8000);
+        return;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+    const std::filesystem::path mine(file_->path());
+    const auto members = group->members(mine, [this](const std::filesystem::path& p) { return cachedPrimaryHeader(p); });
+    QStringList others;
+    for (const auto& p : members) {
+        std::error_code e;
+        if (!std::filesystem::equivalent(p, mine, e)) others << QFile::decodeName(QByteArray::fromStdString(p.string()));
+    }
+    if (others.isEmpty()) {
+        statusBar()->showMessage(tr("No other files of this exposure in its folder"), 8000);
+        return;
+    }
+    addFiles(others);
 }
 
 void MainWindow::relayoutMosaic() {

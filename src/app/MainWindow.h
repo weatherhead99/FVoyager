@@ -23,6 +23,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -107,6 +108,19 @@ private:
     QString shownName() const;
     QWidget* createNavigationSelector();
     void showOpenDialog(bool asMosaic);
+    /// The desktop's open dialog, with symlinks kept as chosen: a path the
+    /// dialog resolved is mapped back to the link in the folder browsed.
+    QStringList chooseImageFiles(const QString& caption, const QString& filters, bool several);
+    /// Opens the first file and shows it with the others as one mosaic.
+    bool openFilesAsMosaic(const QStringList& paths);
+    /// File ▸ Add Files as Layers…: adds files to the open file's mosaic.
+    void addFilesAsLayers();
+    /// Adds these files to the open file's mosaic and shows it.
+    bool addFiles(const QStringList& paths);
+    /// File ▸ Open Whole Exposure: the files its profile's [group] puts with the open one.
+    void openWholeExposure();
+    /// A file's primary header, kept for the session by path, size and time.
+    std::optional<fv::Metadata> cachedPrimaryHeader(const std::filesystem::path& path);
     void showAbout();
     /// Tabs the docks together by area (left, bottom) and folds areas on
     /// tab clicks (DockAreas); the layout reset returns to this.
@@ -355,6 +369,8 @@ private:
     std::vector<std::pair<const void*, std::optional<fv::PixelRect>>> trimBase_;
     std::vector<io::UnreadableSection> baseUnreadable_;   // its *SEC keywords that cannot be drawn
     QAction* mosaicAction_ = nullptr;
+    QAction* addFilesAction_ = nullptr;
+    QAction* exposureAction_ = nullptr;
     QAction* nextHduAction_ = nullptr;
     QAction* previousHduAction_ = nullptr;
     QListWidget* targetList_ = nullptr;
@@ -417,7 +433,16 @@ private:
     QFileSystemWatcher* profileWatcher_ = nullptr;    // the user's profile folders and files
     QTimer* profileReload_ = nullptr;
     QMenu* profileMenu_ = nullptr;                    // View ▸ Profile
-    bool fileUntrimmed_ = false;                      // FileMemory::untrimmed
+    bool fileUntrimmed_ = false;
+    // Files added to the open file's mosaic (Add Files as Layers, Open Whole
+    // Exposure, several files in Open Mosaic); dropped when another file opens.
+    std::vector<std::unique_ptr<io::ImageFile>> extraFiles_;
+    struct CachedHeader {
+        std::uintmax_t size = 0;
+        std::filesystem::file_time_type time;
+        std::optional<fv::Metadata> header;
+    };
+    std::map<std::filesystem::path, CachedHeader> primaryHeaders_;                      // FileMemory::untrimmed
     std::optional<std::string> fileProfile_;          // chosen by hand for the open file (FileMemory::profile)
     std::optional<fv::ProfileWorld> shownProfileWorld_;   // of the mosaic shown, when its profile placed it
     QString filePath_;                            // the open file's, for viewMemory_

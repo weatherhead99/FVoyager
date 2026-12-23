@@ -453,7 +453,7 @@ this, YAML would read better; nothing planned does.
   pixels each covers, prescan and overscan.
 - `layout`: the placement of each HDU (`ILayoutProvider`). A *key* names
   each source's detector and output (a header keyword such as `CCDSLOT`
-  or `EXTNAME`, regular-expression captures, or the HDU index); the
+  or `EXTNAME`, or the part of it a glob's `*` matches); the
   `detectors` table places each detector (its type, position in mm,
   quarter turns and flips); an output goes where its type says, or by
   DETSEC, or by a layout provider an instrument plugin registers
@@ -499,7 +499,7 @@ E = { corner = "bottom-right", columns = [1024, 2047], serial_prescan = 50 }
 
 [layout]
 detector = "{DTU_POS}"                                  # primary header
-output = { keyword = "EXTNAME", pattern = 'AMP(.+)' }   # AMPE, AMPF
+output = "{EXTNAME:AMP*}"         # AMPE, AMPF: E and F
 exclude = ["ARCHON_RAW"]
 columns_reversed = "TAPLR"                           # T: stored prescan last
 rows_reversed = { keyword = "TOP_UP", is = false }   # F: stored upside down
@@ -596,7 +596,8 @@ library is `fv::ProfileLibrary` in fvcore (toml++ and Qt Core, no GUI), so
 4. Plugin parts: `PluginHost::profile`, CCD Regions and Archon reading
    theirs.
 5. Several files: grouping from a profile, multi-selection in Open
-   Mosaic…, *Add File as Layers…* (above).
+   Mosaic…, *Add File as Layers…* (above). (Written: see "As written
+   (step 5)".)
 6. Server and Python: the server's own library, `profiles()`,
    `profile=`.
 7. Instrument plugins registering layout providers, section syntaxes,
@@ -613,7 +614,7 @@ As written (step 1):
 - `[match]` is checked when read; unknown conditions are errors, so a
   typo does not silently match everything. `header.<KEYWORD>` is a
   string (a `*`/`?` glob over the whole value, any case, trimmed),
-  `{ regex = '…' }` (anchored, any case), a number (FITS `D` exponents
+  a number (FITS `D` exponents
   read) or a boolean (`T`/`F`); it holds if any header (primary or image
   HDU) does. `file` is a glob on the file name, `hdus` a count or
   `[lowest, highest]` of image HDUs, `size` the size of every image HDU.
@@ -643,9 +644,11 @@ As written (step 2):
 - Naming each source: `detector` and `output` are each a template of
   keywords (`"{DTU_POS}"`, looked up in the source's own header, then the
   file's primary header, now passed in `LayoutInput::primary` by
-  `loadFitsMosaic`), or `{ keyword | value, pattern }`, whose first
-  capture is used; `key` gives both from one pattern's first and second
-  captures. A detector is found by its name in `[layout.detectors]`,
+  `loadFitsMosaic`); `{KEYWORD:GLOB}` takes what the glob's `*` matches
+  (`"{EXTNAME:AMP*}"`). `key` gives both from a template with two parts
+  (`"{EXTNAME:CCD*_AMP*}"`). No regular expressions anywhere in a
+  profile: globs and placeholders only (the earlier `pattern` and
+  `{ regex = … }` forms are gone). A detector is found by its name in `[layout.detectors]`,
   else by number (`05` is `5`); an output by name, then in any case.
 - Placing: each output's HDU is taken to be in readout order, so its
   first pixel after `serial_prescan` columns and `parallel_prescan` rows
@@ -739,6 +742,43 @@ As written (step 3, in part):
   world map is dropped while untrimmed.
 - Still to do in step 3: defaults (trims, turns, layers shown) applied
   under per-file memory, and *Save Current Settings as Profile…*.
+
+As written (step 5):
+- Templates and globs: profiles use no regular expressions. `detector`,
+  `output` and `key` are templates (`{KEYWORD}`, `{KEYWORD:GLOB}`
+  taking what `*` matches); `match.header` values are globs, numbers or
+  booleans (`{ regex = … }` is gone).
+- `io::loadFitsMosaic(files, providers)` reads the image HDUs of several
+  files into one frame; each HDU's layout input carries its own file's
+  primary header, so the profile places all eight DTU files by
+  `DTU_POS` with no change. Layer names start with
+  `io::distinctNameParts` of the file names (the part between the
+  prefix and suffix all names share, cut back to word breaks): "5
+  AMPE".
+- `ProfileGroup` (`[group] files = "<glob>", same = [keywords]`): the
+  files in the open file's folder whose names match the glob (default:
+  FITS files) and whose primary headers agree on every `same` keyword.
+  Only matching names have their headers read; the window keeps the
+  headers for the session by path, size and time. Symlinks are never
+  resolved, so a file in a git-annex (or any symlinked) folder keeps its
+  link's name and folder, which is what the glob and the layer names go
+  by; a link is read through to its target, and a broken one (content
+  not fetched) is skipped. KDE resolves links on the way in: its file
+  dialog returns the target (Qt's `DontResolveSymlinks` only matters on
+  Windows), so `MainWindow::chooseImageFiles` keeps the desktop's dialog
+  and, for a path outside the folder the user was browsing, uses the
+  link in that folder that leads to the same file (one folder listing;
+  the path as given if none does); a Dolphin drop puts the target in
+  `text/uri-list`, so drops read KDE's `application/x-kde4-urilist`
+  first. Dropping several files opens them as one mosaic.
+- The window keeps the open file (`file_`, whose memory, HDU list and
+  profile choice are used) plus `extraFiles_`, dropped when another file
+  opens. File ▸ Open Mosaic… takes several files; File ▸ *Add Files as
+  Layers…* and *Open Whole Exposure* add to the open file's mosaic.
+  Double-clicking an added file's layer shows that layer alone (it is
+  not one of the open file's HDUs). The added files are not remembered
+  between runs, and the server and Python do not open several files
+  yet.
 
 ## 4. Rendering
 
@@ -2581,15 +2621,17 @@ layout descriptions and instrument plugins (milestone 6).
 - Auto levels (§5): for a remote layer, an ROI or box uses its overview
   rather than the most detailed level already loaded.
 - Trimming: saving trimmed data.
-- Instrument profiles (§3; steps 1–2 written: fvcore reads them, picks
-  one for a file and places its detectors; the window, plugins, several
-  files, the server and Python are next), and their open questions: the
+- Instrument profiles (§3; steps 1, 2 and 5 written and most of 3: the
+  viewer picks a profile, places detectors from one or several files,
+  groups an exposure's files and gives CCD Regions the readout; step 3's
+  defaults and *Save Current Settings as Profile…*, the plugin parts,
+  the server and Python are next), and their open questions: the
   DEIMOS DTU focus CCDs, display defaults, an
   editor, tilted detectors.
 - Several views in one window, side by side or blinked, with linked pan,
   zoom and levels, as operands for Image Math (§5; not started).
-- Adding a file as layers to the frame on screen, and opening several
-  files at once (§3, Mosaics; planned with milestone 6).
+- Several files: remembering the added files between runs, and opening
+  several files from Python and on the server.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
   sections; files from the downstream DAQ (taps as separate HDUs, HDR

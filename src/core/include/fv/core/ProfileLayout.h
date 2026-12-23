@@ -12,6 +12,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -23,12 +25,13 @@ class Profile;
 
 /// The `layout` part of a profile, as an ILayoutProvider.
 ///
-/// - `detector` and `output` name each source's detector and output: a
-///   template such as "{DTU_POS}" (keywords looked up in the source's own
-///   header, then the primary), or `{ keyword = "EXTNAME" | value =
-///   "<template>", pattern = '<regex>' }`, whose first capture (else the
-///   whole value) is used. `key` instead gives both at once, from a
-///   pattern's first and second captures.
+/// - `detector` and `output` name each source's detector and output with a
+///   template: text and placeholders, `{KEYWORD}` for a header keyword's
+///   value (the source's own header, then the primary), or
+///   `{KEYWORD:GLOB}` for the part of it that the glob's `*` matches
+///   (`?` matches one character; case is ignored), e.g. "{EXTNAME:AMP*}".
+///   `key` instead gives both at once from a template with two parts (two
+///   placeholders, or `*`s), e.g. "{EXTNAME:CCD*_AMP*}".
 /// - `[layout.detectors]` places each detector: `{ type, x_mm, y_mm,
 ///   turns }`, (x_mm, y_mm) being the lower-left corner of its footprint
 ///   once turned (quarter turns, anticlockwise).
@@ -85,10 +88,22 @@ public:
     std::optional<Readout> readout(const LayoutInput& input) const;
 
 private:
-    struct Key {
-        QString value;                ///< template
-        QRegularExpression pattern;   ///< anchored; invalid when not given
+    /// A parsed template: literal text and placeholders.
+    struct Segment {
+        QString text;                 ///< literal text, or the keyword of a placeholder
+        bool placeholder = false;
+        QRegularExpression glob;      ///< `{KEYWORD:GLOB}`: anchored, one capture per `*`
+        int parts = 0;                ///< parts this placeholder gives (1, or its `*`s)
     };
+    struct Key {
+        std::vector<Segment> segments;
+        int parts = 0;
+    };
+    struct Expanded {
+        QString text;        ///< literal text and the parts, in order
+        QStringList parts;
+    };
+    std::optional<Expanded> expand(const Key& key, const LayoutInput& input) const;
     /// A yes/no that may come from a header keyword.
     struct Flag {
         bool fixed = false;              ///< the value when there is no keyword
@@ -120,7 +135,6 @@ private:
         double planeX = 0.0, planeY = 0.0;      ///< the detector, in frame pixels
     };
 
-    std::optional<QStringList> captures(const Key& key, const LayoutInput& input) const;
     Output outputFor(const Slot& slot) const;
     /// A detector's origin in frame pixels, for a pitch `scale` times the reference.
     double originPx(double mm, double scale) const;
@@ -146,5 +160,25 @@ struct ProfileWorld {
 };
 /// Throws as ProfileLayout does, or on a malformed `world`.
 FV_CORE_EXPORT ProfileWorld profileWorld(const Profile& profile);
+
+/// The `[group]` part: which files belong with an open one (one exposure).
+/// `same` lists primary-header keywords the files must agree on; `files`
+/// (a glob on the file name, any case; default any FITS file) narrows
+/// the folder first, so only those files' headers are read.
+struct FV_CORE_EXPORT ProfileGroup {
+    QString files;
+    std::vector<std::string> same;
+
+    /// Nullopt if the profile has no `[group]`; throws std::runtime_error
+    /// ("<id>: group: what") if it is malformed.
+    static std::optional<ProfileGroup> of(const Profile& profile);
+
+    /// The files in `file`'s folder that belong with it, `file` included,
+    /// in name order. `readPrimary` reads a file's primary header (nullopt
+    /// if it cannot); files it cannot read are left out.
+    std::vector<std::filesystem::path> members(
+        const std::filesystem::path& file,
+        const std::function<std::optional<Metadata>(const std::filesystem::path&)>& readPrimary) const;
+};
 
 } // namespace fv

@@ -28,7 +28,7 @@ E = { corner = "bottom-right", columns = [1024, 2047], serial_prescan = 50 }
 
 [layout]
 detector = "{DTU_POS}"                                  # primary header: 1..8
-output = { keyword = "EXTNAME", pattern = 'AMP(.+)' }   # AMPE, AMPF
+output = "{EXTNAME:AMP*}"                               # AMPE, AMPF: E and F
 exclude = ["ARCHON_RAW"]                                # the raw readout, if saved
 columns_reversed = "TAPLR"                              # T: prescan last
 rows_reversed = { keyword = "TOP_UP", is = false }      # F: last row read first
@@ -46,6 +46,12 @@ pitch_um = 15
 6 = { type = "deimos-sci", x_mm = 0.8,    y_mm = -61.8, turns = 0 }
 7 = { type = "deimos-sci", x_mm = -31.51, y_mm = -61.8, turns = 0 }
 8 = { type = "deimos-sci", x_mm = -63.82, y_mm = -61.8, turns = 0 }
+
+# The eight CCDs of one exposure are eight files in one folder, whose
+# primary headers share SEQNUM (File > Open Whole Exposure).
+[group]
+files = "DTU_DT-SCI_*.fits"
+same = ["SEQNUM"]
 
 [world]
 names = ["x", "y"]

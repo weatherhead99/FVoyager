@@ -188,15 +188,6 @@ Profile Profile::parse(std::string_view text, const std::string& source) {
                     if (test.is_string()) {
                         c.test = Condition::Test::Glob;
                         c.pattern = qstr(test.as_string()->get());
-                    } else if (test.is_table()) {
-                        const toml::node* regex = test.as_table()->get("regex");
-                        if (!regex || !regex->is_string() || test.as_table()->size() != 1)
-                            fail(source, test, "a header test table must be { regex = \"...\" }");
-                        c.test = Condition::Test::Regex;
-                        c.pattern = qstr(regex->as_string()->get());
-                        const QRegularExpression re(c.pattern);
-                        if (!re.isValid())
-                            fail(source, *regex, "bad regular expression: " + re.errorString().toStdString());
                     } else if (test.is_integer() || test.is_floating_point()) {
                         c.test = Condition::Test::Number;
                         c.number = test.is_integer() ? static_cast<double>(test.as_integer()->get())
@@ -205,7 +196,7 @@ Profile Profile::parse(std::string_view text, const std::string& source) {
                         c.test = Condition::Test::Bool;
                         c.flag = test.as_boolean()->get();
                     } else {
-                        fail(source, test, "match.header." + c.key + ": a string, { regex = ... }, number or boolean");
+                        fail(source, test, "match.header." + c.key + ": a string (a * and ? glob), number or boolean");
                     }
                     profile.conditions_.push_back(std::move(c));
                 }
@@ -271,12 +262,6 @@ bool Profile::met(const Condition& c, const ProfileMatchInput& input) const {
             case Condition::Test::Glob:
                 if (globMatch(c.pattern, value)) return true;
                 break;
-            case Condition::Test::Regex: {
-                const QRegularExpression re(QRegularExpression::anchoredPattern(c.pattern),
-                                            QRegularExpression::CaseInsensitiveOption);
-                if (re.match(value).hasMatch()) return true;
-                break;
-            }
             case Condition::Test::Number: {
                 const std::optional<double> n = header->number(c.key);
                 if (n && std::abs(*n - c.number) <= 1e-9 * std::max(1.0, std::abs(c.number))) return true;

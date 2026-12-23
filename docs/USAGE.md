@@ -45,7 +45,15 @@ fvoyager --list-plugins                        # which plugins load (and why not
   To carry the current settings along instead, use Keep View (below).
 - **Mosaics:** File ▸ Open Mosaic… (Ctrl+Shift+O), or View ▸ Show All HDUs
   as Mosaic (Ctrl+M) for the open file, places all its image HDUs on one
-  canvas. Placement uses the DETSEC keywords (showing each HDU's DATASEC,
+  canvas; select several files there to place all their HDUs together,
+  or add files to the open file's mosaic with File ▸ *Add Files as
+  Layers…*. File ▸ *Open Whole Exposure* adds the other files of the open
+  file's exposure, found in its folder by its profile's `[group]`. Layers
+  from several files are named by what tells the files apart ("5 AMPE").
+  Dropping several files on the window opens them as one mosaic too.
+  Symlinks (e.g. into a git-annex store) keep their own names and folder,
+  whether opened from the dialog or dropped from a file manager.
+  Placement uses the DETSEC keywords (showing each HDU's DATASEC,
   flipped as needed); files without them are laid out as a grid. The
   **Layers** panel (Ctrl+L) shows the layout used and has a checkbox per
   layer; select a layer, or click it on the image, to see its header, and
@@ -78,8 +86,8 @@ fvoyager --list-plugins                        # which plugins load (and why not
   *Open Profile Folder*), plus folders in `$FV_PROFILE_PATH`. Yours
   replace shipped ones with the same `id`, and are read again when you
   save them, laying the shown mosaic out again. Profiles that could not
-  be read are listed under View ▸ Profile ▸ *Profile Problems*. See
-  `profiles/deimos-dtu.toml` and docs/DESIGN.md §3 for the format.
+  be read are listed under View ▸ Profile ▸ *Profile Problems*. The
+  format is described under *Writing an instrument profile*, below.
 - **Orientation:** right-click layers in the Layers panel (select several
   with Ctrl or Shift), or use View ▸ Orientation for a single image, to
   *Flip Horizontally*, *Flip Vertically* or *Rotate 90° Left/Right*. A layer
@@ -457,6 +465,108 @@ fvoyager --list-plugins                        # which plugins load (and why not
   viewer reconnects by itself, also to a server that was restarted with
   the same name; images that did not change stay drawn. Several servers
   can be connected at once.
+
+### Writing an instrument profile
+
+A profile is a TOML file, one per instrument or mode, in your profile
+folder (View ▸ Profile ▸ *Open Profile Folder*). The shipped
+`profiles/deimos-dtu.toml` is a complete example. Every section but the
+first lines is optional.
+
+Wherever a profile matches text, it uses **globs**: `*` matches any run
+of characters, `?` one character, and case is ignored. There are no
+regular expressions.
+
+```toml
+version = 1                      # required
+id = "deimos-dtu"                # default: the file's name; yours replace shipped ones with the same id
+name = "DEIMOS DTU (science CCD)"
+description = "One science CCD per file"
+```
+
+**`[match]`: which files it is for.** Every condition given must hold;
+the best-scoring profile is chosen automatically (View ▸ Profile can
+override it). Without `[match]` a profile is only chosen by hand.
+
+```toml
+[match]
+header = { INSTR = "DEIMOS_DTU", FPTYPE = "SCI" }   # glob, number or true/false; any header may hold it
+file = "DTU_DT-*.fits"           # glob on the file name
+hdus = [2, 16]                   # number of image HDUs, or [lowest, highest]
+size = [1094, 4124]              # every image HDU's width and height
+```
+
+**`[detector_types.<name>]`: a detector design,** written once and used
+by each detector of that design. Types can also live in their own files,
+`detectors/<name>.toml` in a profile folder, and be shared by profiles.
+
+```toml
+[detector_types.deimos-sci]
+size = [2048, 4104]              # imaging pixels (no prescan or overscan)
+pitch_um = 15
+
+[detector_types.deimos-sci.outputs]   # one HDU per output; leave out for one HDU per detector
+F = { corner = "bottom-left",  columns = [0, 1023],    serial_prescan = 50 }
+E = { corner = "bottom-right", columns = [1024, 2047], serial_prescan = 50 }
+```
+
+An output's `corner` is where its amplifier is, in the detector's own
+frame; `columns` and `rows` (default: all) are the imaging pixels it
+reads; `serial_prescan` and `parallel_prescan` (default 0) come before
+them in its HDU. Whatever is left of the HDU is overscan.
+
+**`[layout]`: which HDU is which, and where each detector goes.**
+
+```toml
+[layout]
+detector = "{DTU_POS}"           # names the detector, from a header keyword
+output = "{EXTNAME:AMP*}"        # names the output: the part of EXTNAME that * matches
+exclude = ["ARCHON_RAW"]         # EXTNAME globs of HDUs that are not detector outputs
+columns_reversed = "TAPLR"       # the HDU stores its lines backwards (prescan last)
+rows_reversed = { keyword = "TOP_UP", is = false }   # ... or its rows backwards
+pitch_um = 15                    # one frame pixel (default: the types' pitch)
+
+[layout.detectors]               # lower-left corner in mm, and quarter turns anticlockwise
+1 = { type = "deimos-sci", x_mm = -63.82, y_mm = 0.24, turns = 2 }
+5 = { type = "deimos-sci", x_mm = 33.11, y_mm = -61.8, turns = 0 }
+```
+
+- **Templates** (`detector`, `output`, `key`) are text with
+  placeholders: `{KEYWORD}` is a header keyword's value (the HDU's own
+  header first, then the file's primary header), and `{KEYWORD:GLOB}` is
+  the part of it the glob's `*` matches. `key = "{EXTNAME:CCD*_AMP*}"`
+  names both the detector and the output at once, from two parts. A
+  detector is found by its name in `[layout.detectors]`, or by number
+  (`05` is `5`).
+- **`columns_reversed` / `rows_reversed`** say an HDU is stored against
+  readout order: `true`, `false`, a header keyword holding T or F, or
+  `{ keyword, is, default }` (reversed when the keyword equals `is`;
+  `default` when it is missing). They can also be given per output.
+- If any HDU (not excluded) can't be named, or doesn't hold its output's
+  pixels, the profile doesn't apply and the DETSEC or grid layout is
+  used instead; the status bar says so.
+
+**`[world]`: coordinates.** A profile that places detectors gives
+focal-plane coordinates in mm.
+
+```toml
+[world]
+names = ["x", "y"]               # axis names
+unit = "mm"                      # or "um"
+use_header = false               # ignore the header's WCS
+```
+
+**`[group]`: which files belong together** (File ▸ *Open Whole
+Exposure*). The open file's folder is searched for the other files of its
+exposure: files whose names match `files` (a glob; default: any FITS
+file) and whose primary headers agree with the open file's on every
+keyword in `same`. Only the matching files' primary headers are read.
+
+```toml
+[group]
+files = "DTU_DT-SCI_*.fits"
+same = ["SEQNUM"]
+```
 
 ## From Python
 

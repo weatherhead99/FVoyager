@@ -55,28 +55,6 @@ std::array<long long, 2> twoInts(const QJsonObject& o, const char* key, std::arr
     return {static_cast<long long>(a[0].toDouble()), static_cast<long long>(a[1].toDouble())};
 }
 
-/// Substitutes `{KEYWORD}` from the source's header, then the primary.
-std::optional<QString> expand(const QString& text, const LayoutInput& input) {
-    QString out;
-    qsizetype i = 0;
-    while (i < text.size()) {
-        if (text[i] != u'{') {
-            out += text[i++];
-            continue;
-        }
-        const qsizetype end = text.indexOf(u'}', i + 1);
-        if (end < 0) return std::nullopt;
-        const std::string keyword = text.mid(i + 1, end - i - 1).trimmed().toStdString();
-        std::optional<std::string> value;
-        if (input.header) value = input.header->value(keyword);
-        if (!value && input.primary) value = input.primary->value(keyword);
-        if (!value) return std::nullopt;
-        out += QString::fromStdString(*value).trimmed();
-        i = end + 1;
-    }
-    return out.trimmed();
-}
-
 /// A FITS (or plain) boolean: T, F, true, false, 1, 0, yes, no.
 std::optional<bool> asBool(const QString& s) {
     const QString v = s.trimmed().toLower();
@@ -107,36 +85,52 @@ ProfileLayout::ProfileLayout(const Profile& profile) : name_(profile.name().empt
     const QJsonObject types = profile.part(qs("detector_types"));
 
     auto readKey = [](const QJsonValue& v, const std::string& at) {
+        if (!v.isString())
+            fail(at, "must be a template such as \"{EXTNAME:AMP*}\" (the table form with a pattern is gone)");
+        const QString text = v.toString();
+        if (text.trimmed().isEmpty()) fail(at, "is empty");
         Key key;
-        if (v.isString()) {
-            key.value = v.toString();
-        } else if (v.isObject()) {
-            const QJsonObject o = v.toObject();
-            const bool byKeyword = o.contains(qs("keyword"));
-            if (byKeyword == o.contains(qs("value"))) fail(at, "needs either keyword or value");
-            const QJsonValue text = o.value(byKeyword ? qs("keyword") : qs("value"));
-            if (!text.isString()) fail(at, byKeyword ? "keyword must be a string" : "value must be a string");
-            if (byKeyword)
-                key.value = QStringLiteral("{") + text.toString().trimmed() + QStringLiteral("}");
-            else
-                key.value = text.toString();
-            if (o.contains(qs("pattern"))) {
-                const QJsonValue p = o.value(qs("pattern"));
-                if (!p.isString() || p.toString().isEmpty()) fail(at, "pattern must be a regular expression");
-                key.pattern = QRegularExpression(QRegularExpression::anchoredPattern(p.toString()),
-                                                 QRegularExpression::CaseInsensitiveOption);
-                if (!key.pattern.isValid()) fail(at, "pattern: " + key.pattern.errorString().toStdString());
+        qsizetype i = 0;
+        while (i < text.size()) {
+            if (text[i] == u'}') fail(at, "has unbalanced braces");
+            if (text[i] != u'{') {
+                if (key.segments.empty() || key.segments.back().placeholder) key.segments.push_back({});
+                key.segments.back().text += text[i++];
+                continue;
             }
-        } else {
-            fail(at, "must be a string or a table");
+            const qsizetype end = text.indexOf(u'}', i + 1);
+            if (end < 0 || text.mid(i + 1, end - i - 1).contains(u'{')) fail(at, "has unbalanced braces");
+            const QString inner = text.mid(i + 1, end - i - 1);
+            const qsizetype colon = inner.indexOf(u':');
+            Segment seg;
+            seg.placeholder = true;
+            seg.text = (colon < 0 ? inner : inner.left(colon)).trimmed();
+            if (seg.text.isEmpty()) fail(at, "has a placeholder without a keyword");
+            seg.parts = 1;
+            if (colon >= 0) {
+                const QString glob = inner.mid(colon + 1).trimmed();
+                if (glob.isEmpty()) fail(at, "has an empty glob after ':'");
+                QString re;
+                seg.parts = 0;
+                for (QChar c : glob) {
+                    if (c == u'*') {
+                        re += QStringLiteral("(.*)");
+                        ++seg.parts;
+                    } else if (c == u'?') {
+                        re += u'.';
+                    } else {
+                        re += QRegularExpression::escape(QString(c));
+                    }
+                }
+                seg.glob = QRegularExpression(QRegularExpression::anchoredPattern(re),
+                                              QRegularExpression::CaseInsensitiveOption);
+                if (seg.parts == 0) fail(at, "has a glob without '*': nothing to take");
+            }
+            key.parts += seg.parts;
+            key.segments.push_back(std::move(seg));
+            i = end + 1;
         }
-        if (key.value.trimmed().isEmpty()) fail(at, "is empty");
-        int depth = 0;
-        for (QChar c : key.value) {
-            depth += c == u'{' ? 1 : c == u'}' ? -1 : 0;
-            if (depth < 0 || depth > 1) fail(at, "has unbalanced braces");
-        }
-        if (depth != 0) fail(at, "has unbalanced braces");
+        if (key.parts == 0) fail(at, "has no {KEYWORD} placeholder");
         return key;
     };
 
@@ -144,6 +138,7 @@ ProfileLayout::ProfileLayout(const Profile& profile) : name_(profile.name().empt
         if (layout.contains(qs("detector")) || layout.contains(qs("output")))
             fail(where, "key cannot be given with detector or output");
         both_ = readKey(layout.value(qs("key")), where + ".key");
+        if (both_->parts != 2) fail(where + ".key", "needs two parts: two placeholders, or two '*'s");
     } else if (layout.contains(qs("detector"))) {
         detectorKey_ = readKey(layout.value(qs("detector")), where + ".detector");
         if (layout.contains(qs("output"))) outputKey_ = readKey(layout.value(qs("output")), where + ".output");
@@ -284,31 +279,49 @@ bool ProfileLayout::excluded(const LayoutInput& input) const {
                        [&](const QRegularExpression& re) { return re.match(name).hasMatch(); });
 }
 
-std::optional<QStringList> ProfileLayout::captures(const Key& key, const LayoutInput& input) const {
-    const std::optional<QString> value = expand(key.value, input);
-    if (!value || value->isEmpty()) return std::nullopt;
-    if (key.pattern.pattern().isEmpty()) return QStringList{*value};
-    const QRegularExpressionMatch m = key.pattern.match(*value);
-    if (!m.hasMatch()) return std::nullopt;
-    QStringList parts;
-    for (int i = 1; i <= m.lastCapturedIndex(); ++i) parts << m.captured(i).trimmed();
-    if (parts.isEmpty()) parts << m.captured(0).trimmed();
-    return parts;
+std::optional<ProfileLayout::Expanded> ProfileLayout::expand(const Key& key, const LayoutInput& input) const {
+    Expanded out;
+    for (const Segment& seg : key.segments) {
+        if (!seg.placeholder) {
+            out.text += seg.text;
+            continue;
+        }
+        const std::string keyword = seg.text.toStdString();
+        std::optional<std::string> value;
+        if (input.header) value = input.header->value(keyword);
+        if (!value && input.primary) value = input.primary->value(keyword);
+        if (!value) return std::nullopt;
+        const QString v = QString::fromStdString(*value).trimmed();
+        if (seg.glob.pattern().isEmpty()) {   // {KEYWORD}: the whole value
+            out.parts << v;
+            out.text += v;
+            continue;
+        }
+        const QRegularExpressionMatch m = seg.glob.match(v);
+        if (!m.hasMatch()) return std::nullopt;
+        for (int k = 1; k <= seg.parts; ++k) {
+            const QString part = m.captured(k).trimmed();
+            out.parts << part;
+            out.text += part;
+        }
+    }
+    out.text = out.text.trimmed();
+    return out;
 }
 
 std::optional<ProfileLayout::Slot> ProfileLayout::slot(const LayoutInput& input) const {
     std::optional<QString> detector, output;
     if (both_) {
-        const auto parts = captures(*both_, input);
-        if (!parts) return std::nullopt;
-        detector = parts->at(0);
-        if (parts->size() > 1) output = parts->at(1);
+        const auto e = expand(*both_, input);
+        if (!e || e->parts.size() != 2) return std::nullopt;
+        detector = e->parts.at(0);
+        output = e->parts.at(1);
     } else {
-        const auto parts = captures(*detectorKey_, input);
-        if (!parts) return std::nullopt;
-        detector = parts->at(0);
+        const auto e = expand(*detectorKey_, input);
+        if (!e || e->text.isEmpty()) return std::nullopt;
+        detector = e->text;
         if (outputKey_)
-            if (const auto out = captures(*outputKey_, input)) output = out->at(0);
+            if (const auto out = expand(*outputKey_, input); out && !out->text.isEmpty()) output = out->text;
     }
 
     // The detector by its name, else by number ("05" is detector 5).
@@ -598,6 +611,75 @@ ProfileWorld profileWorld(const Profile& profile) {
     map.offsetX = map.offsetY = 0.5 * pitch;
     result.map = map;
     return result;
+}
+
+std::optional<ProfileGroup> ProfileGroup::of(const Profile& profile) {
+    const QJsonObject group = profile.part(qs("group"));
+    if (group.isEmpty()) return std::nullopt;
+    const std::string where = profile.id() + ": group";
+    ProfileGroup out;
+    for (auto it = group.begin(); it != group.end(); ++it)
+        if (it.key() != qs("files") && it.key() != qs("same"))
+            fail(where, "unknown setting \"" + it.key().toStdString() + "\" (files, same)");
+    if (group.contains(qs("files"))) {
+        if (!group.value(qs("files")).isString() || group.value(qs("files")).toString().trimmed().isEmpty())
+            fail(where, "files must be a file-name glob");
+        out.files = group.value(qs("files")).toString().trimmed();
+    }
+    const QJsonValue same = group.value(qs("same"));
+    if (!same.isArray() || same.toArray().isEmpty()) fail(where, "same must list the primary-header keywords files share");
+    for (const QJsonValue& k : same.toArray()) {
+        if (!k.isString() || k.toString().trimmed().isEmpty()) fail(where, "same must list keyword names");
+        out.same.push_back(k.toString().trimmed().toUpper().toStdString());
+    }
+    return out;
+}
+
+std::vector<std::filesystem::path> ProfileGroup::members(
+    const std::filesystem::path& file,
+    const std::function<std::optional<Metadata>(const std::filesystem::path&)>& readPrimary) const {
+    namespace fs = std::filesystem;
+    const std::optional<Metadata> mine = readPrimary(file);
+    if (!mine) return {file};
+    std::vector<std::optional<std::string>> wanted;
+    for (const std::string& k : same) wanted.push_back(mine->value(k));
+    if (std::any_of(wanted.begin(), wanted.end(), [](const auto& v) { return !v; })) return {file};
+
+    std::vector<QRegularExpression> globs;
+    const QStringList patterns = files.isEmpty()
+                                     ? QStringList{qs("*.fits"), qs("*.fit"), qs("*.fts"), qs("*.fits.gz"), qs("*.fits.fz"),
+                                                   qs("*.fz")}
+                                     : QStringList{files};
+    for (const QString& g : patterns)
+        globs.push_back(QRegularExpression(QRegularExpression::wildcardToRegularExpression(g),
+                                           QRegularExpression::CaseInsensitiveOption));
+    const auto trimmed = [](const std::string& v) { return QString::fromStdString(v).trimmed(); };
+
+    std::vector<fs::path> out;
+    std::error_code error;
+    const fs::path folder = file.parent_path().empty() ? fs::path(".") : file.parent_path();
+    for (const fs::directory_entry& entry : fs::directory_iterator(folder, error)) {
+        std::error_code e;
+        if (!entry.is_regular_file(e)) continue;
+        const QString name = QString::fromStdU16String(entry.path().filename().u16string());
+        if (!std::any_of(globs.begin(), globs.end(), [&](const QRegularExpression& re) { return re.match(name).hasMatch(); }))
+            continue;
+        if (fs::equivalent(entry.path(), file, e)) {
+            out.push_back(file);
+            continue;
+        }
+        const std::optional<Metadata> theirs = readPrimary(entry.path());
+        if (!theirs) continue;
+        bool together = true;
+        for (std::size_t k = 0; k < same.size() && together; ++k) {
+            const std::optional<std::string> v = theirs->value(same[k]);
+            together = v && trimmed(*v) == trimmed(*wanted[k]);
+        }
+        if (together) out.push_back(entry.path());
+    }
+    if (std::none_of(out.begin(), out.end(), [&](const fs::path& p) { return p == file; })) out.push_back(file);
+    std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) { return a.filename() < b.filename(); });
+    return out;
 }
 
 } // namespace fv

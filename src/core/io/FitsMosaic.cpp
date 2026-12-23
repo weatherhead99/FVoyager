@@ -2,7 +2,10 @@
 
 #include "fv/core/io/FitsSections.h"
 
+#include <algorithm>
+#include <cctype>
 #include <exception>
+#include <filesystem>
 #include <optional>
 #include <utility>
 
@@ -16,29 +19,83 @@ std::vector<int> mosaicHdus(const ImageFile& file) {
 }
 
 Frame loadFitsMosaic(ImageFile& file, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
-    Frame frame;
-    for (int hdu : mosaicHdus(file)) {
-        Layer layer;
-        layer.document = file.readImage(hdu);
-        const std::string& extName = file.hdus()[static_cast<std::size_t>(hdu)].extName;
-        layer.name = extName.empty() ? "HDU " + std::to_string(hdu) : extName;
-        layer.source = SourceRef{file.path(), hdu};
-        frame.layers().push_back(std::move(layer));
-    }
+    return loadFitsMosaic(std::vector<ImageFile*>{&file}, providers);
+}
 
-    // The primary header, for layouts that name detectors by its keywords.
-    std::optional<Metadata> primary;
-    if (!file.hdus().empty()) {
-        try {
-            primary = file.readHeader(file.hdus().front().index);
-        } catch (const std::exception&) {
+std::vector<std::string> distinctNameParts(const std::vector<std::string>& fileNames) {
+    std::vector<std::string> names;
+    for (const std::string& path : fileNames) {
+        std::string n = std::filesystem::path(path).filename().string();
+        for (const char* ext : {".gz", ".fz", ".bz2", ".fits", ".fit", ".fts", ".FITS", ".FIT", ".FTS"}) {
+            const std::string e(ext);
+            if (n.size() > e.size() && n.compare(n.size() - e.size(), e.size(), e) == 0) n.erase(n.size() - e.size());
+        }
+        names.push_back(std::move(n));
+    }
+    std::vector<std::string> out(names.size());
+    if (names.size() < 2) return out;
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };
+    std::size_t shortest = names.front().size();
+    for (const std::string& n : names) shortest = std::min(shortest, n.size());
+    std::size_t prefix = 0;
+    while (prefix < shortest &&
+           std::all_of(names.begin(), names.end(), [&](const std::string& n) { return n[prefix] == names[0][prefix]; }))
+        ++prefix;
+    // Cut back to a break between words, unless a name ends there.
+    while (prefix > 0 && word(names[0][prefix - 1]) &&
+           std::any_of(names.begin(), names.end(), [&](const std::string& n) { return n.size() > prefix && word(n[prefix]); }))
+        --prefix;
+    std::size_t suffix = 0;
+    while (suffix < shortest - prefix &&
+           std::all_of(names.begin(), names.end(), [&](const std::string& n) {
+               return n[n.size() - 1 - suffix] == names[0][names[0].size() - 1 - suffix];
+           }))
+        ++suffix;
+    while (suffix > 0 && word(names[0][names[0].size() - suffix]) &&
+           std::any_of(names.begin(), names.end(), [&](const std::string& n) {
+               return n.size() > prefix + suffix && word(n[n.size() - 1 - suffix]);
+           }))
+        --suffix;
+    for (std::size_t k = 0; k < names.size(); ++k) out[k] = names[k].substr(prefix, names[k].size() - prefix - suffix);
+    return out;
+}
+
+Frame loadFitsMosaic(const std::vector<ImageFile*>& files, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
+    std::vector<std::string> paths;
+    for (const ImageFile* file : files) paths.push_back(file->path());
+    const std::vector<std::string> tags = distinctNameParts(paths);
+
+    Frame frame;
+    // The primary header of each file, for layouts that name detectors by its keywords.
+    std::vector<std::optional<Metadata>> primaries(files.size());
+    std::vector<std::size_t> fileOf;
+    for (std::size_t f = 0; f < files.size(); ++f) {
+        ImageFile& file = *files[f];
+        if (!file.hdus().empty()) {
+            try {
+                primaries[f] = file.readHeader(file.hdus().front().index);
+            } catch (const std::exception&) {
+            }
+        }
+        for (int hdu : mosaicHdus(file)) {
+            Layer layer;
+            layer.document = file.readImage(hdu);
+            const std::string& extName = file.hdus()[static_cast<std::size_t>(hdu)].extName;
+            layer.name = extName.empty() ? "HDU " + std::to_string(hdu) : extName;
+            if (files.size() > 1) layer.name = (tags[f].empty() ? std::to_string(f + 1) : tags[f]) + " " + layer.name;
+            layer.source = SourceRef{file.path(), hdu};
+            frame.layers().push_back(std::move(layer));
+            fileOf.push_back(f);
         }
     }
 
     std::vector<LayoutInput> inputs;
     inputs.reserve(frame.layers().size());
-    for (const Layer& layer : frame.layers())
+    for (std::size_t i = 0; i < frame.layers().size(); ++i) {
+        const Layer& layer = frame.layers()[i];
+        const std::optional<Metadata>& primary = primaries[fileOf[i]];
         inputs.push_back({&layer.document->metadata(), layer.width(), layer.height(), primary ? &*primary : nullptr});
+    }
     LayoutResult layout = autoLayout(inputs, providers);
     for (std::size_t i = 0; i < frame.layers().size() && i < layout.placements.size(); ++i) {
         frame.layers()[i].toFrame = layout.placements[i].toFrame;

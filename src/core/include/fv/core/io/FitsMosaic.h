@@ -1,6 +1,5 @@
 #pragma once
-// Building mosaic frames from FITS files (milestone 3: the image HDUs of
-// one file; multi-file grouping follows in milestone 6).
+// Building mosaic frames from the image HDUs of one file or of several.
 
 #include "fv/core/Frame.h"
 #include "fv/core/Layout.h"
@@ -25,6 +24,19 @@ FV_CORE_EXPORT std::vector<int> mosaicHdus(const ImageFile& file);
 /// ImageFile; throws what its readImage throws.
 FV_CORE_EXPORT Frame loadFitsMosaic(ImageFile& file,
                                     const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
+
+/// The same for the image HDUs of several files, placed together; each
+/// HDU's layout sees its own file's primary header. With more than one
+/// file, layer names start with the part of the file name that tells the
+/// files apart ("5 AMPE" for DTU_DT-SCI_5_flat….fits among its siblings).
+FV_CORE_EXPORT Frame loadFitsMosaic(const std::vector<ImageFile*>& files,
+                                    const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
+
+/// What tells these file names apart: each name without the prefix and
+/// suffix they all share (cut back to a break between words, so "1" and
+/// "10" stay whole), and without .fits, .fz, .gz and the like. One name, or
+/// names that are all the same: empty strings.
+FV_CORE_EXPORT std::vector<std::string> distinctNameParts(const std::vector<std::string>& fileNames);
 
 /// Header section regions of every layer, in frame coordinates. Sections in
 /// a layer's own pixels (DATASEC, BIASSEC, …) go through its placement;

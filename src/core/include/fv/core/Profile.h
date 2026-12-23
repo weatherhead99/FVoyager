@@ -69,7 +69,7 @@ public:
 private:
     struct Condition {
         enum class Kind { Header, File, Hdus, Size };
-        enum class Test { Glob, Regex, Number, Bool, Range };
+        enum class Test { Glob, Number, Bool, Range };
         Kind kind = Kind::Header;
         Test test = Test::Glob;
         std::string key;      ///< header keyword

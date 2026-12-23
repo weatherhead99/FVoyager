@@ -5,11 +5,13 @@
 #include "fv/core/Metadata.h"
 #include "fv/core/Profile.h"
 #include "fv/core/ProfileLayout.h"
+#include "fv/core/io/FitsMosaic.h"
 
 #include <QFile>
 #include <QJsonArray>
 #include <QTemporaryDir>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <memory>
@@ -58,7 +60,7 @@ pitch_um = 15
 outputs.L = { corner = "bottom-left", columns = [0, 2047] }
 
 [layout]
-key = { keyword = "EXTNAME", pattern = 'CCD(\d)_AMP([LR])' }
+key = "{EXTNAME:CCD*_AMP*}"
 pitch_um = 15
 
 [layout.detectors]
@@ -94,7 +96,7 @@ id = "small"
 size = [4, 2]
 pitch_um = 10
 [layout]
-detector = { keyword = "EXTNAME", pattern = 'D(\d+)' }
+detector = "{EXTNAME:D*}"
 [layout.detectors]
 1 = { type = "small", turns = 1 }
 2 = { type = "small", turns = 3, x_mm = 0.1, y_mm = -0.05 }
@@ -103,6 +105,59 @@ detector = { keyword = "EXTNAME", pattern = 'D(\d+)' }
 } // namespace
 
 int main() {
+    fv::test::run("exposure groups", [] {
+        // Layer names: what tells the files apart.
+        using fv::io::distinctNameParts;
+        FV_CHECK((distinctNameParts({"/d/DTU_DT-SCI_1_flat_0.8_2026.627.fits", "/d/DTU_DT-SCI_5_flat_0.8_2026.627.fits"}) ==
+                  std::vector<std::string>{"1", "5"}));
+        FV_CHECK((distinctNameParts({"run_1_x.fits", "run_10_x.fits"}) == std::vector<std::string>{"1", "10"}));
+        FV_CHECK((distinctNameParts({"a.fits.fz", "b.fits.gz"}) == std::vector<std::string>{"a", "b"}));
+        FV_CHECK((distinctNameParts({"only.fits"}) == std::vector<std::string>{""}));
+
+        const std::string base = "version = 1\nid = \"g\"\n";
+        FV_CHECK(!ProfileGroup::of(Profile::parse(base)));
+        const auto groupThrows = [&](const std::string& text, const std::string& what) {
+            try {
+                ProfileGroup::of(Profile::parse(base + text));
+            } catch (const std::exception& e) {
+                return std::string(e.what()).find(what) != std::string::npos;
+            }
+            return false;
+        };
+        FV_CHECK(groupThrows("[group]\nfiles = \"*.fits\"\n", "same must list"));
+        FV_CHECK(groupThrows("[group]\nsame = [\"A\"]\nfile = \"x\"\n", "unknown setting"));
+
+        // A folder of files: two exposures, one other kind of file, one unreadable.
+        QTemporaryDir dir;
+        FV_CHECK(dir.isValid());
+        const std::filesystem::path folder = dir.path().toStdString();
+        for (const char* name : {"DT_1_a.fits", "DT_2_a.fits", "DT_3_b.fits", "DT_4_a.fits", "other_a.fits", "notes.txt"}) {
+            QFile f(QString::fromStdString((folder / name).string()));
+            FV_CHECK(f.open(QIODevice::WriteOnly));
+        }
+        std::vector<std::string> read;
+        const auto reader = [&](const std::filesystem::path& p) -> std::optional<Metadata> {
+            const std::string n = p.filename().string();
+            read.push_back(n);
+            if (n == "DT_4_a.fits") return std::nullopt;   // unreadable
+            return header({{"SEQNUM", n.find("_b") != std::string::npos ? "8" : " 7"}});
+        };
+        const auto group = ProfileGroup::of(Profile::parse(base + "[group]\nfiles = \"dt_*.FITS\"\nsame = [\"seqnum\"]\n"));
+        FV_CHECK(group && group->same == std::vector<std::string>{"SEQNUM"});
+        if (group) {
+            const auto members = group->members(folder / "DT_2_a.fits", reader);
+            std::vector<std::string> names;
+            for (const auto& m : members) names.push_back(m.filename().string());
+            FV_CHECK((names == std::vector<std::string>{"DT_1_a.fits", "DT_2_a.fits"}));
+            // Only files matching the glob were read.
+            FV_CHECK(std::find(read.begin(), read.end(), "other_a.fits") == read.end());
+            FV_CHECK(std::find(read.begin(), read.end(), "notes.txt") == read.end());
+        }
+        // The shipped DTU profile groups by SEQNUM.
+        const auto dtu = ProfileGroup::of(Profile::read(std::filesystem::path(FV_PROFILES_DIR) / "deimos-dtu.toml"));
+        FV_CHECK(dtu && dtu->files == QStringLiteral("DTU_DT-SCI_*.fits") && dtu->same == std::vector<std::string>{"SEQNUM"});
+    });
+
     fv::test::run("read a profile", [] {
         const Profile p = Profile::parse(kDeimos, "deimos.toml");
         FV_CHECK(p.id() == "deimos");
@@ -115,8 +170,7 @@ int main() {
         const QJsonObject d2 = layout.value(QStringLiteral("detectors")).toObject().value(QStringLiteral("2")).toObject();
         FV_CHECK(d2.value(QStringLiteral("x_mm")).toDouble() == -61.6);
         FV_CHECK(d2.value(QStringLiteral("turns")).toInteger() == 1);
-        FV_CHECK(layout.value(QStringLiteral("key")).toObject().value(QStringLiteral("pattern")).toString() ==
-                 QStringLiteral("CCD(\\d)_AMP([LR])"));
+        FV_CHECK(layout.value(QStringLiteral("key")).toString() == QStringLiteral("{EXTNAME:CCD*_AMP*}"));
         const QJsonObject world = p.part(QStringLiteral("world"));
         FV_CHECK(world.value(QStringLiteral("use_header")).isBool() && !world.value(QStringLiteral("use_header")).toBool());
         FV_CHECK(world.value(QStringLiteral("observed")).toString() == QStringLiteral("2026-12-22"));
@@ -139,7 +193,7 @@ int main() {
         FV_CHECK(throwsWith("version = 1\n[match\n", "p.toml:2:"));   // TOML syntax, with line
         FV_CHECK(throwsWith("version = 1\n[match]\nheaders = { A = \"b\" }\n", "unknown match condition"));
         FV_CHECK(throwsWith("version = 1\n[match.header]\nA = [1]\n", "match.header.A"));
-        FV_CHECK(throwsWith("version = 1\n[match.header]\nA = { regex = \"(\" }\n", "bad regular expression"));
+        FV_CHECK(throwsWith("version = 1\n[match.header]\nA = { regex = \"x\" }\n", "glob"));   // no regexes
         FV_CHECK(throwsWith("version = 1\n[match]\nsize = [1]\n", "two whole numbers"));
         FV_CHECK(throwsWith("version = 1\n[match]\nhdus = [4, 2]\n", "lowest, highest"));
         FV_CHECK_THROWS(Profile::parse("version = 1\n"), std::runtime_error);   // no source: no id
@@ -172,8 +226,8 @@ int main() {
         FV_CHECK(score("header = { GAIN = 1 }", hin) == 0);
         FV_CHECK(score("header = { BINNED = true }", hin) == 4);
         FV_CHECK(score("header = { BINNED = false }", hin) == 0);
-        FV_CHECK(score("header = { DETNAME = { regex = 'CCD-\\d+' } }", hin) == 4);   // whole value, any case
-        FV_CHECK(score("header = { DETNAME = { regex = 'CCD' } }", hin) == 0);        // anchored
+        FV_CHECK(score("header = { DETNAME = \"ccd-?*\" }", hin) == 4);   // whole value, any case
+        FV_CHECK(score("header = { DETNAME = \"CCD\" }", hin) == 0);      // the whole value
         FV_CHECK(score("file = \"raw_*.FITS\"", hin) == 4);
         FV_CHECK(score("file = \"cal_*\"", hin) == 0);
         FV_CHECK(score("hdus = 1", hin) == 2);
@@ -285,7 +339,7 @@ pitch_um = 10
 size = [2, 2]
 pitch_um = 20
 [layout]
-detector = { value = "{CCD}" }
+detector = "{CCD}"
 pitch_um = 10
 [layout.detectors]
 a1 = { type = "a" }
@@ -299,7 +353,7 @@ b1 = { type = "b", x_mm = 0.1 }
         unpitched.erase(unpitched.find("pitch_um = 10\n[layout.detectors]"), 14);
         FV_CHECK(layoutThrows(unpitched, "pitches differ"));
 
-        // One key for both, from a pattern's two captures.
+        // One key for both, from a glob's two '*'s.
         const ProfileLayout deimos(Profile::parse(kDeimos));
         const Metadata ccd2l = header({{"EXTNAME", "CCD2_AMPL"}}), ccd1r = header({{"EXTNAME", "CCD1_AMPR"}});
         const auto at = deimos.slot({&ccd2l, 2048, 6144});
@@ -321,9 +375,28 @@ b1 = { type = "b", x_mm = 0.1 }
                               "detector_types.t.outputs.A: columns must lie"));
         FV_CHECK(layoutThrows(base + "[layout]\nkey = \"{X}\"\ndetector = \"{X}\"\n[layout.detectors]\n1 = { type = \"t\" }\n",
                               "cannot be given"));
-        FV_CHECK(layoutThrows(base + "[layout]\ndetector = { keyword = \"X\", pattern = '(' }\n"
-                                     "[layout.detectors]\n1 = { type = \"t\" }\n",
-                              "pattern:"));
+        FV_CHECK(layoutThrows(base + "[layout]\ndetector = { keyword = \"X\" }\n[layout.detectors]\n1 = { type = \"t\" }\n",
+                              "must be a template"));
+        FV_CHECK(layoutThrows(base + "[layout]\ndetector = \"{X:ABC}\"\n[layout.detectors]\n1 = { type = \"t\" }\n",
+                              "without '*'"));
+        FV_CHECK(layoutThrows(base + "[layout]\nkey = \"{X}\"\n[layout.detectors]\n1 = { type = \"t\" }\n",
+                              "needs two parts"));
+        FV_CHECK(layoutThrows(base + "[layout]\ndetector = \"{X\"\n[layout.detectors]\n1 = { type = \"t\" }\n",
+                              "unbalanced"));
+        FV_CHECK(layoutThrows(base + "[layout]\ndetector = \"CCD\"\n[layout.detectors]\n1 = { type = \"t\" }\n",
+                              "no {KEYWORD}"));
+        {
+            // Templates: literal text, ? and case-insensitive globs, two keywords for a key.
+            const std::string t = base + "outputs.L = { columns = [0, 1] }\noutputs.R = { columns = [2, 3] }\n"
+                                         "[layout]\nkey = \"{CHIP}{EXTNAME:amp?_*}\"\n"
+                                         "[layout.detectors]\nn7 = { type = \"t\" }\n";
+            const ProfileLayout glob(Profile::parse(t));
+            const Metadata h = header({{"CHIP", "n7"}, {"EXTNAME", "AMP2_R"}});
+            const auto named = glob.slot({&h, 4, 4});
+            FV_CHECK(named && named->detector == "n7" && named->output == "R");
+            const Metadata miss = header({{"CHIP", "n7"}, {"EXTNAME", "BIAS_R"}});
+            FV_CHECK(!glob.slot({&miss, 4, 4}));
+        }
         FV_CHECK(layoutThrows(base + "[layout]\ndetector = \"{X}\"\ncolumns_reversed = 3\n[layout.detectors]\n1 = { type = \"t\" }\n",
                               "columns_reversed: must be true, false"));
         // A flag's keyword may have a default for headers without it.
