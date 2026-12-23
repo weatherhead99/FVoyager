@@ -158,10 +158,12 @@ jobs:
       # As on Windows, the first run builds Qt (and the rest) from source.
       # The runner has Homebrew installed; conanfile.py keeps its prefixes out
       # of CMake's searches, and the check after the build makes sure.
+      # CONFIG_64 for cpython: see the mpdecimal override in conanfile.py.
       - name: Install dependencies
         run: |
           conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
-            -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+            -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja \
+            -c:h "cpython/*:tools.build:defines=['CONFIG_64=1']"
 
       - name: Save Conan cache
         if: always()
@@ -170,10 +172,9 @@ jobs:
           path: ${{ github.workspace }}/../conan-home/p
           key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
 
-      # conanfile.py overrides cpython's pinned mpdecimal 2.5.0 (no longer
-      # downloadable) with 2.5.1, which cpython's recipe once found to break
-      # _decimal on macOS. Conan's Python (first on PATH after conanrun.sh)
-      # must import it, and must be Conan's, not setup-python's.
+      # _decimal is built against mpdecimal 2.5.1 with CONFIG_64 defined by
+      # hand (conanfile.py says why). Conan's Python (first on PATH after
+      # conanrun.sh) must import it, and must be Conan's, not setup-python's.
       - name: Conan's Python imports _decimal
         run: |
           source build/Release/generators/conanrun.sh

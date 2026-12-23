@@ -15,7 +15,8 @@ macOS (Apple silicon, Ninja; os.version is the deployment target):
 
     conan profile detect
     conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
-        -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+        -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja \
+        -c:h "cpython/*:tools.build:defines=['CONFIG_64=1']"
     cmake --preset conan-release
     cmake --build --preset conan-release
 
@@ -79,10 +80,13 @@ class FVoyagerRecipe(ConanFile):
         if self.settings.os == "Windows":
             self.requires("zlib/1.4")
         if self.settings.os == "Macos":
-            # cpython's recipe pins mpdecimal 2.5.0 on macOS (its FIXME says
-            # newer versions broke _decimal there), but bytereef.org no longer
-            # serves 2.5.0. 2.5.1 is said to work now; CI checks that _decimal
-            # imports.
+            # cpython's recipe pins mpdecimal 2.5.0 on macOS, but bytereef.org
+            # no longer serves 2.5.0. 2.5.1 renamed the CONFIG_64 macro of its
+            # header to MPD_CONFIG_64, and CPython 3.12's _decimal.c still
+            # tests CONFIG_64, which its configure defines on Linux but not on
+            # macOS (there it says UNIVERSAL): so the macOS conan install also
+            # passes -c:h "cpython/*:tools.build:defines=['CONFIG_64=1']"
+            # (arm64, so 64-bit), and CI checks that _decimal imports.
             self.requires("mpdecimal/2.5.1", override=True)
 
         

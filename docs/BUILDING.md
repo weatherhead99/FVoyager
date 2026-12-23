@@ -172,12 +172,16 @@ conan profile detect
 ```
 
 ```bash
-conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja -c:h "cpython/*:tools.build:defines=['CONFIG_64=1']"
 ```
 
 `compiler.cppstd=20` for the same reason as on Windows (the detected profile
 says `gnu17`); `os.version` is the deployment target, the oldest macOS the
-build runs on. `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
+build runs on. `CONFIG_64` lets Python's `_decimal` build against mpdecimal
+2.5.1: `conanfile.py` uses 2.5.1 on macOS because the 2.5.0 that Conan's
+`cpython` asks for can no longer be downloaded, and 2.5.1 renamed the
+macro to `MPD_CONFIG_64`, which CPython 3.12's `_decimal.c` does not know
+(on Linux, CPython's `configure` defines `CONFIG_64` itself). `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
 `/usr/local`) out of CMake's searches, so nothing of Homebrew's is linked,
 and points FindPython at Conan's `cpython` for the embedded interpreter.
 
