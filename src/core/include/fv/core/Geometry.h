@@ -102,8 +102,10 @@ FV_CORE_EXPORT PixelRect regionPixels(const Region& region, std::size_t width, s
 /// Bounding box of `box` mapped through `t`.
 FV_CORE_EXPORT Bounds mapBounds(const Affine2D& t, const Bounds& box);
 
-/// A rectangle region mapped through `t` (exact for axis-aligned maps,
-/// otherwise its bounding box).
+/// A region mapped through `t`. An unrotated rectangle stays one: exact for
+/// axis-aligned maps, otherwise its bounding box. Other shapes keep their
+/// shape: points mapped, sizes and angles exact for turns, flips and even
+/// scales (an ellipse under shear is approximate).
 FV_CORE_EXPORT Region transformed(Region region, const Affine2D& t);
 
 } // namespace fv

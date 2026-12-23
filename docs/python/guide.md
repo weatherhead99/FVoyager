@@ -23,6 +23,16 @@ v.show({"amp0": a0, "amp1": a1}, "ccd")    # several arrays: a mosaic (grid, or
 for r in v.frame("ccd").regions():         # header sections and added regions
     print(r.name, r.bounds)
 v.frame("dark").add_regions(fv.Region.from_pixels("star", 100, 120, 200, 220))
+v.frame("dark").add_regions([              # ds9's shapes, as annotations
+    fv.Region.vector("hot column", 410, 80, 40, 90),        # an arrow up to (410, 120)
+    fv.Region.text("ghost", 600, 700, size=14),
+    fv.Region.circle("halo", 520, 300, 25),
+    fv.Region.ellipse("trail", 200, 400, 60, 8, angle=30),
+    fv.Region.polygon("vignetted", [(0, 0), (80, 0), (0, 80)]),
+    fv.Region.point("star", 120, 210, marker="cross"),
+    fv.Region.line("cut", 0, 50, 300, 50, arrow_end=True),
+    fv.Region.box("tilted", 700, 500, 60, 20, angle=15),
+])
 img = v.frame("dark").data()               # numpy array back
 img = v.frame().data()                     # whatever is on screen, opened files too
 raw = v.frame("raw").data()                # an opened file you named "raw" (see below)
@@ -73,6 +83,16 @@ for frame in camera:                       # live data: newer frames replace
   an ROI with an existing name moves it. Drawing, moving or deleting an ROI
   in the viewer sends a regions event for that target
   (`v.on("regions_changed", ...)`), as do changes made from Python.
+- Regions come in ds9's shapes: `Region.box` (turned by `angle` degrees),
+  `circle`, `ellipse`, `polygon`, `point` (marker "circle", "box",
+  "diamond", "cross", "x", "arrow" or "boxcircle", `size` in screen
+  pixels), `line` (`arrow_start`, `arrow_end`), `text` (the text is the
+  name; `size` in points) and `vector` (from a point, a length towards an
+  angle, with an arrowhead). Angles are degrees counter-clockwise from +x.
+  They are drawn, listed and exported with the image, but only an
+  unrotated rectangle can be an ROI: `set_roi` refuses the others. Read
+  back, `shape`, `cx`, `cy`, `rx`, `ry`, `angle` and `points` give the
+  geometry and `bounds` the bounding box.
 - `set_view()` uses the same pixel coordinates; `zoom` is screen pixels per
   image pixel (1 = one to one). Values left out are kept. It changes the
   window when that target is on screen; otherwise the view is kept and

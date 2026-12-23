@@ -180,6 +180,42 @@ def test_regions(viewer):
     assert t.regions() == []
 
 
+def test_region_shapes(viewer):
+    t = viewer.show(np.zeros((40, 40)), "shapes")
+    t.add_regions([
+        fv.Region.box("tilted", 10, 10, 8, 4, angle=30),
+        fv.Region.circle("ring", 20, 20, 5),
+        fv.Region.ellipse("oval", 20, 10, 6, 2, angle=90),
+        fv.Region.polygon("tri", [(1, 1), (9, 1), (5, 7)]),
+        fv.Region.point("star", 30, 30, marker="diamond"),
+        fv.Region.line("cut", 0, 0, 10, 0, arrow_end=True),
+        fv.Region.text("ghost", 25, 5, angle=45, size=14),
+        fv.Region.vector("hot column", 30, 10, 5, 90),
+    ])
+    r = {region.name: region for region in t.regions()}
+    assert r["tilted"].shape == "rectangle" and r["tilted"].angle == 30
+    assert r["ring"].shape == "circle" and r["ring"].bounds == (15, 25, 15, 25)
+    oval = r["oval"]   # turned upright: 2 wide, 6 tall
+    assert oval.shape == "ellipse"
+    assert np.allclose(oval.bounds, (18, 22, 4, 16), atol=0.01)
+    assert r["tri"].points == [(1, 1), (9, 1), (5, 7)] and r["tri"].bounds == (1, 9, 1, 7)
+    assert r["star"].marker == "diamond" and r["star"].marker_size == 11
+    assert r["cut"].points == [(0, 0), (10, 0)] and r["cut"].arrow_end and not r["cut"].arrow_start
+    assert r["ghost"].shape == "text" and r["ghost"].marker_size == 14 and (r["ghost"].cx, r["ghost"].cy) == (25, 5)
+    vec = r["hot column"]
+    assert vec.shape == "vector" and vec.arrow_end
+    assert np.allclose(vec.bounds, (30, 30, 10, 15), atol=1e-9)
+    # Only an unrotated rectangle can be an ROI.
+    with pytest.raises(fv.FVoyagerError):
+        t.set_roi(fv.Region.box("tilted roi", 10, 10, 4, 4, angle=10))
+    with pytest.raises(fv.FVoyagerError):
+        t.set_roi(fv.Region.circle("round roi", 10, 10, 3))
+    with pytest.raises(ValueError):
+        fv.Region.polygon("two", [(0, 0), (1, 1)])
+    with pytest.raises(ValueError):
+        fv.Region.point("p", 1, 1, marker="star")
+
+
 def test_rois(viewer):
     img = np.arange(6 * 8, dtype=np.float32).reshape(6, 8)  # rows y, columns x: value 8 y + x
     t = viewer.show(img, "roi")

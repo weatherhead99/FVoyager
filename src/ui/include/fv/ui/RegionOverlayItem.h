@@ -5,6 +5,8 @@
 
 #include <qwt_plot_item.h>
 
+class QFontMetrics;
+
 #include <string>
 #include <vector>
 
@@ -31,6 +33,11 @@ public:
               const QRectF& canvasRect) const override;
 
 private:
+    /// Any shape but an unrotated rectangle: outline (fills are drawn
+    /// before), arrowheads, marker or text, and the name above it.
+    static void drawShape(QPainter* painter, const fv::Region& region, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
+                          const QRectF& canvasRect, const QFontMetrics& metrics);
+
     std::vector<fv::Region> regions_;
     std::string selected_;
 };

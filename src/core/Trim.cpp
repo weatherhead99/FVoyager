@@ -13,6 +13,7 @@ PixelRect layerRegionPixels(const Frame& frame, std::size_t layer, const std::ve
     PixelRect out;   // empty
     for (const Region& r : regions) {
         if (r.name != name || (r.layer >= 0 && std::size_t(r.layer) != layer)) continue;
+        if (!r.isAxisRectangle()) continue;   // other shapes are annotations, not crops
         PixelRect p = regionPixels(transformed(r, toLayer), l.width(), l.height());
         if (r.layer < 0 && shown) p = p.intersected(*shown);
         if (p.empty()) continue;

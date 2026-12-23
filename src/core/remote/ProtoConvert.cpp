@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
+#include <string>
 #include <utility>
 
 namespace fv::remote::detail {
@@ -68,6 +70,20 @@ void toPb(const Region& r, fvpb::Region* out) {
     out->set_line_width(r.style.lineWidth);
     const Rgba f = r.style.fill;
     out->set_fill_rgba((std::uint32_t{f.r} << 24) | (std::uint32_t{f.g} << 16) | (std::uint32_t{f.b} << 8) | f.a);
+    out->set_shape(regionShapeName(r.shape));
+    out->set_cx(r.cx);
+    out->set_cy(r.cy);
+    out->set_rx(r.rx);
+    out->set_ry(r.ry);
+    out->set_angle(r.angle);
+    for (const auto& [x, y] : r.points) {
+        out->add_points(x);
+        out->add_points(y);
+    }
+    if (r.shape == RegionShape::Point) out->set_marker(pointMarkerName(r.marker));
+    out->set_marker_size(r.markerSize);
+    out->set_arrow_start(r.arrowStart);
+    out->set_arrow_end(r.arrowEnd);
 }
 
 void toPb(const RoiStats& s, fvpb::RoiStats* out) {
@@ -156,6 +172,39 @@ Region fromPb(const fvpb::Region& in) {
     const std::uint32_t f = in.fill_rgba();
     r.style.fill = Rgba{static_cast<std::uint8_t>(f >> 24), static_cast<std::uint8_t>(f >> 16),
                         static_cast<std::uint8_t>(f >> 8), static_cast<std::uint8_t>(f)};
+
+    const std::optional<RegionShape> shape = parseRegionShape(in.shape());
+    if (!shape) throw RemoteError(RemoteError::Code::BadRequest, "unknown region shape '" + in.shape() + "'");
+    r.shape = *shape;
+    const std::optional<PointMarker> marker = parsePointMarker(in.marker());
+    if (!marker) throw RemoteError(RemoteError::Code::BadRequest, "unknown point marker '" + in.marker() + "'");
+    r.marker = *marker;
+    const auto finite = [](double v, const char* what) {
+        if (!std::isfinite(v))
+            throw RemoteError(RemoteError::Code::BadRequest, std::string("region ") + what + " must be finite");
+        return v;
+    };
+    r.cx = finite(in.cx(), "cx");
+    r.cy = finite(in.cy(), "cy");
+    r.rx = std::abs(finite(in.rx(), "rx"));
+    r.ry = std::abs(finite(in.ry(), "ry"));
+    r.angle = finite(in.angle(), "angle");
+    if (in.points_size() % 2 != 0) throw RemoteError(RemoteError::Code::BadRequest, "region points must be x, y pairs");
+    for (int i = 0; i + 1 < in.points_size(); i += 2)
+        r.points.emplace_back(finite(in.points(i), "points"), finite(in.points(i + 1), "points"));
+    if (r.shape == RegionShape::Polygon && r.points.size() < 3)
+        throw RemoteError(RemoteError::Code::BadRequest, "a polygon needs at least 3 points");
+    if (r.shape == RegionShape::Line && r.points.size() != 2)
+        throw RemoteError(RemoteError::Code::BadRequest, "a line needs 2 points");
+    if (r.shape == RegionShape::Rectangle) {   // turned about the box's centre
+        r.cx = (r.xMin + r.xMax) / 2.0;
+        r.cy = (r.yMin + r.yMax) / 2.0;
+    }
+    const double size = finite(in.marker_size(), "marker_size");
+    r.markerSize = size > 0.0 ? std::min(size, 200.0) : (r.shape == RegionShape::Point ? 11.0 : 0.0);
+    r.arrowStart = in.arrow_start();
+    r.arrowEnd = in.arrow_end();
+    r.updateBounds();   // a rectangle keeps its own; other shapes get their bounding box
     return r;
 }
 

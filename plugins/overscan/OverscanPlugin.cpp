@@ -57,7 +57,8 @@ bool overscanRegionName(const QString& name) {
 /// The region named `name` that describes layer `layer` (or the whole frame).
 const fv::Region* findRegion(const std::vector<fv::Region>& regions, const QString& name, std::size_t layer) {
     for (const fv::Region& r : regions)
-        if (QString::fromStdString(r.name) == name && (r.layer < 0 || std::size_t(r.layer) == layer)) return &r;
+        if (QString::fromStdString(r.name) == name && r.isAxisRectangle() && (r.layer < 0 || std::size_t(r.layer) == layer))
+            return &r;
     return nullptr;
 }
 

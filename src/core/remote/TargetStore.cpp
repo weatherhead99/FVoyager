@@ -262,8 +262,8 @@ std::vector<Region> TargetStore::rois(const std::string& target) {
 }
 
 Region TargetStore::setRoi(const std::string& target, Region roi) {
-    if (roi.shape != RegionShape::Rectangle)
-        throw RemoteError(RemoteError::Code::Unsupported, "only rectangular ROIs are supported");
+    if (!roi.isAxisRectangle())
+        throw RemoteError(RemoteError::Code::Unsupported, "only unrotated rectangles can be ROIs");
     for (double v : {roi.xMin, roi.xMax, roi.yMin, roi.yMax})
         if (!std::isfinite(v)) throw RemoteError(RemoteError::Code::BadRequest, "ROI edges must be finite");
     RoiOwner owner = roiOwner(target);

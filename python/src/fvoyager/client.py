@@ -94,8 +94,19 @@ def _line_style(name: str) -> str:
 
 @dataclass
 class Region:
-    """A rectangle in frame coordinates (pixel centres at integers, so pixel
+    """A region in frame coordinates (pixel centres at integers, so pixel
     (i, j) covers [i - 0.5, i + 0.5] x [j - 0.5, j + 0.5]).
+
+    `shape` is one of ds9's: "rectangle" (x_min..y_max, turned by `angle`
+    degrees about its centre), "circle", "ellipse", "polygon", "point",
+    "line", "text" or "vector"; make them with the class methods (box,
+    circle, ellipse, polygon, point, line, text, vector). Only an unrotated
+    rectangle can be an ROI; the other shapes are drawn and listed, not
+    measured. For them x_min..y_max are the bounding box, as the viewer
+    reports it. `cx`, `cy` are a centre, anchor or start; `rx`, `ry` a radius,
+    semi-axes or length; `points` a polygon's vertices or a line's ends;
+    `marker` and `marker_size` a point's look (screen pixels) or a text's
+    font size (points, 0 = default); a text region writes its `name`.
 
     Style: `color` of the outline; `line_style` "solid", "dashed",
     "dotted" or "dash-dot" ("" = default: dashed if `dashed`, which marks a
@@ -119,6 +130,87 @@ class Region:
     line_style: str = ""
     line_width: float = 0.0
     fill: Optional[Tuple[int, int, int, int]] = None
+    shape: str = "rectangle"
+    cx: float = 0.0
+    cy: float = 0.0
+    rx: float = 0.0
+    ry: float = 0.0
+    angle: float = 0.0
+    points: List[Tuple[float, float]] = field(default_factory=list)
+    marker: str = "circle"
+    marker_size: float = 0.0
+    arrow_start: bool = False
+    arrow_end: bool = False
+
+    _SHAPES = ("rectangle", "circle", "ellipse", "polygon", "point", "line", "text", "vector")
+    _MARKERS = ("circle", "box", "diamond", "cross", "x", "arrow", "boxcircle")
+
+    @classmethod
+    def _shaped(cls, shape: str, name: str, outline: Sequence[Tuple[float, float]], **kwargs: Any) -> "Region":
+        """A region of `shape` whose bounds enclose `outline`."""
+        xs = [float(p[0]) for p in outline]
+        ys = [float(p[1]) for p in outline]
+        return cls(name, min(xs), max(xs), min(ys), max(ys), shape=shape, **kwargs)
+
+    @classmethod
+    def box(cls, name: str, cx: float, cy: float, width: float, height: float, angle: float = 0.0,
+            **kwargs: Any) -> "Region":
+        """ds9's box: centre, full width and height, turned by `angle` degrees."""
+        w, h = abs(width) / 2, abs(height) / 2
+        return cls(name, cx - w, cx + w, cy - h, cy + h, cx=cx, cy=cy, angle=angle, **kwargs)
+
+    @classmethod
+    def circle(cls, name: str, cx: float, cy: float, radius: float, **kwargs: Any) -> "Region":
+        r = abs(radius)
+        return cls._shaped("circle", name, [(cx - r, cy - r), (cx + r, cy + r)], cx=cx, cy=cy, rx=r, ry=r, **kwargs)
+
+    @classmethod
+    def ellipse(cls, name: str, cx: float, cy: float, rx: float, ry: float, angle: float = 0.0,
+                **kwargs: Any) -> "Region":
+        """Semi-axes `rx` along `angle` (degrees from +x) and `ry` across it."""
+        t = math.radians(angle)
+        hx = math.hypot(rx * math.cos(t), ry * math.sin(t))
+        hy = math.hypot(rx * math.sin(t), ry * math.cos(t))
+        return cls._shaped("ellipse", name, [(cx - hx, cy - hy), (cx + hx, cy + hy)], cx=cx, cy=cy,
+                           rx=abs(rx), ry=abs(ry), angle=angle, **kwargs)
+
+    @classmethod
+    def polygon(cls, name: str, points: Sequence[Tuple[float, float]], **kwargs: Any) -> "Region":
+        pts = [(float(x), float(y)) for x, y in points]
+        if len(pts) < 3:
+            raise ValueError("a polygon needs at least 3 points")
+        return cls._shaped("polygon", name, pts, points=pts, **kwargs)
+
+    @classmethod
+    def point(cls, name: str, x: float, y: float, marker: str = "circle", size: float = 11.0,
+              **kwargs: Any) -> "Region":
+        """A marker `size` screen pixels across: circle, box, diamond, cross, x,
+        arrow or boxcircle."""
+        if marker not in cls._MARKERS:
+            raise ValueError(f"marker must be one of {', '.join(cls._MARKERS)}, not {marker!r}")
+        return cls._shaped("point", name, [(x, y)], cx=x, cy=y, marker=marker, marker_size=size, **kwargs)
+
+    @classmethod
+    def line(cls, name: str, x0: float, y0: float, x1: float, y1: float, arrow_start: bool = False,
+             arrow_end: bool = False, **kwargs: Any) -> "Region":
+        pts = [(float(x0), float(y0)), (float(x1), float(y1))]
+        return cls._shaped("line", name, pts, points=pts, arrow_start=arrow_start, arrow_end=arrow_end, **kwargs)
+
+    @classmethod
+    def text(cls, text: str, x: float, y: float, angle: float = 0.0, size: float = 0.0, **kwargs: Any) -> "Region":
+        """`text` written at (x, y), turned by `angle` degrees; `size` in points
+        (0 = the viewer's default). The text is the region's name."""
+        return cls._shaped("text", text, [(x, y)], cx=x, cy=y, angle=angle, marker_size=size, **kwargs)
+
+    @classmethod
+    def vector(cls, name: str, x: float, y: float, length: float, angle: float, arrow: bool = True,
+               **kwargs: Any) -> "Region":
+        """From (x, y), `length` long towards `angle` degrees from +x, with an
+        arrowhead at the end (e.g. to point at a hot column or a ghost)."""
+        t = math.radians(angle)
+        end = (x + abs(length) * math.cos(t), y + abs(length) * math.sin(t))
+        return cls._shaped("vector", name, [(x, y), end], cx=x, cy=y, rx=abs(length), angle=angle,
+                           arrow_end=arrow, **kwargs)
 
     @property
     def bounds(self) -> Tuple[float, float, float, float]:
@@ -166,6 +258,18 @@ class Region:
             fr, fg, fb, fa = (int(v) & 0xFF for v in self.fill)
             # A fill with no opacity says "remove it"; 0 itself would mean "keep".
             out.fill_rgba = ((fr << 24) | (fg << 16) | (fb << 8) | fa) or 0x00000100
+        if self.shape not in self._SHAPES:
+            raise ValueError(f"shape must be one of {', '.join(self._SHAPES)}, not {self.shape!r}")
+        out.shape = self.shape
+        out.cx, out.cy, out.rx, out.ry = float(self.cx), float(self.cy), float(self.rx), float(self.ry)
+        out.angle = float(self.angle)
+        for x, y in self.points:
+            out.points.extend((float(x), float(y)))
+        if self.shape == "point":
+            out.marker = self.marker
+        out.marker_size = float(self.marker_size)
+        out.arrow_start = bool(self.arrow_start)
+        out.arrow_end = bool(self.arrow_end)
 
     @classmethod
     def _from_pb(cls, r: "pb.Region") -> "Region":
@@ -188,6 +292,17 @@ class Region:
             line_style=r.line_style,
             line_width=r.line_width,
             fill=fill,
+            shape=r.shape or "rectangle",
+            cx=r.cx,
+            cy=r.cy,
+            rx=r.rx,
+            ry=r.ry,
+            angle=r.angle,
+            points=[(r.points[i], r.points[i + 1]) for i in range(0, len(r.points) - 1, 2)],
+            marker=r.marker or "circle",
+            marker_size=r.marker_size,
+            arrow_start=r.arrow_start,
+            arrow_end=r.arrow_end,
         )
 
 

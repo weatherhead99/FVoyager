@@ -254,15 +254,23 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
         if (row < names_.size()) {
             rowName = QString::fromStdString(names_[row]);
             for (const fv::Region& r : regions_)
-                if (r.name == names_[row] && r.source != fv::kRoiSource) rowRegions.push_back(r);
+                if (r.name == names_[row] && r.source != fv::kRoiSource && r.isAxisRectangle()) rowRegions.push_back(r);
         }
     }
     if (!rowName.isEmpty()) {
+        // Only unrotated rectangles can be ROIs or trims; other shapes are annotations.
+        bool rectangles = true, isRoi = false;
+        for (const fv::Region& r : regions_) {
+            if (r.name != names_[row]) continue;
+            rectangles = rectangles && r.isAxisRectangle();
+            isRoi = isRoi || r.source == fv::kRoiSource;
+        }
         const QString text = rowRegions.size() > 1 ? tr("Convert “%1” to %2 ROIs").arg(rowName).arg(rowRegions.size())
                                                    : tr("Convert “%1” to ROI").arg(rowName);
         QAction* convert = menu.addAction(text, this, [this, rowRegions] { emit convertToRoisRequested(rowRegions); });
         convert->setEnabled(!rowRegions.empty());
-        if (rowRegions.empty()) convert->setToolTip(tr("Already an ROI"));
+        if (rowRegions.empty())
+            convert->setToolTip(isRoi ? tr("Already an ROI") : tr("Only an unrotated rectangle can be an ROI"));
         menu.addAction(tr("Colour…"), this, [this, row] { chooseColor(row); });
         const std::string name = rowName.toStdString();
         const auto first =
@@ -297,6 +305,11 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
             for (QAction* a : {only, cut}) {
                 a->setEnabled(false);
                 a->setToolTip(tr("This region is in another frame (e.g. the detector's), not this image's pixels"));
+            }
+        } else if (!rectangles) {
+            for (QAction* a : {only, cut}) {
+                a->setEnabled(false);
+                a->setToolTip(tr("Only an unrotated rectangle can trim the image"));
             }
         }
         menu.addSeparator();

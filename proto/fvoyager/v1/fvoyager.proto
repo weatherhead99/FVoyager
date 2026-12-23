@@ -94,6 +94,21 @@ message Region {
   string line_style = 12;
   double line_width = 13;
   uint32 fill_rgba = 14;        // 0xRRGGBBAA shading inside, alpha = opacity; 0 = none
+  // ds9's shapes. "" or "rectangle" (x_min..y_max, turned by `angle` about
+  // its centre), "circle", "ellipse", "polygon", "point", "line", "text",
+  // "vector". Only an unrotated rectangle can be an ROI. For other shapes
+  // x_min..y_max are their bounding box, filled in by the viewer.
+  string shape = 15;
+  double cx = 16;               // centre (circle, ellipse), anchor (point, text), start (vector)
+  double cy = 17;
+  double rx = 18;               // radius (circle), semi-axis along `angle` (ellipse), length (vector)
+  double ry = 19;               // other semi-axis (ellipse)
+  double angle = 20;            // degrees counter-clockwise from +x
+  repeated double points = 21;  // x0, y0, x1, y1, ...: polygon vertices, line ends
+  string marker = 22;           // point: "circle", "box", "diamond", "cross", "x", "arrow", "boxcircle"
+  double marker_size = 23;      // point: screen pixels (0 = 11); text: font size in points (0 = default)
+  bool arrow_start = 24;        // line
+  bool arrow_end = 25;          // line, vector
 }
 
 // --- requests -----------------------------------------------------------------

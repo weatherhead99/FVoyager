@@ -1,6 +1,7 @@
 #pragma once
-// Regions: shapes drawn over an image (header sections now; user ROIs,
-// remote-API annotations and region files later). No GUI dependency.
+// Regions: shapes drawn over an image: header sections, user ROIs,
+// remote-API annotations and ds9 region files, in ds9's shapes
+// (docs/DESIGN.md §5). No GUI dependency.
 
 #include "fv/core/ColorMap.h"
 #include "fv/core/export.h"
@@ -8,14 +9,38 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fv {
 
+/// The shapes of ds9's region files. Only an unrotated Rectangle is an ROI,
+/// a trim or an area for statistics; the others are annotations, drawn and
+/// listed but not measured.
 enum class RegionShape {
-    Rectangle,
-    // Later: Polygon, Circle, Line (cut lines), Point.
+    Rectangle,   ///< xMin..yMax; rotated by `angle` about its centre (ds9 "box")
+    Circle,      ///< centre (cx, cy), radius rx
+    Ellipse,     ///< centre (cx, cy), semi-axes rx (along `angle`) and ry
+    Polygon,     ///< closed through `points`
+    Point,       ///< a marker at (cx, cy), `markerSize` screen pixels across
+    Line,        ///< from points[0] to points[1], arrowheads by arrowStart/arrowEnd
+    Text,        ///< `name` written at (cx, cy), turned by `angle`
+    Vector,      ///< from (cx, cy), rx long in the direction `angle`; arrowEnd as ds9's vector=1
 };
+
+/// "rectangle", "circle", "ellipse", "polygon", "point", "line", "text",
+/// "vector" (the remote API's names); parseRegionShape also takes "" and
+/// "box" (rectangle).
+FV_CORE_EXPORT const char* regionShapeName(RegionShape shape);
+FV_CORE_EXPORT std::optional<RegionShape> parseRegionShape(std::string_view name);
+
+/// A Point region's marker, as ds9's point types.
+enum class PointMarker { Circle, Box, Diamond, Cross, X, Arrow, BoxCircle };
+
+/// "circle", "box", "diamond", "cross", "x", "arrow", "boxcircle" (ds9's
+/// and the remote API's names).
+FV_CORE_EXPORT const char* pointMarkerName(PointMarker marker);
+FV_CORE_EXPORT std::optional<PointMarker> parsePointMarker(std::string_view name);
 
 /// The outline's dash pattern. Default: dashed for regions in another
 /// frame (RegionStyle::dashed), else solid.
@@ -56,10 +81,22 @@ struct FV_CORE_EXPORT Region {
     std::string description;   ///< e.g. the header value "[11:522,1:2002]"
 
     // Rectangle bounds (edges, not centres); xMin <= xMax, yMin <= yMax.
+    // For the other shapes the factories below keep them as the shape's
+    // bounding box (bounds()), so code that only looks at extents still
+    // works.
     double xMin = 0.0;
     double xMax = 0.0;
     double yMin = 0.0;
     double yMax = 0.0;
+
+    // The other shapes' geometry, in the same coordinates (see RegionShape).
+    double cx = 0.0, cy = 0.0;   ///< centre, anchor or start
+    double rx = 0.0, ry = 0.0;   ///< radius, semi-axes or length
+    double angle = 0.0;          ///< degrees counter-clockwise from +x
+    std::vector<std::pair<double, double>> points;   ///< polygon vertices, line ends
+    PointMarker marker = PointMarker::Circle;
+    double markerSize = 11.0;    ///< Point: screen pixels; Text: font size in points, 0 = default
+    bool arrowStart = false, arrowEnd = false;
 
     RegionStyle style;
     bool visible = true;
@@ -70,9 +107,31 @@ struct FV_CORE_EXPORT Region {
     double width() const { return xMax - xMin; }
     double height() const { return yMax - yMin; }
 
+    /// An unrotated rectangle: the only shape that can be an ROI, a trim or
+    /// an area for statistics.
+    bool isAxisRectangle() const { return shape == RegionShape::Rectangle && angle == 0.0; }
+    /// The shape's corners or outline points, for drawing and bounds: a
+    /// rotated rectangle's four corners, a polygon's or line's points, an
+    /// ellipse or circle as `segments` points round it, a vector's two
+    /// ends; a point or text gives its anchor.
+    std::vector<std::pair<double, double>> outline(int segments = 72) const;
+    /// Sets xMin..yMax to the bounding box of outline() (a Rectangle's own
+    /// bounds are left as they are). The factories call it; call it again
+    /// after changing a shape's geometry.
+    void updateBounds();
+
     /// Rectangle covering whole pixels [x0, x1] x [y0, y1] (0-based,
     /// inclusive, either order).
     static Region pixelRect(std::string name, long long x0, long long x1, long long y0, long long y1);
+    /// ds9's box: centre, full width and height, turned by `angle` degrees.
+    static Region box(double cx, double cy, double width, double height, double angle = 0.0);
+    static Region circle(double cx, double cy, double radius);
+    static Region ellipse(double cx, double cy, double rx, double ry, double angle = 0.0);
+    static Region polygon(std::vector<std::pair<double, double>> points);
+    static Region point(double x, double y, PointMarker marker = PointMarker::Circle, double size = 11.0);
+    static Region line(double x0, double y0, double x1, double y1, bool arrowStart = false, bool arrowEnd = false);
+    static Region text(double x, double y, std::string text, double angle = 0.0);
+    static Region vector(double x, double y, double length, double angle, bool arrow = true);
 };
 
 } // namespace fv

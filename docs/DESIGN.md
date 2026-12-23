@@ -905,15 +905,30 @@ Modelled on `pg.ImageView` / `pg.show()`:
   stretch does.
 - **Regions** (overlays): `fv::Region` (fvcore, no GUI types) is a shape in
   image data coordinates (pixel centres at integers) with name, source,
-  description, style and visibility. Rectangles only for now; polygons,
-  circles and points later (cut lines are the cut-line plugin's own
-  overlay, not Regions). Sources: FITS header sections
+  description, style and visibility, in ds9's shapes (`RegionShape`):
+  rectangle (turned by `angle` about its centre: ds9's box), circle,
+  ellipse, polygon, point (a marker of ds9's kinds, in screen pixels),
+  line (arrowheads at either end), text (the name, turned by `angle`) and
+  vector (start, length, angle, arrowhead). Only an unrotated rectangle
+  (`isAxisRectangle()`) is an ROI, a trim, an overscan region or an area
+  for statistics; the other shapes are annotations, drawn and listed but
+  not measured, and Convert to ROI, Show Only and Trim Off are off for
+  them. Every shape keeps xMin..yMax as its bounding box (`updateBounds`,
+  the factories `Region::circle`, `ellipse`, ...), so code that only looks
+  at extents keeps working. `transformed()` (layer turns, mosaic
+  placement) maps each shape's own geometry: points, centres, and sizes
+  and angles through the map's linear part (exact for turns, flips and
+  even scales). Cut lines are the cut-line plugin's own overlay, not
+  Regions. Sources: FITS header sections
   (`fv::io::headerSectionRegions`: every parsable `*SEC` keyword; DATASEC,
   BIASSEC, TRIMSEC on by default, DETSEC/CCDSEC/AMPSEC off and dashed since
   they are in other frames), interactive ROIs (rectangular Regions with
   source "roi", plus handles and statistics; milestone 4 notes), regions
   added by plugins (CCD Regions, §7) and ROIs set over the remote API.
-  Later: region files (ds9 .reg). Drawn by `RegionOverlayItem` above the image layer; listed in
+  Region files (ds9 .reg): next (§12, "Exporting other data"). Drawn by
+  `RegionOverlayItem` above the image layer (other shapes as screen-space
+  paths; markers, arrowheads and text keep their screen size; angles
+  through the scale maps, so flips turn them); listed in
   the Regions dock (`RegionList`), which remembers visibility by name across
   HDUs. DETSEC also drives mosaic placement (milestone 3).
   `RegionStyle`: outline colour, `LineStyle` (Default = dashed if
@@ -2936,6 +2951,24 @@ layout descriptions and instrument plugins (milestone 6).
     drawn with the other overlays and so in exported images. Full
     annotation (styling, callouts, figure layout) is left to external tools
     working on an exported image.
+
+    Decided (2026-12-23), for ds9 `.reg`: every ds9 shape (box with
+    rotation, circle, ellipse, polygon, point, line, text, vector), in
+    stages; ROI statistics and trimming stay rectangles, the other shapes
+    are annotations. The `.reg` parser and writer are our own (no C/C++
+    library for the format is packaged: ds9's is lex/yacc inside ds9,
+    CIAO's `cxcregion` ships with CIAO, astropy-regions and pyregion are
+    Python). Coordinates: `image` (and `physical`, as image unless the
+    header has LTM/LTV) and the image's own celestial system through the
+    header WCS (`FrameWorld`, wcslib), `fk5` and `icrs` taken as one
+    (they differ by ~20 mas). Not yet: `fk4`, `galactic` and `ecliptic`
+    regions on an image whose WCS is in another system are refused with
+    a message naming the system. **Later, when real use needs it:**
+    ERFA (`liberfa`, BSD, the IAU SOFA routines; packaged by Debian and
+    Fedora) for FK4↔FK5, FK5↔ICRS, ICRS↔galactic and ecliptic, behind an
+    `AUTO`/`SYSTEM`/`FETCH` switch like pybind11's. Sky images are not the
+    focus yet, so this waits. Celestial regions also need wcslib, which
+    the Windows and macOS (Conan) builds lack.
   - **Compositing several images (big, future):** layers from different
     files or targets drawn over one another, each with its own levels,
     colour map, opacity and blend mode (over, add, screen, multiply,
