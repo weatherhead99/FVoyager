@@ -77,8 +77,8 @@ QSpinBox* countBox(const QString& tip, int max = 1000000) {
 Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::PluginMemory memory, QWidget* parent)
     : QWidget(parent), host_(host), store_(std::move(settings)), memory_(std::move(memory)) {
     const QString physical = tr(" (physical pixels; divided by the binning, rounded down)");
-    enabled_ = new QCheckBox(tr("Show CCD regions"));
-    enabled_->setToolTip(tr("Add the readout regions of each layer to the region list"));
+    enabled_ = new QCheckBox(tr("Enable CCD regions"));
+    enabled_->setToolTip(tr("Add the readout regions of each layer to the region list, for display and for other panels such as Overscan. To hide them but keep them, use the Regions panel"));
     useProfile_ = new QCheckBox(tr("Use the instrument profile's readout"));
     useProfile_->setToolTip(tr("Layers placed by an instrument profile take their readout corner, prescans and "
                                "image area from it. Untick to set them here instead."));

@@ -276,7 +276,10 @@ fvoyager --list-plugins                        # which plugins load (and why not
   with BIASSUB/BIASLVL added to its headers. The profile is also a data
   series for the FFT panel.
 - **CCD Regions** (plugin; Tools ▸ CCD Regions): regions for a CCD's
-  readout layout when the header has no (or wrong) sections. Give the
+  readout layout when the header has no (or wrong) sections. *Enable CCD
+  regions* adds them to the region list, where other panels such as
+  Overscan use them; to hide them from view but keep them, untick them in
+  the Regions panel instead. Give the
   serial and parallel *Prescan*, the *Image area* (light-sensitive
   columns × rows) and the *Binning* along the image's x and y (counts are
   physical pixels, divided by the binning), which way the *Serial
