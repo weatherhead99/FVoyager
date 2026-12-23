@@ -1,7 +1,8 @@
 #include "fv/core/Metadata.h"
 
+#include "ParseNumber.h"
+
 #include <algorithm>
-#include <charconv>
 
 namespace fv {
 
@@ -32,13 +33,10 @@ std::optional<double> Metadata::number(std::string_view key) const {
     text = text.substr(first, last - first + 1);
     std::replace(text.begin(), text.end(), 'D', 'E');
     std::replace(text.begin(), text.end(), 'd', 'e');
-    if (!text.empty() && text.front() == '+') text.erase(0, 1);   // from_chars rejects '+'
+    if (!text.empty() && text.front() == '+') text.erase(0, 1);   // parseDouble rejects '+'
 
     double result = 0.0;
-    const char* begin = text.data();
-    const char* end = begin + text.size();
-    auto [ptr, ec] = std::from_chars(begin, end, result);
-    if (ec != std::errc{} || ptr != end) return std::nullopt;
+    if (!detail::parseDouble(text, result)) return std::nullopt;
     return result;
 }
 

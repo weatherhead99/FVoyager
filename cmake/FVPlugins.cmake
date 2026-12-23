@@ -56,7 +56,7 @@ function(fv_add_plugin name)
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
     # lib64/fvoyager/plugins -> lib64
-    INSTALL_RPATH "$ORIGIN/../..")
+    INSTALL_RPATH "${FV_RPATH_ORIGIN}/../..")
   target_link_libraries(${target} PRIVATE fv::ui fv::warnings ${ARG_LIBRARIES})
   install(TARGETS ${target}
     LIBRARY DESTINATION "${FV_PLUGIN_INSTALL_DIR}"

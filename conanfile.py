@@ -1,16 +1,27 @@
 """Conan 2 recipe for FVoyager's third-party dependencies.
 
-Used on Windows, where every dependency (including Qt) comes from Conan.
-On Linux, prefer distro packages and configure with the linux-* CMake presets;
-this recipe is not needed there.
+Used on Windows and macOS, where every dependency (including Qt) comes from
+Conan. On Linux, prefer distro packages and configure with the linux-* CMake
+presets; this recipe is not needed there.
+
+Windows (Visual Studio generator, multi-config):
 
     conan profile detect
     conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
     cmake --preset conan-default
     cmake --build --preset conan-release
 
+macOS (Apple silicon, Ninja; os.version is the deployment target):
+
+    conan profile detect
+    conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
+        -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+    cmake --preset conan-release
+    cmake --build --preset conan-release
+
 DIPlib is fetched by CMake (FetchContent) until a Conan recipe exists for it.
-Python is not taken from Conan yet: the bundled interpreter is milestone 8.
+On macOS the embedded Python is Conan's cpython (generate() points FindPython
+at it); shipping it inside an app bundle is still to come (milestone 8).
 """
 
 import os
@@ -81,6 +92,15 @@ class FVoyagerRecipe(ConanFile):
             # fvoyager.exe, so it never picks up another Qt from PATH.
             qt_bin = os.path.join(self.dependencies["qt"].package_folder, "bin")
             toolchain.cache_variables["FV_WINDEPLOYQT"] = os.path.join(qt_bin, "windeployqt.exe").replace("\\", "/")
+        if self.settings.os == "Macos":
+            # Everything comes from Conan: keep Homebrew's prefixes out of
+            # CMake's searches, or find_package (FindQwt, wcslib, Python...)
+            # can quietly pick up its copies, which a bundle would then need.
+            toolchain.cache_variables["CMAKE_IGNORE_PREFIX_PATH"] = "/opt/homebrew;/usr/local"
+            # Embed Conan's Python, not a framework (Xcode's 3.9, python.org's)
+            # that FindPython would otherwise look for first.
+            toolchain.cache_variables["Python_ROOT_DIR"] = self.dependencies["cpython"].package_folder
+            toolchain.cache_variables["Python_FIND_FRAMEWORK"] = "NEVER"
         toolchain.generate()
 
     def build(self):

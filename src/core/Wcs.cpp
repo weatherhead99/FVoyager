@@ -1,8 +1,9 @@
 #include "fv/core/Wcs.h"
 
+#include "ParseNumber.h"
+
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <mutex>
 #include <string_view>
@@ -27,8 +28,7 @@ bool readsAsNumber(std::string_view text) {
         if (c == 'D' || c == 'd') c = 'E';   // FITS allows a D exponent
     if (s.front() == '+') s.erase(0, 1);
     double value = 0.0;
-    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
-    return ec == std::errc{} && ptr == s.data() + s.size();
+    return detail::parseDouble(s, value);
 }
 
 /// The value as it goes in a card: numbers (D exponent as E) and logicals
