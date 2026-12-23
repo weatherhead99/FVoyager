@@ -5,9 +5,12 @@
 // detector's type put it in the focal plane.
 
 #include "fv/core/Layout.h"
+#include "fv/core/Trim.h"
+#include "fv/core/ViewRecord.h"
 #include "fv/core/World.h"
 #include "fv/core/export.h"
 
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QString>
 #include <QStringList>
@@ -155,11 +158,25 @@ private:
 struct ProfileWorld {
     /// Focal-plane coordinates from the layout (unit `world.unit`, "mm" by
     /// default; axis names `world.names`, "x" and "y"); none without one.
+    /// Or, when `world.scale` is given, the map it and `world.offset` set:
+    /// world = scale * frame pixel + offset, per axis, in any `unit`.
     std::optional<LinearWorld> map;
     bool useHeader = true;   ///< `world.use_header`
+    bool fixed = false;      ///< the map came from `scale` and `offset`, not the layout
 };
 /// Throws as ProfileLayout does, or on a malformed `world`.
 FV_CORE_EXPORT ProfileWorld profileWorld(const Profile& profile);
+
+/// What File ▸ Save Current Settings as Profile writes: a profile's JSON
+/// (Profile::toToml turns it into text).
+struct ProfileDraft {
+    std::string id, name, description;
+    QJsonObject match;                    ///< `[match]`; empty: chosen by hand only
+    const Profile* base = nullptr;        ///< copies its layout, detector types, sections, group and world
+    std::optional<ViewRecord> defaults;   ///< its trims, turns and hidden layers become `[defaults]`
+    std::optional<LinearWorld> world;     ///< a map set by hand: `world.scale` and `world.offset`
+};
+FV_CORE_EXPORT QJsonObject draftProfile(const ProfileDraft& draft);
 
 /// The `[group]` part: which files belong with an open one (one exposure).
 /// `same` lists primary-header keywords the files must agree on; `files`
@@ -180,5 +197,42 @@ struct FV_CORE_EXPORT ProfileGroup {
         const std::filesystem::path& file,
         const std::function<std::optional<Metadata>(const std::filesystem::path&)>& readPrimary) const;
 };
+
+/// The `[defaults]` part: how a file's HDUs and mosaics start out, beneath
+/// what is remembered for the file (a remembered entry wins whole).
+///
+///     [defaults]
+///     trims = [{ only = "DATASEC" }, { without = "BIASSEC" }]
+///     turns = { "*AMPE" = "flip_h", "CCD5*" = ["left", "flip_v"] }
+///     hidden = ["ARCHON_RAW"]
+///
+/// Layers are matched by name (fv::turnKey), with `*` and `?` globs in any
+/// case; a layer several `turns` patterns match takes the longest.
+/// Turn steps are "flip_h", "flip_v", "left" and "right", applied in order.
+struct FV_CORE_EXPORT ProfileDefaults {
+    std::vector<Trim> trims;
+    std::vector<std::pair<std::string, Affine2D>> turns;   ///< layer pattern, linear map
+    std::vector<std::string> hidden;                       ///< layer patterns
+
+    /// Nullopt if the profile has no `[defaults]`; throws std::runtime_error
+    /// ("<id>: defaults: what") if it is malformed.
+    static std::optional<ProfileDefaults> of(const Profile& profile);
+
+    /// The parts the defaults set, for a frame whose layers are named
+    /// `layerNames` (turns and visibility only for layers they name).
+    ViewRecord record(const std::vector<std::string>& layerNames) const;
+
+    /// The `[defaults]` table for a record's trims, turns and hidden layers
+    /// (empty if it has none): what *Save Current Settings as Profile…*
+    /// writes.
+    static QJsonObject toJson(const ViewRecord& record);
+};
+
+/// The shortest "flip_h", "flip_v", "left", "right" steps giving `linear`
+/// (an orientation, fv::isOrientation); empty for the identity.
+FV_CORE_EXPORT std::vector<std::string> orientationSteps(const Affine2D& linear);
+/// The orientation the steps give, applied in order; nullopt if a step is
+/// not one of the four.
+FV_CORE_EXPORT std::optional<Affine2D> orientationFromSteps(const std::vector<std::string>& steps);
 
 } // namespace fv

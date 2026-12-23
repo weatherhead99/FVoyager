@@ -9,6 +9,8 @@
 
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonObject>
+#include <QStringList>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -525,6 +527,135 @@ b1 = { type = "b", x_mm = 0.1 }
         }
         const ProfileWorld plain = profileWorld(Profile::parse("version = 1\n", "plain.toml"));
         FV_CHECK(!plain.map && plain.useHeader);
+    });
+
+    fv::test::run("defaults and writing profiles", [] {
+        // Orientation steps: every orientation round-trips, in at most two steps.
+        for (const auto& a : {"flip_h", "flip_v", "left", "right"})
+            for (const auto& b : {"", "flip_h", "flip_v", "left", "right"}) {
+                std::vector<std::string> in{a};
+                if (*b) in.push_back(b);
+                const auto m = orientationFromSteps(in);
+                FV_CHECK(m && isOrientation(*m));
+                if (!m) continue;
+                const std::vector<std::string> steps = orientationSteps(*m);
+                FV_CHECK(steps.size() <= 2 && orientationFromSteps(steps) == m);
+            }
+        FV_CHECK(orientationSteps(Affine2D{}).empty());
+        FV_CHECK(!orientationFromSteps({"sideways"}));
+        FV_CHECK(orientationFromSteps({"left", "left"}) == orientationFromSteps({"right", "right"}));
+
+        const Profile p = Profile::parse(R"toml(
+version = 1
+id = "d"
+[defaults]
+trims = [{ only = "DATASEC" }, { without = "BIASSEC" }]
+turns = { "*AMPE" = "flip_h", "5 AMPE" = ["left", "flip_v"] }
+hidden = ["ARCHON_RAW", "fcs*"]
+)toml", "d.toml");
+        const auto d = ProfileDefaults::of(p);
+        FV_CHECK(d && d->trims.size() == 2 && d->turns.size() == 2 && d->hidden.size() == 2);
+        if (d) {
+            FV_CHECK(d->trims[0].mode == TrimMode::ShowOnly && d->trims[0].region == "DATASEC");
+            FV_CHECK(d->trims[1].mode == TrimMode::Remove && d->trims[1].region == "BIASSEC");
+            const ViewRecord r = d->record({"1 AMPE", "5 AMPE", "1 AMPF", "ARCHON_RAW", "FCS1"});
+            FV_CHECK(r.settings.trims && r.settings.trims->size() == 2);
+            FV_CHECK(r.settings.turns && r.settings.turns->size() == 2);
+            if (r.settings.turns) {
+                FV_CHECK(r.settings.turns->at("1 AMPE") == *orientationFromSteps({"flip_h"}));
+                // The longest pattern wins: "5 AMPE" over "*AMPE".
+                FV_CHECK(r.settings.turns->at("5 AMPE") == *orientationFromSteps({"left", "flip_v"}));
+            }
+            FV_CHECK(r.visible && r.visible->at("1 AMPF") && !r.visible->at("ARCHON_RAW") && !r.visible->at("FCS1"));
+            FV_CHECK(!r.view && !r.levels && !r.settings.world);
+
+            // What a record holds goes back to the same [defaults].
+            const QJsonObject json = ProfileDefaults::toJson(r);
+            FV_CHECK(json.value(QStringLiteral("trims")).toArray().size() == 2);
+            FV_CHECK(json.value(QStringLiteral("hidden")).toArray().size() == 2);
+            QJsonObject whole{{QStringLiteral("version"), 1}, {QStringLiteral("id"), QStringLiteral("d2")},
+                              {QStringLiteral("defaults"), json}};
+            const Profile again = Profile::parse(Profile::toToml(whole), "d2.toml");
+            const auto d2 = ProfileDefaults::of(again);
+            FV_CHECK(d2 && d2->record({"1 AMPE", "5 AMPE", "1 AMPF", "ARCHON_RAW", "FCS1"}) == r);
+        }
+        FV_CHECK(!ProfileDefaults::of(Profile::parse("version = 1\n", "x.toml")));
+        auto bad = [](const char* defaults, const std::string& part) {
+            try {
+                ProfileDefaults::of(Profile::parse(std::string("version = 1\n[defaults]\n") + defaults, "b.toml"));
+            } catch (const std::runtime_error& e) {
+                return std::string(e.what()).find(part) != std::string::npos;
+            }
+            return false;
+        };
+        FV_CHECK(bad("colormap = \"grey\"\n", "unknown setting"));
+        FV_CHECK(bad("trims = [{ keep = \"DATASEC\" }]\n", "only = "));
+        FV_CHECK(bad("turns = { A = \"sideways\" }\n", "flip_h"));
+        FV_CHECK(bad("hidden = \"A\"\n", "list of layer names"));
+
+        // A whole profile written out reads back the same: the DTU profile.
+        const Profile dtu = Profile::read(fs::path(FV_PROFILES_DIR) / "deimos-dtu.toml");
+        const std::string text = Profile::toToml(dtu.data());
+        const Profile back = Profile::parse(text, "back.toml");
+        FV_CHECK(Profile::toToml(back.data()) == text);
+        FV_CHECK(back.id() == dtu.id() && back.name() == dtu.name());
+        FV_CHECK(text.find("1 = {") != std::string::npos || text.find("'1' = {") != std::string::npos ||
+                 text.find("\"1\" = {") != std::string::npos);   // detectors on one line each
+        FV_CHECK(ProfileLayout::hasLayout(back) && profileWorld(back).map);
+        FV_CHECK(!profileWorld(back).fixed);
+
+        // A world map set by hand: scale and offset, any unit.
+        const ProfileWorld fixed = profileWorld(Profile::parse(R"toml(
+version = 1
+[world]
+scale = [0.015, -0.015]
+offset = [-30.5, 61]
+unit = "mm"
+names = ["X", "Y"]
+)toml", "w.toml"));
+        FV_CHECK(fixed.fixed && fixed.map && fixed.map->scaleX == 0.015 && fixed.map->scaleY == -0.015);
+        FV_CHECK(fixed.map && fixed.map->offsetX == -30.5 && fixed.map->offsetY == 61.0 && fixed.map->unit == "mm");
+        FV_CHECK(fixed.map && fixed.map->nameX == "X" && fixed.map->nameY == "Y");
+        auto badWorld = [](const char* world, const std::string& part) {
+            try {
+                (void)profileWorld(Profile::parse(std::string("version = 1\n[world]\n") + world, "b.toml"));
+            } catch (const std::runtime_error& e) {
+                return std::string(e.what()).find(part) != std::string::npos;
+            }
+            return false;
+        };
+        FV_CHECK(badWorld("scale = [1]\n", "two numbers"));
+        FV_CHECK(badWorld("scale = [0, 1]\n", "non-zero"));
+
+        // Save Current Settings as Profile: a draft from the DTU profile,
+        // with defaults and a hand-set map, reads back with all of them.
+        ProfileDraft draft;
+        draft.id = "dtu-mine";
+        draft.name = "DTU (mine)";
+        draft.match = QJsonObject{{QStringLiteral("file"), QStringLiteral("DTU_DT-SCI_*.fits")}};
+        draft.base = &dtu;
+        if (d) draft.defaults = d->record({"1 AMPE", "5 AMPE", "1 AMPF", "ARCHON_RAW", "FCS1"});
+        LinearWorld hand;
+        hand.scaleX = hand.scaleY = 0.015;
+        hand.unit = "mm";
+        draft.world = hand;
+        const Profile mine = Profile::parse(Profile::toToml(draftProfile(draft)), "mine.toml");
+        FV_CHECK(mine.id() == "dtu-mine" && mine.name() == "DTU (mine)");
+        FV_CHECK(mine.part(QStringLiteral("match")).value(QStringLiteral("file")).toString() == QStringLiteral("DTU_DT-SCI_*.fits"));
+        FV_CHECK(ProfileLayout::hasLayout(mine) && mine.part(QStringLiteral("layout")) == dtu.part(QStringLiteral("layout")));
+        FV_CHECK(mine.part(QStringLiteral("detector_types")) == dtu.part(QStringLiteral("detector_types")));
+        FV_CHECK(mine.part(QStringLiteral("sections")) == dtu.part(QStringLiteral("sections")));
+        const auto mineDefaults = ProfileDefaults::of(mine);
+        FV_CHECK(mineDefaults && d && mineDefaults->record({"1 AMPE", "5 AMPE"}) == d->record({"1 AMPE", "5 AMPE"}));
+        const ProfileWorld mineWorld = profileWorld(mine);
+        FV_CHECK(mineWorld.fixed && mineWorld.map && *mineWorld.map == hand);
+
+        // Without a base or anything to keep: only who it is, and [match] if given.
+        ProfileDraft bare;
+        bare.id = "bare";
+        const QJsonObject bareJson = draftProfile(bare);
+        FV_CHECK(bareJson.keys() == (QStringList{QStringLiteral("id"), QStringLiteral("version")}));
+        FV_CHECK(!Profile::parse(Profile::toToml(bareJson), "bare.toml").matchable());
     });
 
     return fv::test::report();

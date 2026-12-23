@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QStringList>
 
 #include <algorithm>
 #include <array>
@@ -582,6 +583,37 @@ ProfileWorld profileWorld(const Profile& profile) {
         if (!world.value(qs("use_header")).isBool()) fail(where, "use_header must be true or false");
         result.useHeader = world.value(qs("use_header")).toBool();
     }
+    const auto names = [&](LinearWorld& map) {
+        if (!world.contains(qs("names"))) return;
+        const QJsonArray n = world.value(qs("names")).toArray();
+        if (n.size() != 2 || !n[0].isString() || !n[1].isString()) fail(where, "names must be two strings");
+        map.nameX = n[0].toString().toStdString();
+        map.nameY = n[1].toString().toStdString();
+    };
+    if (world.contains(qs("scale")) || world.contains(qs("offset"))) {
+        const auto pair = [&](const char* key, double fallback) {
+            if (!world.contains(qs(key))) return std::array<double, 2>{fallback, fallback};
+            const QJsonArray a = world.value(qs(key)).toArray();
+            if (a.size() != 2 || !a[0].isDouble() || !a[1].isDouble())
+                fail(where, std::string(key) + " must be two numbers, for x and y");
+            return std::array<double, 2>{a[0].toDouble(), a[1].toDouble()};
+        };
+        LinearWorld map;
+        const auto scale = pair("scale", 1.0), offset = pair("offset", 0.0);
+        map.scaleX = scale[0];
+        map.scaleY = scale[1];
+        map.offsetX = offset[0];
+        map.offsetY = offset[1];
+        if (world.contains(qs("unit"))) {
+            if (!world.value(qs("unit")).isString()) fail(where, "unit must be text");
+            map.unit = world.value(qs("unit")).toString().trimmed().toStdString();
+        }
+        names(map);
+        if (!map.valid()) fail(where, "scale must be two non-zero numbers");
+        result.map = map;
+        result.fixed = true;
+        return result;
+    }
     if (!ProfileLayout::hasLayout(profile)) return result;
 
     const ProfileLayout layout(profile);
@@ -598,19 +630,43 @@ ProfileWorld profileWorld(const Profile& profile) {
             fail(where, "unit must be \"mm\" or \"um\"");
         }
     }
-    if (world.contains(qs("names"))) {
-        const QJsonArray names = world.value(qs("names")).toArray();
-        if (names.size() != 2 || !names[0].isString() || !names[1].isString())
-            fail(where, "names must be two strings");
-        map.nameX = names[0].toString().toStdString();
-        map.nameY = names[1].toString().toStdString();
-    }
+    names(map);
     // Frame pixel centre k is at (k + 0.5) pitch: see ProfileLayout::placeOne.
     const double pitch = layout.pitchUm() / 1000.0 * perMm;
     map.scaleX = map.scaleY = pitch;
     map.offsetX = map.offsetY = 0.5 * pitch;
     result.map = map;
     return result;
+}
+
+QJsonObject draftProfile(const ProfileDraft& draft) {
+    QJsonObject out;
+    out.insert(qs("version"), Profile::kVersion);
+    out.insert(qs("id"), QString::fromStdString(draft.id));
+    if (!draft.name.empty()) out.insert(qs("name"), QString::fromStdString(draft.name));
+    if (!draft.description.empty()) out.insert(qs("description"), QString::fromStdString(draft.description));
+    if (!draft.match.isEmpty()) out.insert(qs("match"), draft.match);
+    if (draft.base) {
+        static const QStringList own{qs("version"), qs("id"), qs("name"), qs("description"), qs("match"), qs("defaults")};
+        const QJsonObject& data = draft.base->data();
+        for (auto it = data.begin(); it != data.end(); ++it)
+            if (!own.contains(it.key())) out.insert(it.key(), it.value());
+    }
+    if (draft.defaults) {
+        const QJsonObject defaults = ProfileDefaults::toJson(*draft.defaults);
+        if (!defaults.isEmpty()) out.insert(qs("defaults"), defaults);
+    }
+    if (draft.world) {
+        const LinearWorld& m = *draft.world;
+        QJsonObject world = out.value(qs("world")).toObject();
+        world.insert(qs("scale"), QJsonArray{m.scaleX, m.scaleY});
+        world.insert(qs("offset"), QJsonArray{m.offsetX, m.offsetY});
+        world.remove(qs("unit"));
+        if (!m.unit.empty()) world.insert(qs("unit"), QString::fromStdString(m.unit));
+        world.insert(qs("names"), QJsonArray{QString::fromStdString(m.nameX), QString::fromStdString(m.nameY)});
+        out.insert(qs("world"), world);
+    }
+    return out;
 }
 
 std::optional<ProfileGroup> ProfileGroup::of(const Profile& profile) {
@@ -680,6 +736,151 @@ std::vector<std::filesystem::path> ProfileGroup::members(
     if (std::none_of(out.begin(), out.end(), [&](const fs::path& p) { return p == file; })) out.push_back(file);
     std::sort(out.begin(), out.end(), [](const fs::path& a, const fs::path& b) { return a.filename() < b.filename(); });
     return out;
+}
+
+// --- [defaults] ---------------------------------------------------------------
+
+namespace {
+
+bool layerGlob(const std::string& pattern, const std::string& name) {
+    const QRegularExpression re(
+        QRegularExpression::wildcardToRegularExpression(QString::fromStdString(pattern),
+                                                        QRegularExpression::NonPathWildcardConversion),
+        QRegularExpression::CaseInsensitiveOption);
+    return re.match(QString::fromStdString(name)).hasMatch();
+}
+
+const std::array<std::pair<const char*, Orientation>, 4> kSteps{{
+    {"flip_h", Orientation::FlipHorizontal},
+    {"flip_v", Orientation::FlipVertical},
+    {"left", Orientation::RotateLeft},
+    {"right", Orientation::RotateRight},
+}};
+
+} // namespace
+
+std::optional<Affine2D> orientationFromSteps(const std::vector<std::string>& steps) {
+    Affine2D m;
+    for (const std::string& step : steps) {
+        const auto it = std::find_if(kSteps.begin(), kSteps.end(), [&](const auto& s) { return step == s.first; });
+        if (it == kSteps.end()) return std::nullopt;
+        m = orientationStep(it->second) * m;   // each step after the ones before
+    }
+    return m;
+}
+
+std::vector<std::string> orientationSteps(const Affine2D& linear) {
+    // Every orientation is at most two steps; try the shortest first.
+    if (linear == Affine2D{}) return {};
+    for (const auto& a : kSteps)
+        if (*orientationFromSteps({a.first}) == linear) return {a.first};
+    for (const auto& a : kSteps)
+        for (const auto& b : kSteps)
+            if (*orientationFromSteps({a.first, b.first}) == linear) return {a.first, b.first};
+    return {};
+}
+
+std::optional<ProfileDefaults> ProfileDefaults::of(const Profile& profile) {
+    if (!profile.data().contains(qs("defaults"))) return std::nullopt;
+    const std::string where = profile.id() + ": defaults";
+    if (!profile.data().value(qs("defaults")).isObject()) fail(where, "must be a table");
+    const QJsonObject d = profile.part(qs("defaults"));
+    for (auto it = d.begin(); it != d.end(); ++it)
+        if (it.key() != qs("trims") && it.key() != qs("turns") && it.key() != qs("hidden"))
+            fail(where, "unknown setting \"" + it.key().toStdString() + "\" (trims, turns, hidden)");
+    ProfileDefaults out;
+    if (d.contains(qs("trims"))) {
+        if (!d.value(qs("trims")).isArray()) fail(where, "trims must be a list such as [{ only = \"DATASEC\" }]");
+        for (const QJsonValue& v : d.value(qs("trims")).toArray()) {
+            const QJsonObject step = v.toObject();
+            const bool only = step.contains(qs("only")), without = step.contains(qs("without"));
+            if (!v.isObject() || step.size() != 1 || (!only && !without))
+                fail(where, "each trim is { only = \"REGION\" } or { without = \"REGION\" }");
+            const QJsonValue region = step.value(only ? qs("only") : qs("without"));
+            if (!region.isString() || region.toString().trimmed().isEmpty())
+                fail(where, "a trim needs a region name");
+            out.trims.push_back({only ? TrimMode::ShowOnly : TrimMode::Remove, region.toString().trimmed().toStdString()});
+        }
+    }
+    if (d.contains(qs("turns"))) {
+        if (!d.value(qs("turns")).isObject()) fail(where, "turns must be a table of layer = steps");
+        const QJsonObject turns = d.value(qs("turns")).toObject();
+        for (auto it = turns.begin(); it != turns.end(); ++it) {
+            std::vector<std::string> steps;
+            if (it.value().isString()) {
+                steps.push_back(it.value().toString().toStdString());
+            } else if (it.value().isArray()) {
+                for (const QJsonValue& step : it.value().toArray()) steps.push_back(step.toString().toStdString());
+            }
+            const std::optional<Affine2D> m = orientationFromSteps(steps);
+            if (steps.empty() || !m)
+                fail(where, "turns." + it.key().toStdString() +
+                                " must be a step or a list of steps: \"flip_h\", \"flip_v\", \"left\", \"right\"");
+            out.turns.emplace_back(it.key().toStdString(), *m);
+        }
+    }
+    if (d.contains(qs("hidden"))) {
+        if (!d.value(qs("hidden")).isArray()) fail(where, "hidden must be a list of layer names");
+        for (const QJsonValue& v : d.value(qs("hidden")).toArray()) {
+            if (!v.isString() || v.toString().trimmed().isEmpty()) fail(where, "hidden must be a list of layer names");
+            out.hidden.push_back(v.toString().trimmed().toStdString());
+        }
+    }
+    return out;
+}
+
+ViewRecord ProfileDefaults::record(const std::vector<std::string>& layerNames) const {
+    ViewRecord r;
+    if (!trims.empty()) r.settings.trims = trims;
+    std::map<std::string, Affine2D> turned;
+    for (const std::string& name : layerNames) {
+        const std::pair<std::string, Affine2D>* best = nullptr;
+        for (const auto& rule : turns)
+            if (layerGlob(rule.first, name) && (!best || rule.first.size() > best->first.size())) best = &rule;
+        if (best && !(best->second == Affine2D{})) turned[name] = best->second;
+    }
+    if (!turned.empty()) r.settings.turns = std::move(turned);
+    if (!hidden.empty()) {
+        std::map<std::string, bool> visible;
+        for (const std::string& name : layerNames)
+            visible[name] = std::none_of(hidden.begin(), hidden.end(),
+                                         [&](const std::string& h) { return layerGlob(h, name); });
+        r.visible = std::move(visible);
+    }
+    return r;
+}
+
+QJsonObject ProfileDefaults::toJson(const ViewRecord& record) {
+    QJsonObject d;
+    if (record.settings.trims && !record.settings.trims->empty()) {
+        QJsonArray trims;
+        for (const Trim& t : *record.settings.trims)
+            trims.append(QJsonObject{{t.mode == TrimMode::ShowOnly ? qs("only") : qs("without"),
+                                      QString::fromStdString(t.region)}});
+        d.insert(qs("trims"), trims);
+    }
+    if (record.settings.turns) {
+        QJsonObject turns;
+        for (const auto& [layer, m] : *record.settings.turns) {
+            const std::vector<std::string> steps = orientationSteps(m);
+            if (steps.empty()) continue;
+            if (steps.size() == 1) {
+                turns.insert(QString::fromStdString(layer), QString::fromStdString(steps.front()));
+            } else {
+                QJsonArray list;
+                for (const std::string& step : steps) list.append(QString::fromStdString(step));
+                turns.insert(QString::fromStdString(layer), list);
+            }
+        }
+        if (!turns.isEmpty()) d.insert(qs("turns"), turns);
+    }
+    if (record.visible) {
+        QJsonArray hidden;
+        for (const auto& [layer, shown] : *record.visible)
+            if (!shown) hidden.append(QString::fromStdString(layer));
+        if (!hidden.isEmpty()) d.insert(qs("hidden"), hidden);
+    }
+    return d;
 }
 
 } // namespace fv

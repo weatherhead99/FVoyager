@@ -22,6 +22,32 @@ save them, laying the shown mosaic out again. Profiles that could not
 be read are listed under View ▸ Profile ▸ *Profile Problems*. The
 format is described under [Writing a profile](#writing-a-profile), below.
 
+A profile can also give **defaults**: trims, layer turns and hidden
+layers, used the first time each HDU or mosaic of a file is shown.
+Whatever you change is remembered with the file and wins from then on.
+
+## Saving the current settings as a profile
+
+View ▸ Profile ▸ *Save Current Settings as Profile…* writes a profile to
+your profile folder from what is shown, and chooses it for the open
+file. You give it a name (the id, its file name, follows) and say which
+files it is for: the same files as the profile in use, a header keyword
+that names the instrument (`INSTRUME`, `INSTR` or `DETECTOR`, if the
+file has one), a file-name glob made from the open file's name, or none
+(chosen by hand only). Then tick what it keeps:
+
+- the layout, detector types and grouping of the profile in use, copied
+  whole;
+- the trims, layer turns and flips, and hidden layers shown, as
+  `[defaults]`;
+- world coordinates set by hand on a mosaic (View ▸ World Coordinates…),
+  as `[world]`'s `scale` and `offset`.
+
+A preview shows the TOML it will write. Without a profile's layout to
+copy, the file ends with a comment listing each image HDU's EXTNAME and
+size, as a start on a `[layout]` of your own. Saving over an existing
+file asks first.
+
 ## Writing a profile
 
 A profile is a TOML file, one per instrument or mode, in your profile
@@ -117,6 +143,32 @@ focal-plane coordinates in mm.
 names = ["x", "y"]               # axis names
 unit = "mm"                      # or "um"
 use_header = false               # ignore the header's WCS
+```
+
+Or, with or without a layout, a map of your own for mosaics: world =
+`scale` × frame pixel + `offset`, per axis, in any `unit`. It is what
+*Save Current Settings as Profile* writes for coordinates set by hand.
+
+```toml
+[world]
+scale = [0.015, 0.015]           # world units per pixel, x and y
+offset = [-61.6, 0]
+unit = "mm"
+```
+
+### `[defaults]`: how files start out
+
+Trims, turns and hidden layers used the first time each HDU or mosaic of
+a matching file is shown; what you change afterwards is remembered with
+the file instead. Layers are named as in the Layers panel (`5 AMPE`, or
+the EXTNAME for one file), with globs; where several patterns match a
+layer, the longest wins.
+
+```toml
+[defaults]
+trims = [{ only = "DATASEC" }, { without = "BIASSEC" }]   # in order, as Show Only / Trim Off
+turns = { "*AMPE" = "flip_h", "5 AMPE" = ["left", "flip_v"] }   # flip_h, flip_v, left, right
+hidden = ["ARCHON_RAW"]
 ```
 
 ### `[group]`: which files belong together

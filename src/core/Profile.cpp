@@ -240,6 +240,67 @@ Profile Profile::read(const fs::path& file) {
     return profile;
 }
 
+namespace {
+
+bool plainValue(const QJsonValue& v) {
+    if (v.isObject()) return false;
+    if (!v.isArray()) return true;
+    const QJsonArray a = v.toArray();
+    return std::all_of(a.begin(), a.end(), [](const QJsonValue& item) { return !item.isObject() && !item.isArray(); });
+}
+
+toml::table tomlTable(const QJsonObject& o, int depth, bool inArray);
+
+void tomlAppend(toml::array& array, const QJsonValue& v);
+
+template <typename Put>
+void tomlValue(const QJsonValue& v, int depth, Put&& put) {
+    if (v.isObject()) {
+        put(tomlTable(v.toObject(), depth + 1, false));
+    } else if (v.isArray()) {
+        toml::array a;
+        for (const QJsonValue& item : v.toArray()) tomlAppend(a, item);
+        put(std::move(a));
+    } else if (v.isBool()) {
+        put(v.toBool());
+    } else if (v.isDouble()) {
+        const double d = v.toDouble();
+        if (std::isfinite(d) && d == std::floor(d) && std::fabs(d) < 9.0e15) put(static_cast<std::int64_t>(d));
+        else put(d);
+    } else {
+        put(v.toString().toStdString());
+    }
+}
+
+void tomlAppend(toml::array& array, const QJsonValue& v) {
+    if (v.isObject()) {
+        array.push_back(tomlTable(v.toObject(), 2, true));
+        return;
+    }
+    tomlValue(v, 1, [&](auto&& value) { array.push_back(std::forward<decltype(value)>(value)); });
+}
+
+toml::table tomlTable(const QJsonObject& o, int depth, bool inArray) {
+    toml::table t;
+    for (auto it = o.begin(); it != o.end(); ++it) {
+        const std::string key = it.key().toStdString();
+        tomlValue(it.value(), depth,
+                  [&](auto&& value) { t.insert_or_assign(key, std::forward<decltype(value)>(value)); });
+    }
+    // Small tables of plain values below the top level read best on one line.
+    if (inArray || (depth >= 2 && std::all_of(o.begin(), o.end(), [](const QJsonValue& v) { return plainValue(v); })))
+        t.is_inline(true);
+    return t;
+}
+
+} // namespace
+
+std::string Profile::toToml(const QJsonObject& data) {
+    std::ostringstream out;
+    out << tomlTable(data, 0, false) << '\n';
+    return out.str();
+}
+
 bool Profile::met(const Condition& c, const ProfileMatchInput& input) const {
     switch (c.kind) {
     case Condition::Kind::File:

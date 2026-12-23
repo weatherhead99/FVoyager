@@ -38,6 +38,10 @@ public:
     static Profile parse(std::string_view text, const std::string& source = "");
     /// Reads and parses a file; the id defaults to its stem.
     static Profile read(const std::filesystem::path& file);
+    /// TOML text for a profile's JSON (as data() gives it): objects become
+    /// tables, small ones of plain values inline (`{ x_mm = 1, ... }`), and
+    /// whole numbers integers. parse() of the text gives the same data.
+    static std::string toToml(const QJsonObject& data);
 
     const std::string& id() const { return id_; }
     const std::string& name() const { return name_; }

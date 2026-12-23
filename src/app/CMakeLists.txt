@@ -10,6 +10,8 @@ add_executable(fvoyager
   ServerConnection.cpp
   ServerPanel.h
   ServerPanel.cpp
+  SaveProfileDialog.h
+  SaveProfileDialog.cpp
   SettingsDialog.h
   SettingsDialog.cpp
   WorldDialog.h

@@ -598,8 +598,7 @@ library is `fv::ProfileLibrary` in fvcore (toml++ and Qt Core, no GUI), so
    them.)
 3. The window: the profile on open, View ▸ Profile, the status bar, the
    choice in the file's memory, defaults applied under per-file memory,
-   *Save Current Settings as Profile…*. (Written but for the defaults
-   and *Save Current Settings as Profile…*.)
+   *Save Current Settings as Profile…*. (Written.)
 4. Plugin parts: `PluginHost::profile`, CCD Regions and Archon reading
    theirs.
 5. Several files: grouping from a profile, multi-selection in Open
@@ -695,7 +694,7 @@ As written (step 2):
 - Tested in `core.profile` (turns, offsets, scales, both key forms,
   errors, and the DEIMOS DTU profile on synthetic headers).
 
-As written (step 3, in part):
+As written (step 3):
 - Folders: the shipped `profiles/` is copied into the build tree and
   installed beside the executable's data (`share/fvoyager/profiles` on
   Linux, `profiles\` beside `fvoyager.exe` on Windows;
@@ -747,8 +746,29 @@ As written (step 3, in part):
   overlap still do not. The placement keeps each output's turn and
   readout (CCD Regions still works), but is not to scale: the profile's
   world map is dropped while untrimmed.
-- Still to do in step 3: defaults (trims, turns, layers shown) applied
-  under per-file memory, and *Save Current Settings as Profile…*.
+- Defaults: `[defaults]` holds `trims` (`{ only = R }` / `{ without = R }`),
+  `turns` (layer glob → `flip_h`, `flip_v`, `left`, `right`, or a list of
+  them; the longest matching glob wins) and `hidden` (layer globs);
+  `fv::ProfileDefaults` reads it and makes a ViewRecord for the layers
+  shown. The window uses it only for a file entry (an HDU or the mosaic)
+  that has no record yet, filling what the record leaves unset, so what
+  is remembered for the file always wins; choosing another profile does
+  not reapply defaults to entries already seen. No display defaults
+  (stretch, colour map) for now: they overlap the user's preferences.
+- *Save Current Settings as Profile…* (View ▸ Profile;
+  `SaveProfileDialog`): name and id, what it matches (the profile in
+  use's `[match]`, `INSTRUME`/`INSTR`/`DETECTOR` from the primary header,
+  a glob of the file name with digit runs as `*`, or nothing), and what
+  it keeps: the profile in use's layout, detector types, sections, group
+  and world copied whole; the trims, turns and hidden layers shown as
+  `[defaults]`; a world map set by hand on the mosaic as `world.scale` and
+  `world.offset` (new: a fixed map, used with or without a layout, and
+  kept on mosaics the layout does not place). Without a layout it ends
+  with a comment listing the image HDUs. `fv::draftProfile` builds the
+  JSON and `Profile::toToml` writes it (keys sorted, small tables
+  inline); the dialog reads the text back before writing, asks before
+  replacing a file, then the window reloads profiles and chooses it.
+  Converting a DETSEC or grid mosaic into detectors is left out.
 
 As written (step 5):
 - Templates and globs: profiles use no regular expressions. `detector`,
@@ -2658,11 +2678,11 @@ layout descriptions and instrument plugins (milestone 6).
 - Auto levels (§5): for a remote layer, an ROI or box uses its overview
   rather than the most detailed level already loaded.
 - Trimming: saving trimmed data.
-- Instrument profiles (§3; steps 1, 2 and 5 written and most of 3: the
-  viewer picks a profile, places detectors from one or several files,
-  groups an exposure's files and gives CCD Regions the readout; step 3's
-  defaults and *Save Current Settings as Profile…*, the plugin parts,
-  the server and Python are next), and their open questions: the
+- Instrument profiles (§3; steps 1, 2, 3 and 5 written: the viewer
+  picks a profile, places detectors from one or several files, groups
+  an exposure's files, gives CCD Regions the readout, applies a
+  profile's defaults and saves the current settings as one; the plugin
+  parts, the server and Python are next), and their open questions: the
   DEIMOS DTU focus CCDs, display defaults, an
   editor, tilted detectors.
 - Several views in one window, side by side or blinked, with linked pan,

@@ -3,6 +3,7 @@
 #include "DockAreas.h"
 #include "RemoteController.h"
 #include "ServerConnection.h"
+#include "SaveProfileDialog.h"
 #include "ServerPanel.h"
 #include "WorldDialog.h"
 
@@ -1122,11 +1123,11 @@ bool MainWindow::showMosaic() {
         }
         const bool profilePlaced = profile && !profileLayout.empty() && frame.layoutName() == profileLayout;
         if (profile && !profileLayout.empty() && !profilePlaced) {
-            if (world) world->map.reset();
+            if (world && !world->fixed) world->map.reset();
             profileNote = tr("profile %1 does not fit this file").arg(QString::fromStdString(profile->name()));
-        } else if (profilePlaced && fileUntrimmed_) {
+        } else if (profilePlaced && fileUntrimmed_ && world && world->map) {
             // Spread apart, the layout is no longer to scale.
-            if (world) world->map.reset();
+            world->map.reset();
             profileNote = tr("outputs shown whole and spread apart, so no focal-plane coordinates");
         }
         leaveShown();
@@ -1574,6 +1575,7 @@ QString MainWindow::enterShown(const QString& key, bool allowKeep) {
 
     fv::ViewRecord record = recordFor(key);
     QString note;
+    if (key.startsWith(QLatin1String("file:")) && !records_.contains(key)) note = applyProfileDefaults(record);
     if (keepView_ && allowKeep && leaving_) {
         const fv::KeepResult kept =
             fv::keepView(record, leaving_->record, leaving_->frame, keepParts_, keepFrame(imageView_->frame()));
@@ -1595,6 +1597,25 @@ QString MainWindow::enterShown(const QString& key, bool allowKeep) {
     if (key.startsWith(QLatin1String("target:")))
         remote_->storeTargetSettings(key.mid(7).toStdString(), shownFrameSettings());
     return note;
+}
+
+QString MainWindow::applyProfileDefaults(fv::ViewRecord& record) const {
+    QString ignored;
+    const fv::Profile* profile = profileForFile(ignored);
+    if (!profile) return {};
+    std::optional<fv::ProfileDefaults> defaults;
+    try {
+        defaults = fv::ProfileDefaults::of(*profile);
+    } catch (const std::exception& e) {
+        return tr("the profile's defaults were not used: %1").arg(QString::fromUtf8(e.what()));
+    }
+    if (!defaults) return {};
+    const fv::ViewRecord d = defaults->record(keepFrame(imageView_->frame()).layerNames);
+    // Only what nothing else set: defaults sit beneath the file's memory.
+    if (!record.settings.trims) record.settings.trims = d.settings.trims;
+    if (!record.settings.turns) record.settings.turns = d.settings.turns;
+    if (!record.visible) record.visible = d.visible;
+    return {};
 }
 
 void MainWindow::applyRecord(const fv::ViewRecord& record) {
@@ -2961,6 +2982,10 @@ void MainWindow::fillProfileMenu() {
     connect(trim, &QAction::toggled, this, &MainWindow::setProfileTrimmed);
 
     profileMenu_->addSeparator();
+    QAction* save = profileMenu_->addAction(tr("&Save Current Settings as Profile…"), this, &MainWindow::saveSettingsAsProfile);
+    save->setEnabled(open);
+    save->setToolTip(tr("Write a profile to your profile folder with the trims, turns, hidden layers and world "
+                        "coordinates shown, and the layout of the profile in use"));
     profileMenu_->addAction(tr("Open Profile &Folder"), this, [] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(fromFsPath(fv::ProfileLibrary::userDirectory())));
     });
@@ -2984,6 +3009,40 @@ void MainWindow::chooseProfile(std::optional<std::string> choice) {
         statusBar()->showMessage(tr("The profile places the layers when the file is shown as a mosaic"), 6000);
     }
     saveFileMemory();
+}
+
+void MainWindow::saveSettingsAsProfile() {
+    if (!file_ || !showingFile_) return;
+    SaveProfileDialog::Input in;
+    in.fileName = QFileInfo(QFile::decodeName(QByteArray::fromStdString(file_->path()))).fileName();
+    QString note;
+    in.profile = profileForFile(note);
+    in.record = captureRecord();
+    if (mosaicMode_) in.world = imageView_->worldSettings().manual;
+    in.folder = fv::ProfileLibrary::userDirectory();
+    if (!file_->hdus().empty()) {
+        try {
+            const fv::Metadata primary = file_->readHeader(file_->hdus().front().index);
+            // Keywords that usually name an instrument or detector (none is required).
+            for (const char* keyword : {"INSTRUME", "INSTR", "DETECTOR"})
+                if (const auto value = primary.value(keyword); value && !QString::fromStdString(*value).trimmed().isEmpty())
+                    in.keywords.emplace_back(QString::fromLatin1(keyword), QString::fromStdString(*value).trimmed());
+        } catch (const std::exception&) {
+        }
+    }
+    for (const io::ImageFileEntry& entry : file_->hdus()) {
+        if (!entry.hasImageData() || entry.axes.size() < 2) continue;
+        in.hdus << tr("HDU %1  EXTNAME = %2  %3 × %4")
+                       .arg(entry.index)
+                       .arg(entry.extName.empty() ? tr("(none)") : QString::fromStdString(entry.extName))
+                       .arg(entry.axes[0])
+                       .arg(entry.axes[1]);
+    }
+    SaveProfileDialog dialog(std::move(in), this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    reloadProfiles(/*relayout=*/false);
+    chooseProfile(dialog.savedId());
+    statusBar()->showMessage(tr("Saved profile %1 and chose it for this file").arg(QString::fromStdString(dialog.savedId())), 6000);
 }
 
 fv::Frame MainWindow::singleHduFrame(std::shared_ptr<fv::ImageDocument> document) {

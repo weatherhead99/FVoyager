@@ -111,6 +111,9 @@ private:
     /// The desktop's open dialog, with symlinks kept as chosen: a path the
     /// dialog resolved is mapped back to the link in the folder browsed.
     QStringList chooseImageFiles(const QString& caption, const QString& filters, bool several);
+    /// Fills the parts of `record` nothing set with the file's profile's
+    /// [defaults]; a note if they could not be read.
+    QString applyProfileDefaults(fv::ViewRecord& record) const;
     /// Opens the first file and shows it with the others as one mosaic.
     bool openFilesAsMosaic(const QStringList& paths);
     /// File ▸ Add Files as Layers…: adds files to the open file's mosaic.
@@ -272,6 +275,9 @@ private:
     /// Chooses the open file's profile (nullopt: the best match; "": none),
     /// remembers it, and lays a shown mosaic out again.
     void chooseProfile(std::optional<std::string> choice);
+    /// View ▸ Profile ▸ Save Current Settings as Profile…: writes one to the
+    /// user's profile folder and chooses it for the open file.
+    void saveSettingsAsProfile();
     /// One HDU of the open file as a frame, with its readout when the
     /// file's profile knows it (for CCD Regions).
     fv::Frame singleHduFrame(std::shared_ptr<fv::ImageDocument> document);
