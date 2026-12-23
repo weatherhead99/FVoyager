@@ -9,8 +9,8 @@ repository.
 Requirements: CMake ≥ 3.25, Ninja, a C++20 compiler, and development packages
 for Qt 6 (Widgets), Qwt for Qt 6, CFITSIO, HDF5 (C and C++), ZeroMQ, Protobuf
 and Python 3 (≥ 3.10). DIPlib, pybind11 and cppzmq are downloaded and built
-automatically if they are not installed (see below for choosing DIPlib's
-source explicitly).
+automatically if they are not installed (see below for choosing where DIPlib
+and pybind11 come from explicitly).
 
 openSUSE Tumbleweed (Ceres Solver, `libceres-devel`, is in the
 `science` project's repository, so add that first):
@@ -110,6 +110,23 @@ cmake --fresh --preset linux-release -DFV_DIPLIB_PROVIDER=SYSTEM
 
 DIPlib installed outside the standard prefixes is found with
 `-DCMAKE_PREFIX_PATH=<prefix>` or `-DDIPlib_DIR=<prefix>/lib64/cmake/DIPlib`.
+
+### pybind11: distro package or fetched
+
+`FV_PYBIND11_PROVIDER` works like `FV_DIPLIB_PROVIDER`:
+
+| Value | Behaviour |
+|---|---|
+| `AUTO` (default) | Use an installed pybind11 ≥ `FV_PYBIND11_MIN_VERSION` (2.13) if found, otherwise fetch `FV_PYBIND11_GIT_TAG` (v2.13.6) |
+| `SYSTEM` | Installed pybind11 only; configure fails if it is missing |
+| `FETCH` | Always fetch, even if pybind11 is installed |
+
+The build takes only pybind11's headers (`pybind11::headers`) and links
+`Python::Python`, from CMake's FindPython, directly where libpython is needed,
+rather than using `pybind11::embed`: some distro packages don't seem to define
+`pybind11::embed` for some reason. A pybind11 outside the standard prefixes is
+found with `-DCMAKE_PREFIX_PATH=<prefix>` or `-Dpybind11_DIR=<directory with
+pybind11Config.cmake>`.
 
 ## Building on Windows (Conan)
 

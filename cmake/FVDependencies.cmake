@@ -3,7 +3,7 @@
 # a distro package (Linux), Conan (Windows) or FetchContent.
 #
 #   fv::diplib  fv::cfitsio  fv::hdf5  fv::zmq  fv::cppzmq  fv::protobuf  fv::tomlplusplus
-#   fv::python_embed  Qwt via fv::qwt  (Qt is used directly as Qt6::*)
+#   fv::pybind11  Qwt via fv::qwt  (Qt and Python are used directly as Qt6::* and Python::Python)
 
 include(FetchContent)
 find_package(PkgConfig QUIET)
@@ -291,14 +291,50 @@ find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Embed)
 # directory, without Python.h when only 3.14's headers are installed.
 set(PYBIND11_FINDPYTHON ON)
 
-FetchContent_Declare(pybind11
-  GIT_REPOSITORY https://github.com/pybind/pybind11.git
-  GIT_TAG v2.13.6
-  GIT_SHALLOW TRUE
-  SYSTEM
-  FIND_PACKAGE_ARGS CONFIG)
-FetchContent_MakeAvailable(pybind11)
-fv_dependency_target(python_embed CANDIDATES pybind11::embed)
+# FV_PYBIND11_PROVIDER selects where pybind11 comes from, as for DIPlib below:
+#   AUTO   - installed pybind11 (distro package, Conan) if found, else fetch it
+#   SYSTEM - installed pybind11 only; fail if not found
+#   FETCH  - always fetch the pinned version, ignoring any install
+# An installed pybind11 is located through its pybind11Config.cmake; use
+# CMAKE_PREFIX_PATH or pybind11_DIR for non-standard prefixes.
+set(FV_PYBIND11_PROVIDER "AUTO" CACHE STRING "Where pybind11 comes from: AUTO, SYSTEM or FETCH")
+set_property(CACHE FV_PYBIND11_PROVIDER PROPERTY STRINGS AUTO SYSTEM FETCH)
+set(FV_PYBIND11_MIN_VERSION "2.13" CACHE STRING "Minimum installed pybind11 version accepted (AUTO/SYSTEM)")
+set(FV_PYBIND11_GIT_TAG "v2.13.6" CACHE STRING "pybind11 git tag fetched (AUTO fallback/FETCH)")
+
+string(TOUPPER "${FV_PYBIND11_PROVIDER}" _fv_pybind11_provider)
+if(NOT _fv_pybind11_provider MATCHES "^(AUTO|SYSTEM|FETCH)$")
+  message(FATAL_ERROR "FV_PYBIND11_PROVIDER must be AUTO, SYSTEM or FETCH (got '${FV_PYBIND11_PROVIDER}')")
+endif()
+
+if(_fv_pybind11_provider STREQUAL "SYSTEM")
+  find_package(pybind11 ${FV_PYBIND11_MIN_VERSION} CONFIG REQUIRED)
+elseif(_fv_pybind11_provider STREQUAL "AUTO")
+  find_package(pybind11 ${FV_PYBIND11_MIN_VERSION} CONFIG QUIET)
+endif()
+
+if(pybind11_FOUND)
+  message(STATUS "FVoyager: using installed pybind11 ${pybind11_VERSION} from ${pybind11_DIR}")
+else()
+  if(_fv_pybind11_provider STREQUAL "AUTO")
+    message(STATUS "FVoyager: no installed pybind11 >= ${FV_PYBIND11_MIN_VERSION} found; "
+                   "fetching pybind11 ${FV_PYBIND11_GIT_TAG}")
+  else()
+    message(STATUS "FVoyager: fetching pybind11 ${FV_PYBIND11_GIT_TAG} (FV_PYBIND11_PROVIDER=FETCH)")
+  endif()
+  # No FIND_PACKAGE_ARGS: the installed-package decision was made above.
+  FetchContent_Declare(pybind11
+    GIT_REPOSITORY https://github.com/pybind/pybind11.git
+    GIT_TAG ${FV_PYBIND11_GIT_TAG}
+    GIT_SHALLOW TRUE
+    SYSTEM)
+  FetchContent_MakeAvailable(pybind11)
+endif()
+
+# Only pybind11's headers: targets that need libpython link Python::Python
+# themselves. pybind11::embed would be the two together, but some distro
+# packages don't seem to define pybind11::embed for some reason.
+fv_dependency_target(pybind11 CANDIDATES pybind11::headers pybind11::pybind11)
 
 # --- DIPlib ------------------------------------------------------------------
 # FV_DIPLIB_PROVIDER selects where DIPlib comes from:

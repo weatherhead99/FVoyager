@@ -2351,6 +2351,12 @@ v.on("regions_changed", callback)     # events, on a background thread
   `FetchContent` until a Conan recipe for DIPlib exists (planned follow-up).
   PyDIP must be built against the same DIPlib as the app: with a distro
   DIPlib that means the distro's PyDIP package, if it has one.
+- **pybind11:** selected by `FV_PYBIND11_PROVIDER`, as DIPlib: `AUTO`
+  (installed, if ≥ `FV_PYBIND11_MIN_VERSION`, else `FetchContent` of
+  `FV_PYBIND11_GIT_TAG`), `SYSTEM` or `FETCH`. Only its headers are used
+  (`fv::pybind11` → `pybind11::headers`); targets that need libpython link
+  `Python::Python` (FindPython) directly. Not `pybind11::embed`: some distro
+  packages don't seem to define `pybind11::embed` for some reason.
 - **QtNodes:** `FetchContent` unless packaged.
 - **toml++** (instrument profiles, §3): header-only; the distro package
   on Linux (`tomlplusplus-devel` on openSUSE), Conan's `tomlplusplus` on
@@ -3010,7 +3016,8 @@ layout descriptions and instrument plugins (milestone 6).
   level or always `mean`; per-layer rather than per-frame choice.
 - Python node execution model in graphs (GIL contention with the console).
 - PyDIP (milestone 8) adds DIPlib's bundled copy of pybind11 via
-  `add_subdirectory`, which will clash with the pybind11 that FVoyager fetches.
+  `add_subdirectory`, which will clash with the pybind11 that FVoyager uses
+  (installed or fetched, `FV_PYBIND11_PROVIDER`).
   Resolve by using DIPlib's copy, or by patching/pre-defining the targets,
   before work on milestone 8 starts.
 - wcslib on Windows: ConanCenter has no recipe, so Windows builds have no
