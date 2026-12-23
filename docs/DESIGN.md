@@ -2803,6 +2803,34 @@ layout descriptions and instrument plugins (milestone 6).
     visible area outlined; drag or click the outline to pan, wheel to
     zoom; it follows levels, colour map and orientation (as ginga's pan
     window).
+  - **Exporting the rendered image:** File ▸ *Export Image…* saves what
+    the canvas shows, as PNG, JPEG, TIFF, or SVG/PDF for papers: the
+    visible area or the whole image, at screen size or a chosen size or
+    scale (re-rendered from the data, not a screenshot, so a large image
+    is not limited to the window), with or without the overlays (ROIs,
+    regions, cut lines, grid, CCD regions), the colour bar and a scale
+    bar or axes in world units. Also *Copy Image* to the clipboard, and
+    from Python (`viewer.export_image(path, ...)`, or the image as an RGB
+    array). Plugin plots (histogram, cut lines, FFT) get the same through
+    Qwt's `QwtPlotRenderer`.
+  - **Exporting other data in more formats:** today regions and plugin
+    data export as CSV or JSON only. Regions and ROIs to ds9 `.reg` (and
+    reading them back, already listed as "later" in §5), CRTF, and
+    astropy-regions-compatible files, in pixel or world coordinates; cut
+    lines and profiles, histograms, fits, ROI statistics and tables to
+    CSV, TSV, FITS binary tables, ECSV (astropy, with units), HDF5 and
+    `.npy`; one export dialog choosing format and columns, shared by the
+    plugins through the plugin SDK, so each plugin offers its data rather
+    than writing files itself.
+  - **Compositing several images (big, future):** layers from different
+    files or targets drawn over one another, each with its own levels,
+    colour map, opacity and blend mode (over, add, screen, multiply,
+    difference), aligned by pixel offset or by world coordinates
+    (reprojected); RGB composites from three bands (as ds9's RGB frames,
+    with linked or separate levels); per-layer masks (show only where a
+    condition holds). Builds on several views in one window and the
+    layer list; rendering would move toward the GPU (OpenGL or QRhi) for
+    speed. Exporting the composite follows the rendered-image export.
 - Plugins: export the SDK as a CMake package (`find_package(FVoyager)`) for
   out-of-tree plugins; cut-line drawing/editing from Python. (Saving
   plugin settings between runs: designed in §5, Settings and memory
