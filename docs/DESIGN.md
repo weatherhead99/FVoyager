@@ -2845,7 +2845,12 @@ layout descriptions and instrument plugins (milestone 6).
     CSV, TSV, FITS binary tables, ECSV (astropy, with units), HDF5 and
     `.npy`; one export dialog choosing format and columns, shared by the
     plugins through the plugin SDK, so each plugin offers its data rather
-    than writing files itself.
+    than writing files itself. With `.reg` support come ds9's `text` and
+    `vector` (arrow) regions as region types: read from ds9 files, added
+    from Python (`add_region`, e.g. to mark a hot column or a ghost),
+    drawn with the other overlays and so in exported images. Full
+    annotation (styling, callouts, figure layout) is left to external tools
+    working on an exported image.
   - **Compositing several images (big, future):** layers from different
     files or targets drawn over one another, each with its own levels,
     colour map, opacity and blend mode (over, add, screen, multiply,
