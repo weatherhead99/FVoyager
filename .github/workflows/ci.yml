@@ -67,6 +67,7 @@ jobs:
           fetch-depth: 0   # tags, for the version (cmake/FVGitVersion.cmake)
 
       - uses: actions/setup-python@v5
+        id: setup-python
         with:
           python-version: "3.12"
 
@@ -103,12 +104,19 @@ jobs:
 
       # The client tests start the test server just built, with Conan's DLLs on
       # PATH; a missing server fails here instead of skipping the tests.
+      # conanrun.bat also puts Conan's cpython (the embedded interpreter) first
+      # on PATH. That one is not a full install: pyzmq's wheel will not load in
+      # it, and pip would write into the Conan cache. So the client runs on
+      # setup-python's interpreter, named by its full path.
       - name: Python tests
         shell: cmd
+        env:
+          PY: ${{ steps.setup-python.outputs.python-path }}
         run: |
+          "%PY%" -m pip install -e "./python[test]" || exit /b 1
           call build\generators\conanrun.bat
           for /f "delims=" %%f in ('where /r build fvoyager-test-server.exe') do set "FVOYAGER_TEST_SERVER=%%f"
           if not defined FVOYAGER_TEST_SERVER (echo fvoyager-test-server.exe not built & exit /b 1)
           echo Test server: %FVOYAGER_TEST_SERVER%
-          python -m pip install -e "./python[test]" || exit /b 1
-          python -m pytest -v -rs -p no:cacheprovider python/tests
+          "%PY%" -c "import sys, zmq; print(sys.executable, sys.prefix, 'pyzmq', zmq.__version__)" || exit /b 1
+          "%PY%" -m pytest -v -rs -p no:cacheprovider python/tests
