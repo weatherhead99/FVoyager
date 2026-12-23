@@ -94,11 +94,12 @@ public:
           QWidget* parent = nullptr);
 
     const Settings& settings() const { return settings_; }
-    /// Applies settings given as JSON (remote API); throws RemoteError.
+    /// Applies settings given as JSON (remote API), fit settings included,
+    /// and fits or clears the fit if asked; throws RemoteError.
     void applyJson(const QJsonObject& params);
     /// The histogram for the current settings, recomputed if out of date.
     const Result& result();
-    QJsonObject resultJson();
+    QJsonObject resultJson();   ///< with "fit" or "fit_error" while a fit is shown
     /// The histogram shown, as it is (not recomputed): for the Fit dialog.
     const Result& shownResult() const { return result_; }
     bool logAxis() const { return settings_.log; }

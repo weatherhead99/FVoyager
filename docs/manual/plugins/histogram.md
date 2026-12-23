@@ -54,6 +54,9 @@ example a Gaussian to a bias frame, whose σ is the read noise in ADU (or
   saves a CSV that adds each bin's count, model and residual.
 
 The fit is drawn in red on the panel's plot, with its range shaded, and
-summarised below it, until *Clear Fit*. The model, statistic and options
+summarised below it, until *Clear Fit*. From Python,
+`viewer.histogram(fit="gauss", fit_range=(lo, hi), params=...)` fits and
+returns the result, and `viewer.fit_models()` lists the models (see the
+Python guide). The model, statistic and options
 are kept as preferences; the range and parameters are also remembered with
 each file.

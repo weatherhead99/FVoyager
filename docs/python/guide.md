@@ -105,7 +105,18 @@ for frame in camera:                       # live data: newer frames replace
   "doane", "entropy", "sturges", "rice", "sqrt" or "integer"; `bin_width` = fixed-width
   bins; `entropy_m` = M of the entropy rule (1–10); `range` = "data", "levels" or "manual", `low`/`high`, `log`,
   `cumulative`) change the panel first; `h.bin_rule`, `h.bin_width` and
-  `h.widened` report the bins used. `v.plugins()` lists the plugins and the methods
+  `h.widened` report the bins used. Fitting: `fit` = a model id (from
+  `v.fit_models()`, e.g. "gauss", "poisson_gauss"; True refits, False/None
+  removes the fit), `fit_range` = (low, high), "levels" or None, `params` =
+  {name: start value, or {"value", "fixed", "min", "max"}} (replacing what
+  was set for the model), `statistic` = "poisson" or "least_squares",
+  `integrate`, `auto_refit`. The fit is shown on the panel and returned as
+  `h.fit`, a `HistogramFit`: `h.fit["sigma"]`, `.errors`, `.fixed`,
+  `.derived` (e.g. FWHM), `.covariance`, `.reduced` (statistic per degree
+  of freedom), `.converged`, and the curve `.x`, `.y` in counts per bin;
+  `h.fit_error` says why a fit failed. For a bias frame, read noise in ADU:
+  `v.histogram(fit="gauss", fit_range=(950, 1050)).fit["sigma"]`.
+  `v.plugins()` lists the plugins and the methods
   `call_plugin()` reaches; `cutline.get` returns the drawn lines and their
   profiles (`<name>.distance`, `.value`, `.x`, `.y`).
 - `fft(**settings)` returns the FFT panel's transform as a `Spectrum`:

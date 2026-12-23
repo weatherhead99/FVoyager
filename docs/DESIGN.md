@@ -1850,6 +1850,29 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     entry memory, recalled when the entry is shown again.
   - Residuals use the same bin expectation as the fit (centre or Simpson).
     Derived values are shown without errors.
+
+  As written (step 3): nothing to do; step 1 already wrote the gamma,
+  log-normal and Lorentzian models with the rest.
+
+  As written (step 4):
+  - The plugin's `histogram.get` takes `fit` (a model id, true to refit,
+    false or null to clear), `fit_range` ((low, high), "levels" or null),
+    `params` ({name: number or {value, fixed, lower/min, upper/max}},
+    replacing the model's specs; unknown names are refused, naming the
+    model's), `statistic`, `integrate` and `auto_refit`, all checked before
+    anything changes. A fit is run on the histogram for the new settings
+    (computed first), and shown on the panel as from the dialog.
+  - The reply carries `fit` (model, names, and values, errors, fixed and
+    start by name, derived, statistic, statistic value, ndf, bins, range,
+    iterations, converged, message; unknown numbers as null) or
+    `fit_error`, with arrays `fit_x`, `fit_y` (the curve, counts per bin)
+    and `fit_covariance` (row-major in `names` order). `histogram.models`
+    lists the models and parameters (unit kinds as names).
+  - Python: `Histogram.fit` (`HistogramFit`, indexable by name, with
+    `reduced`), `Histogram.fit_error`, `Viewer.fit_models()` (`FitModel`,
+    `FitParameter`). Tested against the test server's stand-in plugin.
+    Fits of a server target's histogram (`Target.histogram`) are not
+    offered yet: the fit runs in the viewer's plugin.
 - **Planned: Image Math** (not started). Quick arithmetic on images already
   open, without Python: the user types a numpy-like expression over
   operands (other targets or layers) and gets a new target, e.g. `A**2`,
@@ -2766,7 +2789,8 @@ layout descriptions and instrument plugins (milestone 6).
     toggle clears the mark, so a panel asked for opens unfolded).
   - **Fitting in the Histogram plugin:** designed (§7, "Planned:
     Histogram fitting"): Ceres Solver, a model registry in the core, a
-    Fit dialog opened from the panel, Python. Steps 1 and 2 written.
+    Fit dialog opened from the panel, Python. Steps 1, 2 and 4 written;
+    step 3 needed nothing (step 1 wrote all nine models).
   - **Several named fits on one histogram (future):** for Fe-55 and
     similar analyses, where one histogram holds several peaks (Kα, Kβ,
     the escape peaks, the noise peak at zero) each fitted on its own

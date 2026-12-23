@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -94,6 +95,71 @@ QString fitMessage(const std::exception& e) {
     QString text = QString::fromStdString(e.what());
     if (text.startsWith(QStringLiteral("fit: "))) text = text.mid(5);
     return text;
+}
+
+const char* unitName(fv::FitUnit unit) {
+    switch (unit) {
+    case fv::FitUnit::Counts: return "counts";
+    case fv::FitUnit::Data: return "data";
+    case fv::FitUnit::PerData: return "per_data";
+    case fv::FitUnit::PerData2: return "per_data2";
+    default: return "none";
+    }
+}
+
+/// Every model and its parameters, for viewer.fit_models().
+QJsonObject modelsJson() {
+    QJsonArray models;
+    for (const fv::FitModelInfo& m : fv::fitModels()) {
+        QJsonArray params;
+        for (const fv::FitParameterInfo& p : m.parameters) {
+            QJsonObject o{{"name", QString::fromStdString(p.name)},
+                          {"label", QString::fromStdString(p.label)},
+                          {"unit", unitName(p.unit)},
+                          {"description", QString::fromStdString(p.description)}};
+            if (p.lower) o["lower"] = *p.lower;
+            if (p.upper) o["upper"] = *p.upper;
+            params.append(o);
+        }
+        models.append(QJsonObject{{"id", QString::fromStdString(m.id)},
+                                  {"name", QString::fromStdString(m.name)},
+                                  {"description", QString::fromStdString(m.description)},
+                                  {"parameters", params}});
+    }
+    return QJsonObject{{"models", models}};
+}
+
+/// JSON has no NaN: unknown values go as null.
+QJsonValue finiteOrNull(double v) { return std::isfinite(v) ? QJsonValue(v) : QJsonValue(); }
+
+QJsonObject fitJson(const fv::FitResult& r) {
+    QJsonObject values, errors, fixed, start, derived;
+    QJsonArray names;
+    for (std::size_t i = 0; i < r.names.size(); ++i) {
+        const QString name = QString::fromStdString(r.names[i]);
+        names.append(name);
+        values[name] = finiteOrNull(r.values[i]);
+        errors[name] = finiteOrNull(r.errors[i]);
+        fixed[name] = static_cast<bool>(r.fixed[i]);
+        start[name] = finiteOrNull(r.start[i]);
+    }
+    for (const auto& [name, value] : r.derived) derived[QString::fromStdString(name)] = finiteOrNull(value);
+    return QJsonObject{{"model", QString::fromStdString(r.model)},
+                       {"names", names},
+                       {"values", values},
+                       {"errors", errors},
+                       {"fixed", fixed},
+                       {"start", start},
+                       {"derived", derived},
+                       {"statistic", fv::fitStatisticName(r.statistic)},
+                       {"statistic_value", finiteOrNull(r.statisticValue)},
+                       {"ndf", r.ndf},
+                       {"bins", static_cast<qint64>(r.bins)},
+                       {"low", r.low},
+                       {"high", r.high},
+                       {"iterations", r.iterations},
+                       {"converged", r.converged},
+                       {"message", QString::fromStdString(r.message)}};
 }
 
 std::optional<double> numberOrNone(const QJsonValue& v) {
@@ -737,7 +803,10 @@ void Panel::applyJson(const QJsonObject& p) {
     for (auto it = p.begin(); it != p.end(); ++it) {
         const QString& key = it.key();
         const QJsonValue v = it.value();
-        if (key == "source") {
+        if (key == "fit" || key == "fit_range" || key == "params" || key == "statistic" || key == "integrate" ||
+            key == "auto_refit") {
+            continue;   // below, once the histogram's settings are applied
+        } else if (key == "source") {
             if (!v.isString()) throw RemoteError(RemoteError::Code::BadRequest, "histogram: 'source' must be a string");
             const QString src = v.toString();
             s.source = src == "image" || src == "view" || src.startsWith("roi:") ? src : "roi:" + src;
@@ -794,13 +863,118 @@ void Panel::applyJson(const QJsonObject& p) {
         if (!p.contains("low")) s.low = result_.low;
         if (!p.contains("high")) s.high = result_.high;
     }
+
+    // The fit: checked in full before anything changes.
+    const auto bad = [](const std::string& text) { return RemoteError(RemoteError::Code::BadRequest, "histogram: " + text); };
+    FitSettings f = fit_;
+    enum class FitAction { Keep, Run, Clear } action = FitAction::Keep;
+    if (p.contains("fit")) {
+        const QJsonValue v = p.value("fit");
+        if (v.isString()) {
+            const std::string id = v.toString().toStdString();
+            if (!fv::findFitModel(id)) {
+                std::string ids;
+                for (const fv::FitModelInfo& m : fv::fitModels()) ids += (ids.empty() ? "" : ", ") + m.id;
+                throw bad("no fit model \"" + id + "\" (models: " + ids + ")");
+            }
+            f.model = id;
+            action = FitAction::Run;
+        } else if (v.isBool()) {
+            action = v.toBool() ? FitAction::Run : FitAction::Clear;
+        } else if (v.isNull()) {
+            action = FitAction::Clear;
+        } else {
+            throw bad("'fit' must be a model name, true, false or null");
+        }
+    }
+    if (p.contains("fit_range")) {
+        const QJsonValue v = p.value("fit_range");
+        if (v.isNull()) {
+            f.range.reset();
+        } else if (v.isString() && v.toString() == "levels") {
+            f.range = displayLevels();
+        } else {
+            const QJsonArray a = v.toArray();
+            const std::optional<double> lo = a.size() == 2 ? numberOrNone(a[0]) : std::nullopt;
+            const std::optional<double> hi = a.size() == 2 ? numberOrNone(a[1]) : std::nullopt;
+            if (!lo || !hi || !(*lo < *hi)) throw bad("'fit_range' must be (low, high) with low < high, \"levels\" or null");
+            f.range = FitRangeValue{*lo, *hi};
+        }
+    }
+    if (p.contains("statistic")) {
+        const auto st = fv::fitStatisticFromName(p.value("statistic").toString().toStdString());
+        if (!st) throw bad("'statistic' must be \"poisson\" or \"least_squares\" (\"chi2\")");
+        f.statistic = *st;
+    }
+    for (const char* key : {"integrate", "auto_refit"}) {
+        if (!p.contains(key)) continue;
+        if (!p.value(key).isBool()) throw bad(std::string("'") + key + "' must be true or false");
+        (std::strcmp(key, "integrate") == 0 ? f.integrate : f.autoRefit) = p.value(key).toBool();
+    }
+    if (p.contains("params")) {   // replaces what was set for the model
+        const QJsonValue v = p.value("params");
+        if (!v.isObject() && !v.isNull()) throw bad("'params' must be a dict of parameter name to settings");
+        const fv::FitModelInfo* info = fv::findFitModel(f.model);
+        std::map<std::string, fv::FitParameterSpec> specs;
+        const QJsonObject params = v.toObject();
+        for (auto it = params.begin(); it != params.end(); ++it) {
+            const std::string name = it.key().toStdString();
+            const bool known = std::any_of(info->parameters.begin(), info->parameters.end(),
+                                           [&](const fv::FitParameterInfo& q) { return q.name == name; });
+            if (!known) {
+                std::string names;
+                for (const fv::FitParameterInfo& q : info->parameters) names += (names.empty() ? "" : ", ") + q.name;
+                throw bad("the " + info->id + " model has no parameter \"" + name + "\" (it has " + names + ")");
+            }
+            fv::FitParameterSpec spec;
+            if (it.value().isDouble()) {   // a number alone: the start value
+                spec.value = numberOrNone(it.value());
+            } else if (it.value().isObject()) {
+                const QJsonObject o = it.value().toObject();
+                for (auto k = o.begin(); k != o.end(); ++k) {
+                    const QString& field = k.key();
+                    if (field == "fixed") {
+                        if (!k.value().isBool()) throw bad("'fixed' of " + name + " must be true or false");
+                        spec.fixed = k.value().toBool();
+                        continue;
+                    }
+                    std::optional<double> number;
+                    if (!k.value().isNull()) {
+                        number = numberOrNone(k.value());
+                        if (!number) throw bad("'" + field.toStdString() + "' of " + name + " must be a number");
+                    }
+                    if (field == "value") spec.value = number;
+                    else if (field == "lower" || field == "min") spec.lower = number;
+                    else if (field == "upper" || field == "max") spec.upper = number;
+                    else throw bad("unknown setting '" + field.toStdString() + "' of " + name +
+                                   " (value, fixed, lower/min, upper/max)");
+                }
+            } else {
+                throw bad("the settings of " + name + " must be a number (the start) or a dict");
+            }
+            if (spec.lower && spec.upper && !(*spec.lower <= *spec.upper))
+                throw bad("the bounds of " + name + " are empty");
+            specs[name] = spec;
+        }
+        if (specs.empty()) f.parameters.erase(f.model);
+        else f.parameters[f.model] = specs;
+    }
+
     setSettings(s);
+    const bool fitChangedHere = p.contains("fit") || p.contains("fit_range") || p.contains("params") ||
+                                p.contains("statistic") || p.contains("integrate") || p.contains("auto_refit");
+    if (action == FitAction::Clear) clearFit();
+    if (fitChangedHere) setFitSettings(f);
+    if (action == FitAction::Run) {
+        result();   // the histogram for these settings, computed now
+        runFit();
+    }
 }
 
 QJsonObject Panel::resultJson() {
     const Result& r = result();
     const fv::ValueHistogram& h = r.histogram;
-    return QJsonObject{{"source", r.source},
+    QJsonObject json{{"source", r.source},
                        {"target", r.target},
                        {"plane", static_cast<qint64>(r.plane)},
                        {"bins", static_cast<qint64>(h.counts.size())},
@@ -818,6 +992,9 @@ QJsonObject Panel::resultJson() {
                        {"above", static_cast<qint64>(h.above)},
                        {"total", static_cast<qint64>(h.total)},
                        {"error", r.error}};
+    if (fitShown_ && fitResult_) json["fit"] = fitJson(*fitResult_);
+    else if (fitShown_) json["fit_error"] = fitError_;
+    return json;
 }
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
@@ -852,6 +1029,25 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
         result.json = QJsonDocument(json).toJson(QJsonDocument::Compact).toStdString();
         addArray(result, "edges", h.edges);
         addArray(result, "counts", h.counts);
+        // The fit shown: its curve as counts per bin, and its covariance.
+        if (const auto& fit = panel_->fitResult(); panel_->fitShown() && fit && !h.counts.empty() && !h.cumulative) {
+            const double width = (h.edges.back() - h.edges.front()) / static_cast<double>(h.counts.size());
+            std::vector<double> x, y;
+            for (const QPointF& point : fitCurvePoints(*fit, fit->values, fit->low, fit->high, width)) {
+                x.push_back(point.x());
+                y.push_back(point.y());
+            }
+            addArray(result, "fit_x", x);
+            addArray(result, "fit_y", y);
+            addArray(result, "fit_covariance", fit->covariance);
+        }
+        return result;
+    });
+
+    // Python: viewer.fit_models() -> the models and their parameters.
+    host.addRemoteMethod("histogram", "models", [](const QJsonObject&) {
+        fv::remote::PluginResult result;
+        result.json = QJsonDocument(modelsJson()).toJson(QJsonDocument::Compact).toStdString();
         return result;
     });
 }

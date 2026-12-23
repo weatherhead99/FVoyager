@@ -58,14 +58,32 @@ int main(int argc, char** argv) {
             };
             if (plugin.empty() && method == "list")
                 return {R"({"plugins":[{"id":"test","name":"Test","methods":["echo"]},)"
-                        R"({"id":"histogram","name":"Histogram","methods":["get"]},)"
+                        R"({"id":"histogram","name":"Histogram","methods":["get","models"]},)"
                         R"({"id":"fft","name":"FFT","methods":["get"]}]})",
                         {}};
             if (plugin == "test" && method == "echo") return {params, {vector("ramp", {0, 1, 2})}};
+            // With "fit" in the parameters, a Gaussian fit as the plugin sends it
+            // (null for an unknown error), its curve and its covariance.
+            if (plugin == "histogram" && method == "get" && params.find("\"fit\"") != std::string::npos)
+                return {R"({"source":"image","target":"t","plane":0,"bins":2,"low":0,"high":2,"log":true,)"
+                        R"("cumulative":false,"below":1,"above":0,"total":6,"fit":{"model":"gauss",)"
+                        R"("names":["area","mu","sigma"],"values":{"area":5,"mu":0.9,"sigma":0.5},)"
+                        R"("errors":{"area":2.2,"mu":null,"sigma":0},"fixed":{"area":false,"mu":false,"sigma":true},)"
+                        R"("start":{"area":5,"mu":1,"sigma":0.5},"derived":{"FWHM":1.177},"statistic":"poisson",)"
+                        R"("statistic_value":0.4,"ndf":0,"bins":2,"low":0,"high":2,"iterations":7,)"
+                        R"("converged":true,"message":""}})",
+                        {vector("edges", {0, 1, 2}), vector("counts", {3, 2}), vector("fit_x", {0, 1, 2}),
+                         vector("fit_y", {1, 4, 1}), vector("fit_covariance", {4, 0, 0, 0, 0.01, 0, 0, 0, 0})}};
             if (plugin == "histogram" && method == "get")
                 return {R"({"source":"image","target":"t","plane":0,"bins":2,"low":0,"high":2,"log":true,)"
                         R"("cumulative":false,"below":1,"above":0,"total":6})",
                         {vector("edges", {0, 1, 2}), vector("counts", {3, 2})}};
+            if (plugin == "histogram" && method == "models")
+                return {R"({"models":[{"id":"gauss","name":"Gaussian","description":"A peak",)"
+                        R"("parameters":[{"name":"area","label":"area","unit":"counts","description":"pixels",)"
+                        R"("lower":0},{"name":"mu","label":"μ","unit":"data","description":"centre"},)"
+                        R"({"name":"sigma","label":"σ","unit":"data","description":"width","lower":0}]}]})",
+                        {}};
             if (plugin == "fft" && method == "get")   // a 1-D spectrum of [1, 0, -1, 0]
                 return {R"({"source":"histogram","title":"Histogram of t","kind":"1d","form":"polar",)"
                         R"("window":"none","subtract_mean":true,"error":"","spacing":0.5,"x_label":"value"})",

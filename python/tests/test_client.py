@@ -419,7 +419,7 @@ def test_frame_settings(viewer):
 def test_plugins(viewer):
     # The test server stands in for the application's plugins.
     ids = {p.id: p for p in viewer.plugins()}
-    assert set(ids) == {"test", "histogram", "fft"} and ids["histogram"].methods == ["get"]
+    assert set(ids) == {"test", "histogram", "fft"} and ids["histogram"].methods == ["get", "models"]
     result, data = viewer.call_plugin("test", "echo", a=1, b=[1, 2], c="x")
     assert result == {"a": 1, "b": [1, 2], "c": "x"}
     np.testing.assert_array_equal(data["ramp"], [0.0, 1.0, 2.0])
@@ -437,6 +437,34 @@ def test_histogram(viewer):
     assert (h.source, h.plane, h.low, h.high, h.below, h.above, h.total) == ("image", 0, 0.0, 2.0, 1, 0, 6)
     assert h.log and not h.cumulative and h.error == ""
     assert h.bin_rule == "" and not h.widened and np.isnan(h.entropy_m)  # fields a viewer may leave out
+    assert h.fit is None and h.fit_error == ""
+
+
+def test_histogram_fit(viewer):
+    h = viewer.histogram(fit="gauss", fit_range=(0, 2), params={"sigma": {"value": 0.5, "fixed": True}})
+    f = h.fit
+    assert isinstance(f, fv.HistogramFit)
+    assert f.model == "gauss" and f.names == ["area", "mu", "sigma"]
+    assert f["mu"] == 0.9 and f.values["area"] == 5.0
+    assert f.errors["area"] == 2.2 and np.isnan(f.errors["mu"]) and f.errors["sigma"] == 0.0  # null -> NaN
+    assert f.fixed == {"area": False, "mu": False, "sigma": True}
+    assert f.start["mu"] == 1.0 and f.derived == {"FWHM": 1.177}
+    assert (f.statistic, f.statistic_value, f.ndf, f.bins, f.iterations, f.converged) == ("poisson", 0.4, 0, 2, 7, True)
+    assert (f.low, f.high) == (0.0, 2.0) and np.isnan(f.reduced)  # no degrees of freedom left
+    assert f.covariance.shape == (3, 3) and f.covariance[0, 0] == 4.0 and f.covariance[1, 1] == 0.01
+    np.testing.assert_array_equal(f.x, [0.0, 1.0, 2.0])
+    np.testing.assert_array_equal(f.y, [1.0, 4.0, 1.0])
+
+
+def test_fit_models(viewer):
+    models = viewer.fit_models()
+    assert [m.id for m in models] == ["gauss"]
+    g = models[0]
+    assert isinstance(g, fv.FitModel) and g.name == "Gaussian"
+    assert [p.name for p in g.parameters] == ["area", "mu", "sigma"]
+    sigma = g.parameters[2]
+    assert isinstance(sigma, fv.FitParameter)
+    assert (sigma.label, sigma.unit, sigma.lower, sigma.upper) == ("σ", "data", 0.0, None)
 
 
 def test_fft(viewer):

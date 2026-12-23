@@ -34,6 +34,9 @@ __all__ = [
     "World",
     "FrameSettings",
     "Histogram",
+    "HistogramFit",
+    "FitModel",
+    "FitParameter",
     "PluginInfo",
     "Table",
     "TableColumn",
@@ -287,10 +290,103 @@ class Histogram:
     bin_width: float = float("nan")
     widened: bool = False  # integer/width bins merged to stay within 100000 bins
     entropy_m: float = float("nan")  # M of the "entropy" rule (set even when another rule is used)
+    fit: Optional["HistogramFit"] = None  # the fit shown on the panel, if any
+    fit_error: str = ""  # why the fit shown failed, e.g. no bins in the range
 
     @property
     def centers(self) -> np.ndarray:
         return 0.5 * (self.edges[:-1] + self.edges[1:])
+
+
+def _number(value: Any) -> float:
+    """A JSON number, NaN for null (JSON has no NaN)."""
+    return float("nan") if value is None else float(value)
+
+
+@dataclass
+class HistogramFit:
+    """A model fitted to the Histogram panel's bins (Viewer.histogram(fit=...)).
+    Values, errors (1 sigma; 0 when fixed, NaN when not known) and start
+    values are by parameter name; ``fit["sigma"]`` is the value. `x`, `y`
+    are the fitted curve as counts per bin, across the range."""
+
+    model: str
+    names: List[str]
+    values: Dict[str, float]
+    errors: Dict[str, float]
+    fixed: Dict[str, bool]
+    start: Dict[str, float]
+    derived: Dict[str, float]  # e.g. {"FWHM": 9.7}
+    statistic: str             # "poisson" (deviance) or "least_squares" (chi^2)
+    statistic_value: float
+    ndf: int                   # bins in range minus free parameters
+    bins: int                  # bins in range
+    low: float                 # the range fitted
+    high: float
+    iterations: int
+    converged: bool
+    message: str = ""          # why it did not converge
+    covariance: np.ndarray = field(default_factory=lambda: np.empty((0, 0)))  # in `names` order
+    x: np.ndarray = field(default_factory=lambda: np.empty(0))
+    y: np.ndarray = field(default_factory=lambda: np.empty(0))
+
+    def __getitem__(self, name: str) -> float:
+        return self.values[name]
+
+    @property
+    def reduced(self) -> float:
+        """The statistic per degree of freedom (near 1 for a good fit)."""
+        return self.statistic_value / self.ndf if self.ndf > 0 else float("nan")
+
+    @classmethod
+    def _from_reply(cls, fit: Dict[str, Any], data: Dict[str, np.ndarray]) -> "HistogramFit":
+        names = list(fit.get("names", []))
+        covariance = data.get("fit_covariance", np.empty(0))
+        n = len(names)
+        covariance = covariance.reshape(n, n) if covariance.size == n * n and n else np.empty((0, 0))
+        return cls(
+            model=fit["model"],
+            names=names,
+            values={k: _number(v) for k, v in fit.get("values", {}).items()},
+            errors={k: _number(v) for k, v in fit.get("errors", {}).items()},
+            fixed={k: bool(v) for k, v in fit.get("fixed", {}).items()},
+            start={k: _number(v) for k, v in fit.get("start", {}).items()},
+            derived={k: _number(v) for k, v in fit.get("derived", {}).items()},
+            statistic=fit.get("statistic", ""),
+            statistic_value=_number(fit.get("statistic_value")),
+            ndf=int(fit.get("ndf", 0)),
+            bins=int(fit.get("bins", 0)),
+            low=_number(fit.get("low")),
+            high=_number(fit.get("high")),
+            iterations=int(fit.get("iterations", 0)),
+            converged=bool(fit.get("converged", False)),
+            message=fit.get("message", ""),
+            covariance=covariance,
+            x=data.get("fit_x", np.empty(0)),
+            y=data.get("fit_y", np.empty(0)),
+        )
+
+
+@dataclass
+class FitParameter:
+    """One parameter of a fit model (Viewer.fit_models())."""
+
+    name: str                # e.g. "sigma", as used in params=
+    label: str               # e.g. "σ"
+    unit: str                # "counts", "data", "per_data", "per_data2" or "none"
+    description: str
+    lower: Optional[float]   # the model's own bounds
+    upper: Optional[float]
+
+
+@dataclass
+class FitModel:
+    """A model the Histogram panel can fit (Viewer.fit_models())."""
+
+    id: str                  # e.g. "gauss", as used in fit=
+    name: str
+    description: str
+    parameters: List[FitParameter]
 
 
 @dataclass
@@ -1215,6 +1311,23 @@ class Viewer:
         log         logarithmic count axis in the plot
         cumulative  running totals
 
+        Fitting (as the panel's Fit dialog; the fit is then shown there):
+
+        fit         a model id (see fit_models(), e.g. "gauss",
+                    "poisson_gauss") to fit; True fits again with the
+                    panel's settings; False or None removes the fit
+        fit_range   (low, high): the bins whose centres lie in it;
+                    "levels" the display levels; None every bin
+        params      {name: settings} for the model's parameters, replacing
+                    what was set for it: a number is the start value, or
+                    a dict of "value", "fixed" (True holds it at the
+                    value, or at the guess if none), "min"/"lower" and
+                    "max"/"upper"; unset start values are guessed
+        statistic   "poisson" (likelihood, the default) or "least_squares"
+        integrate   integrate the model over each bin
+        auto_refit  refit in the viewer whenever the histogram changes
+
+        The reply's `fit` is the fit shown (or `fit_error` why it failed).
         Values are those of the plane on screen; NaN and blank pixels are
         left out."""
         result, data = self.call_plugin("histogram", "get", **settings)
@@ -1237,7 +1350,32 @@ class Viewer:
             bin_width=float(result.get("bin_width", float("nan"))),
             widened=bool(result.get("widened", False)),
             entropy_m=float(result.get("entropy_m", float("nan"))),
+            fit=HistogramFit._from_reply(result["fit"], data) if "fit" in result else None,
+            fit_error=result.get("fit_error", ""),
         )
+
+    def fit_models(self) -> List[FitModel]:
+        """The models histogram(fit=...) can fit, with their parameters."""
+        result, _ = self.call_plugin("histogram", "models")
+        return [
+            FitModel(
+                id=m["id"],
+                name=m.get("name", m["id"]),
+                description=m.get("description", ""),
+                parameters=[
+                    FitParameter(
+                        name=p["name"],
+                        label=p.get("label", p["name"]),
+                        unit=p.get("unit", "none"),
+                        description=p.get("description", ""),
+                        lower=None if p.get("lower") is None else float(p["lower"]),
+                        upper=None if p.get("upper") is None else float(p["upper"]),
+                    )
+                    for p in m.get("parameters", [])
+                ],
+            )
+            for m in result.get("models", [])
+        ]
 
     def fft(self, **settings: Any) -> Spectrum:
         """The Fourier transform the viewer's FFT panel shows. Settings, if

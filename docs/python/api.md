@@ -46,6 +46,9 @@ fit together.
 
 ```{eval-rst}
 .. autoclass:: fvoyager.Histogram
+.. autoclass:: fvoyager.HistogramFit
+.. autoclass:: fvoyager.FitModel
+.. autoclass:: fvoyager.FitParameter
 .. autoclass:: fvoyager.Spectrum
 .. autoclass:: fvoyager.Overscan
 .. autoclass:: fvoyager.OverscanLayer
