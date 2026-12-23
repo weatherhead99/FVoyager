@@ -1727,7 +1727,7 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `archon_split`. The GUI's `.raw` frames open through `ArchonRawFile`
   (§3) and split like its FITS files. Not yet: the raw ADC captures, and
   the DAQ-side files where taps are already separate HDUs.
-- **Planned: Histogram fitting** (designed 2026-12-23, not started).
+- **Histogram fitting** (designed 2026-12-23; step 1 written).
   Fitting a model to the Histogram plugin's bins, first for read noise
   (σ of a bias frame's Gaussian, or of a bias difference's /√2) and
   photon-counting data, later for any distribution and, longer term, a
@@ -1803,6 +1803,31 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     dialog with range picking and the parameter table, the panel's curve
     and summary; 3. the other models; 4. Python and the remote API;
     5. later, typed-in functions.
+
+  As written (step 1):
+  - Build: `find_package(Ceres CONFIG)` (`Ceres::ceres`, as `fv::ceres`),
+    linked privately into fvcore; `libceres-devel` (from the openSUSE `science` repository) in the openSUSE
+    package lists (BUILDING.md, Containerfile, CI) and `ceres-solver/2.2.0`
+    in `conanfile.py`. Needs Ceres ≥ 2.1 (manifolds).
+  - `fv/core/Fit.h`: `fitModels()` (nine models: `gauss`, `gauss_const`,
+    `gauss_linear`, `gauss2`, `poisson`, `poisson_gauss`, `gamma`,
+    `lognormal`, `lorentz`), each parameter with a label, unit kind and the
+    model's own bounds (areas ≥ 0, widths > 0); `guessFit`,
+    `fitHistogram`, `fitDensity`. Areas are the counts under the peak, not
+    its height. The linear background's slope is about μ, so the
+    background is the level under the peak. `poisson` is for whole-number
+    data (its density at a bin's centre is the probability of that count);
+    `poisson_gauss` sums the Gaussians of k = 0 … λ + 10√λ + 10 counts.
+  - One `DynamicAutoDiffCostFunction` with a residual per bin; fixed
+    parameters through `SubsetManifold`, bounds through Ceres's own; a
+    start value outside its bounds is moved inside. Errors from
+    `ceres::Covariance` (dense SVD, dropping directions the data do not
+    fix), scaled by χ²/ndf for least squares. `lgamma` of a Jet uses our
+    own digamma for its derivative (gamma's shape).
+  - Tests (`core.fit`): exact and Poisson-noisy Gaussians (errors near
+    σ/√N), ranges, fixed parameters, bounds, backgrounds, two Gaussians,
+    Poisson, photon counting, gamma, log-normal, Lorentzian, and the
+    errors thrown.
 - **Planned: Image Math** (not started). Quick arithmetic on images already
   open, without Python: the user types a numpy-like expression over
   operands (other targets or layers) and gets a new target, e.g. `A**2`,
@@ -2276,7 +2301,7 @@ v.on("regions_changed", callback)     # events, on a background thread
   on Linux (`tomlplusplus-devel` on openSUSE), Conan's `tomlplusplus` on
   Windows. No `FetchContent` fallback: Windows dependencies come from
   Conan wherever ConanCenter has them.
-- **Ceres Solver** (histogram fitting, §7; planned): the distro package
+- **Ceres Solver** (histogram fitting, §7): the distro package
   on Linux (with Eigen), Conan's `ceres-solver` on Windows.
 - **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
   found through pkg-config). ConanCenter has no wcslib recipe, so on

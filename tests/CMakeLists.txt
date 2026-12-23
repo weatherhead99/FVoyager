@@ -12,6 +12,11 @@ add_executable(test_analysis test_analysis.cpp testing.h)
 target_link_libraries(test_analysis PRIVATE fv::core fv::warnings)
 add_test(NAME core.analysis COMMAND test_analysis)
 
+# Fitting models to histograms (Ceres).
+add_executable(test_fit test_fit.cpp testing.h)
+target_link_libraries(test_fit PRIVATE fv::core fv::warnings)
+add_test(NAME core.fit COMMAND test_fit)
+
 # Fourier transforms of frames and series.
 add_executable(test_fourier test_fourier.cpp testing.h)
 target_link_libraries(test_fourier PRIVATE fv::core fv::warnings)

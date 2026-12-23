@@ -206,6 +206,17 @@ endif()
 fv_dependency_target(tomlplusplus CANDIDATES
   ${_fv_toml_config_targets} PkgConfig::TOMLPP_PC fv_tomlplusplus_plain)
 
+# --- Ceres Solver ------------------------------------------------------------
+# Histogram fitting (docs/DESIGN.md §7). Upstream's CMake config (the distro
+# package, libceres-devel on openSUSE) and Conan's ceres-solver both
+# define Ceres::ceres; it brings Eigen with it.
+find_package(Ceres CONFIG QUIET)
+if(NOT TARGET Ceres::ceres AND NOT TARGET ceres)
+  message(FATAL_ERROR "FVoyager: Ceres Solver not found. Install libceres-devel (openSUSE, from the science repository), "
+                      "or on Windows run 'conan install' first (see docs/BUILDING.md).")
+endif()
+fv_dependency_target(ceres CANDIDATES Ceres::ceres ceres)
+
 # --- HDF5 (C and C++ APIs) ---------------------------------------------------
 
 find_package(HDF5 REQUIRED COMPONENTS C CXX)

@@ -15,11 +15,13 @@ FROM ${BASE_IMAGE} AS build
 # git/tar/gzip: CMake FetchContent (DIPlib, pybind11, cppzmq if not packaged).
 # libcurl-devel: openSUSE's cfitsio links libcurl, and its CMake/pkg-config
 # files name libcurl.so, which only the -devel package installs.
-RUN zypper --non-interactive refresh \
+# libceres-devel (Ceres Solver) comes from the openSUSE science repository.
+RUN zypper --non-interactive addrepo --refresh https://download.opensuse.org/repositories/science/openSUSE_Tumbleweed/science.repo \
+ && zypper --non-interactive --gpg-auto-import-keys refresh \
  && zypper --non-interactive install --no-recommends \
       git tar gzip cmake ninja gcc-c++ pkg-config \
       qt6-base-devel qwt6-qt6-devel \
-      cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel \
+      cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel libceres-devel \
       zeromq-devel cppzmq-devel \
       protobuf-devel python3-devel python3-pip \
  && zypper clean --all

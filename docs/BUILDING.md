@@ -12,10 +12,13 @@ and Python 3 (≥ 3.10). DIPlib, pybind11 and cppzmq are downloaded and built
 automatically if they are not installed (see below for choosing DIPlib's
 source explicitly).
 
-openSUSE Tumbleweed:
+openSUSE Tumbleweed (Ceres Solver, `libceres-devel`, is in the
+`science` project's repository, so add that first):
 
 ```bash
-sudo zypper install cmake ninja gcc-c++ pkg-config qt6-base-devel qwt6-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
+sudo zypper addrepo --refresh https://download.opensuse.org/repositories/science/openSUSE_Tumbleweed/science.repo
+sudo zypper --gpg-auto-import-keys refresh
+sudo zypper install cmake ninja gcc-c++ pkg-config qt6-base-devel qwt6-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel libceres-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
 ```
 
 Configure, build, test:

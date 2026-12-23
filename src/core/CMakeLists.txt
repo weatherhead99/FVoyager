@@ -27,6 +27,7 @@ add_library(fvcore SHARED
   include/fv/core/ViewRecord.h
   include/fv/core/World.h
   include/fv/core/Analysis.h
+  include/fv/core/Fit.h
   include/fv/core/Fourier.h
   include/fv/core/FrameServer.h
   include/fv/core/Overscan.h
@@ -69,6 +70,7 @@ add_library(fvcore SHARED
   ViewRecord.cpp
   World.cpp
   Analysis.cpp
+  Fit.cpp
   Fourier.cpp
   Overscan.cpp
   Pyramid.cpp
@@ -112,6 +114,7 @@ target_link_libraries(fvcore
     fv::hdf5
     fv::cppzmq
     fv::tomlplusplus
+    fv::ceres
     fv::python_embed)
 if(FV_HAVE_WCSLIB)
   target_link_libraries(fvcore PRIVATE fv::wcslib)
