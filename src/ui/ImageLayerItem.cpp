@@ -158,6 +158,7 @@ void ImageLayerItem::tileArrived() const {
 
 void ImageLayerItem::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
                           const QRectF& canvasRect) const {
+    lastDrawComplete_ = true;
     if (!hasImage() || xMap.s1() == xMap.s2() || yMap.s1() == yMap.s2()) return;
 
     const QTransform layerToScreen = toFrame_ * frameToScreen(xMap, yMap);   // toFrame first
@@ -234,6 +235,7 @@ void ImageLayerItem::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtS
         };
         return d(a) < d(b);
     });
+    lastDrawComplete_ = missing.empty();
     if (!missing.empty() || requested_) {
         requested_ = !missing.empty();
         source_->request(std::move(missing), [alive = alive_, this] {

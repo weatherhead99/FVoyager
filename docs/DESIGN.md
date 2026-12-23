@@ -2837,6 +2837,30 @@ layout descriptions and instrument plugins (milestone 6).
     from Python (`viewer.export_image(path, ...)`, or the image as an RGB
     array). Plugin plots (histogram, cut lines, FFT) get the same through
     Qwt's `QwtPlotRenderer`.
+
+    As written (step 1):
+    - `CanvasView::renderExport(painter, target, options, wait)` draws an
+      area (the view, or `layersBounds()`, now public) over any target
+      rectangle with frame → target scale maps, so `ImageLayerItem::draw`
+      picks the pyramid level for the export's size. It draws in pieces
+      of 2048 px (each piece's tiles fit in the tile cache) into an
+      offscreen image; `ImageLayerItem::lastDrawComplete()` says whether
+      every wanted tile was ready, and if not `wait` pumps the event loop
+      (25 ms) and the piece is drawn again, so tiles requested by the draw
+      arrive. The screen canvas's updates are off meanwhile, since its
+      redraws would replace the tile requests. Overlays (every other
+      plot item but the placeholder) are drawn with the painter after
+      `scale(k)`, k the export's zoom over the screen's, so they look as on
+      a magnified screen; k = 1 keeps screen sizes.
+    - `ExportImageDialog` (File ▸ *Export Image…*): area, zoom or size
+      (≤ 16,384 px a side, ≤ 200 Mpx), overlays and their scaling
+      (remembered), format by extension: raster through `QImageWriter`
+      (TIFF and WebP when the plugins are there; JPEG at quality 95), PDF
+      through `QPdfWriter` at 300 dpi with the image as pixels and
+      overlays as vectors. A progress dialog waits for tiles, with Cancel.
+      *Copy Image* renders the visible area at canvas size.
+    - Not yet: SVG (needs Qt Svg), the colour bar, scale bar and axes,
+      Python, plugin plots.
   - **Exporting other data in more formats:** today regions and plugin
     data export as CSV or JSON only. Regions and ROIs to ds9 `.reg` (and
     reading them back, already listed as "later" in §5), CRTF, and

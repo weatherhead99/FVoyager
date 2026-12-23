@@ -3,6 +3,7 @@
 #include "DockAreas.h"
 #include "RemoteController.h"
 #include "ServerConnection.h"
+#include "ExportImageDialog.h"
 #include "SaveProfileDialog.h"
 #include "ServerPanel.h"
 #include "WorldDialog.h"
@@ -45,6 +46,7 @@
 #include <QLineEdit>
 #include <QRadioButton>
 #include <QApplication>
+#include <QClipboard>
 #include <QDir>
 #include <QDesktopServices>
 #include <QDockWidget>
@@ -637,6 +639,19 @@ void MainWindow::createMenus() {
     });
     connectServer->setToolTip(tr("Browse images held by fvoyager-server or a viewer on this or another computer "
                                  "(over SSH); tiles are fetched as you view them"));
+    file->addSeparator();
+    QAction* exportImage = file->addAction(tr("E&xport Image…"), this, [this] {
+        ExportImageDialog dialog(*imageView_->canvas(), lastDirectory_, this);
+        if (dialog.exec() == QDialog::Accepted) lastDirectory_ = dialog.directory();
+    });
+    exportImage->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
+    exportImage->setToolTip(tr("Save the image as shown (PNG, JPEG, TIFF, PDF…), drawn again at any size"));
+    QAction* copyImage = file->addAction(tr("&Copy Image"), this, [this] {
+        if (auto image = ExportImageDialog::renderVisible(*imageView_->canvas(), this))
+            QApplication::clipboard()->setImage(*image);
+    });
+    copyImage->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
+    copyImage->setToolTip(tr("Copy the visible area, as shown, to the clipboard"));
     file->addSeparator();
     QAction* settings = file->addAction(tr("&Settings…"), this, &MainWindow::showSettings);
     settings->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));

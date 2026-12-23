@@ -12,6 +12,7 @@
 #include <QPointer>
 #include <QRectF>
 #include <QTransform>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -66,6 +67,27 @@ public:
 
     /// Fits all visible layers in the canvas, keeping pixels square.
     void zoomToFit();
+    /// The frame rectangle the visible layers cover (empty if none).
+    QRectF layersBounds() const;
+
+    /// What renderExport() draws.
+    struct ExportOptions {
+        QRectF area;              ///< in frame coordinates, as viewRect(); empty: the view
+        bool overlays = true;     ///< regions, ROIs and plugin tools' drawings
+        /// Overlays drawn as on screen, magnified with the image (line widths,
+        /// handles and labels scale); off: at their screen sizes.
+        bool scaleOverlays = true;
+    };
+    /// Draws the layers of `options.area` over `target` (device pixels of
+    /// `painter`), re-rendered at that size rather than copied from the
+    /// screen: in pieces, each drawn once every tile it needs at the right
+    /// pyramid level is ready. While tiles are missing `wait(done, total)`
+    /// is called (pieces done so far, of total) and should process events
+    /// for a moment; it returns false to cancel. The image layers are drawn
+    /// as pixels (also on a vector device such as PDF), overlays with the
+    /// painter. Returns false if cancelled.
+    bool renderExport(QPainter& painter, const QRectF& target, const ExportOptions& options,
+                      const std::function<bool(int done, int total)>& wait) const;
 
     /// The data rectangle on screen (left/right = x range, top/bottom = the
     /// lower/upper y bound), e.g. to come back to it later.
@@ -171,8 +193,6 @@ private:
     /// Sets the axis ranges. With deferred, the replot is coalesced into one
     /// per event-loop pass (used while dragging, where moves come in bursts).
     void setView(double xMin, double xMax, double yMin, double yMax, bool deferred = false);
-
-    QRectF layersBounds() const;
 
     enum class RoiHandle { None, Move, Left, Right, Bottom, Top, BottomLeft, BottomRight, TopLeft, TopRight, New };
     struct RoiHit {

@@ -49,6 +49,9 @@ public:
     QRectF boundingRect() const override;
     void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
               const QRectF& canvasRect) const override;
+    /// Every tile the last draw wanted was ready (none drawn coarser while
+    /// waiting): for exports, which draw again until it is.
+    bool lastDrawComplete() const { return lastDrawComplete_; }
 
     /// The level a paint at `screenPerPixel` screen pixels per layer pixel
     /// uses (0 when zoomed in).
@@ -78,6 +81,7 @@ private:
     std::shared_ptr<const fv::TileSource> source_;
     QPoint origin_;
     fv::DisplaySettings settings_;
+    mutable bool lastDrawComplete_ = true;
     QTransform toFrame_;
     QRectF clip_;
     quint64 serial_;           // identifies this item's tiles in the shared cache

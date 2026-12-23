@@ -18,6 +18,32 @@ the full-resolution pixels have not arrived for yet is shown as the
 mean of the block it lies in, e.g. `≈1234.5 (mean of 4×4 pixels; zoom
 in for the pixel's own)`; zoomed in, it is the pixel's own.
 
+## Exporting the image
+
+File ▸ *Export Image…* (Ctrl+Shift+E) saves the image as the canvas shows
+it, with its levels, colour map and orientation:
+
+- **Area:** the *Visible area*, or the *Whole image* (every visible
+  layer).
+- **Zoom** sets the size in file pixels per image pixel; *Size* shows the
+  result and can be typed instead. The visible area starts at its screen
+  size, the whole image at 1:1. At most 16,384 pixels per side.
+- The image is drawn again at that size, from the pyramid level that suits
+  it, rather than copied from the screen, so a large or zoomed-out export
+  is as sharp as the data allow. Tiles not yet ready are waited for, with a
+  progress dialog (Cancel stops); for a server's image they are fetched
+  first.
+- **Overlays:** regions, ROIs, cut lines, CCD regions and other plugins'
+  drawings, as shown. *Scale overlays with the image* draws them as on a
+  magnified screen, so lines keep their weight on a large export;
+  unticked they keep their screen sizes.
+- **Formats:** by the file's extension: PNG, JPEG, TIFF and WebP (where
+  Qt can write them), or PDF, which holds the image as pixels at 300 dpi
+  with the overlays as vector lines.
+
+File ▸ *Copy Image* (Ctrl+Shift+C) copies the visible area, as shown, to
+the clipboard.
+
 ## Panels
 
 Docks on the left are tabbed along the edge, and those at

@@ -348,6 +348,90 @@ void CanvasView::setPlaceholderText(const QString& text) {
     if (placeholder_->plot()) replot();
 }
 
+bool CanvasView::renderExport(QPainter& painter, const QRectF& target, const ExportOptions& options,
+                              const std::function<bool(int, int)>& wait) const {
+    const QRectF area = options.area.isValid() ? options.area : viewRect();
+    if (!area.isValid() || target.width() < 1.0 || target.height() < 1.0) return true;
+
+    // Frame -> target maps (y up in the frame, down on the device).
+    QwtScaleMap xMap, yMap;
+    xMap.setScaleInterval(area.left(), area.right());
+    xMap.setPaintInterval(target.left(), target.right());
+    yMap.setScaleInterval(area.top(), area.bottom());
+    yMap.setPaintInterval(target.bottom(), target.top());
+
+    painter.save();
+    painter.setClipRect(target, Qt::IntersectClip);
+    painter.fillRect(target, canvasBackground());
+
+    // The layers, in pieces small enough that the tiles one needs fit in the
+    // tile cache. The screen's own redraws are held off meanwhile: they
+    // would replace the tile requests.
+    constexpr int kPiece = 2048;
+    const QRect whole = target.toAlignedRect();
+    std::vector<QRect> pieces;
+    for (int y = whole.top(); y <= whole.bottom(); y += kPiece)
+        for (int x = whole.left(); x <= whole.right(); x += kPiece)
+            pieces.emplace_back(QRect(x, y, kPiece, kPiece).intersected(whole));
+    QWidget* shown = const_cast<QWidget*>(canvas());
+    shown->setUpdatesEnabled(false);
+    bool cancelled = false;
+    const int total = static_cast<int>(pieces.size());
+    for (int n = 0; n < total && !cancelled; ++n) {
+        const QRect& piece = pieces[static_cast<std::size_t>(n)];
+        QImage image(piece.size(), QImage::Format_ARGB32_Premultiplied);
+        for (;;) {
+            image.fill(Qt::transparent);
+            QPainter p(&image);
+            p.translate(-piece.topLeft());
+            bool complete = true;
+            for (const ImageLayerItem* item : layers_) {
+                if (!item->isVisible() || !item->hasImage()) continue;
+                item->draw(&p, xMap, yMap, QRectF(piece));
+                complete = complete && item->lastDrawComplete();
+            }
+            p.end();
+            if (complete) break;
+            if (!wait(n, total)) {
+                cancelled = true;
+                break;
+            }
+        }
+        if (!cancelled) painter.drawImage(piece.topLeft(), image);
+    }
+    shown->setUpdatesEnabled(true);
+    shown->update();   // the screen asks for its own tiles again
+
+    if (!cancelled && options.overlays) {
+        // As on screen, magnified by the export's zoom against the screen's.
+        double k = 1.0;
+        const double screenWidth = static_cast<double>(canvas()->width());
+        const QRectF view = viewRect();
+        if (options.scaleOverlays && view.width() > 0.0 && screenWidth > 0.0) {
+            const double screenZoom = screenWidth / view.width();          // device px per frame unit
+            const double exportZoom = target.width() / area.width();
+            k = exportZoom / screenZoom;
+        }
+        QwtScaleMap ox, oy;
+        ox.setScaleInterval(area.left(), area.right());
+        ox.setPaintInterval(0.0, target.width() / k);
+        oy.setScaleInterval(area.top(), area.bottom());
+        oy.setPaintInterval(target.height() / k, 0.0);
+        const QRectF overlayRect(0.0, 0.0, target.width() / k, target.height() / k);
+        painter.translate(target.topLeft());
+        painter.scale(k, k);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        for (const QwtPlotItem* item : itemList()) {
+            if (!item->isVisible() || item == placeholder_ || dynamic_cast<const ImageLayerItem*>(item)) continue;
+            painter.save();
+            item->draw(&painter, ox, oy, overlayRect);
+            painter.restore();
+        }
+    }
+    painter.restore();
+    return !cancelled;
+}
+
 void CanvasView::clearImage() {
     setLayers({}, /*resetView=*/false);
 }
