@@ -2943,6 +2943,43 @@ layout descriptions and instrument plugins (milestone 6).
   (unchecked so far). Separately, Zarr as an input format (local and
   `--root` files) that reads an existing multiscale pyramid rather than
   building one.
+- Remote access protocols (considered 2026-12-23, not designed yet). The
+  readers open local paths only (`fits_open_file`, `H5Fopen`,
+  `std::ifstream`), and FITS reads a whole HDU at once, so both need a
+  byte-range layer, or a `RemotePixels` source, beneath them:
+  - **xrootd** (`root://`): through XRootD's `XrdCl` client. A CFITSIO
+    driver registered for `root://` (CFITSIO's own "root" driver speaks
+    ROOT's old `rootd`, not xrootd, as far as we know) covers FITS, `.fz`
+    and gzip; HDF5 and MAT-files need an HDF5 VFD on `XrdCl::File` (no
+    maintained one known); npy and Archon need a read-at-offset
+    interface instead of `ifstream`. Without partial reads (milestone 7:
+    `fits_read_subset`, HDF5 hyperslabs) the viewer would fetch whole
+    HDUs over the WAN, which is little better than copying the file, so
+    the useful first step is `fvoyager-server` reading `root://` near
+    the data (e.g. a `root://` `--root`) and sending tiles as now. To try
+    before writing code: the XRootD POSIX preload library, an `xrootdfs`
+    mount, or XrdHttp's HTTPS through CFITSIO's `https://` (which, we
+    believe, downloads the whole file). Costs: auth by tokens, Kerberos or
+    X.509 rather than SSH keys; no Conan recipe known, so Linux and macOS
+    first. Gain: data at HEP-style sites without running anything there.
+  - **Tiled** (Bluesky's HTTP data server): its tree of nodes maps to the
+    HDU and dataset list (or the Servers dock's browser), array structure
+    plus block reads to a `TiledPixels : RemotePixels` with its own
+    `TileSource` beside `RemoteTileSource`, and tables, sent as Arrow, to
+    the Table plugin. It has no pyramid as far as we know: strided slices
+    (`::4,::4`) give `decimate`-style overviews per level. Histograms and
+    profiles would be computed in the viewer from tiles. Costs: an HTTP
+    client (libcurl is already a dependency), JSON, API-key or OIDC
+    login, a browsing dock. If Tiled's Zarr-compatible endpoints suit
+    (check against the version targeted), Zarr as an input format above
+    covers the array access and a native client adds browsing and login.
+    Meanwhile, from Python: read with `tiled.client`, then
+    `viewer.show()` (worth a line in the Python guide). Gain: detector
+    and beamline data already served by Tiled, over HTTPS through
+    firewalls and facility logins.
+  - Order: Tiled first if there is data behind it to use (after checking
+    its Zarr endpoints); xrootd as a server-side reader, with a direct
+    viewer client only after partial reads.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; non-rectangular ROIs; ship the Python client on PyPI.
   The SSH tunnel to a real host is in use (first tried 2026-12-17; in
