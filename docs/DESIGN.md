@@ -2187,7 +2187,7 @@ v.on("regions_changed", callback)     # events, on a background thread
 CMakeLists.txt
 conanfile.py
 cmake/                FindQwt.cmake, FVPlugins.cmake, helpers
-docs/                 DESIGN.md
+docs/                 DESIGN.md, BUILDING.md, the manual (Sphinx: index.md, manual/, python/, developer/)
 proto/fvoyager/v1/    fvoyager.proto (remote API schema)
 src/core/             fvcore: document, frame, pyramid, render, io, remote API
 src/ui/               fvui: canvas, histogram/LUT, gradient, plugin SDK

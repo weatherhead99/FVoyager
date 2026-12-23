@@ -122,6 +122,6 @@ struct StretchedHistogram {
 /// maxSamples = 0 uses every pixel.
 FV_CORE_EXPORT StretchedHistogram computeStretchedHistogram(const PlaneView& view, Levels levels, Stretch stretch,
                                                             std::size_t bins,
-                                                            std::size_t maxSamples = 1'000'000);
+                                                            std::size_t maxSamples = 1000000);
 
 } // namespace fv

@@ -1,0 +1,65 @@
+# Regions, trimming and ROIs
+
+## Regions
+
+The **Regions** panel (View ▸ Regions, Ctrl+R) lists the
+image sections found in the header (any `*SEC` keyword such as DATASEC,
+BIASSEC, TRIMSEC, DETSEC) with a checkbox each to outline it on the image.
+Sections in this image's own pixels are shown by default; DETSEC, CCDSEC
+and AMPSEC refer to other coordinate frames, so they start hidden and are
+drawn dashed. `*SEC` keywords written in a non-standard form (e.g.
+numpy-style `[2:4105:1,51:1074:1]`) are listed greyed out; hover over
+them for the reason they are not drawn. Your choices are kept when
+switching HDUs; right-click for Show all / Hide all. Double-click a row
+(or right-click ▸ *Colour…*) to change its colour; right-click ▸ *Line
+Style* (solid, dashed, dotted, dash-dot), *Line Width* and *Fill* (none,
+the line's colour or any colour, with an *Opacity*) style its outline
+and shade it. Choices are kept by name across HDUs (*Default Style*
+undoes them); ROIs keep theirs with the ROI. Right-click a
+row ▸ *Convert to ROI* to measure that section in the **ROIs** panel (and
+from Python). In a mosaic a row
+holds one section per layer and becomes one ROI each (`DATASEC_1`,
+`DATASEC_2`, …). Dashed sections are converted where they are drawn,
+i.e. in this image's pixels.
+
+## Trimming
+
+Right-click a row of the Regions panel ▸ *Show Only “…”* to
+show just that region (e.g. DATASEC, or DETSEC in a DETSEC mosaic: no
+prescan or overscan), or ▸ *Trim Off “…”* to cut it off the edge of the
+image (e.g. BIASSEC; a region in the middle cannot be cut off). In a
+mosaic every layer is trimmed by its own section; ROIs work too (an ROI
+shown only follows it as you move it). Steps add up (trim off BIASSEC,
+then a prescan); *Show Only* starts afresh, picking an item again undoes
+it, and *Undo Trimming* undoes all. Trimming only hides pixels (cursor,
+statistics, FFT and histogram of the whole image follow it; the data and
+the Overscan plugin still use them), and it is kept while switching HDUs,
+mosaics and targets, e.g. the overscan-corrected image. Trimmed rows are
+marked in the panel. Regions in another frame (dashed) cannot be used.
+
+## ROIs
+
+Press **R** (Tools ▸ Draw ROI, or the toolbar button) and drag,
+or Shift+left-drag at any time, to draw a rectangle. Edges snap to whole
+pixels; a pixel counts when its centre is inside. Click an ROI to select
+it, then drag inside to move it or drag a handle to resize it; Esc
+cancels a drag, Delete removes the selected ROI. The **ROIs** panel
+(View ▸ ROIs, Ctrl+Shift+R) lists each ROI's position, size and
+statistics of the visible layers on the current plane (N, mean, median,
+std, MAD, min, max, sum; NaN and BLANK pixels are skipped), updating live
+while you drag. Right-click a row to rename, recolour, restyle (line
+style, width, fill and opacity), delete or copy it (copied as
+tab-separated text), or to delete all. Right-click ▸ *Set Levels from
+ROI* sets the levels from only that ROI's pixels with the *Auto*
+button's method (once: moving the ROI later leaves them; with per-layer
+levels only the layers it covers change). Double-click its name to change
+its colour (also from the Regions panel). Python sees the colour and
+style (`roi.set_style(line_style="dotted", fill=True, opacity=0.3)`;
+moving an ROI keeps them). ROIs belong to the target or file
+shown and are dropped when another file is opened. Right-click ▸ *Copy
+to All Images* (or *Copy All ROIs to All Images*) puts an ROI on every
+other open image — the file and each target, such as the
+overscan-corrected one — at the same place, so switching between them
+keeps it there; ROIs of the same name are replaced, after asking if
+they were somewhere else. It is a copy: moving it later moves only the
+one on the image shown.

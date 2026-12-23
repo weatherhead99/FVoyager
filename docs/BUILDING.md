@@ -156,6 +156,27 @@ found. From PowerShell (the script is under `build\generators` or
 . .\build\Release\generators\conanrun.ps1; ctest --preset conan-release
 ```
 
+## Building the manual
+
+The manual (`docs/`) is written in Markdown and built with Sphinx and MyST;
+the C++ API pages come from Doxygen through Breathe, and the Python API
+pages from the `fvoyager` package's docstrings. Install the tools, and
+doxygen from your distribution (`zypper install doxygen`), then build:
+
+```bash
+python3 -m venv .venv-docs && .venv-docs/bin/pip install -r docs/requirements.txt
+```
+
+```bash
+.venv-docs/bin/sphinx-build -b html docs docs/_build/html
+```
+
+Open `docs/_build/html/index.html`. Without doxygen the C++ API pages are
+empty. From a CMake build configured with `-DFV_BUILD_DOCS=ON`, `cmake
+--build <dir> --target docs` does the same into `<dir>/docs/html`. The
+*Docs* CI workflow builds it on every push and publishes it to GitHub
+Pages from `main` (Settings ▸ Pages ▸ Source: *GitHub Actions*).
+
 ## Versions
 
 Versions come from git tags: tag a release `vX.Y.Z` (`git tag -a v0.2.0

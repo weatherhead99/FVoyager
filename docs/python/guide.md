@@ -1,0 +1,128 @@
+# Using FVoyager from Python
+
+The `fvoyager` package shows numpy arrays in a running viewer and reads data, regions
+and events back. The [API reference](api.md) lists every class and method.
+
+```bash
+pip install ./python          # numpy, pyzmq, protobuf
+```
+
+```python
+import numpy as np
+import fvoyager as fv
+
+v = fv.connect()                           # the viewer running on this machine
+dark = v.show(np.random.normal(size=(512, 512)), "dark")
+dark.set_display(stretch="asinh", colormap="viridis")  # "grey_r": reversed grey
+dark.set_display(auto_levels="zscale")       # or "sigma" (sigma=3), "minmax",
+dark.set_display(auto_levels="percentile", percent=(1, 99))   # contrast= for zscale
+dark.set_display(auto_levels="zscale", levels_roi="roi1")      # from that ROI's pixels
+v.colormaps()                              # the names colormap= takes: presets, then your own
+v.show({"amp0": a0, "amp1": a1}, "ccd")    # several arrays: a mosaic (grid, or
+                                           # DETSEC from metadata=...)
+for r in v.frame("ccd").regions():         # header sections and added regions
+    print(r.name, r.bounds)
+v.frame("dark").add_regions(fv.Region.from_pixels("star", 100, 120, 200, 220))
+img = v.frame("dark").data()               # numpy array back
+img = v.frame().data()                     # whatever is on screen, opened files too
+raw = v.frame("raw").data()                # an opened file you named "raw" (see below)
+roi = v.frame().add_roi(100, 149, 200, 239) # pixels x 100–149, y 200–239
+print(roi.pixels, roi.size, roi.bounds)    # (100, 149, 200, 239) (50, 40) edges
+print(roi.stats().mean)                    # also count, median, std, mad, min, max, sum
+cut = roi.data()                           # numpy cut-out ({layer: array} for mosaics)
+for r in v.frame().rois():                 # ROIs drawn in the viewer too
+    print(r.name, r.pixels)
+v.frame().roi("roi1").move_to(0, 9, 0, 9)  # or .remove(); v.frame().clear_rois()
+v.frame().set_view(center=(512, 300), zoom=4)  # pan/zoom the window; fit=True
+print(v.frame().view())                    # centre, zoom, visible bounds, plane
+cube = v.frame("cube")
+cube.set_view(plane=10)                    # show plane 10 of a cube
+img = cube.data(plane=cube.view().plane)   # just the plane on screen (2-D)
+ccd = v.frame("ccd")
+ccd.set_trims([("only", "DATASEC")])       # as Regions ▸ Show Only; "without" removes
+ccd.orient("flip_h", ["amp1"])             # "flip_v", "left", "right"; all layers if none
+ccd.set_world(fv.LinearWorld.at((0, 0), (-61.4, 30.2), 0.015, "mm", ("FX", "FY")))
+print(ccd.world().source, ccd.trims(), ccd.orientation())
+v.show(data, "raw", trims=[("only", "DATASEC")], world=fv.WorldSettings(alt="B"))
+h = v.histogram(source="roi1", bins=100)   # the Histogram panel's data (and settings)
+# plt.stairs(h.counts, h.edges) plots it; also h.below, h.above, h.total, ...
+s = v.fft(source="roi1", window="hann")    # complex spectrum: s.values, s.fx, s.fy
+# s.magnitude, s.phase; source="cutline:cut1" or "histogram" gives s.frequency
+info, arrays = v.call_plugin("cutline", "get")   # any plugin method: JSON + arrays
+v.on("updated", lambda e: print(e.target)) # events, on a background thread
+for frame in camera:                       # live data: newer frames replace
+    v.stream(frame, "camera")              # older ones the viewer has not shown
+```
+
+- Arrays are `(rows, columns)` with row 0 at the **bottom** (FITS convention,
+  like matplotlib's `origin="lower"`); pass `origin="upper"` for top-down
+  images. Any integer, float32/64, complex or bool dtype, either byte order.
+- `show()` to an existing name updates it in place, keeping zoom, pan and
+  levels. The window shows the most recently shown target; the **Remote
+  Targets** panel (Ctrl+T) lists them all, click one to show it. An open
+  FITS file stays open behind them, listed first as *name.fits (file)*:
+  click it to go back to it with the HDU (or mosaic), levels and zoom you
+  had. Right-click an entry to close the file or a target (closing a target
+  also tells connected Python clients). Right-click the file ▸ *Set Python
+  Name…* to reach it from Python by that name, even while a target is
+  shown: `v.frame("raw").data()`, and `v.targets()` lists it with
+  `source="file"`. Files are read-only from Python, and a target shown
+  under the same name takes precedence.
+- ROIs use the same 0-based, bottom-up pixel indices; `pixels` is
+  inclusive. `Region.bounds` are pixel edges (`x0 - 0.5` … `x1 + 0.5`). Adding
+  an ROI with an existing name moves it. Drawing, moving or deleting an ROI
+  in the viewer sends a regions event for that target
+  (`v.on("regions_changed", ...)`), as do changes made from Python.
+- `set_view()` uses the same pixel coordinates; `zoom` is screen pixels per
+  image pixel (1 = one to one). Values left out are kept. It changes the
+  window when that target is on screen; otherwise the view is kept and
+  applied when the target is next shown. `data(plane=n)` and
+  `roi.data(plane=n)` return one plane of a cube instead of all of them.
+- Trims, layer turns and world coordinates belong to each target and
+  survive `show()` updates: `set_trims()`, `orient()` / `set_turns()` /
+  `reset_orientation()` and `set_world()` (a `LinearWorld` set by hand;
+  `use_header=False` ignores the header WCS, `alt="B"` picks an alternate
+  one). Each replaces only its own part and returns the target's
+  `FrameSettings`; `frame_settings()`, `world()`, `trims()` and
+  `orientation()` read them back, and `v.on("settings", ...)` reports
+  changes, made in the viewer too. Turns are keyed by layer name (`"#0"`
+  for an unnamed layer). They apply at once when the target is on screen,
+  otherwise when it is next shown. With **View ▸ Keep View** (Ctrl+K) on,
+  switching keeps the window's settings instead and writes them to the
+  target shown; *Keep View Parts* picks which, and **Swap with Previous**
+  (Ctrl+B) blinks between the last two. `view().keep_view` and
+  `view().keep_parts` tell a script whether that will happen.
+- Several viewers: each gets a name (`fvoyager`, `fvoyager-2`, … or
+  `--name`); `fv.connect("fvoyager-2")` picks one, `fv.list_viewers()` lists
+  them. The status bar shows this viewer's name.
+- Another machine: `fv.connect(ssh="me@desktop")` tunnels through SSH (needs
+  key-based login). Viewers only listen on 127.0.0.1, and every request
+  carries a per-viewer key from a user-only file, so other users cannot
+  drive your viewer.
+- `histogram(**settings)` returns what the Histogram panel plots for the
+  window's current image and plane; settings given (`source` = "image",
+  "view" or an ROI name, `bins` = a count or a rule: "auto"/"fd", "scott",
+  "doane", "entropy", "sturges", "rice", "sqrt" or "integer"; `bin_width` = fixed-width
+  bins; `entropy_m` = M of the entropy rule (1–10); `range` = "data", "levels" or "manual", `low`/`high`, `log`,
+  `cumulative`) change the panel first; `h.bin_rule`, `h.bin_width` and
+  `h.widened` report the bins used. `v.plugins()` lists the plugins and the methods
+  `call_plugin()` reaches; `cutline.get` returns the drawn lines and their
+  profiles (`<name>.distance`, `.value`, `.x`, `.y`).
+- `fft(**settings)` returns the FFT panel's transform as a `Spectrum`:
+  complex `values` (unnormalised, zero frequency at index `n // 2`), with
+  `fx`/`fy` (2-D, cycles per image pixel) or `frequency` (1-D, cycles per
+  unit of the series' x axis). Settings: `source` ("image", "view", an ROI
+  name, "cutline:<name>" or "histogram"), `form` ("polar" / "cartesian",
+  the panel display and target names), `window` ("none", "hann",
+  "hamming"), `subtract_mean`. The 2-D result is also readable as
+  `v.frame("fft.magnitude").data()` etc.
+- `overscan(**settings)` returns the Overscan panel's correction as an
+  `Overscan` with one `OverscanLayer` per layer: the corrected `image`, the
+  `lines` / `measured` / `rejected` profile, the `model` subtracted per
+  row (or column; `bias()` broadcasts it), `level`, `rms` and Chebyshev
+  `coefficients`. Settings: `region` ("auto", a header keyword or an ROI
+  name), `method` ("constant", "line" — or "row" / "column" — or
+  "polynomial"), `statistic` ("median" / "mean"), `axis` ("auto", "rows",
+  "columns"), `skip`, `order`, `clip_sigma`. `show_overscan(...)` also
+  shows the corrected image and the panel.
+- File ▸ Settings… can turn the API off.

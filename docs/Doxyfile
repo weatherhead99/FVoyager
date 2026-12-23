@@ -1,0 +1,44 @@
+# Doxygen settings for the C++ API pages of the manual. conf.py runs it from
+# docs/; Breathe reads the XML it writes to docs/_build/doxygen/xml.
+
+PROJECT_NAME           = FVoyager
+OUTPUT_DIRECTORY       = _build/doxygen
+GENERATE_HTML          = NO
+GENERATE_LATEX         = NO
+GENERATE_XML           = YES
+XML_PROGRAMLISTING     = NO
+
+# The plugin SDK and fvcore's public headers (not the remote API's internals).
+INPUT                  = ../src/ui/include/fv/ui/plugin ../src/core/include/fv/core
+FILE_PATTERNS          = *.h
+RECURSIVE              = YES
+EXCLUDE                = ../src/core/include/fv/core/remote
+STRIP_FROM_PATH        = ../src/ui/include ../src/core/include
+STRIP_FROM_INC_PATH    = ../src/ui/include ../src/core/include
+FULL_PATH_NAMES        = YES
+
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+HIDE_UNDOC_RELATIONS   = YES
+JAVADOC_AUTOBRIEF      = YES
+MARKDOWN_SUPPORT       = YES
+
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = FV_CORE_EXPORT= \
+                         FV_UI_EXPORT= \
+                         Q_OBJECT= \
+                         Q_GADGET= \
+                         "Q_DECLARE_INTERFACE(a,b)=" \
+                         "Q_PROPERTY(x)=" \
+                         "Q_ENUM(x)=" \
+                         signals=public \
+                         slots= \
+                         Q_SIGNALS=public \
+                         Q_SLOTS=
+
+QUIET                  = YES
+WARN_IF_UNDOCUMENTED   = NO
+WARN_IF_DOC_ERROR      = YES

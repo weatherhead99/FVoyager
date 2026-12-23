@@ -1,0 +1,76 @@
+# Python API reference
+
+Everything below is importable from the `fvoyager` package
+(`import fvoyager as fv`). The [Python guide](guide.md) shows how the pieces
+fit together.
+
+## Connecting
+
+```{eval-rst}
+.. autofunction:: fvoyager.connect
+.. autofunction:: fvoyager.list_viewers
+.. autofunction:: fvoyager.runtime_dir
+.. autoclass:: fvoyager.ConnectionInfo
+.. autoclass:: fvoyager.Viewer
+```
+
+## Targets and their settings
+
+```{eval-rst}
+.. autoclass:: fvoyager.Target
+.. autoclass:: fvoyager.TargetInfo
+.. autoclass:: fvoyager.View
+.. autoclass:: fvoyager.FrameSettings
+.. autoclass:: fvoyager.World
+.. autoclass:: fvoyager.WorldAxis
+.. autoclass:: fvoyager.WorldSettings
+.. autoclass:: fvoyager.LinearWorld
+```
+
+## Showing arrays
+
+```{eval-rst}
+.. autoclass:: fvoyager.Layer
+.. autofunction:: fvoyager.translation
+```
+
+## Regions and ROIs
+
+```{eval-rst}
+.. autoclass:: fvoyager.Region
+.. autoclass:: fvoyager.Roi
+.. autoclass:: fvoyager.RoiStats
+```
+
+## Analyses
+
+```{eval-rst}
+.. autoclass:: fvoyager.Histogram
+.. autoclass:: fvoyager.Spectrum
+.. autoclass:: fvoyager.Overscan
+.. autoclass:: fvoyager.OverscanLayer
+.. autoclass:: fvoyager.Profile
+.. autoclass:: fvoyager.Raster
+.. autoclass:: fvoyager.Table
+.. autoclass:: fvoyager.TableColumn
+```
+
+## Files and pyramids on a server
+
+```{eval-rst}
+.. autoclass:: fvoyager.FileEntry
+.. autoclass:: fvoyager.FileList
+.. autoclass:: fvoyager.HduInfo
+.. autoclass:: fvoyager.HduList
+.. autoclass:: fvoyager.Geometry
+.. autoclass:: fvoyager.LayerGeometry
+.. autofunction:: fvoyager.level_sizes
+```
+
+## Events, plugins and errors
+
+```{eval-rst}
+.. autoclass:: fvoyager.Event
+.. autoclass:: fvoyager.PluginInfo
+.. autoexception:: fvoyager.FVoyagerError
+```

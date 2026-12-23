@@ -1,0 +1,10 @@
+# Tools to build the manual (docs/). Doxygen itself is a system package.
+sphinx>=7.2
+myst-parser>=2.0
+breathe>=4.35
+furo>=2024.1.29
+sphinx-copybutton>=0.5
+# The Python client's own dependencies, so autodoc can import it from python/src.
+numpy>=1.21
+pyzmq>=22
+protobuf>=5.29.3

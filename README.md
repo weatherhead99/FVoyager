@@ -78,6 +78,6 @@ There are a few more to come, but the above are already implemented at least in 
 ## More documentation (warning AI slop)
 
 
-- [Using FVoyager](docs/USAGE.md)
+- [The manual](docs/index.md) (built as web pages with Sphinx: see [Building the manual](docs/BUILDING.md#building-the-manual))
 - [Building FVoyager](docs/BUILDING.md)
 - [Design](docs/DESIGN.md)

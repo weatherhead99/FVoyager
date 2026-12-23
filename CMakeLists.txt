@@ -37,6 +37,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 option(FV_BUILD_TESTS "Build FVoyager tests" ON)
 option(FV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(FV_BUILD_PLUGINS "Build the bundled plugins (cut lines, histogram)" ON)
+option(FV_BUILD_DOCS "Add a 'docs' target that builds the manual with Sphinx" OFF)
 
 include(FVCompilerOptions)
 include(FVDependencies)
@@ -61,4 +62,15 @@ include(FVDeployQt)
 if(FV_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)
+endif()
+
+# The manual (docs/): `cmake --build <dir> --target docs` writes <dir>/docs/html.
+# Needs the tools in docs/requirements.txt; doxygen (optional) adds the C++ API.
+if(FV_BUILD_DOCS)
+  find_program(FV_SPHINX_BUILD sphinx-build REQUIRED)
+  add_custom_target(docs
+    COMMAND "${FV_SPHINX_BUILD}" -b html "${CMAKE_SOURCE_DIR}/docs" "${CMAKE_BINARY_DIR}/docs/html"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/docs"
+    COMMENT "Building the manual in ${CMAKE_BINARY_DIR}/docs/html"
+    VERBATIM)
 endif()

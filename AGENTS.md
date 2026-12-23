@@ -12,12 +12,17 @@ Python and Jupyter over a ZeroMQ/Protobuf API, and connects over SSH to
 | Read | When |
 |---|---|
 | [docs/DESIGN.md](docs/DESIGN.md) | Before changing behaviour or architecture. It holds the current status, the milestones, and the "as written" notes on each one |
-| [docs/USAGE.md](docs/USAGE.md) | For what the viewer and the Python client do from a user's side: options, panels, menus, the `fvoyager` Python API |
+| [docs/manual/](docs/manual/) and [docs/python/guide.md](docs/python/guide.md) | For what the viewer and the Python client do from a user's side: options, panels, menus, plugins, profiles, the `fvoyager` Python API. One page per topic, listed in [docs/index.md](docs/index.md) |
 | [docs/BUILDING.md](docs/BUILDING.md) | For dependencies, the Linux, container and Windows builds, and how versions come from git tags |
 
 Keep these up to date when you change what they describe. User-visible
-behaviour goes in `docs/USAGE.md`, and design and status go in
-`docs/DESIGN.md`. Leave `README.md` to its human authors unless asked.
+behaviour goes in the matching page of the manual (`docs/manual/`, a new
+page added to the table of contents in `docs/index.md`; Python in
+`docs/python/guide.md`), and design and status go in `docs/DESIGN.md`.
+The manual is built with Sphinx (MyST Markdown), with the C++ API from
+Doxygen through Breathe and the Python API from docstrings: `pip install
+-r docs/requirements.txt`, then `sphinx-build -b html docs
+docs/_build/html`. Leave `README.md` to its human authors unless asked.
 
 ## Layout
 

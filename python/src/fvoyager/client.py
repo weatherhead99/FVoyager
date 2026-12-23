@@ -122,7 +122,7 @@ class Region:
 
     @property
     def size(self) -> Tuple[float, float]:
-        """(width, height): whole pixels for an ROI, whose edges are snapped."""
+        """Whole pixels (width, height); an ROI's edges are snapped to pixels."""
         return (self.x_max - self.x_min, self.y_max - self.y_min)
 
     @property
@@ -470,7 +470,7 @@ class Table:
     """A table of the viewer's open file (plugin "table"): a FITS ASCII or
     binary table HDU or an HDF5 compound dataset. `rows` counts the whole
     table; `data` holds the columns read (rows start..stop-1, 0-based):
-    numpy arrays of shape (rows, *column.shape) - masked arrays where the
+    numpy arrays of shape `(rows, *column.shape)` - masked arrays where the
     file marks nulls - and, for variable-length columns, lists of arrays.
     `first_row_number` is the number the viewer shows for row 0 (1 for
     FITS)."""
@@ -2027,12 +2027,12 @@ class Roi:
 
     @property
     def bounds(self) -> Tuple[float, float, float, float]:
-        """(x_min, x_max, y_min, y_max): pixel edges in frame coordinates."""
+        """Pixel edges in frame coordinates: (x_min, x_max, y_min, y_max)."""
         return self.region().bounds
 
     @property
     def pixels(self) -> Tuple[int, int, int, int]:
-        """(x0, x1, y0, y1): the pixels covered, inclusive."""
+        """The pixels covered, inclusive: (x0, x1, y0, y1)."""
         return self.region().pixels
 
     @property

@@ -1,0 +1,31 @@
+# Plugins
+
+The analysis tools are plugins: libraries loaded at start-up, each adding a panel,
+menu items, canvas tools and methods for Python. These ship with FVoyager.
+
+Help ▸ Plugins… lists the plugins found, their versions and
+any loading errors. Extra plugin directories go in `FV_PLUGIN_PATH`.
+
+## Zooming the plots
+
+Plots in the plugin panels (cut lines, histogram, FFT, overscan): right-drag zooms
+about the point you pressed (drag right / up to zoom in on the x / y
+axis, left / down to zoom out), left-drag scrolls; double-click, or
+right-click without dragging ▸ *Reset Zoom*, shows everything again. A
+zoomed plot keeps its range as the data update. Prefer drawing a box?
+Right-click ▸ *Rubber-Band Zoom*: then left-drag a box to zoom into it (a
+thin box zooms one axis), right-drag scrolls, and right-click ▸ *Zoom
+Back* undoes a box. The choice applies to all these plots and is saved.
+
+```{toctree}
+:maxdepth: 1
+
+cut-lines
+histogram
+fft
+overscan
+ccd-regions
+archon
+table
+spacenav
+```
