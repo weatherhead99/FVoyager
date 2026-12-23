@@ -11,7 +11,9 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <stdexcept>
+#include <utility>
 
 namespace fv {
 
@@ -73,6 +75,18 @@ std::optional<QString> expand(const QString& text, const LayoutInput& input) {
         i = end + 1;
     }
     return out.trimmed();
+}
+
+/// A FITS (or plain) boolean: T, F, true, false, 1, 0, yes, no.
+std::optional<bool> asBool(const QString& s) {
+    const QString v = s.trimmed().toLower();
+    if (v == QLatin1String("t") || v == QLatin1String("true") || v == QLatin1String("1") || v == QLatin1String("y") ||
+        v == QLatin1String("yes"))
+        return true;
+    if (v == QLatin1String("f") || v == QLatin1String("false") || v == QLatin1String("0") || v == QLatin1String("n") ||
+        v == QLatin1String("no"))
+        return false;
+    return std::nullopt;
 }
 
 std::optional<long long> asInteger(const QString& s) {
@@ -137,6 +151,35 @@ ProfileLayout::ProfileLayout(const Profile& profile) : name_(profile.name().empt
         fail(where, "needs detector (or key) to name each source's detector");
     }
 
+    auto readFlag = [](const QJsonValue& v, const std::string& at) {
+        Flag flag;
+        if (v.isBool()) {
+            flag.fixed = v.toBool();
+        } else if (v.isString()) {
+            flag.keyword = v.toString().trimmed().remove(u'{').remove(u'}');
+        } else if (v.isObject()) {
+            const QJsonObject o = v.toObject();
+            if (!o.value(qs("keyword")).isString()) fail(at, "needs keyword");
+            flag.keyword = o.value(qs("keyword")).toString().trimmed();
+            if (o.contains(qs("is"))) {
+                if (!o.value(qs("is")).isBool()) fail(at, "is must be true or false");
+                flag.is = o.value(qs("is")).toBool();
+            }
+            if (o.contains(qs("default"))) {
+                if (!o.value(qs("default")).isBool()) fail(at, "default must be true or false");
+                flag.fallback = o.value(qs("default")).toBool();
+            }
+        } else {
+            fail(at, "must be true, false, a keyword or { keyword, is, default }");
+        }
+        if (!v.isBool() && flag.keyword.isEmpty()) fail(at, "names no keyword");
+        return flag;
+    };
+    if (layout.contains(qs("columns_reversed")))
+        columnsReversed_ = readFlag(layout.value(qs("columns_reversed")), where + ".columns_reversed");
+    if (layout.contains(qs("rows_reversed")))
+        rowsReversed_ = readFlag(layout.value(qs("rows_reversed")), where + ".rows_reversed");
+
     if (layout.contains(qs("exclude"))) {
         const QJsonValue v = layout.value(qs("exclude"));
         if (!v.isArray()) fail(where, "exclude must be a list of EXTNAME patterns");
@@ -194,6 +237,10 @@ ProfileLayout::ProfileLayout(const Profile& profile) : name_(profile.name().empt
             out.serialPrescan = integer(oo, "serial_prescan", 0, ow);
             out.parallelPrescan = integer(oo, "parallel_prescan", 0, ow);
             if (out.serialPrescan < 0 || out.parallelPrescan < 0) fail(ow, "prescans cannot be negative");
+            if (oo.contains(qs("columns_reversed")))
+                out.columnsReversed = readFlag(oo.value(qs("columns_reversed")), ow + ".columns_reversed");
+            if (oo.contains(qs("rows_reversed")))
+                out.rowsReversed = readFlag(oo.value(qs("rows_reversed")), ow + ".rows_reversed");
             t.outputs[it.key().toStdString()] = out;
         }
         return t;
@@ -288,22 +335,142 @@ std::optional<ProfileLayout::Slot> ProfileLayout::slot(const LayoutInput& input)
     return result;
 }
 
-std::optional<Placement> ProfileLayout::placeOne(const LayoutInput& input, const Slot& at) const {
-    const Detector& d = detectors_.at(at.detector);
-    const Type& t = types_.at(d.type);
-    Output o;
-    if (t.outputs.empty()) {
-        o.c1 = t.width - 1;
-        o.r1 = t.height - 1;
-    } else {
-        o = t.outputs.at(at.output);
+std::optional<Readout> ProfileLayout::readout(const LayoutInput& input) const {
+    if (excluded(input)) return std::nullopt;
+    const auto at = slot(input);
+    if (!at) return std::nullopt;
+    const auto placed = placeOne(input, *at, nullptr);
+    return placed ? placed->readout : std::nullopt;
+}
+
+ProfileLayout::Output ProfileLayout::outputFor(const Slot& at) const {
+    const Type& t = types_.at(detectors_.at(at.detector).type);
+    if (!t.outputs.empty()) return t.outputs.at(at.output);
+    Output whole;
+    whole.c1 = t.width - 1;
+    whole.r1 = t.height - 1;
+    return whole;
+}
+
+double ProfileLayout::originPx(double mm, double scale) const {
+    // A footprint whose lower-left edge is at mm has its first pixel's
+    // centre at mm / pitch + (0.5 s - 0.5); with the reference pitch,
+    // rounded to a whole frame pixel so the image stays on the pixel grid.
+    const double px = mm * 1000.0 / pitchUm_;
+    return std::abs(scale - 1.0) < 1e-9 ? std::round(px) : px + 0.5 * scale - 0.5;
+}
+
+std::vector<ProfileLayout::Spread> ProfileLayout::spreads(const std::vector<LayoutInput>& inputs,
+                                                          const std::vector<std::optional<Slot>>& where) const {
+    // Within a detector: the outputs' column ranges (and row ranges) are
+    // bands, in order; each band grows by the most any of its outputs
+    // stores beyond its image area on either side, and later bands move
+    // along by what earlier ones grew.
+    using Range = std::pair<long long, long long>;
+    using Extra = std::pair<long long, long long>;   // before, after
+    struct Growth {
+        std::map<Range, Extra> x, y;
+    };
+    std::map<std::string, Growth> growth;
+    auto widen = [](Extra& e, long long before, long long after) {
+        e.first = std::max(e.first, before);
+        e.second = std::max(e.second, after);
+    };
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        if (!where[i]) continue;
+        const Output o = outputFor(*where[i]);
+        const long long w = static_cast<long long>(inputs[i].width);
+        const long long h = static_cast<long long>(inputs[i].height);
+        const long long farX = std::max(0LL, w - o.serialPrescan - (o.c1 - o.c0 + 1));
+        const long long farY = std::max(0LL, h - o.parallelPrescan - (o.r1 - o.r0 + 1));
+        Growth& g = growth[where[i]->detector];
+        widen(g.x[{o.c0, o.c1}], o.right ? farX : o.serialPrescan, o.right ? o.serialPrescan : farX);
+        widen(g.y[{o.r0, o.r1}], o.top ? farY : o.parallelPrescan, o.top ? o.parallelPrescan : farY);
+    }
+    struct Moved {
+        std::map<Range, long long> x, y;
+        long long grownX = 0, grownY = 0;
+    };
+    std::map<std::string, Moved> moved;
+    for (const auto& [name, g] : growth) {
+        Moved& m = moved[name];
+        for (const auto& [band, extra] : g.x) {
+            m.x[band] = m.grownX + extra.first;
+            m.grownX += extra.first + extra.second;
+        }
+        for (const auto& [band, extra] : g.y) {
+            m.y[band] = m.grownY + extra.first;
+            m.grownY += extra.first + extra.second;
+        }
     }
 
-    // The output's pixels in the source, after its prescans.
-    const PixelRect crop{o.serialPrescan, o.serialPrescan + (o.c1 - o.c0), o.parallelPrescan,
-                         o.parallelPrescan + (o.r1 - o.r0)};
-    if (crop.x1 >= static_cast<long long>(input.width) || crop.y1 >= static_cast<long long>(input.height))
-        return std::nullopt;
+    // On the focal plane: detectors in order of their origin move along by
+    // what the detectors before them grew (the most in each column or row).
+    std::map<double, double> columns, rows;   // origin -> growth, in frame pixels
+    for (const auto& [name, m] : moved) {
+        const Detector& d = detectors_.at(name);
+        const double s = types_.at(d.type).pitchUm / pitchUm_;
+        const bool quarter = d.turns % 2 != 0;
+        double& gx = columns[originPx(d.xMm, s)];
+        double& gy = rows[originPx(d.yMm, s)];
+        gx = std::max(gx, static_cast<double>(quarter ? m.grownY : m.grownX) * s);
+        gy = std::max(gy, static_cast<double>(quarter ? m.grownX : m.grownY) * s);
+    }
+    auto cumulative = [](std::map<double, double>& groups) {
+        double total = 0.0;
+        for (auto& [origin, grown] : groups) total += std::exchange(grown, total);
+    };
+    cumulative(columns);
+    cumulative(rows);
+
+    std::vector<Spread> result(inputs.size());
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        if (!where[i]) continue;
+        const Output o = outputFor(*where[i]);
+        const Detector& d = detectors_.at(where[i]->detector);
+        const Type& t = types_.at(d.type);
+        const double s = t.pitchUm / pitchUm_;
+        const Moved& m = moved.at(where[i]->detector);
+        result[i] = {static_cast<double>(m.x.at({o.c0, o.c1})), static_cast<double>(m.y.at({o.r0, o.r1})),
+                     t.width + m.grownX, t.height + m.grownY, columns.at(originPx(d.xMm, s)),
+                     rows.at(originPx(d.yMm, s))};
+    }
+    return result;
+}
+
+std::optional<Placement> ProfileLayout::placeOne(const LayoutInput& input, const Slot& at, const Spread* spread) const {
+    const Detector& d = detectors_.at(at.detector);
+    const Type& t = types_.at(d.type);
+    const Output o = outputFor(at);
+
+    // Whether the source stores an axis against readout order.
+    auto holds = [&](const Flag& flag) -> std::optional<bool> {
+        if (flag.keyword.isEmpty()) return flag.fixed;
+        const std::string keyword = flag.keyword.toStdString();
+        std::optional<std::string> value;
+        if (input.header) value = input.header->value(keyword);
+        if (!value && input.primary) value = input.primary->value(keyword);
+        if (!value) return flag.fallback;
+        const std::optional<bool> b = asBool(QString::fromStdString(*value));
+        if (!b) return std::nullopt;
+        return *b == flag.is;
+    };
+    const std::optional<bool> reverseX = holds(o.columnsReversed.value_or(columnsReversed_));
+    const std::optional<bool> reverseY = holds(o.rowsReversed.value_or(rowsReversed_));
+    if (!reverseX || !reverseY) return std::nullopt;
+
+    // The output's pixels in readout order, after its prescans; then in the
+    // source, which may store an axis the other way round.
+    const long long width = static_cast<long long>(input.width);
+    const long long height = static_cast<long long>(input.height);
+    PixelRect crop{o.serialPrescan, o.serialPrescan + (o.c1 - o.c0), o.parallelPrescan,
+                   o.parallelPrescan + (o.r1 - o.r0)};
+    if (crop.x1 >= width || crop.y1 >= height) return std::nullopt;
+    if (*reverseX) crop = {width - 1 - crop.x1, width - 1 - crop.x0, crop.y0, crop.y1};
+    if (*reverseY) crop = {crop.x0, crop.x1, height - 1 - crop.y1, height - 1 - crop.y0};
+    const Affine2D toReadout{*reverseX ? -1.0 : 1.0, 0.0, 0.0, *reverseY ? -1.0 : 1.0,
+                             *reverseX ? static_cast<double>(width - 1) : 0.0,
+                             *reverseY ? static_cast<double>(height - 1) : 0.0};
 
     // Source pixels -> the detector's own pixels: the first data pixel is
     // the one at the readout corner.
@@ -313,12 +480,14 @@ std::optional<Placement> ProfileLayout::placeOne(const LayoutInput& input, const
                               0.0,
                               0.0,
                               sy,
-                              static_cast<double>(o.right ? o.c1 : o.c0) - sx * static_cast<double>(o.serialPrescan),
-                              static_cast<double>(o.top ? o.r1 : o.r0) - sy * static_cast<double>(o.parallelPrescan)};
+                              static_cast<double>(o.right ? o.c1 : o.c0) - sx * static_cast<double>(o.serialPrescan) +
+                                  (spread ? spread->dx : 0.0),
+                              static_cast<double>(o.top ? o.r1 : o.r0) - sy * static_cast<double>(o.parallelPrescan) +
+                                  (spread ? spread->dy : 0.0)};
 
     // Quarter turns anticlockwise, keeping the footprint's lower left at 0.
-    const double w = static_cast<double>(t.width - 1);
-    const double h = static_cast<double>(t.height - 1);
+    const double w = static_cast<double>((spread ? spread->width : t.width) - 1);
+    const double h = static_cast<double>((spread ? spread->height : t.height) - 1);
     Affine2D turn;
     switch (d.turns) {
     case 1: turn = {0.0, -1.0, 1.0, 0.0, h, 0.0}; break;
@@ -327,21 +496,22 @@ std::optional<Placement> ProfileLayout::placeOne(const LayoutInput& input, const
     default: break;
     }
 
-    // Into the focal plane, in frame pixels of pitchUm_: a footprint whose
-    // lower-left edge is at x_mm has its first pixel's centre at
-    // x_mm / pitch + (0.5 s - 0.5); with the reference pitch, rounded to a
-    // whole frame pixel so the image stays on the pixel grid.
+    // Into the focal plane, in frame pixels of pitchUm_ (see originPx);
+    // not trimmed, moved along so the grown detectors do not overlap.
     const double s = t.pitchUm / pitchUm_;
     const bool reference = std::abs(s - 1.0) < 1e-9;
-    auto origin = [&](double mm) {
-        const double px = mm * 1000.0 / pitchUm_;
-        return reference ? std::round(px) : px + 0.5 * s - 0.5;
-    };
-    const Affine2D toPlane{reference ? 1.0 : s, 0.0, 0.0, reference ? 1.0 : s, origin(d.xMm), origin(d.yMm)};
+    const Affine2D toPlane{reference ? 1.0 : s,
+                           0.0,
+                           0.0,
+                           reference ? 1.0 : s,
+                           originPx(d.xMm, s) + (spread ? spread->planeX : 0.0),
+                           originPx(d.yMm, s) + (spread ? spread->planeY : 0.0)};
 
     Placement p;
-    p.toFrame = toPlane * turn * toDetector;
-    p.crop = crop;
+    p.toFrame = toPlane * turn * toDetector * toReadout;
+    if (!spread) p.crop = crop;
+    if (!t.outputs.empty())
+        p.readout = Readout{*reverseX, *reverseY, o.serialPrescan, o.parallelPrescan, o.c1 - o.c0 + 1, o.r1 - o.r0 + 1};
     return p;
 }
 
@@ -349,19 +519,28 @@ std::optional<std::vector<Placement>> ProfileLayout::place(const std::vector<Lay
     if (inputs.empty() || detectors_.empty()) return std::nullopt;
     std::vector<Placement> placements(inputs.size());
     std::vector<bool> aside(inputs.size(), false);
-    double maxX = -std::numeric_limits<double>::infinity();
-    double minY = std::numeric_limits<double>::infinity();
+    std::vector<std::optional<Slot>> where(inputs.size());
     bool any = false;
     for (std::size_t i = 0; i < inputs.size(); ++i) {
         if (excluded(inputs[i])) {
             aside[i] = true;
             continue;
         }
-        const auto at = slot(inputs[i]);
-        if (!at) return std::nullopt;
-        auto p = placeOne(inputs[i], *at);
+        where[i] = slot(inputs[i]);
+        if (!where[i]) return std::nullopt;
+        any = true;
+    }
+    if (!any) return std::nullopt;
+    const std::vector<Spread> spread = trimmed_ ? std::vector<Spread>() : spreads(inputs, where);
+
+    double maxX = -std::numeric_limits<double>::infinity();
+    double minY = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        if (aside[i]) continue;
+        auto p = placeOne(inputs[i], *where[i], trimmed_ ? nullptr : &spread[i]);
         if (!p) return std::nullopt;
-        const PixelRect& c = *p->crop;
+        const PixelRect c = p->crop.value_or(PixelRect{0, static_cast<long long>(inputs[i].width) - 1, 0,
+                                                       static_cast<long long>(inputs[i].height) - 1});
         for (const auto& [x, y] : {std::pair{c.x0 - 0.5, c.y0 - 0.5}, std::pair{c.x1 + 0.5, c.y0 - 0.5},
                                    std::pair{c.x0 - 0.5, c.y1 + 0.5}, std::pair{c.x1 + 0.5, c.y1 + 0.5}}) {
             const auto [fx, fy] = p->toFrame.apply(x, y);
@@ -369,9 +548,7 @@ std::optional<std::vector<Placement>> ProfileLayout::place(const std::vector<Lay
             minY = std::min(minY, fy);
         }
         placements[i] = std::move(*p);
-        any = true;
     }
-    if (!any) return std::nullopt;
 
     // Sources that are no part of the focal plane go to its right, bottom up.
     constexpr double kGap = 64.0;

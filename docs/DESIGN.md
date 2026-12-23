@@ -390,7 +390,7 @@ milestone 6"). Choices to settle when it is built:
 - No overscan/bias correction at display time: the Overscan plugin (§7)
   makes a corrected copy as a target; a processing-graph node later.
 
-### Instrument profiles (milestone 6; steps 1–2 written)
+### Instrument profiles (milestone 6; steps 1–2 and most of 3 written)
 A profile is everything FVoyager needs to know about one instrument to
 open its files right the first time: where each detector sits, how its
 headers are written, which world coordinates to use, and the settings
@@ -484,7 +484,7 @@ name = "DEIMOS DTU (science CCD)"
 
 [match.header]
 INSTR = "DEIMOS_DTU"
-DTU_FPTYPE = "SCI"
+FPTYPE = "SCI"
 
 [sections]
 ignore = ["DETSEC", "BIASSEC"]   # wrong in these files for now
@@ -501,6 +501,8 @@ E = { corner = "bottom-right", columns = [1024, 2047], serial_prescan = 50 }
 detector = "{DTU_POS}"                                  # primary header
 output = { keyword = "EXTNAME", pattern = 'AMP(.+)' }   # AMPE, AMPF
 exclude = ["ARCHON_RAW"]
+columns_reversed = "TAPLR"                           # T: stored prescan last
+rows_reversed = { keyword = "TOP_UP", is = false }   # F: stored upside down
 pitch_um = 15                     # one frame pixel (the reference pitch)
 
 [layout.detectors]                # one line per detector: lower-left corner in mm
@@ -565,11 +567,8 @@ library is `fv::ProfileLibrary` in fvcore (toml++ and Qt Core, no GUI), so
   which is in use.
 
 **Open questions.**
-- DEIMOS DTU: which way each output reads (the profile assumes each HDU
-  is in readout order, F from the CCD's bottom-left corner and E from its
-  bottom-right) is to be checked against real frames; the focus CCDs
-  (`DTU_FPTYPE = "FCS"`) are not described yet; and a whole focal plane
-  is several DTU files, one per CCD (step 5).
+- DEIMOS DTU: the focus CCDs (`FPTYPE = "FCS"`) are not described yet,
+  and a whole focal plane is several DTU files, one per CCD (step 5).
 - Display defaults in profiles (colour map, stretch, auto-levels method):
   useful per instrument, but they overlap the user's own preferences.
 - A profile editor in the GUI, or only *Save Current Settings as
@@ -592,7 +591,8 @@ library is `fv::ProfileLibrary` in fvcore (toml++ and Qt Core, no GUI), so
    them.)
 3. The window: the profile on open, View ▸ Profile, the status bar, the
    choice in the file's memory, defaults applied under per-file memory,
-   *Save Current Settings as Profile…*.
+   *Save Current Settings as Profile…*. (Written but for the defaults
+   and *Save Current Settings as Profile…*.)
 4. Plugin parts: `PluginHost::profile`, CCD Regions and Archon reading
    theirs.
 5. Several files: grouping from a profile, multi-selection in Open
@@ -659,6 +659,15 @@ As written (step 2):
   pitch; with the reference pitch, positions are rounded to whole frame
   pixels (at most half a pixel, 7.5 µm for DEIMOS) so images stay on the
   pixel grid. Binning is not handled yet.
+- Storage direction: `columns_reversed` and `rows_reversed` (in
+  `[layout]`, or per output) say an HDU stores that axis against readout
+  order: a fixed true/false or a boolean header keyword (`"TAPLR"`, or
+  `{ keyword = "TOP_UP", is = false, default = … }`). The DEIMOS test
+  bench sets them per HDU and they differ from CCD to CCD (CCD 1: E
+  `TAPLR = F`, F `T`, `TOP_UP = T`; CCD 5: E `T`, F `F`, `TOP_UP = F`), so
+  the readout corners stay a property of the CCD type and the headers say
+  how each HDU was stored. A keyword missing without a default keeps the
+  profile from applying.
 - The layout applies only if every source (not `exclude`d by EXTNAME) is
   named a known detector and output and holds the output's pixels;
   otherwise the next layout (DETSEC, then grid) is tried. Excluded
@@ -667,7 +676,7 @@ As written (step 2):
   with frame pixel centre k at (k + ½) × pitch, axis names from
   `world.names`, and `world.use_header`.
 - `profiles/deimos-dtu.toml`: matches `INSTR = DEIMOS_DTU` and
-  `DTU_FPTYPE = SCI`; the CCD261-84 type (2048 × 4104 pixels of 15 µm,
+  `FPTYPE = SCI` (the files' `DTU_FPTYPE` is a HIERARCH card); the CCD261-84 type (2048 × 4104 pixels of 15 µm,
   outputs F and E of 1024 columns with 50 prescan columns) and the eight
   positions from the output corners in the test bench's
   `deimos_wcs_vals.py` (bottom row as read, top row half a turn).
@@ -675,6 +684,61 @@ As written (step 2):
   user profiles, and installing `profiles/`, are step 3.
 - Tested in `core.profile` (turns, offsets, scales, both key forms,
   errors, and the DEIMOS DTU profile on synthetic headers).
+
+As written (step 3, in part):
+- Folders: the shipped `profiles/` is copied into the build tree and
+  installed beside the executable's data (`share/fvoyager/profiles` on
+  Linux, `profiles\` beside `fvoyager.exe` on Windows;
+  `FV_PROFILE_RELATIVE_DIRS` in `FVPlugins.cmake`), then folders in
+  `$FV_PROFILE_PATH`, then the user's. Read at start-up; the user's and
+  `$FV_PROFILE_PATH` folders (and their `detectors/`) are watched, and a
+  change reads them again and lays the shown mosaic out again. Problems
+  are logged and listed under View ▸ Profile ▸ *Profile Problems*;
+  there is no Help ▸ Profiles… window.
+- On *Show All HDUs as Mosaic* (and Open Mosaic…), the profile chosen
+  for the file, else the best match, is put before the DETSEC and grid
+  layouts. A malformed profile is skipped with the reason in the status
+  bar; one whose layout does not fit says so, and its world map is not
+  used. Matching reads the primary header and each image HDU's.
+  Profiles only place mosaics so far: a file opened normally is not
+  turned into one because a profile matches it.
+- World: after a mosaic's record is applied, its `WorldSettings::profile`
+  is the profile's map (none on single HDUs, so an HDU shown alone keeps
+  pixel or header coordinates); `use_header` comes from the profile
+  unless the entry's world settings were remembered. A map set by hand
+  still wins (§3, World coordinates).
+- View ▸ Profile: *Automatic (best match)*, the matching profiles, *Other
+  Profiles*, *None*, *Open Profile Folder*, *Reload Profiles*. The choice
+  is `FileMemory::profile` (an id, `""` for none, unset for automatic);
+  choosing lays the mosaic out again and drops its remembered zoom.
+  The status bar says "placed by profile <name>", and adds a note on a
+  tie or a profile that is gone.
+- Readout (ahead of step 4): `ProfileLayout` records each output's
+  readout on its `Placement` and `loadFitsMosaic` copies it to the layer
+  (`fv::Readout` in `Geometry.h`: the stored corner holding the first
+  pixel read, from the storage-direction flags, and the output's
+  prescans and image area). CCD Regions uses it for that layer in place
+  of its own corner and sizes, so DTU outputs stored in different
+  directions get their regions right; the corner box for those rows is
+  disabled. An HDU shown alone gets the same readout
+  (`ProfileLayout::readout`, set by `MainWindow::singleHduFrame`), shown
+  as stored. *Use the instrument profile's readout* (`use_profile`, on by
+  default, saved with the other settings) turns this off to set them by
+  hand. This is the geometry part of step 4 without
+  `PluginHost::profile`.
+- *Trim to Image Area* (View ▸ Profile, on by default;
+  `FileMemory::untrimmed`): off, `ProfileLayout::setTrimmed(false)` shows
+  each output whole. Within a detector its outputs' column and row
+  ranges are bands; each band grows by the most any of its outputs
+  stores beyond its image area before and after it, later bands move
+  along, and the detector grows by the total. On the focal plane,
+  detectors in order of their x (and y) origin move along by the most
+  the detectors at earlier origins grew, so detectors that did not
+  overlap still do not. The placement keeps each output's turn and
+  readout (CCD Regions still works), but is not to scale: the profile's
+  world map is dropped while untrimmed.
+- Still to do in step 3: defaults (trims, turns, layers shown) applied
+  under per-file memory, and *Save Current Settings as Profile…*.
 
 ## 4. Rendering
 
@@ -2520,7 +2584,7 @@ layout descriptions and instrument plugins (milestone 6).
 - Instrument profiles (§3; steps 1–2 written: fvcore reads them, picks
   one for a file and places its detectors; the window, plugins, several
   files, the server and Python are next), and their open questions: the
-  DEIMOS DTU output directions and focus CCDs, display defaults, an
+  DEIMOS DTU focus CCDs, display defaults, an
   editor, tilted detectors.
 - Several views in one window, side by side or blinked, with linked pan,
   zoom and levels, as operands for Image Math (§5; not started).

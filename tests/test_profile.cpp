@@ -324,6 +324,15 @@ b1 = { type = "b", x_mm = 0.1 }
         FV_CHECK(layoutThrows(base + "[layout]\ndetector = { keyword = \"X\", pattern = '(' }\n"
                                      "[layout.detectors]\n1 = { type = \"t\" }\n",
                               "pattern:"));
+        FV_CHECK(layoutThrows(base + "[layout]\ndetector = \"{X}\"\ncolumns_reversed = 3\n[layout.detectors]\n1 = { type = \"t\" }\n",
+                              "columns_reversed: must be true, false"));
+        // A flag's keyword may have a default for headers without it.
+        const ProfileLayout defaulted(Profile::parse(
+            base + "[layout]\ndetector = \"{X}\"\nrows_reversed = { keyword = \"UP\", is = false, default = true }\n"
+                   "[layout.detectors]\n1 = { type = \"t\" }\n"));
+        const Metadata x1 = header({{"X", "1"}});
+        const auto flipped = defaulted.place({{&x1, 4, 4}});
+        FV_CHECK(flipped && maps(flipped->front().toFrame, 0, 3, 0, 0));
         FV_CHECK(!ProfileLayout::hasLayout(Profile::parse("version = 1\n", "plain.toml")));
     });
 
@@ -331,11 +340,13 @@ b1 = { type = "b", x_mm = 0.1 }
         const Profile dtu = Profile::read(fs::path(FV_PROFILES_DIR) / "deimos-dtu.toml");
         FV_CHECK(dtu.id() == "deimos-dtu");
 
-        const Metadata primary5 = header({{"INSTR", "DEIMOS_DTU"}, {"DTU_FPTYPE", "SCI"}, {"DTU_POS", "5"}});
-        const Metadata ampE = header({{"EXTNAME", "AMPE"}}), ampF = header({{"EXTNAME", "AMPF"}});
+        const Metadata primary5 = header({{"INSTR", "DEIMOS_DTU"}, {"FPTYPE", "SCI"}, {"DTU_POS", "5"}});
+        // Stored in readout order (TAPLR F: prescan first; TOP_UP T: first row read first).
+        const Metadata ampE = header({{"EXTNAME", "AMPE"}, {"TAPLR", "F"}, {"TOP_UP", "T"}});
+        const Metadata ampF = header({{"EXTNAME", "AMPF"}, {"TAPLR", "F"}, {"TOP_UP", "T"}});
         const Metadata raw = header({{"EXTNAME", "ARCHON_RAW"}});
         FV_CHECK(dtu.match({"dtu.fits", {&primary5, &ampE, &ampF}, {{1100, 4110}, {1100, 4110}}}) > 0);
-        const Metadata fcs = header({{"INSTR", "DEIMOS_DTU"}, {"DTU_FPTYPE", "FCS"}});
+        const Metadata fcs = header({{"INSTR", "DEIMOS_DTU"}, {"FPTYPE", "FCS"}});
         FV_CHECK(dtu.match({"dtu.fits", {&fcs}, {}}) == 0);
 
         const auto layout = std::make_shared<ProfileLayout>(dtu);
@@ -354,10 +365,13 @@ b1 = { type = "b", x_mm = 0.1 }
             FV_CHECK(maps(e.toFrame, 50, 0, 4254, -4120) && maps(e.toFrame, 1073, 0, 3231, -4120));
             // The raw readout goes to the right of the CCD, at its bottom.
             FV_CHECK(maps(result.placements[2].toFrame, 0, 0, 4319, -4120) && !result.placements[2].crop);
+            // Read from the bottom left, as stored; the raw readout has no readout geometry.
+            FV_CHECK((e.readout == Readout{false, false, 50, 0, 1024, 4104}) && (f.readout == e.readout));
+            FV_CHECK(!result.placements[2].readout);
         }
 
         // CCD 1 (top row, half a turn): E's first pixel is its top-left corner.
-        const Metadata primary1 = header({{"INSTR", "DEIMOS_DTU"}, {"DTU_FPTYPE", "SCI"}, {"DTU_POS", "1"}});
+        const Metadata primary1 = header({{"INSTR", "DEIMOS_DTU"}, {"FPTYPE", "SCI"}, {"DTU_POS", "1"}});
         const auto top = layout->place({{&ampE, 1100, 4110, &primary1}, {&ampF, 1100, 4110, &primary1}});
         FV_CHECK(top && maps((*top)[0].toFrame, 50, 0, -4255, 4119) && maps((*top)[1].toFrame, 50, 0, -2208, 4119));
 
@@ -367,6 +381,64 @@ b1 = { type = "b", x_mm = 0.1 }
         FV_CHECK(!layout->place({{&ampE, 1100, 4110, &nopos}}));
         FV_CHECK(!layout->place({{&ampE, 1100, 4110, &pos9}}));
         FV_CHECK(!layout->place({{&raw, 2200, 4110, &primary5}}));   // nothing but excluded sources
+
+        // As the test bench writes CCD 5: 1094 x 4124 pixels, E stored with
+        // its lines reversed (TAPLR T: prescan last) and both upside down
+        // (TOP_UP F), so readout pixel (50, 0) is stored at (1043, 4123).
+        const Metadata realE = header({{"EXTNAME", "AMPE"}, {"TAPLR", "T"}, {"TOP_UP", "F"}});
+        const Metadata realF = header({{"EXTNAME", "AMPF"}, {"TAPLR", "F"}, {"TOP_UP", "F"}});
+        const auto real = layout->place({{&realE, 1094, 4124, &primary5}, {&realF, 1094, 4124, &primary5}});
+        FV_CHECK(real && real->size() == 2);
+        if (real && real->size() == 2) {
+            FV_CHECK(((*real)[0].crop == PixelRect{20, 1043, 20, 4123}) && ((*real)[1].crop == PixelRect{50, 1073, 20, 4123}));
+            FV_CHECK(maps((*real)[0].toFrame, 1043, 4123, 4254, -4120) && maps((*real)[0].toFrame, 20, 20, 3231, -17));
+            FV_CHECK(maps((*real)[1].toFrame, 50, 4123, 2207, -4120) && maps((*real)[1].toFrame, 1073, 20, 3230, -17));
+            // The first pixel read: E's at the top right as stored, F's at the top left.
+            FV_CHECK(((*real)[0].readout == Readout{true, true, 50, 0, 1024, 4104}));
+            FV_CHECK(((*real)[1].readout == Readout{false, true, 50, 0, 1024, 4104}));
+        }
+        const Metadata noLr = header({{"EXTNAME", "AMPE"}, {"TOP_UP", "T"}});
+        FV_CHECK(!layout->place({{&noLr, 1094, 4124, &primary5}}));   // no TAPLR: the profile does not apply
+
+        // One HDU shown on its own gets the readout a mosaic would give it.
+        FV_CHECK((layout->readout({&realE, 1094, 4124, &primary5}) == Readout{true, true, 50, 0, 1024, 4104}));
+        FV_CHECK((layout->readout({&realF, 1094, 4124, &primary5}) == Readout{false, true, 50, 0, 1024, 4104}));
+        FV_CHECK(!layout->readout({&raw, 2200, 4110, &primary5}));    // excluded
+        FV_CHECK(!layout->readout({&noLr, 1094, 4124, &primary5}));   // not known
+        FV_CHECK(!layout->readout({&realE, 1094, 4124, &pos9}));
+
+        // Not trimmed: each output whole, F then E side by side, and CCD 6
+        // (left of 5 on the focal plane) moved nothing, CCD 5 along by what
+        // CCD 6 grew (50 + 20 + 20 + 50 columns).
+        ProfileLayout whole(dtu);
+        whole.setTrimmed(false);
+        FV_CHECK(layout->trimmed() && !whole.trimmed());
+        const Metadata primary6 = header({{"INSTR", "DEIMOS_DTU"}, {"FPTYPE", "SCI"}, {"DTU_POS", "6"}});
+        const auto spread = whole.place({{&realE, 1094, 4124, &primary5},
+                                         {&realF, 1094, 4124, &primary5},
+                                         {&realE, 1094, 4124, &primary6},
+                                         {&realF, 1094, 4124, &primary6}});
+        FV_CHECK(spread && spread->size() == 4);
+        if (spread && spread->size() == 4) {
+            // The frame box of a whole 1094 x 4124 output, in pixel centres.
+            auto box = [](const Placement& p) {
+                Bounds b;
+                for (const auto& [cx, cy] : {std::pair{0.0, 0.0}, std::pair{1093.0, 0.0}, std::pair{0.0, 4123.0},
+                                             std::pair{1093.0, 4123.0}}) {
+                    const auto [px, py] = p.toFrame.apply(cx, cy);
+                    b.include(px, py);
+                }
+                return b;
+            };
+            for (const Placement& p : *spread) FV_CHECK(!p.crop && p.readout);
+            const Bounds e5 = box((*spread)[0]), f5 = box((*spread)[1]), e6 = box((*spread)[2]), f6 = box((*spread)[3]);
+            FV_CHECK(near(f6.xMin, 53) && near(f6.xMax, 53 + 1093) && near(e6.xMin, 53 + 1094) && near(e6.xMax, 53 + 2187));
+            FV_CHECK(near(f5.xMin, 2207 + 140) && near(e5.xMin, 2207 + 140 + 1094) && near(e5.xMax, 2207 + 140 + 2187));
+            for (const Bounds& b : {e5, f5, e6, f6}) FV_CHECK(near(b.yMin, -4120) && near(b.yMax, -4120 + 4123));
+            // Readout pixel (50, 0) of E, its first image pixel, is still
+            // next to F's last image column: the outputs keep their order.
+            FV_CHECK(maps((*spread)[0].toFrame, 1043, 4123, 2207 + 140 + 1094 + 20 + 1023, -4120));
+        }
 
         // World coordinates: mm in the focal plane, the header's WCS unused.
         const ProfileWorld world = profileWorld(dtu);

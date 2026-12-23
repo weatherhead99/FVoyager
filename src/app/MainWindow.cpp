@@ -31,6 +31,11 @@
 #include "fv/ui/plugin/PluginHost.h"
 #include "fv/ui/plugin/PluginManager.h"
 
+// Shipped instrument profiles, relative to the executable (FVPlugins.cmake).
+#ifndef FV_PROFILE_RELATIVE_DIRS
+#define FV_PROFILE_RELATIVE_DIRS "profiles"
+#endif
+
 #include <QAction>
 #include <QActionGroup>
 #include <QButtonGroup>
@@ -40,6 +45,7 @@
 #include <QRadioButton>
 #include <QApplication>
 #include <QDir>
+#include <QDesktopServices>
 #include <QDockWidget>
 #include <QTabWidget>
 #include <QDragEnterEvent>
@@ -67,6 +73,7 @@
 #include <QStringList>
 #include <QToolBar>
 #include <QStyle>
+#include <QUrl>
 
 #include <algorithm>
 #include <chrono>
@@ -341,6 +348,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         connect(colorMapWatcher_, &QFileSystemWatcher::fileChanged, colorMapReload_, qOverload<>(&QTimer::start));
         connect(colorMapReload_, &QTimer::timeout, this, &MainWindow::reloadColorMaps);
         reloadColorMaps();
+    }
+    // Instrument profiles: read now, and again when the user's change.
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(fv::ProfileLibrary::userDirectory(), ec);
+        profileWatcher_ = new QFileSystemWatcher(this);
+        profileReload_ = new QTimer(this);
+        profileReload_->setSingleShot(true);
+        profileReload_->setInterval(300);
+        connect(profileWatcher_, &QFileSystemWatcher::directoryChanged, profileReload_, qOverload<>(&QTimer::start));
+        connect(profileWatcher_, &QFileSystemWatcher::fileChanged, profileReload_, qOverload<>(&QTimer::start));
+        connect(profileReload_, &QTimer::timeout, this, [this] { reloadProfiles(/*relayout=*/true); });
+        reloadProfiles(/*relayout=*/false);
     }
     QTimer::singleShot(0, this, [this] { viewMemory_->prune(); });
     applySettings();
@@ -696,6 +716,10 @@ void MainWindow::createMenus() {
     });
     QAction* worldAction = view->addAction(tr("World &Coordinates…"), this, &MainWindow::editWorld);
     worldAction->setToolTip(tr("Choose the world coordinates (e.g. mm on the focal plane): from the header WCS or set by hand"));
+    profileMenu_ = view->addMenu(tr("&Profile"));
+    profileMenu_->setToolTipsVisible(true);
+    connect(profileMenu_, &QMenu::aboutToShow, this, &MainWindow::fillProfileMenu);
+    fillProfileMenu();
     addPanelsMenu(view);
     view->addSeparator();
     mosaicAction_ = view->addAction(tr("Show All HDUs as &Mosaic"));
@@ -880,7 +904,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         layerDock_->hide();
         layerPanel_->clear();
         if (file_->hdus().size() > 1) hduDock_->show();
-        imageView_->setDocument(document);
+        imageView_->setFrame(singleHduFrame(document));
         header_->setMetadata(document->metadata());
         showHeaderRegions(document->metadata());
         if (!regionList_->regions().empty()) regionDock_->show();
@@ -902,6 +926,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                                               : QString()),
                                  10000);
         enterShown(hduKey(hdu), /*allowKeep=*/false);
+        applyProfileWorld(hduKey(hdu));
         lastDirectory_ = QFileInfo(path).absolutePath();
         return true;
     } catch (const std::exception& e) {
@@ -922,7 +947,7 @@ bool MainWindow::showHdu(int hdu) {
         const auto previous = imageView_->document();   // null in mosaic mode
         const bool sameSize = previous && previous->width() == document->width() &&
                               previous->height() == document->height();
-        imageView_->setDocument(document, /*resetView=*/!sameSize);
+        imageView_->setFrame(singleHduFrame(document), /*resetView=*/!sameSize);
         if (mosaicMode_) {   // leaving mosaic mode
             mosaicMode_ = false;
             layerDock_->hide();
@@ -939,6 +964,7 @@ bool MainWindow::showHdu(int hdu) {
         const QString title = QString::fromStdString(document->displayName());
         setWindowTitle(tr("%1 — FVoyager").arg(title));
         const QString kept = enterShown(hduKey(hdu), /*allowKeep=*/true);
+        applyProfileWorld(hduKey(hdu));
         statusBar()->showMessage(kept.isEmpty() ? tr("Showing %1").arg(title) : tr("Showing %1 — %2").arg(title, kept),
                                  kept.isEmpty() ? 5000 : 8000);
         return true;
@@ -1015,12 +1041,46 @@ bool MainWindow::showMosaic() {
     try {
         QApplication::setOverrideCursor(Qt::WaitCursor);
         const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
-        fv::Frame frame = io::loadFitsMosaic(*file_);
+        // The profile, if any, places the layers first; the DETSEC and
+        // grid layouts remain for files it does not fit.
+        QString profileNote;
+        const fv::Profile* profile = profileForFile(profileNote);
+        std::vector<std::shared_ptr<fv::ILayoutProvider>> providers;
+        std::optional<fv::ProfileWorld> world;
+        std::string profileLayout;
+        if (profile) {
+            try {
+                if (fv::ProfileLayout::hasLayout(*profile)) {
+                    auto layout = std::make_shared<fv::ProfileLayout>(*profile);
+                    layout->setTrimmed(!fileUntrimmed_);
+                    profileLayout = layout->name();
+                    providers = {layout, std::make_shared<fv::DetsecLayout>(), std::make_shared<fv::GridLayout>()};
+                }
+                world = fv::profileWorld(*profile);
+            } catch (const std::exception& e) {
+                providers.clear();
+                world.reset();
+                profileNote = tr("profile %1 not used: %2")
+                                  .arg(QString::fromStdString(profile->name()), QString::fromLocal8Bit(e.what()));
+                profile = nullptr;
+            }
+        }
+        fv::Frame frame = io::loadFitsMosaic(*file_, providers);
         if (frame.layers().size() < 2) {
             updateModeActions();
             return false;
         }
+        const bool profilePlaced = profile && !profileLayout.empty() && frame.layoutName() == profileLayout;
+        if (profile && !profileLayout.empty() && !profilePlaced) {
+            if (world) world->map.reset();
+            profileNote = tr("profile %1 does not fit this file").arg(QString::fromStdString(profile->name()));
+        } else if (profilePlaced && fileUntrimmed_) {
+            // Spread apart, the layout is no longer to scale.
+            if (world) world->map.reset();
+            profileNote = tr("outputs shown whole and spread apart, so no focal-plane coordinates");
+        }
         leaveShown();
+        shownProfileWorld_ = world;
 
         imageView_->setFrame(frame);
         layerPanel_->setFrame(frame);
@@ -1040,12 +1100,16 @@ bool MainWindow::showMosaic() {
         setWindowTitle(tr("%1 (mosaic) — FVoyager").arg(name));
         const fv::Bounds b = frame.bounds();
         const QString kept = enterShown(mosaicKey(), /*allowKeep=*/true);
+        applyProfileWorld(mosaicKey());
+        const QString placedBy = profilePlaced ? tr("profile %1").arg(QString::fromStdString(profile->name()))
+                                               : QString::fromStdString(frame.layoutName());
         QString message = tr("Mosaic of %1: %2 layers placed by %3, %4 x %5 pixels")
                               .arg(name)
                               .arg(frame.layers().size())
-                              .arg(QString::fromStdString(frame.layoutName()))
+                              .arg(placedBy)
                               .arg(b.xMax - b.xMin)
                               .arg(b.yMax - b.yMin);
+        if (!profileNote.isEmpty()) message += QStringLiteral(" — ") + profileNote;
         if (!kept.isEmpty()) message += QStringLiteral(" — ") + kept;
         statusBar()->showMessage(message, 10000);
         return true;
@@ -1532,12 +1596,16 @@ bool MainWindow::loadFileMemory(const QString& path) {
     filePath_ = path;
     filePluginMemory_.clear();
     fileMemoryChanged_ = false;
+    fileProfile_.reset();
+    fileUntrimmed_ = false;
     if (!settings_.rememberFiles || !viewMemory_) return false;
     std::optional<fv::ViewMemory::Loaded> loaded = viewMemory_->load(fsPath(path));
     if (!loaded) return false;
     for (auto& [key, record] : loaded->memory.entries)
         records_[QStringLiteral("file:") + QString::fromStdString(key)] = std::move(record);
     filePluginMemory_ = std::move(loaded->memory.plugins);
+    fileProfile_ = loaded->memory.profile;
+    fileUntrimmed_ = loaded->memory.untrimmed;
     fileMemoryChanged_ = loaded->changed;
     return loaded->changed;
 }
@@ -1551,6 +1619,8 @@ void MainWindow::saveFileMemory() {
     if (shownKey_.startsWith(QLatin1String("file:")) && !imageView_->frame().empty())
         memory.entries[shownKey_.mid(5).toStdString()] = captureRecord();
     memory.plugins = filePluginMemory_;
+    memory.profile = fileProfile_;
+    memory.untrimmed = fileUntrimmed_;
     if (!viewMemory_->save(std::move(memory)))
         qWarning("Could not remember how %s was shown (in %s)", qPrintable(filePath_),
                  qPrintable(QFile::decodeName(QByteArray::fromStdString(viewMemory_->directory().string()))));
@@ -2661,6 +2731,226 @@ void MainWindow::showAbout() {
     }
     text += QStringLiteral("</table>");
     QMessageBox::about(this, tr("About FVoyager"), text);
+}
+
+namespace {
+QString fromFsPath(const std::filesystem::path& path) {
+#ifdef _WIN32
+    return QString::fromStdWString(path.wstring());
+#else
+    return QFile::decodeName(QByteArray::fromStdString(path.string()));
+#endif
+}
+} // namespace
+
+void MainWindow::reloadProfiles(bool relayout) {
+    // Shipped (beside the executable), then $FV_PROFILE_PATH, then the
+    // user's: a later folder's profile replaces an earlier one's.
+    std::vector<std::filesystem::path> folders;
+    const QDir appDir(QCoreApplication::applicationDirPath());
+    for (const QString& rel : QString::fromUtf8(FV_PROFILE_RELATIVE_DIRS).split(u'|', Qt::SkipEmptyParts)) {
+        const QString dir = QDir::cleanPath(appDir.absoluteFilePath(rel));
+        if (QFileInfo(dir).isDir()) {
+            folders.push_back(fsPath(dir));
+            break;
+        }
+    }
+    QStringList watched;
+    for (const QString& dir : qEnvironmentVariable("FV_PROFILE_PATH").split(QDir::listSeparator(), Qt::SkipEmptyParts)) {
+        folders.push_back(fsPath(dir));
+        watched << dir;
+    }
+    folders.push_back(fv::ProfileLibrary::userDirectory());
+    watched << fromFsPath(fv::ProfileLibrary::userDirectory());
+
+    auto library = std::make_shared<fv::ProfileLibrary>(folders);
+    for (const auto& problem : library->problems())
+        qWarning("Profile %s not taken in: %s", qPrintable(fromFsPath(problem.file)), problem.message.c_str());
+
+    // Watch the folders (profiles added or removed) and each file (edited in place).
+    if (const QStringList old = profileWatcher_->files() + profileWatcher_->directories(); !old.isEmpty())
+        profileWatcher_->removePaths(old);
+    for (const QString& folder : watched)
+        for (const QString& dir : {folder, QDir(folder).filePath(QStringLiteral("detectors"))}) {
+            if (!QFileInfo(dir).isDir()) continue;
+            profileWatcher_->addPath(dir);
+            for (const QString& name : QDir(dir).entryList({QStringLiteral("*.toml")}, QDir::Files))
+                profileWatcher_->addPath(QDir(dir).filePath(name));
+        }
+    profiles_ = std::move(library);
+
+    if (relayout && mosaicMode_ && file_ && showingFile_) {
+        leaveShown();
+        leaving_.reset();
+        showMosaic();
+    }
+}
+
+fv::ProfileMatchInput MainWindow::profileMatchInput(std::vector<fv::Metadata>& headers) const {
+    fv::ProfileMatchInput in;
+    headers.clear();
+    if (!file_ || file_->hdus().empty()) return in;
+    in.fileName = QFileInfo(filePath_).fileName().toStdString();
+    const std::vector<int> images = io::mosaicHdus(*file_);
+    headers.reserve(images.size() + 1);
+    auto read = [&](int hdu) {
+        try {
+            headers.push_back(file_->readHeader(hdu));
+        } catch (const std::exception&) {
+        }
+    };
+    const int primary = file_->hdus().front().index;
+    read(primary);
+    for (int hdu : images) {
+        if (hdu != primary) read(hdu);
+        const std::vector<long long>& axes = file_->hdus()[static_cast<std::size_t>(hdu)].axes;
+        if (axes.size() >= 2)
+            in.imageSizes.push_back({static_cast<std::size_t>(axes[0]), static_cast<std::size_t>(axes[1])});
+    }
+    for (const fv::Metadata& header : headers) in.headers.push_back(&header);
+    return in;
+}
+
+const fv::Profile* MainWindow::profileForFile(QString& note) const {
+    note.clear();
+    if (!profiles_ || !file_) return nullptr;
+    if (fileProfile_) {
+        if (fileProfile_->empty()) return nullptr;   // none, by hand
+        if (const fv::Profile* chosen = profiles_->find(*fileProfile_)) return chosen;
+        note = tr("the profile chosen for this file (%1) is gone; using the best match")
+                   .arg(QString::fromStdString(*fileProfile_));
+    }
+    std::vector<fv::Metadata> headers;
+    const fv::ProfileLibrary::Choice choice = profiles_->best(profileMatchInput(headers));
+    if (choice.profile && choice.tie)
+        note = tr("other profiles match as well (View ▸ Profile to choose)");
+    return choice.profile;
+}
+
+void MainWindow::applyProfileWorld(const QString& key) {
+    const std::optional<fv::LinearWorld> map =
+        key == mosaicKey() && shownProfileWorld_ ? shownProfileWorld_->map : std::nullopt;
+    const fv::WorldSettings before = imageView_->worldSettings();
+    fv::WorldSettings w = before;
+    w.profile = map;
+    // Whether to use the header WCS comes with the profile, unless this
+    // entry's own settings were remembered.
+    if (!recordFor(key).settings.world && (map || before.profile))
+        w.useHeader = map ? shownProfileWorld_->useHeader : true;
+    if (w == before) return;
+    imageView_->setWorldSettings(w);
+    notifyShownSettings();
+}
+
+void MainWindow::fillProfileMenu() {
+    profileMenu_->clear();
+    auto* group = new QActionGroup(profileMenu_);
+    const bool open = file_ && showingFile_;
+    std::vector<fv::ProfileLibrary::Match> matches;
+    if (open && profiles_) {
+        std::vector<fv::Metadata> headers;
+        matches = profiles_->matches(profileMatchInput(headers));
+    }
+    auto label = [](const fv::Profile& p) { return QString::fromStdString(p.name()).replace(u'&', QStringLiteral("&&")); };
+    auto add = [&](QMenu* menu, const QString& text, const std::optional<std::string>& choice) {
+        QAction* action = menu->addAction(text);
+        action->setCheckable(true);
+        action->setActionGroup(group);
+        action->setEnabled(open);
+        action->setChecked(open && fileProfile_ == choice);
+        connect(action, &QAction::triggered, this, [this, choice] { chooseProfile(choice); });
+        return action;
+    };
+
+    const QString best = matches.empty() ? tr("none matches") : label(*matches.front().profile);
+    add(profileMenu_, tr("&Automatic (%1)").arg(best), std::nullopt)
+        ->setToolTip(tr("The profile that best matches the file's headers and name"));
+    if (!matches.empty()) {
+        profileMenu_->addSection(tr("Matching This File"));
+        for (const auto& match : matches)
+            add(profileMenu_, label(*match.profile), match.profile->id())
+                ->setToolTip(QString::fromStdString(match.profile->description()));
+    }
+    QMenu* others = profileMenu_->addMenu(tr("&Other Profiles"));
+    others->setToolTipsVisible(true);
+    if (profiles_)
+        for (const fv::Profile& p : profiles_->profiles()) {
+            const bool matching = std::any_of(matches.begin(), matches.end(),
+                                              [&](const auto& m) { return m.profile->id() == p.id(); });
+            if (!matching) add(others, label(p), p.id())->setToolTip(QString::fromStdString(p.description()));
+        }
+    others->setEnabled(open && !others->isEmpty());
+    profileMenu_->addSeparator();
+    add(profileMenu_, tr("&None"), std::string())
+        ->setToolTip(tr("No profile: layers placed by DETSEC, else side by side"));
+
+    profileMenu_->addSeparator();
+    QAction* trim = profileMenu_->addAction(tr("&Trim to Image Area"));
+    trim->setCheckable(true);
+    trim->setChecked(!fileUntrimmed_);
+    trim->setEnabled(open);
+    trim->setToolTip(tr("Show each output's image area where it is on the focal plane; untick to show the outputs "
+                        "whole, prescans and overscans too, spread apart so none overlaps"));
+    connect(trim, &QAction::toggled, this, &MainWindow::setProfileTrimmed);
+
+    profileMenu_->addSeparator();
+    profileMenu_->addAction(tr("Open Profile &Folder"), this, [] {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(fromFsPath(fv::ProfileLibrary::userDirectory())));
+    });
+    profileMenu_->addAction(tr("&Reload Profiles"), this, [this] { reloadProfiles(/*relayout=*/true); });
+    if (profiles_ && !profiles_->problems().empty()) {
+        profileMenu_->addAction(tr("Profile &Problems (%1)…").arg(profiles_->problems().size()), this, [this] {
+            QStringList lines;
+            for (const auto& problem : profiles_->problems())
+                lines << fromFsPath(problem.file) + QStringLiteral(":\n") + QString::fromStdString(problem.message);
+            QMessageBox::warning(this, tr("Profiles not read"), lines.join(QStringLiteral("\n\n")));
+        });
+    }
+}
+
+void MainWindow::chooseProfile(std::optional<std::string> choice) {
+    if (!file_ || !showingFile_) return;
+    fileProfile_ = std::move(choice);
+    if (mosaicMode_) {
+        relayoutMosaic();
+    } else {
+        statusBar()->showMessage(tr("The profile places the layers when the file is shown as a mosaic"), 6000);
+    }
+    saveFileMemory();
+}
+
+fv::Frame MainWindow::singleHduFrame(std::shared_ptr<fv::ImageDocument> document) {
+    fv::Frame frame = fv::Frame::single(document);
+    if (!document || !file_ || frame.layers().size() != 1) return frame;
+    QString note;
+    const fv::Profile* profile = profileForFile(note);
+    if (!profile || !fv::ProfileLayout::hasLayout(*profile)) return frame;
+    try {
+        std::optional<fv::Metadata> primary;
+        if (!file_->hdus().empty()) primary = file_->readHeader(file_->hdus().front().index);
+        const fv::ProfileLayout layout(*profile);
+        frame.layers().front().readout = layout.readout(
+            {&document->metadata(), document->width(), document->height(), primary ? &*primary : nullptr});
+    } catch (const std::exception&) {
+        // A malformed profile, or an unreadable primary header: no readout.
+    }
+    return frame;
+}
+
+void MainWindow::relayoutMosaic() {
+    leaveShown();
+    leaving_.reset();
+    // Another placement: the remembered view no longer fits.
+    if (const auto it = records_.find(mosaicKey()); it != records_.end()) it->second.view.reset();
+    showMosaic();
+}
+
+void MainWindow::setProfileTrimmed(bool trimmed) {
+    if (!file_ || !showingFile_ || fileUntrimmed_ == !trimmed) return;
+    fileUntrimmed_ = !trimmed;
+    if (mosaicMode_) relayoutMosaic();
+    else statusBar()->showMessage(tr("This applies when the file is shown as a mosaic placed by a profile"), 6000);
+    saveFileMemory();
 }
 
 } // namespace fv::app

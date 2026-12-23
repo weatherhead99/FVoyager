@@ -35,6 +35,7 @@ inline const QString kOwner = QStringLiteral("ccdregions");
 
 struct Settings {
     bool enabled = false;
+    bool useProfile = true;   ///< layers placed by a profile take its readout, not the settings below
     Geometry geometry;
     Corner corner = Corner::BottomLeft;   ///< for layers without their own
     QMap<QString, Corner> corners;        ///< per layer name (mosaics)
@@ -45,6 +46,7 @@ struct LayerLayout {
     long long width = 0, height = 0;
     Corner corner = Corner::BottomLeft;   ///< in the layer's own pixels
     Corner shown = Corner::BottomLeft;    ///< the same corner on the canvas
+    bool fromProfile = false;             ///< corner and sizes from the layer's profile readout
     fv::Affine2D toFrame;
     Layout layout;
 };
@@ -70,6 +72,8 @@ private:
     void recompute();
     void updateTable();
     Corner cornerFor(const QString& layer) const;
+    /// Greys out (and fills in) what the profile sets, when every layer takes its readout from it.
+    void updateProfileControls();
     /// Saves the settings as the last used (preferences) and, when there is
     /// memory, for the open file.
     void save() const;
@@ -94,6 +98,7 @@ private:
     QString sentKey_;   // what was last handed to the window (avoids refresh loops)
 
     QCheckBox* enabled_ = nullptr;
+    QCheckBox* useProfile_ = nullptr;
     QSpinBox* serialPrescan_ = nullptr;
     QSpinBox* parallelPrescan_ = nullptr;
     QSpinBox* columns_ = nullptr;

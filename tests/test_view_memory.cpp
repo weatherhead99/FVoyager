@@ -162,6 +162,7 @@ int main() {
         QJsonObject plugin;
         plugin[QStringLiteral("file")] = QJsonObject{{QStringLiteral("geometry"), QStringLiteral("deimos")}};
         m.plugins["ccdregions"] = plugin;
+        m.profile = "deimos-dtu";
         FV_CHECK(memory.save(m));
         FV_CHECK(memory.size() == 1);
 
@@ -172,6 +173,8 @@ int main() {
         FV_CHECK(loaded->memory.entries.at("hdu:1") == fullRecord());
         FV_CHECK(loaded->memory.entries.at("mosaic").stretch == Stretch::Log);
         FV_CHECK(loaded->memory.plugins.at("ccdregions") == plugin);
+        FV_CHECK(loaded->memory.profile == std::optional<std::string>("deimos-dtu"));
+        FV_CHECK(!loaded->memory.untrimmed);
         FV_CHECK(loaded->memory.stamp == FileStamp::of(file) && loaded->memory.stamp.size == 2880);
         FV_CHECK(loaded->memory.lastShown > 0);
 
@@ -224,6 +227,13 @@ int main() {
         nothing.path = a;
         FV_CHECK(memory.save(nothing));
         FV_CHECK(!memory.load(a) && memory.load(b) && memory.size() == 1);
+        nothing.profile = "";   // "no profile" chosen by hand is worth remembering
+        FV_CHECK(memory.save(nothing) && memory.load(a) && memory.load(a)->memory.profile == std::optional<std::string>(""));
+        fv::FileMemory whole = nothing;   // whole outputs, alone, are remembered too
+        whole.profile.reset();
+        whole.untrimmed = true;
+        FV_CHECK(memory.save(whole) && memory.load(a) && memory.load(a)->memory.untrimmed);
+        memory.forget(a);
 
         memory.forget(b);
         FV_CHECK(!memory.load(b) && memory.size() == 0);

@@ -23,6 +23,23 @@ else()
   set(FV_PLUGIN_RELATIVE_DIRS "../lib/fvoyager/plugins|../${CMAKE_INSTALL_LIBDIR}/fvoyager/plugins")
 endif()
 
+# Shipped instrument profiles (profiles/*.toml, docs/DESIGN.md §3): copied
+# into the build tree and installed where the application finds them
+# relative to its executable (FV_PROFILE_RELATIVE_DIRS, '|'-separated).
+if(WIN32)
+  if(fv_multi_config)
+    set(FV_PROFILE_BUILD_DIR "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/profiles")
+  else()
+    set(FV_PROFILE_BUILD_DIR "${CMAKE_BINARY_DIR}/bin/profiles")
+  endif()
+  set(FV_PROFILE_INSTALL_DIR "${CMAKE_INSTALL_BINDIR}/profiles")
+  set(FV_PROFILE_RELATIVE_DIRS "profiles")
+else()
+  set(FV_PROFILE_BUILD_DIR "${CMAKE_BINARY_DIR}/share/fvoyager/profiles")
+  set(FV_PROFILE_INSTALL_DIR "${CMAKE_INSTALL_DATADIR}/fvoyager/profiles")
+  set(FV_PROFILE_RELATIVE_DIRS "../share/fvoyager/profiles")
+endif()
+
 # fv_add_plugin(<name> SOURCES <files...> [LIBRARIES <targets...>])
 # Builds a plugin library linked to fv::ui. The sources must include the
 # class with Q_PLUGIN_METADATA and its JSON file.

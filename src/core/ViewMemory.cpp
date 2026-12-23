@@ -321,6 +321,8 @@ std::optional<ViewMemory::Loaded> ViewMemory::load(const fs::path& file) const {
     const QJsonObject plugins = (*o)[QStringLiteral("plugins")].toObject();
     for (auto it = plugins.begin(); it != plugins.end(); ++it)
         if (it.value().isObject()) m.plugins.emplace(it.key().toStdString(), it.value().toObject());
+    if ((*o)[QStringLiteral("profile")].isString()) m.profile = (*o)[QStringLiteral("profile")].toString().toStdString();
+    m.untrimmed = (*o)[QStringLiteral("untrimmed")].toBool(false);
 
     out.changed = !(m.stamp == FileStamp::of(path));
     if (out.changed)
@@ -335,7 +337,7 @@ std::optional<ViewMemory::Loaded> ViewMemory::load(const fs::path& file) const {
 
 bool ViewMemory::save(FileMemory memory) {
     memory.path = canonical(memory.path);
-    if (memory.entries.empty() && memory.plugins.empty()) {
+    if (memory.entries.empty() && memory.plugins.empty() && !memory.profile && !memory.untrimmed) {
         forget(memory.path);
         return true;
     }
@@ -355,6 +357,8 @@ bool ViewMemory::save(FileMemory memory) {
     QJsonObject plugins;
     for (const auto& [id, values] : memory.plugins) plugins[q(id)] = values;
     o[QStringLiteral("plugins")] = plugins;
+    if (memory.profile) o[QStringLiteral("profile")] = q(*memory.profile);
+    if (memory.untrimmed) o[QStringLiteral("untrimmed")] = true;
 
     if (!QDir().mkpath(toQString(directory_))) return false;
     QSaveFile f(toQString(fileFor(memory.path)));   // written whole or not at all

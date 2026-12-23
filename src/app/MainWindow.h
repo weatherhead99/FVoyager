@@ -4,6 +4,9 @@
 
 #include "fv/core/Display.h"
 #include "fv/core/Frame.h"
+#include "fv/core/Metadata.h"
+#include "fv/core/Profile.h"
+#include "fv/core/ProfileLayout.h"
 #include "fv/core/Render.h"
 #include "fv/core/Trim.h"
 #include "fv/core/ViewMemory.h"
@@ -241,6 +244,31 @@ private:
     bool loadFileMemory(const QString& path);
     /// Reads one's own colour maps again (ColorMapLibrary::shared()) and watches their folder.
     void reloadColorMaps();
+    // Instrument profiles (docs/DESIGN.md §3, "Instrument profiles").
+    /// Reads the shipped and the user's profiles again and watches the
+    /// user's folder; lays the shown mosaic out again when `relayout`.
+    void reloadProfiles(bool relayout);
+    /// The open file's profile: the one chosen by hand, else the best
+    /// match. `note` gets what the status bar should add, if anything.
+    const fv::Profile* profileForFile(QString& note) const;
+    /// What matching looks at for the open file; it points into `headers`.
+    fv::ProfileMatchInput profileMatchInput(std::vector<fv::Metadata>& headers) const;
+    /// View ▸ Profile, filled each time it opens.
+    void fillProfileMenu();
+    /// Chooses the open file's profile (nullopt: the best match; "": none),
+    /// remembers it, and lays a shown mosaic out again.
+    void chooseProfile(std::optional<std::string> choice);
+    /// One HDU of the open file as a frame, with its readout when the
+    /// file's profile knows it (for CCD Regions).
+    fv::Frame singleHduFrame(std::shared_ptr<fv::ImageDocument> document);
+    /// View ▸ Profile ▸ Trim to Image Area: remembers it and lays a shown
+    /// mosaic out again.
+    void setProfileTrimmed(bool trimmed);
+    /// Lays the shown mosaic out again, dropping its remembered zoom.
+    void relayoutMosaic();
+    /// After `key` was entered: the profile's world map on a mosaic it
+    /// placed, none otherwise.
+    void applyProfileWorld(const QString& key);
     /// Writes the open file's records (and what is on screen of it).
     void saveFileMemory();
     /// The file entry key ("hdu:2", "mosaic") of what is shown: the entry,
@@ -385,6 +413,13 @@ private:
     std::optional<fv::ViewMemory> viewMemory_;    // set up in the constructor
     QFileSystemWatcher* colorMapWatcher_ = nullptr;   // one's own colour maps' folder and files
     QTimer* colorMapReload_ = nullptr;                // gathers the watcher's signals
+    std::shared_ptr<fv::ProfileLibrary> profiles_;    // shipped, $FV_PROFILE_PATH, the user's
+    QFileSystemWatcher* profileWatcher_ = nullptr;    // the user's profile folders and files
+    QTimer* profileReload_ = nullptr;
+    QMenu* profileMenu_ = nullptr;                    // View ▸ Profile
+    bool fileUntrimmed_ = false;                      // FileMemory::untrimmed
+    std::optional<std::string> fileProfile_;          // chosen by hand for the open file (FileMemory::profile)
+    std::optional<fv::ProfileWorld> shownProfileWorld_;   // of the mosaic shown, when its profile placed it
     QString filePath_;                            // the open file's, for viewMemory_
     std::map<std::string, QJsonObject> filePluginMemory_;   // plugins' values for the open file (PluginMemory)
     bool fileMemoryChanged_ = false;              // the open file changed since its memory was written

@@ -43,6 +43,7 @@ Frame loadFitsMosaic(ImageFile& file, const std::vector<std::shared_ptr<ILayoutP
     for (std::size_t i = 0; i < frame.layers().size() && i < layout.placements.size(); ++i) {
         frame.layers()[i].toFrame = layout.placements[i].toFrame;
         frame.layers()[i].crop = layout.placements[i].crop;
+        frame.layers()[i].readout = layout.placements[i].readout;
     }
     frame.setLayoutName(std::move(layout.name));
     return frame;

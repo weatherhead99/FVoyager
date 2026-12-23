@@ -79,6 +79,9 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::
     const QString physical = tr(" (physical pixels; divided by the binning, rounded down)");
     enabled_ = new QCheckBox(tr("Show CCD regions"));
     enabled_->setToolTip(tr("Add the readout regions of each layer to the region list"));
+    useProfile_ = new QCheckBox(tr("Use the instrument profile's readout"));
+    useProfile_->setToolTip(tr("Layers placed by an instrument profile take their readout corner, prescans and "
+                               "image area from it. Untick to set them here instead."));
     serialPrescan_ = countBox(tr("Columns read out before the image columns, next to the amplifier") + physical);
     parallelPrescan_ = countBox(tr("Rows read out before the image rows, next to the serial register") + physical);
     columns_ = countBox(tr("Light-sensitive columns") + physical);
@@ -142,6 +145,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(4, 4, 4, 4);
     layout->addWidget(enabled_);
+    layout->addWidget(useProfile_);
     layout->addLayout(form);
     layout->addWidget(table_, 1);
     layout->addWidget(info_);
@@ -150,6 +154,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::
     syncControls();
 
     connect(enabled_, &QCheckBox::toggled, this, &Panel::readControls);
+    connect(useProfile_, &QCheckBox::toggled, this, &Panel::readControls);
     for (QSpinBox* s : {serialPrescan_, parallelPrescan_, columns_, rows_, binX_, binY_})
         connect(s, &QSpinBox::valueChanged, this, &Panel::readControls);
     connect(serialAxis_, &QComboBox::activated, this, &Panel::readControls);
@@ -169,6 +174,7 @@ Corner Panel::cornerFor(const QString& layer) const { return settings_.corners.v
 void Panel::readControls() {
     Settings s = settings_;
     s.enabled = enabled_->isChecked();
+    s.useProfile = useProfile_->isChecked();
     s.geometry.serialPrescan = serialPrescan_->value();
     s.geometry.parallelPrescan = parallelPrescan_->value();
     s.geometry.columns = columns_->value();
@@ -181,9 +187,10 @@ void Panel::readControls() {
 
 void Panel::syncControls() {
     const QSignalBlocker b1(enabled_), b2(serialPrescan_), b3(parallelPrescan_), b4(columns_), b5(rows_), b6(binX_),
-        b7(binY_), b8(corner_), b9(serialAxis_);
+        b7(binY_), b8(corner_), b9(serialAxis_), b10(useProfile_);
     const Geometry& g = settings_.geometry;
     enabled_->setChecked(settings_.enabled);
+    useProfile_->setChecked(settings_.useProfile);
     serialPrescan_->setValue(int(g.serialPrescan));
     parallelPrescan_->setValue(int(g.parallelPrescan));
     columns_->setValue(int(g.columns));
@@ -203,6 +210,9 @@ void Panel::setSettings(const Settings& settings) {
 
 void Panel::recompute() {
     layers_.clear();
+    bool anyReadout = false;
+    for (const fv::Layer& layer : host_.frame().layers()) anyReadout = anyReadout || layer.readout.has_value();
+    useProfile_->setEnabled(anyReadout);
     std::vector<fv::Region> regions;
     const fv::Frame& frame = host_.frame();
     const bool mosaic = frame.layers().size() > 1;
@@ -212,10 +222,25 @@ void Panel::recompute() {
         l.name = layerName(layer, i);
         l.width = (long long)layer.width();
         l.height = (long long)layer.height();
-        l.corner = cornerFor(l.name);
+        // A profile that placed the layer knows how it was read out: its
+        // corner and sizes win over the panel's (binning stays the panel's).
+        Geometry geometry = settings_.geometry;
+        if (layer.readout && settings_.useProfile) {
+            const fv::Readout& r = *layer.readout;
+            l.fromProfile = true;
+            l.corner = r.fromTop ? (r.fromRight ? Corner::TopRight : Corner::TopLeft)
+                                 : (r.fromRight ? Corner::BottomRight : Corner::BottomLeft);
+            geometry.serialPrescan = r.serialPrescan;
+            geometry.parallelPrescan = r.parallelPrescan;
+            geometry.columns = r.columns;
+            geometry.rows = r.rows;
+            geometry.serialAlongY = false;
+        } else {
+            l.corner = cornerFor(l.name);
+        }
         l.toFrame = layer.toFrame;
         l.shown = shownCorner(l.corner, layer.toFrame);
-        l.layout = computeLayout(settings_.geometry, l.width, l.height, l.corner);
+        l.layout = computeLayout(geometry, l.width, l.height, l.corner);
         if (settings_.enabled && l.layout.error.empty()) {
             for (fv::Region r : layoutRegions(l.layout, mosaic ? int(i) : -1)) {
                 if (mosaic) r.description = layer.name + "  " + r.description;
@@ -224,12 +249,41 @@ void Panel::recompute() {
         }
         layers_.push_back(std::move(l));
     }
+    updateProfileControls();
     updateTable();
     const QString key = regionsKey(regions);
     if (key != sentKey_) {
         sentKey_ = key;
         host_.setPluginRegions(kOwner, std::move(regions));
     }
+}
+
+void Panel::updateProfileControls() {
+    // When every layer takes its readout from the profile, the panel's own
+    // corner and sizes are not used: shown greyed, with the profile's.
+    const bool allProfiled = !layers_.empty() && std::all_of(layers_.begin(), layers_.end(),
+                                                              [](const LayerLayout& l) { return l.fromProfile; });
+    const QList<QWidget*> profiled{serialPrescan_, parallelPrescan_, columns_, rows_, serialAxis_, corner_};
+    for (QWidget* w : profiled) {
+        if (!w->property("fvOwnToolTip").isValid()) w->setProperty("fvOwnToolTip", w->toolTip());
+        w->setEnabled(!allProfiled);
+        w->setToolTip(allProfiled ? tr("From the instrument profile; untick \"Use the instrument profile's "
+                                       "readout\" to set it here")
+                                  : w->property("fvOwnToolTip").toString());
+    }
+    if (!allProfiled) {
+        syncControls();   // the panel's own, in case the profile's were shown
+        return;
+    }
+    const fv::Readout& r = *host_.frame().layers().front().readout;
+    const QSignalBlocker b1(serialPrescan_), b2(parallelPrescan_), b3(columns_), b4(rows_), b5(serialAxis_),
+        b6(corner_);
+    serialPrescan_->setValue(int(r.serialPrescan));
+    parallelPrescan_->setValue(int(r.parallelPrescan));
+    columns_->setValue(int(r.columns));
+    rows_->setValue(int(r.rows));
+    serialAxis_->setCurrentIndex(0);
+    corner_->setCurrentIndex(corner_->findData(int(layers_.front().shown)));
 }
 
 void Panel::updateTable() {
@@ -263,6 +317,8 @@ void Panel::updateTable() {
             const QSignalBlocker blocker(box);
             box->setCurrentIndex(box->findData(int(l.shown)));
         }
+        box->setEnabled(!l.fromProfile);
+        box->setToolTip(l.fromProfile ? tr("Readout corner and sizes from the instrument profile") : QString());
         QString result;
         if (!l.layout.error.empty()) {
             result = QString::fromStdString(l.layout.error);
@@ -279,6 +335,14 @@ void Panel::updateTable() {
     else if (failed == int(layers_.size())) info_->setText(tr("No layer fits these sizes."));
     else if (failed) info_->setText(tr("%1 of %2 layers do not fit these sizes.").arg(failed).arg(layers_.size()));
     else info_->setText(tr("Regions added to the region list; DATASEC (CCD) and BIASSEC (CCD) start hidden."));
+    const auto profiled = std::count_if(layers_.begin(), layers_.end(), [](const LayerLayout& l) { return l.fromProfile; });
+    if (profiled && settings_.enabled)
+        info_->setText(info_->text() + QLatin1Char('\n') +
+                       (profiled == std::ptrdiff_t(layers_.size())
+                            ? tr("Readout corners and sizes come from the instrument profile.")
+                            : tr("%1 of %2 layers take their readout from the instrument profile.")
+                                  .arg(profiled)
+                                  .arg(layers_.size())));
 }
 
 void Panel::save() const {
@@ -287,6 +351,7 @@ void Panel::save() const {
     const fv::ui::PluginSettings& s = store_;   // and the last used, for files without their own
     const Geometry& g = settings_.geometry;
     s.setValue("enabled", settings_.enabled);
+    s.setValue("useProfile", settings_.useProfile);
     s.setValue("serialPrescan", g.serialPrescan);
     s.setValue("parallelPrescan", g.parallelPrescan);
     s.setValue("columns", g.columns);
@@ -305,6 +370,7 @@ Settings Panel::saved() const {
     Settings out;
     Geometry& g = out.geometry;
     out.enabled = s.value("enabled", false).toBool();
+    out.useProfile = s.value("useProfile", true).toBool();
     g.serialPrescan = std::max(0LL, s.value("serialPrescan", 0).toLongLong());
     g.parallelPrescan = std::max(0LL, s.value("parallelPrescan", 0).toLongLong());
     g.columns = std::max(0LL, s.value("columns", 0).toLongLong());
@@ -362,6 +428,9 @@ Settings Panel::parse(const QJsonObject& p, Settings s) const {
         if (key == "enabled") {
             if (!v.isBool()) bad("'enabled' must be true or false");
             enabled = v.toBool();
+        } else if (key == "use_profile") {
+            if (!v.isBool()) bad("'use_profile' must be true or false");
+            s.useProfile = v.toBool();
         } else if (key == "serial_prescan") {
             s.geometry.serialPrescan = count(v, key, 0);
         } else if (key == "parallel_prescan") {
@@ -404,6 +473,7 @@ QJsonObject Panel::settingsJson(const Settings& settings) {
     QJsonObject corners;
     for (auto it = settings.corners.begin(); it != settings.corners.end(); ++it) corners[it.key()] = cornerKey(it.value());
     return {{"enabled", settings.enabled},
+            {"use_profile", settings.useProfile},
             {"serial_prescan", g.serialPrescan},
             {"parallel_prescan", g.parallelPrescan},
             {"columns", g.columns},
@@ -422,6 +492,7 @@ QJsonObject Panel::stateJson() const {
                       {"height", l.height},
                       {"corner", cornerKey(l.corner)},
                       {"shown_corner", cornerKey(l.shown)},
+                      {"from_profile", l.fromProfile},
                       {"error", QString::fromStdString(l.layout.error)}};
         if (l.layout.error.empty()) {
             x["serial_overscan"] = l.layout.serialOverscan;

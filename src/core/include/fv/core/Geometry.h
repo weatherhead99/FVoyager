@@ -55,6 +55,20 @@ struct PixelRect {
     friend bool operator==(const PixelRect&, const PixelRect&) = default;
 };
 
+/// How a CCD output's image was read out, in the image's own pixels (y up):
+/// the corner holding the first pixel read, and, counting from it, the
+/// prescans and the image area. Set by an instrument profile; CCD Regions
+/// uses it instead of its own corner and sizes.
+struct Readout {
+    bool fromRight = false;          ///< the first pixel read is in the last column
+    bool fromTop = false;            ///< ... in the top row
+    long long serialPrescan = 0;     ///< pixels before the image, along x
+    long long parallelPrescan = 0;   ///< rows before the image, along y
+    long long columns = 0;           ///< image columns (along x)
+    long long rows = 0;              ///< image rows
+    friend bool operator==(const Readout&, const Readout&) = default;
+};
+
 /// Axis-aligned bounding box in (edge) data coordinates.
 struct Bounds {
     double xMin = 0.0, xMax = 0.0, yMin = 0.0, yMax = 0.0;

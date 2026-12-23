@@ -27,6 +27,7 @@ struct LayoutInput {
 struct Placement {
     Affine2D toFrame;
     std::optional<PixelRect> crop;   ///< e.g. DATASEC: only these pixels are shown
+    std::optional<Readout> readout = std::nullopt;   ///< how it was read, when a profile knows
 };
 
 class FV_CORE_EXPORT ILayoutProvider {

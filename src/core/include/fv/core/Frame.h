@@ -61,6 +61,8 @@ struct FV_CORE_EXPORT Layer {
     /// Instead of a document: pixels pulled from a server (last, so
     /// aggregate initialisation of the fields above stays as it was).
     std::shared_ptr<const RemotePixels> remote;
+    /// How the pixels were read out, when a profile placed the layer.
+    std::optional<Readout> readout = std::nullopt;
 
     std::size_t width() const { return document ? document->width() : remote ? remote->width() : 0; }
     std::size_t height() const { return document ? document->height() : remote ? remote->height() : 0; }

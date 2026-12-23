@@ -50,6 +50,12 @@ struct FileMemory {
     /// Plugins' values (PluginMemory) by plugin id: {"file": {...},
     /// "entries": {"<entry key>": {...}}}, kept as they wrote them.
     std::map<std::string, QJsonObject> plugins;
+    /// The instrument profile chosen by hand for the file: its id, or ""
+    /// for none; unset: the best match (docs/DESIGN.md §3).
+    std::optional<std::string> profile;
+    /// The profile shows each output whole, spread apart, instead of
+    /// trimmed to its image area (View ▸ Profile ▸ Trim to Image Area).
+    bool untrimmed = false;
 };
 
 class FV_CORE_EXPORT ViewMemory {

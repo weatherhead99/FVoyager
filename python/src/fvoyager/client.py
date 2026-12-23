@@ -1319,6 +1319,9 @@ class Viewer:
                           "bottom-left", "bottom-right", "top-left" or
                           "top-right"
         corners           {layer name: corner} for some layers of a mosaic
+        use_profile       layers placed by an instrument profile take their
+                          readout corner and sizes from it (default True);
+                          False uses the settings above for them too
         enabled           show the regions (default True when setting)
 
         The overscans are whatever is left of each layer. Returns the

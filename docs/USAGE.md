@@ -59,6 +59,27 @@ fvoyager --list-plugins                        # which plugins load (and why not
   taps) are hidden with it. Levels are shared across
   layers unless *Auto levels per layer* is ticked. The status bar names the
   layer under the cursor. Ctrl+M again returns to single-HDU view.
+- **Instrument profiles:** a profile describes one instrument's files:
+  where each detector and output sits in the focal plane, so a mosaic is
+  placed and given focal-plane coordinates in mm. The one that best
+  matches the file's headers and name places its mosaic, and the status
+  bar names it ("placed by profile …"); if it does not fit the file, the
+  DETSEC or grid layout is used and the status bar says so. View ▸
+  Profile lists the profiles that match the open file and *Other
+  Profiles*, plus *Automatic* and *None*; a choice is remembered with the
+  file and lays the mosaic out again. A profile shows each output's
+  image area where it sits on the focal plane; untick View ▸ Profile ▸
+  *Trim to Image Area* to see the outputs whole, prescans and overscans
+  too, still turned as on the focal plane but spread apart so none
+  overlaps. Spread out, the mosaic is no longer to scale, so it has no mm
+  coordinates. The choice is remembered with the file. Profiles are TOML files: shipped
+  ones (DEIMOS DTU science CCDs, `deimos-dtu`) and your own in
+  `~/.local/share/FVoyager/FVoyager/profiles` on Linux (View ▸ Profile ▸
+  *Open Profile Folder*), plus folders in `$FV_PROFILE_PATH`. Yours
+  replace shipped ones with the same `id`, and are read again when you
+  save them, laying the shown mosaic out again. Profiles that could not
+  be read are listed under View ▸ Profile ▸ *Profile Problems*. See
+  `profiles/deimos-dtu.toml` and docs/DESIGN.md §3 for the format.
 - **Orientation:** right-click layers in the Layers panel (select several
   with Ctrl or Shift), or use View ▸ Orientation for a single image, to
   *Flip Horizontally*, *Flip Vertically* or *Rotate 90° Left/Right*. A layer
@@ -81,7 +102,8 @@ fvoyager --list-plugins                        # which plugins load (and why not
   reference point, e.g. "frame pixel (0, 0) is at (-61.4, 30.2) mm". A
   preview draws where each layer lands, with a dot on its first pixel,
   and updates as you type; Apply tries it on the image. From Python:
-  `set_world()` (below); instrument profiles come later.
+  `set_world()` (below). A mosaic placed by an instrument profile has
+  the profile's focal-plane map; one set by hand still wins over it.
 - **Keep View:** View ▸ Keep View (Ctrl+K) carries the window's settings
   along as you page HDUs, step mosaic layers or switch targets, for A/B
   comparisons, instead of showing each as you last left it. View ▸ *Keep
@@ -257,6 +279,14 @@ fvoyager --list-plugins                        # which plugins load (and why not
   the canvas, so a layer flipped or turned shows it moved (and choosing
   one there means the corner as shown).
   Whatever is left of each layer is the serial and parallel overscan.
+  Layers placed by an instrument profile take their corner, prescans and
+  image area from the profile instead (their corner can't be changed in
+  the table; binning still comes from the panel). An HDU shown on its own
+  gets its readout from the file's profile too. While every layer shown
+  takes its readout from a profile, the panel shows the profile's
+  prescans, image area and corner greyed out. Untick *Use the
+  instrument profile's readout* to set them by hand; the choice is
+  remembered with the file like the other settings.
   The *image area*, *serial prescan*, *serial overscan*, *parallel
   prescan* and *parallel overscan* join the region list like header
   sections (*Show Only*, *Trim Off*), with *DATASEC (CCD)* and *BIASSEC
