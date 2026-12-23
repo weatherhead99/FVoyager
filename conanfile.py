@@ -14,6 +14,7 @@ Windows (Visual Studio generator, multi-config):
 macOS (Apple silicon, Ninja; os.version is the deployment target):
 
     conan profile detect
+    conan export conan/recipes/mpdecimal --version 2.5.0    # see conan/recipes/README.md
     conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
         -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
     cmake --preset conan-release

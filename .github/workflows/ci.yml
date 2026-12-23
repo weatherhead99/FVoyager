@@ -143,12 +143,22 @@ jobs:
           pip install "conan>=2.0" ninja
           conan profile detect --force
 
+      # Restored and saved separately (not actions/cache), so the packages
+      # built so far are kept even when a later step, or Conan itself,
+      # fails: otherwise each failed run builds Qt again from source.
       - name: Restore Conan cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/../conan-home/p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}
-          restore-keys: conan-${{ runner.os }}-${{ runner.arch }}-
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'conan/recipes/**') }}-${{ github.run_id }}
+          restore-keys: |
+            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'conan/recipes/**') }}-
+            conan-${{ runner.os }}-${{ runner.arch }}-
+
+      # Our own copies of ConanCenter recipes whose sources moved
+      # (conan/recipes/README.md); in the cache, they are used instead.
+      - name: Export patched recipes
+        run: conan export conan/recipes/mpdecimal --version 2.5.0
 
       # As on Windows, the first run builds Qt (and the rest) from source.
       # The runner has Homebrew installed; conanfile.py keeps its prefixes out
@@ -157,6 +167,13 @@ jobs:
         run: |
           conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
             -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+
+      - name: Save Conan cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/../conan-home/p
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'conan/recipes/**') }}-${{ github.run_id }}
 
       - name: Configure
         run: cmake --preset conan-release
