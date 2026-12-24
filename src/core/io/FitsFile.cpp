@@ -126,6 +126,7 @@ struct FitsFile::Impl {
 
     ~Impl() {
         if (fptr) {
+            const detail::LibraryGuard guard;
             int status = 0;
             fits_close_file(fptr, &status);
         }
@@ -147,6 +148,7 @@ FitsFile& FitsFile::operator=(FitsFile&&) noexcept = default;
 FitsFile::~FitsFile() = default;
 
 FitsFile FitsFile::open(const std::string& path) {
+    const detail::LibraryGuard guard;
     auto impl = std::make_unique<Impl>();
     impl->path = path;
 
@@ -208,6 +210,7 @@ const std::string& FitsFile::path() const { return impl_->path; }
 const std::vector<FitsHduInfo>& FitsFile::hdus() const { return impl_->hdus; }
 
 Metadata FitsFile::readHeader(int hdu) {
+    const detail::LibraryGuard guard;
     impl_->moveTo(hdu);
 
     // Raw header cards. For tile-compressed images these are the binary-table
@@ -329,6 +332,7 @@ Metadata uncompressedImageHeader(const Metadata& table) {
 }
 
 std::shared_ptr<ImageDocument> FitsFile::readImage(int hdu) {
+    const detail::LibraryGuard guard;
     const FitsHduInfo info = impl_->hdus.at(static_cast<std::size_t>(hdu));
     if (!info.hasImageData())
         throw FitsError("HDU " + std::to_string(hdu) + " of " + impl_->path + " has no image data", NOT_IMAGE);

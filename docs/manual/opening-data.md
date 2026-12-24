@@ -27,6 +27,12 @@ fvoyager a.fits b.fits             # one target each, the last shown
 fvoyager --mosaic *.fits           # all of them as one mosaic
 ```
 
+Files are read in the background: the status bar says *Loading …* and
+the window stays usable meanwhile, also while switching HDUs or to the
+mosaic of a large or gzipped file. Pressing Ctrl+PgDn several times
+quickly goes straight to the last HDU asked for, and of several files
+dropped one after another to replace the one shown, the last one stays.
+
 Quote names with brackets, as the shell would otherwise read them as a
 pattern. A file whose name really ends in brackets still opens as itself.
 When a viewer is already running, the files open there (each as a new

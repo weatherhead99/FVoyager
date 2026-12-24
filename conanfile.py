@@ -62,6 +62,9 @@ class FVoyagerRecipe(ConanFile):
         "qt/*:with_sqlite3": False,
         # HDF5: C++ API is required.
         "hdf5/*:enable_cxx": True,
+        # cfitsio: thread-safe, as files are read on worker threads (with
+        # pthreads4w on Windows). Without it, reads take turns.
+        "cfitsio/*:threadsafe": True,
     }
 
     def set_version(self):

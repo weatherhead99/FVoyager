@@ -69,6 +69,7 @@ std::optional<std::string> readKey(fitsfile* fptr, const std::string& key, int& 
 class FitsTableReader final : public TableReader {
 public:
     FitsTableReader(const std::string& path, int hdu, const FitsHduInfo& info) : path_(path), hdu_(hdu) {
+        const detail::LibraryGuard guard;
         int status = 0;
         fits_open_file(&fptr_, path.c_str(), READONLY, &status);
         check(status, "opening " + path);
@@ -93,6 +94,7 @@ public:
 
     ~FitsTableReader() override {
         if (fptr_) {
+            const detail::LibraryGuard guard;
             int status = 0;
             fits_close_file(fptr_, &status);
         }
@@ -107,6 +109,7 @@ public:
     int firstRowNumber() const override { return 1; }
 
     ColumnBlock read(std::size_t column, std::uint64_t first, std::uint64_t count) override {
+        const detail::LibraryGuard guard;
         if (column >= columns_.size()) throw FitsError("no column " + std::to_string(column) + " in " + title_, BAD_COL_NUM);
         const TableColumn& col = columns_[column];
         const ColumnInfo& ci = info_[column];

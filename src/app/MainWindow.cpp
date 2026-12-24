@@ -1192,9 +1192,12 @@ void MainWindow::stepHdu(int step) {
         return;
     }
     if (const remote::Target* t = shownFileTarget()) {
-        if (!t->fileHdu) return;
-        const int hdu = hduList_->nextImageHdu(*t->fileHdu, step);
-        if (hdu >= 0 && hdu != *t->fileHdu) selectFileTargetHdu(hdu);
+        // From the entry still loading, if any (keys pressed quickly).
+        const auto pending = pendingEntry_.find(QString::fromStdString(t->name));
+        const std::optional<int> from = pending != pendingEntry_.end() ? pending->second : t->fileHdu;
+        if (!from) return;
+        const int hdu = hduList_->nextImageHdu(*from, step);
+        if (hdu >= 0 && hdu != *from) selectFileTargetHdu(hdu);
         return;
     }
     const Mirror* m = displayedMirror();
