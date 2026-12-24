@@ -32,6 +32,8 @@ struct TargetDisplay {
     std::string levelsRoi;                  ///< with autoLevels: from this ROI only (whole image if gone)
     std::optional<Stretch> stretch;
     std::string colormap;                   ///< ColorMap preset; empty = unset
+    std::optional<double> colorContrast;    ///< the colour map's contrast; unset: the viewer's own
+    std::optional<double> colorBias;
 };
 
 struct Target {

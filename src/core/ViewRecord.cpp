@@ -101,11 +101,13 @@ KeepResult keepView(const ViewRecord& next, const ViewRecord& window, const Keep
         if (window.perLayerLevels) r.perLayerLevels = window.perLayerLevels;
     }
 
-    if (keeps(parts, KeepPart::StretchColor) && (window.stretch || window.colorMap) &&
+    if (keeps(parts, KeepPart::StretchColor) && (window.stretch || window.colorMap || window.contrastBias) &&
         keep(KeepPart::StretchColor, true,
-             (next.stretch && next.stretch != window.stretch) || (next.colorMap && next.colorMap != window.colorMap))) {
+             (next.stretch && next.stretch != window.stretch) || (next.colorMap && next.colorMap != window.colorMap) ||
+                 (next.contrastBias && next.contrastBias != window.contrastBias))) {
         if (window.stretch) r.stretch = window.stretch;
         if (window.colorMap) r.colorMap = window.colorMap;
+        if (window.contrastBias) r.contrastBias = window.contrastBias;
     }
 
     const auto layers = matchLayers(windowFrame, nextFrame);

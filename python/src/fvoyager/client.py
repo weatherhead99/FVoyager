@@ -1972,6 +1972,8 @@ class Target:
         contrast: Optional[float] = None,
         sigma: Optional[float] = None,
         levels_roi: Optional[str] = None,
+        color_contrast: Optional[float] = None,
+        color_bias: Optional[float] = None,
     ) -> None:
         """levels=(low, high), or auto_levels: "percentile" (percent=(low,
         high), default (0.5, 99.5)), "minmax", "zscale" (as ds9; contrast,
@@ -1982,7 +1984,12 @@ class Target:
         stretch: linear, sqrt, log, asinh; colormap: a preset name (grey,
         viridis, inferno, magma, plasma, thermal, flame, bipolar) or one of
         your own (Viewer.colormaps() lists them), with "_r" to reverse it
-        ("grey_r": brighter values darker)."""
+        ("grey_r": brighter values darker).
+        color_contrast and color_bias: the colour map's contrast and bias,
+        applied after the stretch as in ds9 (a stretched value s in [0, 1]
+        gets the colour at (s - bias) * contrast + 0.5); contrast must be
+        above 0, and contrast 1 with bias 0.5 changes nothing. Unlike
+        `contrast` (ZScale's), they leave the levels alone. Unset: kept."""
         request = pb.Request()
         s = request.set_display
         s.target = self.name
@@ -1998,6 +2005,10 @@ class Target:
         if sigma is not None:
             s.sigma = float(sigma)
         s.levels_roi = levels_roi or ""
+        if color_contrast is not None:
+            s.color_contrast = float(color_contrast)
+        if color_bias is not None:
+            s.color_bias = float(color_bias)
         self.viewer._call(request)
 
     def view(self) -> View:
@@ -2041,6 +2052,11 @@ class Target:
 
     def set_colormap(self, colormap: str) -> None:
         self.set_display(colormap=colormap)
+
+    def set_contrast_bias(self, contrast: float = 1.0, bias: float = 0.5) -> None:
+        """The colour map's contrast and bias, as ds9's (see set_display);
+        no arguments resets them."""
+        self.set_display(color_contrast=contrast, color_bias=bias)
 
     # --- trims, turns and world settings ------------------------------------------
 

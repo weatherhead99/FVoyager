@@ -53,6 +53,14 @@ struct Levels {
 /// result that isn't finite.
 FV_CORE_EXPORT Levels contrastBiasLevels(Levels start, Stretch stretch, double contrast, double bias);
 
+/// A colour map's contrast and bias as one value (saved per file, carried
+/// by Keep View with the stretch and colour map).
+struct ContrastBias {
+    double contrast = kDefaultColorContrast;
+    double bias = kDefaultColorBias;
+    friend bool operator==(const ContrastBias&, const ContrastBias&) = default;
+};
+
 /// How auto levels are worked out from a plane's pixels.
 enum class AutoLevelMode {
     MinMax,       ///< the data range

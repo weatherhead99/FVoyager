@@ -26,7 +26,11 @@ class GradientEditor;
 /// auto-level controls underneath.
 ///
 /// Drag either edge of the band to move that level, or the inside to move
-/// both together. The "Log" button under the histogram switches both
+/// both together. Drag a dashed contrast/bias marker (or Shift-drag a band
+/// edge) to move where the colours reach that end of the map, and the
+/// shaded region between them (or Shift-drag inside the band) to slide
+/// the colours along, which sets the bias: these set the contrast and
+/// bias, never the levels. The "Log" button under the histogram switches both
 /// histograms between log (default) and linear counts. Right-click the value
 /// axis to switch its labels to compact scientific notation (1.25e4), which
 /// keeps the axis narrow for large or very precise values.
@@ -95,6 +99,9 @@ signals:
     void stretchChanged(fv::Stretch stretch);
     /// The contrast/bias reset button was pressed.
     void contrastBiasResetRequested();
+    /// A dashed marker (where the colours reach the map's ends) was dragged:
+    /// the contrast and bias that put the ends there.
+    void contrastBiasChanged(double contrast, double bias);
     void autoLevelsRequested(const fv::AutoLevels& method);
     /// The Box button was toggled: pick levels from a box dragged on the canvas.
     void boxLevelsRequested(bool on);
@@ -107,9 +114,15 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    enum class Drag { None, Low, High, Both, Zoom, Pan };
+    /// EndLow/EndHigh: a dashed contrast/bias marker (or a level edge with
+    /// Shift); EndBoth: the contrast/bias region (or the band with Shift),
+    /// which moves the bias.
+    enum class Drag { None, Low, High, Both, EndLow, EndHigh, EndBoth, Zoom, Pan };
 
-    Drag hitTest(double canvasY) const;
+    Drag hitTest(double canvasY, bool shift = false) const;
+    void dragColorEnd(double value);
+    /// The stretched value s in [0, 1] of a data value, clipped to the levels.
+    double stretchedAt(double value) const;
     void updateLevelItems();
     fv::Stretch currentStretch() const;
     void updateValueAxis();
@@ -130,6 +143,9 @@ private:
     // Contrast/bias: the data values where the colours reach the map's ends.
     QwtPlotMarker* effectiveLowLine_ = nullptr;
     QwtPlotMarker* effectiveHighLine_ = nullptr;
+    QwtPlotZoneItem* effectiveZone_ = nullptr;   // between them: drag for bias
+    double pressStretched_ = 0.0;                // a bias drag's press, as s
+    double pressBias_ = 0.0;
     double contrast_ = fv::kDefaultColorContrast;
     double bias_ = fv::kDefaultColorBias;
     GradientEditor* gradient_ = nullptr;

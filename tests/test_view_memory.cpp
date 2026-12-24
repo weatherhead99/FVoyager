@@ -38,6 +38,7 @@ ViewRecord fullRecord() {
     r.perLayerLevels = false;
     r.stretch = Stretch::Asinh;
     r.colorMap = ColorMap::preset("viridis");
+    r.contrastBias = ContrastBias{1.75, 0.375};
     r.visible = std::map<std::string, bool>{{"amp0", true}, {"amp1", false}};
     r.settings.trims = std::vector<Trim>{{TrimMode::ShowOnly, "DATASEC"}, {TrimMode::Remove, "BIASSEC"}};
     r.settings.turns = std::map<std::string, Affine2D>{{"amp0", Affine2D{-1, 0, 0, 1, 0, 0}},
@@ -125,6 +126,7 @@ int main() {
             "perLayerLevels": "yes",
             "stretch": "wobbly",
             "colorMap": "no-such-map",
+            "contrastBias": [0, 0.5],
             "visible": {"amp0": true, "amp1": 3},
             "settings": {
                 "trims": [{"mode": "only", "region": "DATASEC"}, {"mode": "sideways", "region": "X"},
@@ -136,6 +138,8 @@ int main() {
         })").object();
         const ViewRecord r = viewRecordFromJson(o);
         FV_CHECK(!r.view && !r.plane && !r.levels && !r.perLayerLevels && !r.stretch && !r.colorMap);
+        FV_CHECK(!r.contrastBias);   // contrast must be above 0
+        FV_CHECK(!viewRecordFromJson(QJsonObject{{QStringLiteral("contrastBias"), QJsonArray{2.0}}}).contrastBias);
         FV_CHECK(r.visible && r.visible->size() == 1 && r.visible->at("amp0"));
         FV_CHECK(r.settings.trims && r.settings.trims->size() == 1 && r.settings.trims->front().region == "DATASEC");
         FV_CHECK(r.settings.turns && r.settings.turns->size() == 1 && r.settings.turns->count("amp0"));
@@ -205,6 +209,7 @@ int main() {
         const ViewRecord& r = loaded->memory.entries.at("hdu:0");
         FV_CHECK(!r.view && !r.plane && !r.levels && !r.perLayerLevels);
         FV_CHECK(r.stretch == fullRecord().stretch && r.colorMap == fullRecord().colorMap);
+        FV_CHECK(r.contrastBias == fullRecord().contrastBias);
         FV_CHECK(r.visible == fullRecord().visible && r.settings == fullRecord().settings);
         FV_CHECK(loaded->memory.plugins.count("ccdregions") == 1);
 

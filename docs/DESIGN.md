@@ -1275,7 +1275,7 @@ As written (step 4):
 - Python: `Viewer.colormaps(own=False)` (presets, then one's own; `own=True`:
   only one's own); `set_display`'s docstring names them.
 
-### Right-drag contrast/bias and window/level (planned; steps 1–2 written)
+### Right-drag contrast/bias and window/level (steps 1–3 written)
 Asked for on 2026-12-24: ds9's "right-drag to change the colours" gesture.
 It comes as two more right-button navigation modes, beside *Right-drag
 zoom*. Both use the same gesture: horizontal moves the colours along the
@@ -1458,17 +1458,42 @@ As written (step 2, 2026-12-24):
   combo box (*Nothing*, *Zoom*, *Contrast/bias*, *Window/level*), saved
   as `canvas/rightDrag` (`none`, `zoom`, `contrast`, `levels`). The FFT
   panel's views follow it as before.
-- Contrast/bias isn't yet saved per file, carried by Keep View or
-  reachable from Python (step 3): it stays as set while files change.
 - Shown in the histogram panel (2026-12-24, asked for after step 2): the
   stretched histogram draws dashed lines at `s₀`/`s₁` and hatches beyond
   them, and its ▲/▼ count the bins whose colour index is clipped to an
   end as well as the samples beyond the levels; the data histogram has
   dashed markers at `contrastBiasLevels(levels, stretch, contrast,
   bias)` where those fall inside the levels; the reset button sits
-  beside the stretch selector and reads `C 1.80  B 0.42`. Next:
-  dragging those dashed markers to set contrast and bias, the way the
-  level markers set the levels.
+  beside the stretch selector and reads `C 1.80  B 0.42`.
+- Step 3 as written: `fv::ContrastBias {contrast, bias}` in `Display.h`;
+  `ViewRecord::contrastBias` (optional), saved as `"contrastBias": [c, b]`
+  (refused unless `c > 0`), kept when the file changed like the colour
+  map, and part of Keep View's *Stretch and Colour Map*. MainWindow
+  captures it from `DisplaySettings` and applies it with
+  `ImageView::setContrastBias`. `SetDisplayRequest` fields 12/13
+  (`color_contrast`, `color_bias`), `DisplayCommand`/`TargetDisplay`
+  `colorContrast`/`colorBias`; the store refuses contrast ≤ 0 or
+  non-finite values, and either one alone keeps the other. Python:
+  `set_display(color_contrast=…, color_bias=…)` and
+  `set_contrast_bias(contrast=1, bias=0.5)`. There is no display
+  read-back in the API yet, for these or the other display settings.
+- Dragging the dashed markers (asked for with the panel display):
+  `HistogramLUTWidget` drag states `EndLow`/`EndHigh`, grabbed on a
+  visible marker or with Shift on a level edge (level edges win
+  otherwise, so a marker next to an edge needs Shift). The dragged end
+  is `s = applyStretch(stretch, clamp((v − low)/span, 0, 1))`, the other
+  stays; contrast = 1/(s₁ − s₀), bias = (s₀ + s₁)/2, with s₁ − s₀ ≥ 1/50
+  (the view's highest contrast). `contrastBiasChanged(c, b)` goes to
+  `ImageView::setContrastBias`. Ends inside the levels only, so this
+  never lowers contrast below 1.
+- Bias from the panel (asked for after the marker drag): a shaded
+  `QwtPlotZoneItem` between the dashed markers, shown while at least one
+  end is inside the levels (when both are outside it would cover the
+  band and take its levels drag). Dragging inside it (`EndBoth`, or
+  Shift inside the band) sets bias = bias at press + s(cursor) − s(press),
+  contrast unchanged. Contrast/bias has its own colour, cyan
+  `(0, 190, 230)`, for the markers, the region and the stretched
+  histogram's lines and hatching, apart from the levels' orange.
 - Manual: canvas.md (the Right drag choice) and levels.md ("Window/level
   drag", "Contrast and bias").
 
@@ -3072,7 +3097,9 @@ layout descriptions and instrument plugins (milestone 6).
 
 - **Right-drag contrast/bias and window/level** (asked for 2026-12-24):
   designed (§5, "Right-drag contrast/bias and window/level"); steps 1
-  (the core maths and rendering) and 2 (the canvas modes) written.
+  (the core maths and rendering), 2 (the canvas modes) and 3 (saved per
+  file, Keep View, Python) written, with the histogram panel's markers
+  shown and draggable. Left: a display read-back in the remote API.
 - Nice to have (asked for 2026-12-23, not designed yet):
   - **Start with the panels out of the way:** done. Settings ▸ *Start
     with the panels folded* (on by default, `window/foldPanels`):

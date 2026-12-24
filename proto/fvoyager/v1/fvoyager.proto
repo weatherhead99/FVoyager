@@ -155,6 +155,11 @@ message SetDisplayRequest {
   optional double contrast = 9;       // "zscale", > 0
   optional double sigma = 10;         // "sigma": levels at median ± sigma·σ, > 0
   string levels_roi = 11;             // with auto_levels: from this ROI's pixels only
+  // The colour map's contrast and bias, applied after the stretch as in ds9:
+  // a stretched value s gets the colour at (s - bias) * contrast + 0.5.
+  // Unset: keep. Contrast 1 and bias 0.5 change nothing.
+  optional double color_contrast = 12;  // > 0
+  optional double color_bias = 13;
 }
 
 message AddRegionsRequest {

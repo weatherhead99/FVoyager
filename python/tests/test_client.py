@@ -166,6 +166,23 @@ def test_display_errors(viewer):
         assert err.value.code == "bad_request"
 
 
+def test_contrast_bias(viewer):
+    t = viewer.show(np.zeros((5, 5)), "cb")
+    t.set_display(color_contrast=2.5, color_bias=0.3)
+    t.set_display(color_bias=0.7)  # contrast alone stays
+    t.set_contrast_bias(1.8, 0.4)
+    t.set_contrast_bias()  # reset
+    for kwargs in (
+        {"color_contrast": 0},
+        {"color_contrast": -1},
+        {"color_contrast": float("inf")},
+        {"color_bias": float("nan")},
+    ):
+        with pytest.raises(fv.FVoyagerError) as err:
+            t.set_display(**kwargs)
+        assert err.value.code == "bad_request"
+
+
 def test_regions(viewer):
     t = viewer.show(np.zeros((20, 20)), "r")
     t.add_regions(fv.Region.from_pixels("star", 3, 5, 7, 9, color=(255, 0, 0, 255)))

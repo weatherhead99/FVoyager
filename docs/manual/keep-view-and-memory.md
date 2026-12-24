@@ -10,7 +10,7 @@ along as you page HDUs, step mosaic layers or switch targets, for A/B
 comparisons, instead of showing each as you last left it. View ▸ *Keep
 View Parts* picks what is carried: *View (Centre and Zoom)* (only
 between images of the same size), *Plane*, *Levels*, *Stretch and
-Colour Map*, *Layers Shown*, *Trims*, *Orientation* and *World
+Colour Map* (with its contrast and bias), *Layers Shown*, *Trims*, *Orientation* and *World
 Coordinates*, or *All* / *None*. Trims, layers and flips go by region and layer name; a part
 that does not fit the next image is left out, and the status bar says
 what was kept. View ▸ Swap with Previous (Ctrl+B) jumps back to the
@@ -21,7 +21,7 @@ Keep View and its parts are saved between runs.
 
 A file opened again comes back as you left it: each HDU and
 its mosaic with their zoom and pan, plane, levels, stretch and colour
-map, layers shown, trims, flips and world coordinates. If the file has
+map (with its contrast and bias), layers shown, trims, flips and world coordinates. If the file has
 changed since (another size or modification time), its trims, flips and
 world coordinates still apply but the view and levels start afresh, and
 the status bar says so. Files are recognised by their path, so a copy or

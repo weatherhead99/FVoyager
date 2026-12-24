@@ -39,6 +39,7 @@ constexpr int kGrabPixels = 5;
 constexpr int kClickSlopPixels = 3;      // right-press moves less than this → context menu
 constexpr double kZoomPerPixel = 0.01;   // exp(pixels × this) = zoom factor
 const QColor kLevelColour(255, 200, 0);
+const QColor kContrastBiasColour(0, 190, 230);   // as in GradientEditor
 
 /// `value` with `digits` significant digits as short as possible:
 /// 12500 → "1.25e4", 0.00031 → "3.1e-4", 2 → "2", 0 → "0".
@@ -139,10 +140,18 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
         (*line)->setLinePen(kLevelColour, 2.0);
         (*line)->attach(plot_);
     }
+    effectiveZone_ = new QwtPlotZoneItem;
+    effectiveZone_->setOrientation(Qt::Horizontal);
+    effectiveZone_->setBrush(QColor(kContrastBiasColour.red(), kContrastBiasColour.green(),
+                                    kContrastBiasColour.blue(), 70));
+    effectiveZone_->setPen(QPen(Qt::NoPen));
+    effectiveZone_->setZ(zone_->z() + 1);
+    effectiveZone_->setVisible(false);
+    effectiveZone_->attach(plot_);
     for (QwtPlotMarker** line : {&effectiveLowLine_, &effectiveHighLine_}) {
         *line = new QwtPlotMarker;
         (*line)->setLineStyle(QwtPlotMarker::HLine);
-        (*line)->setLinePen(kLevelColour, 1.0, Qt::DashLine);
+        (*line)->setLinePen(kContrastBiasColour, 2.0, Qt::DashLine);
         (*line)->setVisible(false);
         (*line)->attach(plot_);
     }
@@ -427,6 +436,11 @@ void HistogramLUTWidget::updateLevelItems() {
     effectiveHighLine_->setVisible(showHigh);
     if (showLow) effectiveLowLine_->setYValue(ends.low);
     if (showHigh) effectiveHighLine_->setYValue(ends.high);
+    // Shaded between the ends while at least one is inside the levels
+    // (otherwise it would cover the whole band and hide the levels drag).
+    effectiveZone_->setVisible(showLow || showHigh);
+    if (showLow || showHigh)
+        effectiveZone_->setInterval(std::max(ends.low, levels_.low), std::min(ends.high, levels_.high));
     plot_->replot();
 }
 
@@ -444,13 +458,53 @@ void HistogramLUTWidget::updateValueAxis() {
     plot_->replot();
 }
 
-HistogramLUTWidget::Drag HistogramLUTWidget::hitTest(double canvasY) const {
+HistogramLUTWidget::Drag HistogramLUTWidget::hitTest(double canvasY, bool shift) const {
     const double yLow = plot_->transform(QwtAxis::YLeft, levels_.low);
     const double yHigh = plot_->transform(QwtAxis::YLeft, levels_.high);
-    if (std::abs(canvasY - yHigh) <= kGrabPixels) return Drag::High;
-    if (std::abs(canvasY - yLow) <= kGrabPixels) return Drag::Low;
-    if (canvasY > std::min(yLow, yHigh) && canvasY < std::max(yLow, yHigh)) return Drag::Both;
+    auto near = [&](const QwtPlotMarker* m) {
+        return m->isVisible() && std::abs(canvasY - plot_->transform(QwtAxis::YLeft, m->yValue())) <= kGrabPixels;
+    };
+    // Shift on a level edge grabs that end of the colours instead: the way
+    // to start contrast/bias from the panel when the markers are hidden.
+    if (std::abs(canvasY - yHigh) <= kGrabPixels) return shift ? Drag::EndHigh : Drag::High;
+    if (std::abs(canvasY - yLow) <= kGrabPixels) return shift ? Drag::EndLow : Drag::Low;
+    if (near(effectiveHighLine_)) return Drag::EndHigh;
+    if (near(effectiveLowLine_)) return Drag::EndLow;
+    if (effectiveZone_->isVisible()) {
+        const QwtInterval z = effectiveZone_->interval();
+        const double y0 = plot_->transform(QwtAxis::YLeft, z.minValue());
+        const double y1 = plot_->transform(QwtAxis::YLeft, z.maxValue());
+        if (canvasY > std::min(y0, y1) && canvasY < std::max(y0, y1)) return Drag::EndBoth;
+    }
+    if (canvasY > std::min(yLow, yHigh) && canvasY < std::max(yLow, yHigh))
+        return shift ? Drag::EndBoth : Drag::Both;
     return Drag::None;
+}
+
+double HistogramLUTWidget::stretchedAt(double value) const {
+    const double span = levels_.high - levels_.low;
+    if (!(span > 0.0)) return 0.0;
+    return fv::applyStretch(currentStretch(), std::clamp((value - levels_.low) / span, 0.0, 1.0));
+}
+
+void HistogramLUTWidget::dragColorEnd(double value) {
+    // In stretched units s the colours run from s0 = bias - 0.5/contrast to
+    // s1 = bias + 0.5/contrast. The dragged end follows the cursor, kept
+    // inside the levels; the other stays where it is.
+    if (!(levels_.high > levels_.low)) return;
+    if (drag_ == Drag::EndBoth) {   // slide both ends: the bias, by the move in s
+        setContrastBias(contrast_, pressBias_ + stretchedAt(value) - pressStretched_);
+        emit contrastBiasChanged(contrast_, bias_);
+        return;
+    }
+    const double s = stretchedAt(value);
+    double s0 = bias_ - 0.5 / contrast_;
+    double s1 = bias_ + 0.5 / contrast_;
+    constexpr double kMinWidth = 1.0 / 50.0;   // the view's highest contrast
+    if (drag_ == Drag::EndLow) s0 = std::min(s, s1 - kMinWidth);
+    else s1 = std::max(s, s0 + kMinWidth);
+    setContrastBias(1.0 / (s1 - s0), 0.5 * (s0 + s1));
+    emit contrastBiasChanged(contrast_, bias_);
 }
 
 namespace {
@@ -620,7 +674,12 @@ bool HistogramLUTWidget::eventFilter(QObject* watched, QEvent* event) {
             return true;
         }
         if (mouse->button() != Qt::LeftButton) break;
-        drag_ = hitTest(y);
+        drag_ = hitTest(y, mouse->modifiers().testFlag(Qt::ShiftModifier));
+        if (drag_ == Drag::EndBoth) {
+            pressStretched_ = stretchedAt(plot_->invTransform(QwtAxis::YLeft, y));
+            pressBias_ = bias_;
+            plot_->canvas()->setCursor(Qt::ClosedHandCursor);
+        }
         dragOffset_ = plot_->invTransform(QwtAxis::YLeft, y) - levels_.low;
         if (drag_ == Drag::None && zoomed_) {
             startViewDrag(Drag::Pan);
@@ -648,10 +707,16 @@ bool HistogramLUTWidget::eventFilter(QObject* watched, QEvent* event) {
         const double value = plot_->invTransform(QwtAxis::YLeft, y);
         if (drag_ == Drag::None) {
             const Drag hover = hitTest(mouse->position().y());
-            plot_->canvas()->setCursor(hover == Drag::Low || hover == Drag::High ? Qt::SizeVerCursor
-                                       : hover == Drag::Both                    ? Qt::OpenHandCursor
+            plot_->canvas()->setCursor(hover == Drag::Low || hover == Drag::High || hover == Drag::EndLow ||
+                                               hover == Drag::EndHigh
+                                           ? Qt::SizeVerCursor
+                                       : hover == Drag::Both || hover == Drag::EndBoth ? Qt::OpenHandCursor
                                                                                 : Qt::ArrowCursor);
             break;
+        }
+        if (drag_ == Drag::EndLow || drag_ == Drag::EndHigh || drag_ == Drag::EndBoth) {
+            dragColorEnd(value);
+            return true;
         }
         const double minGap = std::max(1e-12, (dataHigh_ - dataLow_) * 1e-6);
         switch (drag_) {
@@ -664,6 +729,9 @@ bool HistogramLUTWidget::eventFilter(QObject* watched, QEvent* event) {
             break;
         }
         case Drag::None:
+        case Drag::EndLow:
+        case Drag::EndHigh:
+        case Drag::EndBoth:
         case Drag::Zoom:
         case Drag::Pan: break;
         }
@@ -680,6 +748,11 @@ bool HistogramLUTWidget::eventFilter(QObject* watched, QEvent* event) {
             plot_->canvas()->setCursor(Qt::ArrowCursor);
             if (zoomMoved_) emit viewRangeChanged();
             else if (zoomDrag) showMenu(mouse->globalPosition().toPoint());
+            return true;
+        }
+        if (drag_ == Drag::EndLow || drag_ == Drag::EndHigh || drag_ == Drag::EndBoth) {
+            drag_ = Drag::None;
+            plot_->canvas()->setCursor(Qt::ArrowCursor);
             return true;
         }
         if (drag_ != Drag::None) {

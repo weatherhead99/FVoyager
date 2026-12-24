@@ -90,6 +90,9 @@ struct DisplayCommand {
     std::optional<double> contrast = std::nullopt;
     std::optional<double> sigma = std::nullopt;
     std::string levelsRoi = {};   ///< with autoLevels: the name of an ROI of the target to take them from
+    /// The colour map's contrast (> 0) and bias (docs/DESIGN.md §5); unset: keep.
+    std::optional<double> colorContrast = std::nullopt;
+    std::optional<double> colorBias = std::nullopt;
 };
 
 struct RegionsCommand {

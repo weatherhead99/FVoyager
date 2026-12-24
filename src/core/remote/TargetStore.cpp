@@ -639,6 +639,15 @@ void TargetStore::setDisplay(const DisplayCommand& command) {
                              "' (a preset or a map in the colour map folder; + \"_r\" reversed)");
         d.colormap = command.colormap;
     }
+    if (command.colorContrast) {
+        if (!(*command.colorContrast > 0.0) || !std::isfinite(*command.colorContrast))
+            throw badRequest("color_contrast must be above 0");
+        d.colorContrast = command.colorContrast;
+    }
+    if (command.colorBias) {
+        if (!std::isfinite(*command.colorBias)) throw badRequest("color_bias must be a finite number");
+        d.colorBias = command.colorBias;
+    }
     t.display = std::move(d);
     notifyEvent(t.name, TargetEvent::Updated);
 }

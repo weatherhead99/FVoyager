@@ -275,11 +275,11 @@ void GradientEditor::paintStretchedHistogram(QPainter& painter) {
         const double s0 = bias_ - half;
         const double s1 = bias_ + half;
         const auto yAt = [&area](double s) { return area.bottom() + 1 - area.height() * s; };
-        QColor ink = palette().color(QPalette::WindowText);
+        const QColor ink(0, 190, 230);   // contrast/bias's colour, as in HistogramLUTWidget
         QColor hatch = ink;
-        hatch.setAlpha(90);
+        hatch.setAlpha(110);
         painter.setRenderHint(QPainter::Antialiasing, false);
-        QPen dashed(ink, 1.0, Qt::DashLine);
+        QPen dashed(ink, 2.0, Qt::DashLine);
         if (s0 > 0.0) {
             const double y = yAt(std::min(s0, 1.0));
             painter.fillRect(QRectF(QPointF(area.left(), y), QPointF(area.right() + 1, area.bottom() + 1)),

@@ -38,6 +38,7 @@ ViewRecord windowRecord() {
     w.perLayerLevels = false;
     w.stretch = Stretch::Asinh;
     w.colorMap = ColorMap::preset("viridis");
+    w.contrastBias = ContrastBias{2.0, 0.4};
     w.visible = std::map<std::string, bool>{{"A", true}, {"B", false}};
     w.settings.trims = std::vector<Trim>{{TrimMode::ShowOnly, "DATASEC"}};
     w.settings.turns = std::map<std::string, Affine2D>{{"A", orientationStep(Orientation::FlipHorizontal)}};
@@ -63,6 +64,7 @@ void testEverythingApplies() {
     FV_CHECK(r.record.view == (ViewRect{10, 20, 30, 40}) && r.record.plane == 2u);
     FV_CHECK(r.record.levels == (Levels{100, 200}) && r.record.perLayerLevels == false);
     FV_CHECK(r.record.stretch == Stretch::Asinh && r.record.colorMap == ColorMap::preset("viridis"));
+    FV_CHECK(r.record.contrastBias == (ContrastBias{2.0, 0.4}));
     FV_CHECK(r.record.visible && r.record.visible->at("B") == false);
     FV_CHECK(r.record.settings.trims && r.record.settings.trims->front().region == "DATASEC");
     FV_CHECK(r.record.settings.turns && r.record.settings.turns->count("A") == 1);

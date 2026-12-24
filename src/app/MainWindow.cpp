@@ -256,6 +256,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         it->second.perLayerLevels.reset();
         it->second.stretch.reset();
         it->second.colorMap.reset();
+        it->second.contrastBias.reset();
     });
     connect(targetList_, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
         if (item->data(kIsFileRole).toBool()) showFile();
@@ -1627,6 +1628,7 @@ fv::ViewRecord MainWindow::captureRecord() const {
     r.perLayerLevels = imageView_->perLayerLevels();
     r.stretch = d.stretch;
     r.colorMap = d.colorMap;
+    r.contrastBias = fv::ContrastBias{d.colorContrast, d.colorBias};
     std::map<std::string, bool> visible;
     for (std::size_t i = 0; i < frame.layers().size(); ++i)
         visible[fv::turnKey(frame.layers()[i], i)] = frame.layers()[i].visible;
@@ -1747,6 +1749,7 @@ void MainWindow::applyRecord(const fv::ViewRecord& record) {
     refreshRegions();   // regions follow the turns; trims are applied again
     if (record.stretch) imageView_->setStretch(*record.stretch);
     if (record.colorMap) imageView_->setColorMap(*record.colorMap);
+    if (record.contrastBias) imageView_->setContrastBias(record.contrastBias->contrast, record.contrastBias->bias);
     if (record.plane) {
         const std::size_t planes = std::max<std::size_t>(imageView_->frame().planeCount(), 1);
         imageView_->setPlane(std::min(*record.plane, planes - 1));
@@ -2052,6 +2055,11 @@ void MainWindow::applyRemoteDisplay(const remote::TargetDisplay& display) {
     if (display.stretch) imageView_->setStretch(*display.stretch);
     if (!display.colormap.empty())
         if (const auto map = fv::namedColorMap(display.colormap)) imageView_->setColorMap(*map);
+    if (display.colorContrast || display.colorBias) {
+        const fv::DisplaySettings& d = imageView_->displaySettings();
+        imageView_->setContrastBias(display.colorContrast.value_or(d.colorContrast),
+                                    display.colorBias.value_or(d.colorBias));
+    }
     if (display.levels) imageView_->setLevels(*display.levels);
     else if (display.autoLevels) {
         if (display.levelsRoi.empty() ||

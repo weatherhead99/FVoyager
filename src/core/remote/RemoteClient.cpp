@@ -183,6 +183,8 @@ void RemoteClient::setDisplay(const DisplayCommand& c) {
     if (c.contrast) s->set_contrast(*c.contrast);
     if (c.sigma) s->set_sigma(*c.sigma);
     s->set_levels_roi(c.levelsRoi);
+    if (c.colorContrast) s->set_color_contrast(*c.colorContrast);
+    if (c.colorBias) s->set_color_bias(*c.colorBias);
     impl_->call(req);
 }
 

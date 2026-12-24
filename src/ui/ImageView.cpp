@@ -188,6 +188,7 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
     connect(planeSlider_, &QSlider::valueChanged, this,
             [this](int value) { setPlane(static_cast<std::size_t>(value)); });
     connect(lut_, &HistogramLUTWidget::contrastBiasResetRequested, this, &ImageView::resetContrastBias);
+    connect(lut_, &HistogramLUTWidget::contrastBiasChanged, this, &ImageView::setContrastBias);
     connect(canvas_, &CanvasView::colorDragStarted, this, &ImageView::startColorDrag);
     connect(canvas_, &CanvasView::colorDragged, this, &ImageView::moveColorDrag);
     connect(canvas_, &CanvasView::colorDragFinished, this, [this] { endColorDrag(false); });

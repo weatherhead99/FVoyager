@@ -54,15 +54,33 @@ and the coloured stretched histogram show it; the gradient bar keeps
 showing the colour map itself, for editing. While contrast and bias
 aren't 1 and 0.5, the histogram panel also shows:
 
-- dashed lines on the data histogram, inside the levels, at the values
-  where the colours reach the colour map's ends: between them is where
-  the colours actually change;
-- on the stretched histogram, dashed lines at the same places and
-  hatching beyond them, where every pixel gets an end colour; its ▲/▼
+- blue dashed lines on the data histogram, inside the levels, at the
+  values where the colours reach the colour map's ends, with the region
+  between them shaded blue: that is where the colours actually change;
+- on the stretched histogram, blue dashed lines at the same places and
+  blue hatching beyond them, where every pixel gets an end colour; its ▲/▼
   percentages count those pixels too;
 - a button beside the stretch selector with the values, e.g.
   `C 1.80  B 0.42`, which resets them to 1 and 0.5 when clicked (a
   right double-click on the image does the same).
+
+Drag a blue dashed line on the data histogram to move where the
+colours reach that end of the map (the contrast); the other end stays
+put, and the levels don't change. Drag inside the blue region to slide
+the colours along the values without changing their spread (the
+bias), as dragging inside the orange band moves the levels. While
+contrast and bias are 1 and 0.5 the lines sit on the level edges and
+are hidden: Shift-drag a level edge to pull that end of the colours
+inwards, or Shift-drag inside the band to move the bias. Shift also
+grabs a blue line lying right next to a level edge, which the edge
+would otherwise take. Dragging the lines keeps both ends inside the
+levels, so it only raises the contrast; use the right-drag for
+contrast below 1.
+
+Contrast and bias are part of *Stretch and Colour Map*: a file opened
+again comes back with them, and [Keep View](keep-view-and-memory.md)
+carries them. From Python, `set_display(color_contrast=…,
+color_bias=…)` sets them.
 
 Contrast and bias work on the colour table, so a high contrast uses
 only part of it: at contrast 10, about 400 steps span the screen, and

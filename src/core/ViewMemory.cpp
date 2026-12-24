@@ -243,6 +243,7 @@ QJsonObject toJson(const ViewRecord& r) {
     if (r.perLayerLevels) o[QStringLiteral("perLayerLevels")] = *r.perLayerLevels;
     if (r.stretch) o[QStringLiteral("stretch")] = q(std::string(stretchName(*r.stretch)));
     if (r.colorMap) o[QStringLiteral("colorMap")] = toJson(*r.colorMap);
+    if (r.contrastBias) o[QStringLiteral("contrastBias")] = array({r.contrastBias->contrast, r.contrastBias->bias});
     if (r.visible) {
         QJsonObject visible;
         for (const auto& [layer, shown] : *r.visible) visible[q(layer)] = shown;
@@ -263,6 +264,8 @@ ViewRecord viewRecordFromJson(const QJsonObject& o) {
     if (o[QStringLiteral("stretch")].isString())
         r.stretch = stretchFromName(o[QStringLiteral("stretch")].toString().toStdString());
     r.colorMap = colorMapFromJson(o[QStringLiteral("colorMap")]);
+    if (const auto cb = numbers(o[QStringLiteral("contrastBias")], 2); cb && (*cb)[0] > 0.0)
+        r.contrastBias = ContrastBias{(*cb)[0], (*cb)[1]};
     if (o[QStringLiteral("visible")].isObject()) {
         std::map<std::string, bool> visible;
         const QJsonObject v = o[QStringLiteral("visible")].toObject();

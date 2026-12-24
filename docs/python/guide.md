@@ -17,6 +17,8 @@ dark.set_display(stretch="asinh", colormap="viridis")  # "grey_r": reversed grey
 dark.set_display(auto_levels="zscale")       # or "sigma" (sigma=3), "minmax",
 dark.set_display(auto_levels="percentile", percent=(1, 99))   # contrast= for zscale
 dark.set_display(auto_levels="zscale", levels_roi="roi1")      # from that ROI's pixels
+dark.set_display(color_contrast=2, color_bias=0.4)   # ds9's contrast/bias on the colour map
+dark.set_contrast_bias()                   # back to 1 and 0.5
 v.colormaps()                              # the names colormap= takes: presets, then your own
 v.show({"amp0": a0, "amp1": a1}, "ccd")    # several arrays: a mosaic (grid, or
                                            # DETSEC from metadata=...)

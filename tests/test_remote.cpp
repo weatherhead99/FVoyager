@@ -378,6 +378,27 @@ void testTargetStore() {
     FV_CHECK(t && t->display.levels && t->display.levels->high == 10.0);
     FV_CHECK(t && t->display.stretch == Stretch::Asinh && t->display.colormap == "viridis");
     FV_CHECK(store.find("dark") && !TargetDisplay{}.stretch && TargetDisplay{}.colormap.empty());
+    {   // the colour map's contrast and bias: each alone keeps the other
+        DisplayCommand cb;
+        cb.colorContrast = 2.5;
+        cb.colorBias = 0.3;
+        store.setDisplay(cb);
+        DisplayCommand b;
+        b.colorBias = 0.7;
+        store.setDisplay(b);
+        const TargetDisplay& d = store.find("dark")->display;
+        FV_CHECK(d.colorContrast == 2.5 && d.colorBias == 0.7 && d.stretch == Stretch::Asinh);
+        for (double bad : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                           std::numeric_limits<double>::quiet_NaN()}) {
+            DisplayCommand c;
+            c.colorContrast = bad;
+            FV_CHECK_THROWS(store.setDisplay(c), RemoteError);
+        }
+        DisplayCommand nanBias;
+        nanBias.colorBias = std::numeric_limits<double>::quiet_NaN();
+        FV_CHECK_THROWS(store.setDisplay(nanBias), RemoteError);
+        FV_CHECK(store.find("dark")->display.colorContrast == 2.5);   // refused: unchanged
+    }
     store.setDisplay({"", std::nullopt, std::nullopt, "", "", "grey_r"});   // reversed preset
     FV_CHECK(store.find("dark")->display.colormap == "grey_r");
     FV_CHECK_THROWS(store.setDisplay({"", std::nullopt, std::nullopt, "", "", "grey_x"}), RemoteError);

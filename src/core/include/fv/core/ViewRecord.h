@@ -32,6 +32,7 @@ struct ViewRecord {
     std::optional<bool> perLayerLevels;
     std::optional<Stretch> stretch;
     std::optional<ColorMap> colorMap;
+    std::optional<ContrastBias> contrastBias;   ///< the colour map's contrast and bias
     std::optional<std::map<std::string, bool>> visible;   ///< by layer name
     remote::FrameSettings settings;           ///< trims, turns, world settings
     friend bool operator==(const ViewRecord&, const ViewRecord&) = default;
@@ -42,7 +43,7 @@ enum class KeepPart : unsigned {
     View = 1u << 0,
     Plane = 1u << 1,
     Levels = 1u << 2,         ///< levels and per-layer levels
-    StretchColor = 1u << 3,   ///< stretch and colour map
+    StretchColor = 1u << 3,   ///< stretch, colour map and its contrast/bias
     Layers = 1u << 4,         ///< which layers are shown
     Trims = 1u << 5,
     Orientation = 1u << 6,
