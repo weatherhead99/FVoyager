@@ -91,7 +91,9 @@ fs::path writePlainFile(bool deflate) {
     const fs::path path = tempDir() / "plain.h5";
     const hid_t f = H5Fcreate(path.string().c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
 
+    stringAttribute(f, "instrument", "DEIMOS", true);   // the file's own attribute
     const hid_t entry = H5Gcreate2(f, "entry", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    stringAttribute(entry, "exposure", "b0124", true);   // a group's
     const hid_t image = dataset(entry, "image", H5T_STD_U16LE, {2, 3});   // a[r, c] = 3 r + c
     const std::vector<std::uint16_t> pixels = {0, 1, 2, 3, 4, 5};
     FV_CHECK(H5Dwrite(image, H5T_NATIVE_UINT16, H5S_ALL, H5S_ALL, H5P_DEFAULT, pixels.data()) >= 0);
@@ -150,7 +152,22 @@ void testPlainFile() {
     FV_CHECK(Hdf5File::isHdf5(path.string()));
     auto file = io::openImageFile(path.string());
     FV_CHECK(file->formatName() == "HDF5");
-    FV_CHECK(file->hdus().size() == 7);   // datasets only; the group is not an entry
+    // The root, the group and 7 datasets, in tree order: a group before
+    // what it holds, siblings by name.
+    FV_CHECK(file->hdus().size() == 9);
+    std::vector<std::string> names;
+    for (const auto& h : file->hdus()) names.push_back(h.extName);
+    FV_CHECK((names == std::vector<std::string>{"/", "/entry", "/entry/image", "/filled", "/mask", "/scalar", "/stack",
+                                                "/title", "/z"}));
+    for (std::size_t i = 0; i < file->hdus().size(); ++i) FV_CHECK(file->hdus()[i].index == static_cast<int>(i));
+    FV_CHECK(file->hdus()[0].parent == -1 && file->hdus()[1].parent == 0 && file->hdus()[2].parent == 1 &&
+             file->hdus()[3].parent == 0);
+    FV_CHECK(file->hdus()[1].kindName == "group" && !file->hdus()[1].hasImageData());
+    FV_CHECK(file->readHeader(0).value("instrument") == "DEIMOS");
+    FV_CHECK(file->readHeader(0).value("PATH") == "/");
+    FV_CHECK(file->readHeader(1).value("exposure") == "b0124");
+    FV_CHECK_THROWS(file->readImage(1), Hdf5Error);
+    FV_CHECK(file->findHdu("/entry/image") == 2 && file->findHdu("/ENTRY/IMAGE") == 2 && file->findHdu("/nope") == -1);
 
     const auto* image = find(*file, "/entry/image");
     FV_CHECK(image != nullptr);
@@ -290,7 +307,11 @@ void testMatlabFile() {
     FV_CHECK(file->formatName() == "MATLAB");
     FV_CHECK(find(*file, "/#refs#/a") == nullptr);
     FV_CHECK(find(*file, "/sp/data") == nullptr);
-    FV_CHECK(file->hdus().size() == 6);   // A, L, c, e, s/f, sp
+    FV_CHECK(file->hdus().size() == 7);   // A, L, c, e, s (a struct), s/f, sp
+    const auto* s = find(*file, "/s");
+    FV_CHECK(s && s->kindName == "struct" && s->parent == -1);
+    const auto* sf = find(*file, "/s/f");
+    FV_CHECK(s && sf && sf->parent == s->index);
 
     const auto* a = find(*file, "/A");
     FV_CHECK(a && a->kindName == "variable" && a->pixelTypeName() == "double");

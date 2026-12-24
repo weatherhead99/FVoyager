@@ -3,6 +3,7 @@
 #include <QHeaderView>
 #include <QSignalBlocker>
 #include <QStringList>
+#include <QTreeWidgetItemIterator>
 
 namespace fv::ui {
 
@@ -54,12 +55,24 @@ void HduList::setHdus(const std::vector<io::FitsHduInfo>& hdus) {
     const QSignalBlocker blocker(this);
     clear();
     hdus_ = hdus;
+    // A tree when entries nest (HDF5 groups); FITS stays a flat list.
+    bool nested = false;
+    for (const io::FitsHduInfo& info : hdus_) nested = nested || info.parent >= 0;
+    setRootIsDecorated(nested);
+    std::vector<QTreeWidgetItem*> items(hdus_.size(), nullptr);
     for (const io::FitsHduInfo& info : hdus_) {
-        auto* item = new QTreeWidgetItem(this);
+        QTreeWidgetItem* up = info.parent >= 0 && info.parent < static_cast<int>(items.size())
+                                  ? items[static_cast<std::size_t>(info.parent)]
+                                  : nullptr;
+        auto* item = up ? new QTreeWidgetItem(up) : new QTreeWidgetItem(this);
+        if (info.index >= 0 && info.index < static_cast<int>(items.size())) items[static_cast<std::size_t>(info.index)] = item;
         item->setData(Index, Qt::UserRole, info.index);
         item->setText(Index, QString::number(info.index));
         item->setTextAlignment(Index, Qt::AlignRight | Qt::AlignVCenter);
-        item->setText(Name, QString::fromStdString(info.extName));
+        // Inside a group, its own name; the whole path is in the tooltip.
+        QString name = QString::fromStdString(info.extName);
+        if (up && name.contains(u'/')) name = name.mid(name.lastIndexOf(u'/') + 1);
+        item->setText(Name, name);
         item->setText(Kind, kindText(info));
         item->setText(Size, sizeText(info));
         item->setText(Type, QString::fromStdString(info.pixelTypeName()));
@@ -68,6 +81,7 @@ void HduList::setHdus(const std::vector<io::FitsHduInfo>& hdus) {
             for (int c = 0; c < ColumnCount; ++c) item->setForeground(c, palette().brush(QPalette::Disabled, QPalette::Text));
         }
     }
+    if (nested) expandAll();
 }
 
 void HduList::clearHdus() {
@@ -78,8 +92,8 @@ void HduList::clearHdus() {
 
 void HduList::setDisplayedHdu(int hdu) {
     const QSignalBlocker blocker(this);
-    for (int i = 0; i < topLevelItemCount(); ++i) {
-        QTreeWidgetItem* item = topLevelItem(i);
+    for (QTreeWidgetItemIterator it(this); *it; ++it) {
+        QTreeWidgetItem* item = *it;
         const bool displayed = item->data(Index, Qt::UserRole).toInt() == hdu;
         for (int c = 0; c < ColumnCount; ++c) {
             QFont font = item->font(c);

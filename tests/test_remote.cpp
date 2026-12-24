@@ -1805,6 +1805,19 @@ void writeHdf5(const fs::path& path) {
     write("a", {2, 3}, 0);
     write("b", {2, 3}, 100);
     write("v", {5}, 0);
+    // A group with an attribute and a dataset inside.
+    const hid_t g = H5Gcreate2(f, "grp", H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    const hid_t space = H5Screate(H5S_SCALAR);
+    const hid_t attr = H5Acreate2(g, "gain", H5T_NATIVE_INT, space, H5P_DEFAULT, H5P_DEFAULT);
+    const int gain = 4;
+    H5Awrite(attr, H5T_NATIVE_INT, &gain);
+    H5Aclose(attr);
+    H5Sclose(space);
+    const hsize_t one[1] = {2};
+    const hid_t inner = H5Screate_simple(1, one, nullptr);
+    H5Dclose(H5Dcreate2(g, "inside", H5T_IEEE_F32LE, inner, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT));
+    H5Sclose(inner);
+    H5Gclose(g);
     H5Fclose(f);
 }
 
@@ -1910,16 +1923,16 @@ void testFileHdus() {
 
     // Both images as one frame; then each on its own, under the same name;
     // then the frame again.
-    TargetSummary s = store.openFile({h5.string(), "", {}});
+    TargetSummary s = store.openFile({h5.string(), "", {}, {}});
     FV_CHECK(s.name == "pair.h5" && s.layers.size() == 2 && !s.hdu);
-    s = store.openFile({h5.string(), "pair.h5", b});
+    s = store.openFile({h5.string(), "pair.h5", b, {}});
     FV_CHECK(s.name == "pair.h5" && s.layers.size() == 1 && s.hdu == b && store.all().size() == 1);
     const Layer& only = store.find("pair.h5")->frame.layers()[0];
     FV_CHECK(only.width() == 3 && only.height() == 2 && store.find("pair.h5")->fileHdu == b);
-    s = store.openFile({h5.string(), "pair.h5", {}});
+    s = store.openFile({h5.string(), "pair.h5", {}, {}});
     FV_CHECK(s.layers.size() == 2 && !s.hdu);
-    FV_CHECK(store.openFile({(root / "one.npy").string(), "", {}}).hdu == 0);   // one image: that entry
-    FV_CHECK(errorCode([&] { store.openFile({h5.string(), "pair.h5", 9}); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(store.openFile({(root / "one.npy").string(), "", {}, {}}).hdu == 0);   // one image: that entry
+    FV_CHECK(errorCode([&] { store.openFile({h5.string(), "pair.h5", 9, {}}); }) == RemoteError::Code::BadRequest);
     // A script showing into the file's target: no longer the file's.
     store.show({"pair.h5", {layer("x", ramp(2, 2, 0))}, "", false, false});
     for (const TargetSummary& t : store.targets())
@@ -1936,8 +1949,23 @@ void testFileHdus() {
         FV_CHECK(w.hdus[i].index == l.hdus[i].index && w.hdus[i].extName == l.hdus[i].extName);
         FV_CHECK(w.hdus[i].axes == l.hdus[i].axes && w.hdus[i].kind == l.hdus[i].kind);
         FV_CHECK(w.hdus[i].describe() == l.hdus[i].describe());
+        FV_CHECK(w.hdus[i].parent == l.hdus[i].parent);   // the tree too
     }
-    FV_CHECK(client.openFile({h5.string(), "wire", a}).hdu == a);
+    int grp = -1, inside = -1;
+    for (const io::ImageFileEntry& e : w.hdus) {
+        if (e.extName == "/grp") grp = e.index;
+        if (e.extName == "/grp/inside") inside = e.index;
+    }
+    FV_CHECK(grp > 0 && inside == grp + 1 && w.hdus[static_cast<std::size_t>(inside)].parent == grp);
+    FV_CHECK(w.hdus[0].extName == "/" && w.hdus[0].parent == -1 && w.hdus[static_cast<std::size_t>(grp)].parent == 0);
+    // Headers: by number, by name, and entry 0 (the root) by default.
+    FV_CHECK(client.readHeader({h5.string(), std::nullopt, "/grp"}).value("gain") == "4");
+    FV_CHECK(client.readHeader({h5.string(), grp, ""}).value("PATH") == "/grp");
+    FV_CHECK(client.readHeader({h5.string(), std::nullopt, ""}).value("PATH") == "/");
+    FV_CHECK(errorCode([&] { client.readHeader({h5.string(), std::nullopt, "/nope"}); }) == RemoteError::Code::BadRequest);
+    // Opening by name.
+    FV_CHECK(client.openFile({h5.string(), "byname", std::nullopt, "/b"}).hdu == b);
+    FV_CHECK(client.openFile({h5.string(), "wire", a, {}}).hdu == a);
     bool listed = false;
     for (const TargetSummary& t : client.targets())
         if (t.name == "wire") listed = t.hdu == a && t.source == "file:" + fs::canonical(h5).string();
@@ -1961,7 +1989,7 @@ void testFiles() {
 
     TargetStore none;
     FV_CHECK(errorCode([&] { none.listFiles(""); }) == RemoteError::Code::Unsupported);
-    FV_CHECK(errorCode([&] { none.openFile({(root / "night1" / "img.npy").string(), "", {}}); }) ==
+    FV_CHECK(errorCode([&] { none.openFile({(root / "night1" / "img.npy").string(), "", {}, {}}); }) ==
              RemoteError::Code::Unsupported);
 
     TargetStore store;
@@ -1988,7 +2016,7 @@ void testFiles() {
     FV_CHECK(errorCode([&] { store.listFiles((root / ".." / "outside").string()); }) ==
              RemoteError::Code::BadRequest);
     if (linked)
-        FV_CHECK(errorCode([&] { store.openFile({(root / "escape" / "secret.npy").string(), "", {}}); }) ==
+        FV_CHECK(errorCode([&] { store.openFile({(root / "escape" / "secret.npy").string(), "", {}, {}}); }) ==
                  RemoteError::Code::BadRequest);
     FV_CHECK(errorCode([&] { store.listFiles("relative/path"); }) == RemoteError::Code::BadRequest);
     FV_CHECK(errorCode([&] { store.listFiles((root / "nope").string()); }) == RemoteError::Code::NotFound);
@@ -1998,7 +2026,7 @@ void testFiles() {
     std::vector<std::pair<std::string, TargetEvent>> events;
     store.setListener([&](const std::string& t, TargetEvent e) { events.emplace_back(t, e); });
     const std::string img = (root / "night1" / "img.npy").string();
-    TargetSummary s = store.openFile({img, "", {}});
+    TargetSummary s = store.openFile({img, "", {}, {}});
     FV_CHECK(s.name == "img.npy" && s.source == "file:" + fs::canonical(img).string() && s.layers.size() == 1);
     FV_CHECK(store.displayed() == "img.npy");
     const Target* t = store.find("img.npy");
@@ -2006,19 +2034,19 @@ void testFiles() {
     FV_CHECK(!store.geometry("img.npy").empty());
     // Again (changed on disk): reloaded in place.
     writeNpy(root / "night1" / "img.npy", 5, 6, 100);
-    s = store.openFile({img, "", {}});
+    s = store.openFile({img, "", {}, {}});
     FV_CHECK(s.name == "img.npy" && store.all().size() == 1 && store.find("img.npy")->frame.layers()[0].width() == 6);
     FV_CHECK(events.size() >= 2 && events.back().second == TargetEvent::Updated);
     // A script's target of that name is not replaced; the file gets another.
     store.show({"x.npy", {layer("a", ramp(2, 2, 0))}, "", false, false});
     writeNpy(root / "x.npy", 2, 2);
-    FV_CHECK(store.openFile({(root / "x.npy").string(), "", {}}).name == "x.npy (2)");
-    FV_CHECK(store.openFile({img, "mine", 0}).name == "mine");
+    FV_CHECK(store.openFile({(root / "x.npy").string(), "", {}, {}}).name == "x.npy (2)");
+    FV_CHECK(store.openFile({img, "mine", 0, {}}).name == "mine");
     // Not an image, or no such entry.
-    FV_CHECK(errorCode([&] { store.openFile({(root / "notes.txt").string(), "", {}}); }) ==
+    FV_CHECK(errorCode([&] { store.openFile({(root / "notes.txt").string(), "", {}, {}}); }) ==
              RemoteError::Code::BadRequest);
-    FV_CHECK(errorCode([&] { store.openFile({img, "", 7}); }) == RemoteError::Code::BadRequest);
-    FV_CHECK(errorCode([&] { store.openFile({root.string(), "", {}}); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { store.openFile({img, "", 7, {}}); }) == RemoteError::Code::BadRequest);
+    FV_CHECK(errorCode([&] { store.openFile({root.string(), "", {}, {}}); }) == RemoteError::Code::BadRequest);
 
     // Over the wire.
     ServerOptions options;
@@ -2027,7 +2055,7 @@ void testFiles() {
     RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
     const FileListing w = client.listFiles((root / "night1").string());
     FV_CHECK(w.entries.size() == 1 && w.entries[0].size == fs::file_size(img) && w.roots.size() == 2);
-    FV_CHECK(client.openFile({img, "wire", {}}).name == "wire");
+    FV_CHECK(client.openFile({img, "wire", {}, {}}).name == "wire");
     FV_CHECK(errorCode([&] { client.listFiles(dir.string()); }) == RemoteError::Code::BadRequest);
     fs::remove_all(dir, ec);
 }

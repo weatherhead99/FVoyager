@@ -224,6 +224,14 @@ struct OpenFileCommand {
     std::string path;
     std::string target;          ///< empty = the file's name
     std::optional<int> hdu;      ///< unset: all image HDUs as one frame if several, else the default
+    std::string hduName;         ///< or the entry by name (extName: EXTNAME, an HDF5 path)
+};
+
+/// Which entry's header readHeader gives.
+struct HeaderCommand {
+    std::string path;
+    std::optional<int> hdu;      ///< unset (and no name): entry 0
+    std::string hduName;         ///< or by name
 };
 
 /// Image Math (docs/DESIGN.md §7, fv/core/ImageMath.h) into a target.
@@ -377,6 +385,8 @@ public:
     virtual TargetSummary openFile(const OpenFileCommand& command);
     /// The file's entries (HDUs, datasets, variables), as the HDU list shows them.
     virtual HduListing listHdus(const std::string& path);
+    /// An entry's header or attributes, as the Header panel shows them.
+    virtual Metadata readHeader(const HeaderCommand& command);
 
     /// Computes an expression over targets into a new one, shown
     /// (BadRequest for an expression that does not parse or resolve, or a

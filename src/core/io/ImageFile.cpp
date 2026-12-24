@@ -1,5 +1,7 @@
 #include "fv/core/io/ImageFile.h"
 
+#include <cctype>
+
 #include "fv/core/io/ArchonRawFile.h"
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/Hdf5File.h"
@@ -19,6 +21,20 @@ int ImageFile::defaultImageHdu() const {
         if (fallback < 0) fallback = info.index;
     }
     return fallback;
+}
+
+int ImageFile::findHdu(const std::string& name) const {
+    if (name.empty()) return -1;
+    for (const ImageFileEntry& info : hdus())
+        if (info.extName == name) return info.index;
+    const auto lower = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    const std::string wanted = lower(name);
+    for (const ImageFileEntry& info : hdus())
+        if (lower(info.extName) == wanted) return info.index;
+    return -1;
 }
 
 int ImageFile::firstTableHdu() const {

@@ -70,6 +70,10 @@ HduListing RemoteApi::listHdus(const std::string&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
 }
 
+Metadata RemoteApi::readHeader(const HeaderCommand&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
+}
+
 FrameQuery frameQuery(std::string target, const Frame& frame, std::size_t plane, std::optional<Region> area) {
     FrameQuery q;
     q.target = std::move(target);
@@ -650,6 +654,7 @@ void RemoteServer::Impl::handleCommand() {
             cmd.path = req.open_file().path();
             cmd.target = req.open_file().target();
             if (req.open_file().has_hdu()) cmd.hdu = req.open_file().hdu();
+            cmd.hduName = req.open_file().hdu_name();
             hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>&) {
                 toPb(a->openFile(cmd), r.mutable_targets()->add_targets());
             });
@@ -674,6 +679,22 @@ void RemoteServer::Impl::handleCommand() {
                 toPb(a->listHdus(path), r.mutable_hdus());
             });
             break;
+        case fvpb::Request::kReadHeader: {
+            HeaderCommand cmd;
+            cmd.path = req.read_header().path();
+            if (req.read_header().has_hdu()) cmd.hdu = req.read_header().hdu();
+            cmd.hduName = req.read_header().hdu_name();
+            hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                const Metadata header = a->readHeader(cmd);
+                for (const MetadataRecord& rec : header.records()) {
+                    fvpb::MetadataRecord* m = r.mutable_header()->add_records();
+                    m->set_key(rec.key);
+                    m->set_value(rec.value);
+                    m->set_comment(rec.comment);
+                }
+            });
+            break;
+        }
         case fvpb::Request::BODY_NOT_SET:
         default:
             sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "unknown request"));

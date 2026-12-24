@@ -862,14 +862,13 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
     try {
         std::unique_ptr<io::ImageFile> f = io::openImageFile(file.string());
         const std::vector<int> mosaic = io::mosaicHdus(*f);
-        if (command.hdu) {
-            const int n = static_cast<int>(f->hdus().size());
-            if (*command.hdu < 0 || *command.hdu >= n)
-                throw badRequest("no entry " + std::to_string(*command.hdu) + " (" + std::to_string(n) + " entries)");
-            if (!f->hdus()[static_cast<std::size_t>(*command.hdu)].hasImageData())
-                throw badRequest("entry " + std::to_string(*command.hdu) + " holds no image");
-            frame = Frame::single(f->readImage(*command.hdu));
-            shown = command.hdu;
+        if (const std::optional<int> entry = entryOf(*f, command.hdu, command.hduName)) {
+            const io::ImageFileEntry& e = f->hdus()[static_cast<std::size_t>(*entry)];
+            if (!e.hasImageData())
+                throw badRequest("entry " + std::to_string(*entry) + (e.extName.empty() ? "" : " (" + e.extName + ")") +
+                                 " holds no image");
+            frame = Frame::single(f->readImage(*entry));
+            shown = entry;
         } else if (mosaic.size() > 1) {
             frame = io::loadFitsMosaic(*f);   // its header sections come with regions()
         } else {
@@ -1147,6 +1146,37 @@ void TargetStore::recompute(const std::string& name) {
             installResult(cmd.target, std::move(result->frame), now, result->plan, /*fresh=*/false);
         };
     });
+}
+
+std::optional<int> TargetStore::entryOf(const io::ImageFile& file, const std::optional<int>& hdu,
+                                        const std::string& name) {
+    const int n = static_cast<int>(file.hdus().size());
+    if (!name.empty()) {
+        const int found = file.findHdu(name);
+        if (found < 0) throw badRequest("no entry named " + name + " in " + file.path());
+        return found;
+    }
+    if (!hdu) return std::nullopt;
+    if (*hdu < 0 || *hdu >= n) throw badRequest("no entry " + std::to_string(*hdu) + " (" + std::to_string(n) + " entries)");
+    return hdu;
+}
+
+Metadata TargetStore::readHeader(const HeaderCommand& command) {
+    const std::filesystem::path file = resolveInRoots(command.path);
+    if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + command.path);
+    std::unique_ptr<io::ImageFile> f;
+    try {
+        f = io::openImageFile(file.string());
+    } catch (const std::exception& e) {
+        throw badRequest("cannot open " + command.path + ": " + e.what());
+    }
+    const int entry = entryOf(*f, command.hdu, command.hduName).value_or(0);
+    if (f->hdus().empty()) throw badRequest(command.path + " has no entries");
+    try {
+        return f->readHeader(entry);
+    } catch (const std::exception& e) {
+        throw badRequest(std::string("cannot read the header: ") + e.what());
+    }
 }
 
 HduListing TargetStore::listHdus(const std::string& path) {

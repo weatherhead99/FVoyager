@@ -1265,6 +1265,9 @@ void MainWindow::selectHdu(int hdu) {
         headerDock_->show();
         if (entry.isTable())
             statusBar()->showMessage(tr("HDU %1 is a table of %L2 rows; showing its header").arg(hdu).arg(entry.tableRows), 5000);
+        else if (entry.kindName == "group" || entry.kindName == "struct")
+            statusBar()->showMessage(tr("%1 is a group; showing its attributes").arg(QString::fromStdString(entry.extName)),
+                                     5000);
         else
             statusBar()->showMessage(tr("HDU %1 has no image data; showing its header").arg(hdu), 5000);
     } catch (const std::exception& e) {
@@ -1798,7 +1801,16 @@ void MainWindow::closeFile() {
 
 // --- records of what was shown, and Keep View -------------------------------------
 
-QString MainWindow::hduKey(int hdu) { return QStringLiteral("file:hdu:%1").arg(hdu); }
+QString MainWindow::hduKey(int hdu) const {
+    if (file_ && hdu >= 0 && hdu < static_cast<int>(file_->hdus().size())) {
+        const std::string& name = file_->hdus()[static_cast<std::size_t>(hdu)].extName;
+        const auto& all = file_->hdus();
+        if (!name.empty() &&
+            std::count_if(all.begin(), all.end(), [&](const io::ImageFileEntry& e) { return e.extName == name; }) == 1)
+            return QStringLiteral("file:entry:") + QString::fromStdString(name);
+    }
+    return QStringLiteral("file:hdu:%1").arg(hdu);
+}
 
 QString MainWindow::mosaicKey() { return QStringLiteral("file:mosaic"); }
 
@@ -2441,16 +2453,28 @@ bool MainWindow::reloadFileTarget(const QString& name, const QStringList& paths,
 
 void MainWindow::selectFileTargetHdu(int hdu) {
     const remote::Target* t = shownFileTarget();
-    if (!t || t->fileHdu == hdu) return;
+    if (!t) return;
+    if (t->fileHdu == hdu) {   // back from a header-only entry: the image's header again
+        if (imageView_->document()) header_->setMetadata(imageView_->document()->metadata());
+        return;
+    }
     const auto listing = fileListing(t->file);
     const auto& entries = listing->hdus;
     const auto e = std::find_if(entries.begin(), entries.end(), [hdu](const io::ImageFileEntry& x) { return x.index == hdu; });
     if (e == entries.end()) return;
     if (!e->hasImageData()) {
-        statusBar()->showMessage(e->isTable() ? tr("HDU %1 is a table: open the file to see it").arg(hdu)
-                                              : tr("HDU %1 has no image data").arg(hdu),
-                                 5000);
-        showMirrorHdus();   // the selection back
+        // Its header (a group's attributes) instead; the target stays as it is.
+        try {
+            header_->setMetadata(io::openImageFile(t->file)->readHeader(hdu));
+            headerDock_->show();
+            statusBar()->showMessage(e->isTable() ? tr("HDU %1 is a table: showing its header (open the file to see it)").arg(hdu)
+                                                  : tr("%1 has no image; showing its header")
+                                                        .arg(e->extName.empty() ? tr("HDU %1").arg(hdu)
+                                                                                : QString::fromStdString(e->extName)),
+                                     5000);
+        } catch (const std::exception& ex) {
+            statusBar()->showMessage(QString::fromLocal8Bit(ex.what()), 8000);
+        }
         return;
     }
     reloadFileTarget(QString::fromStdString(t->name), mosaicPaths(*t), hdu, QString::fromStdString(t->file));
@@ -2494,7 +2518,12 @@ std::string MainWindow::openFileForClient(const remote::OpenFileCommand& command
     QStringList notes;
     QString name;
     try {
-        name = addFileAsTarget(info.absoluteFilePath(), command.hdu, QString::fromStdString(command.target),
+        std::optional<int> hdu = command.hdu;
+        if (!command.hduName.empty()) {   // by name: which number that is
+            const auto file = io::openImageFile(QFile::encodeName(info.absoluteFilePath()).toStdString());
+            hdu = remote::TargetStore::entryOf(*file, std::nullopt, command.hduName);
+        }
+        name = addFileAsTarget(info.absoluteFilePath(), hdu, QString::fromStdString(command.target),
                                /*display=*/true, notes);
     } catch (const remote::RemoteError&) {
         throw;
@@ -3737,16 +3766,44 @@ void MainWindow::showMirrorHdus() {
 
 void MainWindow::selectMirrorHdu(int hdu) {
     Mirror* m = displayedMirror();
-    if (!m || !m->hdus || m->reopening || m->hdu == hdu) return;
+    if (!m || !m->hdus || m->reopening) return;
+    if (m->hdu == hdu) {   // back from a header-only entry: the image's header again
+        if (imageView_->document()) header_->setMetadata(imageView_->document()->metadata());
+        return;
+    }
     const auto& entries = m->hdus->hdus;
     const auto e = std::find_if(entries.begin(), entries.end(), [hdu](const io::ImageFileEntry& x) { return x.index == hdu; });
     if (e == entries.end()) return;
     if (!e->hasImageData()) {
+        // Its header (a group's attributes) from the server, in the background.
         statusBar()->showMessage(e->isTable() ? tr("HDU %1 is a table of %L2 rows; a server file's tables are not shown yet")
                                                     .arg(hdu)
                                                     .arg(e->tableRows)
-                                              : tr("HDU %1 has no image data").arg(hdu),
+                                              : tr("Reading the header of %1…")
+                                                    .arg(e->extName.empty() ? tr("HDU %1").arg(hdu)
+                                                                            : QString::fromStdString(e->extName)),
                                  5000);
+        if (!m->connection) return;
+        const remote::HeaderCommand command{m->file, hdu, {}};
+        m->connection->inBackground(this, std::chrono::seconds(30),
+                                    [this, command](remote::RemoteClient& client) -> std::function<void()> {
+                                        std::optional<fv::Metadata> header;
+                                        QString error;
+                                        try {
+                                            header = client.readHeader(command);
+                                        } catch (const std::exception& ex) {
+                                            error = QString::fromLocal8Bit(ex.what());
+                                        }
+                                        return [this, header, error] {
+                                            if (header) {
+                                                header_->setMetadata(*header);
+                                                headerDock_->show();
+                                                statusBar()->clearMessage();
+                                            } else {
+                                                statusBar()->showMessage(error.section(QLatin1Char('\n'), 0, 0), 8000);
+                                            }
+                                        };
+                                    });
         return;
     }
     reopenMirror(QString::fromStdString(remote_->displayedTarget()->name), hdu);
@@ -3759,7 +3816,7 @@ void MainWindow::reopenMirror(const QString& name, std::optional<int> hdu) {
     m.reopening = true;
     updateModeActions();
     statusBar()->showMessage(tr("Opening %1 of %2 on its server…").arg(hdu ? tr("HDU %1").arg(*hdu) : tr("all HDUs"), name));
-    const remote::OpenFileCommand command{m.file, m.target, hdu};
+    const remote::OpenFileCommand command{m.file, m.target, hdu, {}};
     // Reading a big file takes a while; the new geometry arrives with the
     // server's update event (refreshMirrors).
     m.connection->inBackground(

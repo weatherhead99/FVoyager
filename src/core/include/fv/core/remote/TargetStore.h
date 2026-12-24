@@ -260,6 +260,11 @@ public:
     /// Reads on the calling thread (the server's: other requests wait).
     TargetSummary openFile(const OpenFileCommand& command) override;
     HduListing listHdus(const std::string& path) override;
+    Metadata readHeader(const HeaderCommand& command) override;
+    /// The entry a command names in `file`: by number (checked) or by name;
+    /// nullopt if neither. Throws RemoteError(BadRequest).
+    static std::optional<int> entryOf(const io::ImageFile& file, const std::optional<int>& hdu,
+                                      const std::string& name);
     /// Inputs resolve as pullFrame does (targets, or the window's file by
     /// its name for clients); the result copies the reference target's
     /// settings and ROIs. Computes on the calling thread.

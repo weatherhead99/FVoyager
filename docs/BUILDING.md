@@ -21,6 +21,13 @@ sudo zypper --gpg-auto-import-keys refresh
 sudo zypper install cmake ninja gcc-c++ pkg-config qt6-base-devel qwt6-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel libceres-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
 ```
 
+Fedora (what CI and the `Containerfile` use, Fedora 45; everything is in
+the main repositories):
+
+```bash
+sudo dnf install cmake ninja-build gcc-c++ pkgconf-pkg-config qt6-qtbase-devel qwt-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel ceres-solver-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
+```
+
 Configure, build, test:
 
 ```bash
@@ -66,8 +73,8 @@ If Qwt is installed somewhere unusual, pass `-DQWT_ROOT=/path/to/qwt`.
 
 ### Building in a container (podman)
 
-The `Containerfile` builds, installs and tests FVoyager on openSUSE
-Tumbleweed with the same packages as above, without touching the host:
+The `Containerfile` builds, installs and tests FVoyager on Fedora 45 with
+the same packages as above, without touching the host:
 
 ```bash
 podman build -t fvoyager .
@@ -76,7 +83,7 @@ podman build -t fvoyager .
 Add `--build-arg PYTHON_TESTS=1` to run the Python client tests too, or
 `--build-arg CMAKE_ARGS=-DFV_WARNINGS_AS_ERRORS=ON` to fail on warnings.
 To copy the installed program (`bin/`, `lib64/`) to `./out` instead, for
-running on an openSUSE host with the same libraries:
+running on a Fedora 45 host with the same libraries:
 
 ```bash
 podman build --target artifacts -o out .

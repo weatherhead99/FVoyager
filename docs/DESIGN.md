@@ -133,8 +133,13 @@ API server can run headless (tests, batch processing, `fvoyager-server`).
   compile time, so the header would have to be parsed anyway, and it would
   add a dependency for what ArrayCodec already does. `.npz` (a zip of
   `.npy` files, one entry per array) is a natural next reader.
-- `Hdf5File` (HDF5 C API) lists every dataset reachable by hard links as an
-  entry named by its path; numeric datasets are images (any integer or
+- `Hdf5File` (HDF5 C API) lists the root `/` (objectPath "."), every group
+  and every dataset reachable by hard links as entries named by their
+  paths, in tree order (sorted by path parts: a group before what it
+  holds, siblings by name) with `FitsHduInfo::parent` linking each to its
+  group (2026-12-24; before, only datasets were entries). Groups are
+  `Other` entries of kind "group" ("struct" for MATLAB structs) whose
+  header is their attributes; numeric datasets are images (any integer or
   float size, converted to native by HDF5, so float16 reads as float32),
   h5py/MATLAB complex compounds ({r, i} / {real, imag}) are complex and
   h5py's bool enum is binary. Other datasets are `FitsHduKind::Other`
@@ -146,11 +151,26 @@ API server can run headless (tests, batch processing, `fvoyager-server`).
   real zeros).
 - MATLAB v7.3: `MATLAB_class` decides what is an image (numeric and
   `logical`, the latter binary); `char`, `cell`, objects, `MATLAB_empty`
-  and sparse groups are listed without image; struct groups are walked,
-  so fields appear as `/s/field`; `#refs#` and `#subsystem#` are hidden.
+  and sparse groups are listed without image; struct groups are entries
+  with their fields under them (`/s/field`); MAT-files get no root entry; `#refs#` and `#subsystem#` are hidden.
   MATLAB writes dimensions reversed (column-major), so variables are
   transposed and flipped to show as `imagesc(A)` does: columns along x,
   row 1 at the top.
+- Entries as a tree (2026-12-24): any format may nest its entries through
+  `parent` (HDF5 and MATLAB do; FITS, `.npy` and Archon stay flat). The
+  HDU panel draws the tree (each row its own name, the path as tooltip;
+  expanded; flat with no decoration when nothing nests), and a header-only
+  entry shows its header for the open file, a file target and a server's
+  file (`read_header`, in the background). Entries are numbered in tree
+  order, so numbers follow the list; names are the stable handle:
+  `ImageFile::findHdu` (exact, then ignoring case; the first of several),
+  `open_file(hdu_name=…)`, `read_header` (`ReadHeaderRequest`: path, an
+  index or a name; entry 0 by default; reply `HeaderReply`), and the
+  window's records key an entry by its name when it is unique in the file
+  (`file:entry:<name>`, else `file:hdu:<n>`). `HduInfo.parent` (optional
+  field 12) carries the tree over the wire; Python's `HduList` looks
+  entries up by index or name, lists a group's `children()` and prints
+  the tree.
 - The dataset list is flat for now; the planned dataset tree dock (§5)
   can be built on the same entries (their paths give the hierarchy).
 

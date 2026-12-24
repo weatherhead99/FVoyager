@@ -18,10 +18,12 @@ so the Archon plugin splits them the same way.
 
 ## HDF5 and MATLAB
 
-Every dataset of an HDF5 file is listed in the
-**HDUs** panel by its path (`/entry/data`); numeric ones are images
-(oriented as `.npy` files), others (strings, references, records) show
-only their attributes. The header panel lists the dataset's type, shape,
+An HDF5 file is listed in the **HDUs** panel as a tree: the file itself
+(`/`), its groups and its datasets, each under its group, with the full
+path (`/entry/data`) in the tooltip. Numeric datasets are images
+(oriented as `.npy` files); click the root or a group to see its
+attributes in the Header panel, and other datasets (strings, references,
+records) likewise show only their attributes. The header panel lists the dataset's type, shape,
 chunking and compression filters, then its attributes; a numeric
 `_FillValue` attribute marks no-data pixels. Datasets using filters
 outside the HDF5 library (Blosc, LZ4, bitshuffle) need the filter plugin
@@ -29,7 +31,8 @@ and `HDF5_PLUGIN_PATH`. MATLAB MAT-files saved with `-v7.3` are HDF5
 inside and open the same way, with variables shown as `imagesc(A)`
 shows them (columns along x, row 1 at the top); `logical` arrays are
 masks, struct fields are listed as `/s/field`, and `char`, `cell` and
-sparse variables are listed without an image. Older (v5/v7) MAT-files
+sparse variables are listed without an image; a struct is a group in
+the tree, with its fields under it. Older (v5/v7) MAT-files
 are not HDF5 and are refused with a hint to re-save them with `-v7.3`.
 
 ## HDUs
@@ -38,7 +41,11 @@ Files with several HDUs open the **HDUs** panel (View ▸ HDU List,
 Ctrl+E) listing every HDU with its EXTNAME, kind, size and pixel type.
 Click a row (or use the arrow keys) to display it; Ctrl+PgDown/Ctrl+PgUp
 step through the image HDUs. HDUs without pixels (tables, empty
-extensions) show their header instead. Each HDU is shown as you last
+extensions, HDF5 groups) show their header instead, also for a target
+made from a file and for a file on a server. Entries are numbered in the
+order the list shows them, and what each one remembers is kept under its
+name (EXTNAME or HDF5 path) when the file has just one of that name, so
+it survives a file whose entries are renumbered. Each HDU is shown as you last
 left it (zoom and pan, levels, colour map, flips, trims); one not shown
 before keeps the zoom and pan of a same-sized HDU, with its own levels.
 To carry the current settings along instead, use

@@ -317,6 +317,7 @@ TargetSummary RemoteClient::openFile(const OpenFileCommand& command) {
     o->set_path(command.path);
     o->set_target(command.target);
     if (command.hdu) o->set_hdu(*command.hdu);
+    o->set_hdu_name(command.hduName);
     const fvpb::Reply r = impl_->call(req);
     if (r.targets().targets_size() != 1) throw RemoteError(RemoteError::Code::Internal, "open_file: no target in reply");
     return fromPb(r.targets().targets(0));
@@ -334,6 +335,18 @@ MathOutcome RemoteClient::math(const MathCommand& command) {
     const fvpb::Reply r = impl_->call(req);
     if (!r.has_math()) throw RemoteError(RemoteError::Code::Internal, "math: no result in reply");
     return fromPb(r.math());
+}
+
+Metadata RemoteClient::readHeader(const HeaderCommand& command) {
+    fvpb::Request req;
+    fvpb::ReadHeaderRequest* h = req.mutable_read_header();
+    h->set_path(command.path);
+    if (command.hdu) h->set_hdu(*command.hdu);
+    h->set_hdu_name(command.hduName);
+    const fvpb::Reply r = impl_->call(req);
+    Metadata m;
+    for (const fvpb::MetadataRecord& rec : r.header().records()) m.append({rec.key(), rec.value(), rec.comment()});
+    return m;
 }
 
 HduListing RemoteClient::listHdus(const std::string& path) {

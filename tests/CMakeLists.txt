@@ -139,6 +139,12 @@ target_link_libraries(test_expression_edit PRIVATE fv::ui fv::warnings)
 add_test(NAME ui.expression_edit COMMAND test_expression_edit)
 set_tests_properties(ui.expression_edit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# fv::ui::HduList: the HDU panel's tree, offscreen.
+add_executable(test_hdu_list test_hdu_list.cpp testing.h)
+target_link_libraries(test_hdu_list PRIVATE fv::ui fv::warnings)
+add_test(NAME ui.hdu_list COMMAND test_hdu_list)
+set_tests_properties(ui.hdu_list PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The Image Math panel, built from the app's source, offscreen.
 add_executable(test_image_math_panel test_image_math_panel.cpp testing.h
                ${PROJECT_SOURCE_DIR}/src/app/ImageMathPanel.h ${PROJECT_SOURCE_DIR}/src/app/ImageMathPanel.cpp)

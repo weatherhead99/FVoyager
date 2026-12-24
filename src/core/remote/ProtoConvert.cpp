@@ -670,6 +670,7 @@ void toPb(const HduListing& l, fvpb::HduList* out) {
         h->set_kind_name(e.kindName);
         h->set_table_rows(e.tableRows);
         h->set_table_columns(e.tableColumns);
+        if (e.parent >= 0) h->set_parent(e.parent);
     }
     out->mutable_mosaic()->Add(l.mosaic.begin(), l.mosaic.end());
 }
@@ -695,6 +696,7 @@ HduListing fromPb(const fvpb::HduList& in) {
         e.kindName = h.kind_name();
         e.tableRows = h.table_rows();
         e.tableColumns = h.table_columns();
+        e.parent = h.has_parent() ? h.parent() : -1;
         l.hdus.push_back(std::move(e));
     }
     l.mosaic.assign(in.mosaic().begin(), in.mosaic().end());

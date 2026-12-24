@@ -509,6 +509,19 @@ message OpenFileRequest {
   string target = 2;            // "" = the file's name
   optional int32 hdu = 3;       // that entry (0-based); unset: all image HDUs placed as one
                                 // frame if there are several (DETSEC, else a grid), else the default image
+  string hdu_name = 4;          // or that entry by name: EXTNAME, an HDF5 path ("/exposure/ccd5")
+}
+
+// An entry's header (FITS cards; an HDF5 dataset's or group's attributes),
+// as the viewer's Header panel shows it. Reply: header.
+message ReadHeaderRequest {
+  string path = 1;
+  optional int32 hdu = 2;       // unset (and no name): entry 0 (the primary HDU, an HDF5 file's root)
+  string hdu_name = 3;
+}
+
+message HeaderReply {
+  repeated MetadataRecord records = 1;
 }
 
 // A file's entries (FITS HDUs, HDF5 datasets, MAT variables, an .npy
@@ -535,6 +548,8 @@ message HduInfo {
   string kind_name = 9;         // other formats: e.g. "dataset"
   int64 table_rows = 10;        // -1: not a table
   int32 table_columns = 11;
+  optional int32 parent = 12;   // the entry it is inside (an HDF5 group); unset at the top. Entries
+                                // come in tree order, a group before what it holds
 }
 
 message HduList {
@@ -604,6 +619,7 @@ message Request {
     SetFrameSettingsRequest set_frame_settings = 35;   // reply: frame_settings (after the change)
     ListColorMapsRequest list_color_maps = 36;          // reply: color_maps
     MathRequest math = 37;                              // reply: math
+    ReadHeaderRequest read_header = 38;                 // reply: header
   }
 }
 
@@ -698,6 +714,7 @@ message Reply {
     FrameSettingsReply frame_settings = 26;
     ColorMapList color_maps = 27;
     MathReply math = 28;
+    HeaderReply header = 29;
   }
 }
 

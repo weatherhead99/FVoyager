@@ -9,6 +9,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <numeric>
 #include <sstream>
@@ -605,6 +606,63 @@ bool addMatlabGroup(Scan& scan, hid_t group, const std::string& name) {
     return true;
 }
 
+/// A group: an entry without image, for its attributes and as the parent
+/// of what it holds. The root is "/" (objectPath ".").
+void addGroup(Scan& scan, hid_t group, const std::string& name) {
+    EntryInfo info;
+    info.objectPath = name.empty() ? "." : name;
+    if (scan.matlab) info.matlabClass = stringAttribute(group, "MATLAB_class");
+    ImageFileEntry entry;
+    entry.index = static_cast<int>(scan.entries.size());
+    entry.extName = "/" + name;
+    entry.kind = FitsHduKind::Other;
+    entry.kindName = scan.matlab && info.matlabClass == "struct" ? "struct" : "group";
+    scan.entries.push_back(std::move(entry));
+    scan.info.push_back(std::move(info));
+}
+
+/// Puts the entries in tree order (a group before what it holds, siblings by
+/// name) and links each to its group.
+void arrangeTree(Scan& scan) {
+    const auto parts = [](const std::string& path) {
+        std::vector<std::string> out;
+        std::size_t b = 1;
+        while (b <= path.size()) {
+            const std::size_t e = path.find('/', b);
+            const std::string part = path.substr(b, e == std::string::npos ? std::string::npos : e - b);
+            if (!part.empty()) out.push_back(part);
+            if (e == std::string::npos) break;
+            b = e + 1;
+        }
+        return out;
+    };
+    std::vector<std::size_t> order(scan.entries.size());
+    std::vector<std::vector<std::string>> keys(scan.entries.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+        keys[i] = parts(scan.entries[i].extName);
+    }
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return keys[a] < keys[b]; });
+    std::vector<ImageFileEntry> entries;
+    std::vector<EntryInfo> info;
+    std::map<std::string, int> index;   // path -> new index
+    for (const std::size_t i : order) {
+        ImageFileEntry e = std::move(scan.entries[i]);
+        e.index = static_cast<int>(entries.size());
+        e.parent = -1;
+        if (e.extName != "/") {
+            const std::size_t slash = e.extName.find_last_of('/');
+            const std::string up = slash == 0 ? std::string("/") : e.extName.substr(0, slash);
+            if (const auto it = index.find(up); it != index.end()) e.parent = it->second;
+        }
+        index[e.extName] = e.index;
+        entries.push_back(std::move(e));
+        info.push_back(std::move(scan.info[i]));
+    }
+    scan.entries = std::move(entries);
+    scan.info = std::move(info);
+}
+
 herr_t visitLink(hid_t group, const char* name, const H5L_info_t* link, void* data) {
     auto* scan = static_cast<Scan*>(data);
     try {
@@ -626,7 +684,7 @@ herr_t visitLink(hid_t group, const char* name, const H5L_info_t* link, void* da
         switch (H5Iget_type(object.get())) {
         case H5I_DATASET: addDataset(*scan, object.get(), path); break;
         case H5I_GROUP:
-            if (scan->matlab) addMatlabGroup(*scan, object.get(), path);
+            if (!scan->matlab || !addMatlabGroup(*scan, object.get(), path)) addGroup(*scan, object.get(), path);
             break;
         default: break;
         }
@@ -914,9 +972,14 @@ Hdf5File Hdf5File::open(const std::string& path) {
 
     Scan scan;
     scan.matlab = !impl->matHeader.empty();
+    if (!scan.matlab) {   // the root, for the file's own attributes (MATLAB's hold nothing of interest)
+        Id root(H5Oopen(impl->file->get(), "/", H5P_DEFAULT), H5Oclose);
+        if (root.valid()) addGroup(scan, root.get(), "");
+    }
     const herr_t status = H5Lvisit(impl->file->get(), H5_INDEX_NAME, H5_ITER_INC, visitLink, &scan);
     if (scan.error) std::rethrow_exception(scan.error);
     if (status < 0) fail("listing the contents of " + path);
+    arrangeTree(scan);
     impl->entries = std::move(scan.entries);
     impl->info = std::move(scan.info);
     return Hdf5File(std::move(impl));

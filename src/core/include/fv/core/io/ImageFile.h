@@ -33,6 +33,9 @@ struct FV_CORE_EXPORT FitsHduInfo {
     std::string kindName;           ///< Non-FITS formats: e.g. "dataset", "string"; shown as the kind
     long long tableRows = -1;       ///< Tables (ImageFile::openTable works): rows; -1 if not a table
     int tableColumns = 0;           ///< Tables: columns
+    /// The entry this one is inside (an HDF5 group), -1 at the top. Entries
+    /// come in tree order: a group before what it holds. FITS: always -1.
+    int parent = -1;
 
     bool hasImageData() const;
     /// The entry can be read as a table (ImageFile::openTable).
@@ -69,6 +72,10 @@ public:
     int defaultImageHdu() const;
     /// The first table entry, -1 if none.
     int firstTableHdu() const;
+    /// The entry called `name` (its extName: a FITS EXTNAME, an HDF5 path
+    /// such as "/exposure/ccd5"; exact first, then ignoring case), -1 if
+    /// none. With several (FITS EXTVER), the first.
+    int findHdu(const std::string& name) const;
 
 protected:
     ImageFile() = default;

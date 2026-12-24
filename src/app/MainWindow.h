@@ -316,8 +316,11 @@ private:
 
     // Records of how each file entry and target was shown, and Keep View
     // (docs/DESIGN.md §8, "Target settings and Keep View"). Keys:
-    // "file:hdu:<n>", "file:mosaic", "target:<name>".
-    static QString hduKey(int hdu);
+    // "file:entry:<name>" or "file:hdu:<n>", "file:mosaic", "target:<name>".
+    /// The open file's entry `hdu` as a record key: by its name when the
+    /// file has one entry of that name (so the record survives renumbering),
+    /// else by number.
+    QString hduKey(int hdu) const;
     static QString mosaicKey();
     static QString targetKey(const std::string& name);
     /// What the window shows now, as a record (trims, turns, world included).

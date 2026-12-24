@@ -1195,9 +1195,11 @@ class MathCheck:
 
 @dataclass
 class HduInfo:
-    """An entry of a file (Viewer.list_hdus()): a FITS HDU, an HDF5 dataset,
-    a MAT variable or an .npy array. `index` is what open_file(hdu=...)
-    takes; `axes` are in FITS order (x first)."""
+    """An entry of a file (Viewer.list_hdus()): a FITS HDU, an HDF5 dataset
+    or group (the root "/" too), a MAT variable or an .npy array. `index` or
+    `ext_name` is what open_file(hdu=...) and read_header(hdu=...) take;
+    `axes` are in FITS order (x first). `parent` is the index of the group
+    it is in (None at the top; always None for FITS)."""
 
     index: int
     kind: str          # "image", "ascii_table", "binary_table" or "other"
@@ -1210,6 +1212,14 @@ class HduInfo:
     kind_name: str = ""      # other formats, e.g. "dataset"
     table_rows: Optional[int] = None
     table_columns: int = 0
+    parent: Optional[int] = None
+
+    @property
+    def name(self) -> str:
+        """Its own name: the last part of an HDF5 path, else ext_name."""
+        if self.ext_name.startswith("/") and self.ext_name != "/":
+            return self.ext_name.rsplit("/", 1)[1]
+        return self.ext_name
 
     @classmethod
     def _from_pb(cls, h: "pb.HduInfo") -> "HduInfo":
@@ -1225,13 +1235,21 @@ class HduInfo:
             kind_name=h.kind_name,
             table_rows=int(h.table_rows) if h.table_rows >= 0 else None,
             table_columns=int(h.table_columns),
+            parent=int(h.parent) if h.HasField("parent") else None,
         )
 
 
 @dataclass
 class HduList:
-    """A file's entries; `mosaic` lists those open_file() without `hdu`
-    places as one frame (empty if fewer than two)."""
+    """A file's entries, in tree order (a group before what it holds);
+    `mosaic` lists those open_file() without `hdu` places as one frame
+    (empty if fewer than two).
+
+        hdus = v.list_hdus("/data/run.h5")
+        print(hdus)                          # the tree
+        hdus["/exposure/ccd5"]               # by name (or hdus[3] by index)
+        hdus.children(hdus["/exposure"])     # what a group holds
+    """
 
     path: str
     hdus: List[HduInfo]
@@ -1239,6 +1257,49 @@ class HduList:
 
     def __iter__(self):
         return iter(self.hdus)
+
+    def __len__(self) -> int:
+        return len(self.hdus)
+
+    def __getitem__(self, key: Union[int, str]) -> HduInfo:
+        """An entry by index, or by name (EXTNAME or HDF5 path; exact, else
+        ignoring case). Raises KeyError."""
+        if isinstance(key, int):
+            for h in self.hdus:
+                if h.index == key:
+                    return h
+            raise KeyError(key)
+        for h in self.hdus:
+            if h.ext_name == key:
+                return h
+        for h in self.hdus:
+            if h.ext_name.lower() == str(key).lower():
+                return h
+        raise KeyError(key)
+
+    def __contains__(self, key: object) -> bool:
+        try:
+            self[key]  # type: ignore[index]
+            return True
+        except KeyError:
+            return False
+
+    def children(self, entry: Optional[Union[HduInfo, int, str]] = None) -> List[HduInfo]:
+        """The entries directly inside `entry` (a group); None: the top level."""
+        parent = None if entry is None else (entry if isinstance(entry, HduInfo) else self[entry]).index
+        return [h for h in self.hdus if h.parent == parent]
+
+    def __str__(self) -> str:
+        depth: Dict[int, int] = {}
+        lines = [self.path]
+        for h in self.hdus:
+            d = depth.get(h.parent, -1) + 1 if h.parent is not None else 0
+            depth[h.index] = d
+            size = " x ".join(str(n) for n in h.axes)
+            kind = h.kind_name or h.kind
+            what = "  ".join(x for x in (kind, size, h.pixel_type) if x)
+            lines.append(f"{h.index:>4}  {'  ' * d}{h.name or '(unnamed)'}  [{what}]")
+        return "\n".join(lines)
 
 
 AreaLike = Union[Region, "Roi", Tuple[int, int, int, int]]
@@ -1515,14 +1576,31 @@ class Viewer:
         m = self._math_request(expression, "", float64, bindings, labels, check_only=True)
         return MathCheck._from_pb(m)
 
-    def open_file(self, path: Union[str, Path], name: str = "", hdu: Optional[int] = None) -> "Target":
+    def read_header(self, path: Union[str, Path], hdu: Optional[Union[int, str]] = None) -> List[Tuple[str, str, str]]:
+        """An entry's header as (key, value, comment) records, as the
+        viewer's Header panel shows it: FITS cards, an HDF5 dataset's or
+        group's attributes. `hdu`: an index or a name (EXTNAME, an HDF5 path
+        such as "/exposure"); None: entry 0 (the primary HDU, an HDF5 file's
+        root "/"). Paths are on the viewer or server, as for open_file()."""
+        request = pb.Request()
+        h = request.read_header
+        h.path = str(path)
+        if isinstance(hdu, str):
+            h.hdu_name = hdu
+        elif hdu is not None:
+            h.hdu = int(hdu)
+        reply, _ = self._call(request)
+        return [(r.key, r.value, r.comment) for r in reply.header.records]
+
+    def open_file(self, path: Union[str, Path], name: str = "", hdu: Optional[Union[int, str]] = None) -> "Target":
         """Opens a file (FITS, HDF5, MAT, .npy, Archon .raw) as a target, named
         `name`; opening it again reloads it. On fvoyager-server: a file under
         its --root folders, named by default after the file. On a viewer:
         any file it can read (pass an absolute path; relative ones are from
         the viewer's working folder), loaded as File > Open as Targets does
         (profile included), named by default after the file without its
-        extensions. `hdu`: that entry (see list_hdus()); None: all image HDUs as one
+        extensions. `hdu`: that entry (see list_hdus()), by index or by name
+        (an EXTNAME such as "AMPE", an HDF5 path such as "/exposure/ccd5"); None: all image HDUs as one
         frame if there are several (by DETSEC, else a grid), else the
         default image. Pixels stay on the server: use the target's tiles(),
         histogram(), raster() etc., or data() to fetch them all."""
@@ -1530,7 +1608,9 @@ class Viewer:
         o = request.open_file
         o.path = str(path)
         o.target = name
-        if hdu is not None:
+        if isinstance(hdu, str):
+            o.hdu_name = hdu
+        elif hdu is not None:
             o.hdu = int(hdu)
         reply, _ = self._call(request)
         return Target(self, reply.targets.targets[0].name)

@@ -143,15 +143,40 @@ public:
         throw remote::RemoteError(remote::RemoteError::Code::Internal, "the opened target vanished");
     }
 
-    remote::HduListing listHdus(const std::string& path) override {
-        if (!fileOpener) return TargetStore::listHdus(path);
+    /// A client's path on the viewer's disk (`~` expanded, relative to the
+    /// working folder), checked to be a file.
+    static std::string localFile(const std::string& path) {
         QString p = QString::fromStdString(path);
         if (p == QLatin1String("~") || p.startsWith(QLatin1String("~/"))) p = QDir::homePath() + p.mid(1);
         const QFileInfo info(p);
         if (!info.exists()) throw remote::RemoteError(remote::RemoteError::Code::NotFound, "no such file: " + path);
         if (!info.isFile()) throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "not a file: " + path);
+        return QFile::encodeName(info.absoluteFilePath()).toStdString();
+    }
+
+    Metadata readHeader(const remote::HeaderCommand& command) override {
+        if (!fileOpener) return TargetStore::readHeader(command);
+        const std::string file = localFile(command.path);
+        std::unique_ptr<io::ImageFile> f;
+        try {
+            f = io::openImageFile(file);
+        } catch (const std::exception& e) {
+            throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "cannot open " + command.path + ": " + e.what());
+        }
+        if (f->hdus().empty())
+            throw remote::RemoteError(remote::RemoteError::Code::BadRequest, command.path + " has no entries");
+        const int entry = entryOf(*f, command.hdu, command.hduName).value_or(0);
+        try {
+            return f->readHeader(entry);
+        } catch (const std::exception& e) {
+            throw remote::RemoteError(remote::RemoteError::Code::BadRequest, std::string("cannot read the header: ") + e.what());
+        }
+    }
+
+    remote::HduListing listHdus(const std::string& path) override {
+        if (!fileOpener) return TargetStore::listHdus(path);
         remote::HduListing out;
-        out.path = QFile::encodeName(info.absoluteFilePath()).toStdString();
+        out.path = localFile(path);
         try {
             std::unique_ptr<io::ImageFile> f = io::openImageFile(out.path);
             out.hdus = f->hdus();

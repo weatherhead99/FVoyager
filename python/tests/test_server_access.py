@@ -211,3 +211,53 @@ def test_files(viewer, files):
     assert err.value.code == "bad_request"
     with pytest.raises(fv.FVoyagerError):
         viewer.open_file(files / "notes.txt")
+
+
+def _fits(path, extensions):
+    """A minimal FITS file: an empty primary HDU, then 16-bit image
+    extensions named as given ({name: 2-D array})."""
+    def card(key, value=None):
+        if value is None:
+            return f"{key:<80}"
+        if isinstance(value, bool):
+            text = ("T" if value else "F").rjust(20)
+        elif isinstance(value, str):
+            text = f"'{value:<8}'"
+        else:
+            text = str(value).rjust(20)
+        return f"{key:<8}= {text}".ljust(80)
+
+    def block(cards):
+        data = "".join(cards + [card("END")])
+        return (data + " " * (-len(data) % 2880)).encode("ascii")
+
+    out = block([card("SIMPLE", True), card("BITPIX", 16), card("NAXIS", 0), card("EXTEND", True),
+                 card("INSTRUME", "TESTCAM")])
+    for name, a in extensions.items():
+        rows, cols = a.shape
+        out += block([card("XTENSION", "IMAGE"), card("BITPIX", 16), card("NAXIS", 2), card("NAXIS1", cols),
+                      card("NAXIS2", rows), card("PCOUNT", 0), card("GCOUNT", 1), card("EXTNAME", name)])
+        raw = a.astype(">i2").tobytes()
+        out += raw + b"\0" * (-len(raw) % 2880)
+    path.write_bytes(out)
+
+
+def test_entries_by_name(viewer, files):
+    path = files / "mef.fits"
+    _fits(path, {"AMPA": np.full((4, 5), 1, np.int16), "AMPB": np.full((4, 5), 2, np.int16)})
+    hdus = viewer.list_hdus(path)
+    assert [h.ext_name for h in hdus] == ["", "AMPA", "AMPB"]
+    assert all(h.parent is None for h in hdus) and hdus.children() == hdus.hdus
+    assert hdus["AMPB"].index == 2 and hdus["ampb"].index == 2 and hdus[1].ext_name == "AMPA"
+    assert "AMPB" in hdus and "AMPX" not in hdus
+    assert "AMPB" in str(hdus)
+    t = viewer.open_file(path, name="b", hdu="AMPB")
+    assert t.info().hdu == 2 and int(t.data()[0, 0]) == 2
+    header = dict((k, v) for k, v, _ in viewer.read_header(path, "AMPA"))
+    assert header["EXTNAME"] == "AMPA" and header["NAXIS1"] == "5"
+    primary = dict((k, v) for k, v, _ in viewer.read_header(path))
+    assert primary["INSTRUME"] == "TESTCAM"
+    with pytest.raises(fv.FVoyagerError, match="no entry named AMPX"):
+        viewer.open_file(path, hdu="AMPX")
+    with pytest.raises(fv.FVoyagerError):
+        viewer.read_header(path, 7)

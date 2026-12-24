@@ -12,19 +12,17 @@ concurrency:
 
 jobs:
   linux:
-    name: Linux (openSUSE Tumbleweed, distro packages)
+    name: Linux (Fedora 45, distro packages)
     runs-on: ubuntu-latest
-    container: opensuse/tumbleweed
+    # A fixed release, not rawhide: its packages change only by updates.
+    container: docker.io/library/fedora:45
     steps:
       - name: Install dependencies
         run: |
-          # libceres-devel (Ceres Solver) comes from the openSUSE science repository.
-          zypper --non-interactive addrepo --refresh https://download.opensuse.org/repositories/science/openSUSE_Tumbleweed/science.repo
-          zypper --non-interactive --gpg-auto-import-keys refresh
-          zypper --non-interactive install --no-recommends \
-            git tar gzip cmake ninja gcc-c++ pkg-config \
-            qt6-base-devel qwt6-qt6-devel \
-            cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel libceres-devel \
+          dnf -y install --setopt=install_weak_deps=False \
+            git tar gzip cmake ninja-build gcc-c++ pkgconf-pkg-config \
+            qt6-qtbase-devel qwt-qt6-devel \
+            cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel ceres-solver-devel \
             zeromq-devel cppzmq-devel \
             protobuf-devel python3-devel python3-pip
 

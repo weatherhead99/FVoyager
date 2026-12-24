@@ -90,13 +90,24 @@ for frame in camera:                       # live data: newer frames replace
   under the same name takes precedence.
 - `v.open_file(path, name="", hdu=None)` opens a file on the viewer's
   own computer as a target, as File ▸ *Open as Targets…* does (its
-  mosaic placed by its profile; `hdu` for one entry, see
-  `v.list_hdus(path)`). Any file you can read works; `~` is expanded, but
+  mosaic placed by its profile; `hdu` for one entry, by index or by name:
+  `hdu="AMPE"`, `hdu="/exposure/ccd5"`). Any file you can read works; `~` is expanded, but
   a relative path is taken from the viewer's working folder, not
   Python's, so pass absolute paths. The default name is the file's name
   without extensions; opening the same file again reloads it. On a
   `fvoyager-server`, `open_file` reads files under its `--root` folders
   instead.
+- `v.list_hdus(path)` lists a file's entries (`HduList` of `HduInfo`) in
+  tree order: for HDF5 the root `/`, each group, then what it holds, each
+  with `parent` (the group's index; `None` at the top and for FITS) and
+  `ext_name` (EXTNAME or HDF5 path; `name` is its last part). Look an
+  entry up by index or name (`hdus["/exposure/ccd5"]`), list a group's
+  contents with `hdus.children(entry)` (`children()`: the top level), and
+  `print(hdus)` shows the tree. `v.read_header(path, hdu=None)` gives an
+  entry's header as `(key, value, comment)` records, as the Header panel
+  shows it: FITS cards, a dataset's or group's attributes; `hdu` is an
+  index or a name, `None` entry 0 (an HDF5 file's own attributes, or the
+  primary HDU).
 - `v.math(expression, name="", float64=False, recompute=False, **labels)` computes a
   numpy-like expression over targets into a new target and shows it
   (Image Math), on a viewer or a `fvoyager-server` alike:

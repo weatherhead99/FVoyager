@@ -1,5 +1,5 @@
-# Builds and tests FVoyager on openSUSE Tumbleweed with distro packages (the
-# same recipe as the Linux CI job). Works with podman (and docker).
+# Builds and tests FVoyager on Fedora 45 with distro packages (the same
+# recipe as the Linux CI job). Works with podman (and docker).
 #
 #   podman build -t fvoyager .                                  # build + C++ tests
 #   podman build -t fvoyager --build-arg PYTHON_TESTS=1 .       # also the Python client tests
@@ -7,24 +7,21 @@
 #
 # See "Building in a container" in README.md for running the GUI from the image.
 
-ARG BASE_IMAGE=registry.opensuse.org/opensuse/tumbleweed:latest
+ARG BASE_IMAGE=docker.io/library/fedora:45
 
 # --- build -------------------------------------------------------------------
 FROM ${BASE_IMAGE} AS build
 
-# git/tar/gzip: CMake FetchContent (DIPlib, pybind11, cppzmq if not packaged).
-# libcurl-devel: openSUSE's cfitsio links libcurl, and its CMake/pkg-config
-# files name libcurl.so, which only the -devel package installs.
-# libceres-devel (Ceres Solver) comes from the openSUSE science repository.
-RUN zypper --non-interactive addrepo --refresh https://download.opensuse.org/repositories/science/openSUSE_Tumbleweed/science.repo \
- && zypper --non-interactive --gpg-auto-import-keys refresh \
- && zypper --non-interactive install --no-recommends \
-      git tar gzip cmake ninja gcc-c++ pkg-config \
-      qt6-base-devel qwt6-qt6-devel \
-      cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel libceres-devel \
+# git/tar/gzip: CMake FetchContent (DIPlib, pybind11).
+# libcurl-devel: cfitsio links libcurl, and its CMake/pkg-config files can
+# name libcurl.so, which only the -devel package installs.
+RUN dnf -y install --setopt=install_weak_deps=False \
+      git tar gzip cmake ninja-build gcc-c++ pkgconf-pkg-config \
+      qt6-qtbase-devel qwt-qt6-devel \
+      cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel ceres-solver-devel \
       zeromq-devel cppzmq-devel \
       protobuf-devel python3-devel python3-pip \
- && zypper clean --all
+ && dnf clean all
 
 WORKDIR /src
 COPY . .
@@ -54,9 +51,9 @@ RUN if ldd /opt/fvoyager/bin/fvoyager /opt/fvoyager/lib*/fvoyager/plugins/*.so |
 
 # For running the GUI from the image: Qt's Wayland plugin and a font. Not
 # needed to build, so a failure here only warns.
-RUN zypper --non-interactive install --no-recommends qt6-wayland dejavu-fonts \
+RUN dnf -y install --setopt=install_weak_deps=False qt6-qtwayland dejavu-sans-fonts \
  || echo "warning: GUI runtime packages not installed; the GUI may not start in this image"; \
-    zypper clean --all
+    dnf clean all
 
 ENV PATH=/opt/fvoyager/bin:${PATH}
 # Unset the test default so the GUI uses the forwarded display.
