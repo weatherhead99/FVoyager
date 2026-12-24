@@ -39,6 +39,12 @@ public:
     /// layouts). Directories that do not exist are left out.
     static QStringList defaultSearchPaths();
 
+    /// The folder of the real executable, with symlinks followed: started
+    /// through a link (e.g. ~/.local/bin/fvoyager into a build tree),
+    /// QCoreApplication::applicationDirPath() is the link's folder, where
+    /// the plugins and profiles found relative to the executable are not.
+    static QString executableDir();
+
     /// Loads every plugin library in `directories`; the first plugin with a
     /// given id wins. Safe to call once.
     void loadAll(const QStringList& directories);

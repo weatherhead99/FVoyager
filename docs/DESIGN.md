@@ -1519,8 +1519,11 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   them (exit 1 if any failed).
 - **Search path:** `$FV_PLUGIN_PATH` (':'-separated; ';' on Windows), then
   relative to the executable: `../lib/fvoyager/plugins` (build tree and
-  installs; `../lib64/…` too), `plugins` on Windows. The first plugin with
-  a given id wins. Libraries are never unloaded.
+  installs; `../lib64/…` too), `plugins` on Windows. "The executable" is
+  the real file with symlinks followed (`PluginManager::executableDir()`,
+  also used for the shipped profiles), so a link such as
+  `~/.local/bin/fvoyager` into a build tree finds them. The first plugin
+  with a given id wins. Libraries are never unloaded.
 - **Dock areas** (`src/app/DockAreas.h`): the window tabs its docks by
   area at start-up (left: tabs along the West edge; bottom: header, ROIs,
   plugins) and snapshots `saveState()` once shown; View ▸ Panels ▸ Reset

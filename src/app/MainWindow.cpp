@@ -3106,7 +3106,7 @@ void MainWindow::reloadProfiles(bool relayout) {
     // Shipped (beside the executable), then $FV_PROFILE_PATH, then the
     // user's: a later folder's profile replaces an earlier one's.
     std::vector<std::filesystem::path> folders;
-    const QDir appDir(QCoreApplication::applicationDirPath());
+    const QDir appDir(ui::PluginManager::executableDir());   // symlinks followed
     for (const QString& rel : QString::fromUtf8(FV_PROFILE_RELATIVE_DIRS).split(u'|', Qt::SkipEmptyParts)) {
         const QString dir = QDir::cleanPath(appDir.absoluteFilePath(rel));
         if (QFileInfo(dir).isDir()) {

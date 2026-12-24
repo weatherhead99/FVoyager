@@ -33,7 +33,7 @@ QStringList PluginManager::defaultSearchPaths() {
 #endif
     for (const QString& dir : env.split(separator, Qt::SkipEmptyParts)) candidates << dir;
     // Relative to the executable: set at build time (see plugins/CMakeLists.txt).
-    const QDir app(QCoreApplication::applicationDirPath());
+    const QDir app(executableDir());
     for (const QString& rel : QString::fromUtf8(FV_PLUGIN_RELATIVE_DIRS).split('|', Qt::SkipEmptyParts))
         candidates << QDir::cleanPath(app.filePath(rel));
     QStringList out;
@@ -41,6 +41,11 @@ QStringList PluginManager::defaultSearchPaths() {
         if (QFileInfo(dir).isDir() && !out.contains(QDir(dir).canonicalPath()))
             out << QDir(dir).canonicalPath();
     return out;
+}
+
+QString PluginManager::executableDir() {
+    const QString real = QFileInfo(QCoreApplication::applicationFilePath()).canonicalFilePath();
+    return real.isEmpty() ? QCoreApplication::applicationDirPath() : QFileInfo(real).absolutePath();
 }
 
 void PluginManager::loadAll(const QStringList& directories) {

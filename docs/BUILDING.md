@@ -54,6 +54,14 @@ Run:
 ./build/linux-release/bin/fvoyager
 ```
 
+To have the build on your `PATH` without installing it, link it into a
+folder on the `PATH`; FVoyager follows the link to find its plugins and
+instrument profiles in the build tree, so each rebuild takes effect at once:
+
+```bash
+ln -sf "$PWD/build/linux-release/bin/fvoyager" ~/.local/bin/fvoyager
+```
+
 If Qwt is installed somewhere unusual, pass `-DQWT_ROOT=/path/to/qwt`.
 
 ### Building in a container (podman)
