@@ -16,11 +16,17 @@ if(WIN32)
   endif()
   set(FV_PLUGIN_INSTALL_DIR "${CMAKE_INSTALL_BINDIR}/plugins")
   set(FV_PLUGIN_RELATIVE_DIRS "plugins")
+  set(FV_PLUGIN_TO_LIB ".")   # no RPATH on Windows: DLLs are found beside the executable
 else()
   set(FV_PLUGIN_BUILD_DIR "${CMAKE_BINARY_DIR}/lib/fvoyager/plugins")
   set(FV_PLUGIN_INSTALL_DIR "${CMAKE_INSTALL_LIBDIR}/fvoyager/plugins")
-  # From bin/: the build tree (lib/) and the install tree (lib64/ or lib/).
-  set(FV_PLUGIN_RELATIVE_DIRS "../lib/fvoyager/plugins|../${CMAKE_INSTALL_LIBDIR}/fvoyager/plugins")
+  # From the executable's folder: the build tree, then the install tree
+  # (fv_relative_dir: any GNUInstallDirs layout).
+  fv_relative_dir(fv_build_rel "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" "${FV_PLUGIN_BUILD_DIR}")
+  fv_relative_dir(fv_install_rel "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}/fvoyager/plugins")
+  set(FV_PLUGIN_RELATIVE_DIRS "${fv_build_rel}|${fv_install_rel}")
+  # From the installed plugins back to fvcore and fvui (lib64/fvoyager/plugins -> lib64).
+  fv_relative_dir(FV_PLUGIN_TO_LIB "${CMAKE_INSTALL_FULL_LIBDIR}/fvoyager/plugins" "${CMAKE_INSTALL_FULL_LIBDIR}")
 endif()
 
 # Shipped instrument profiles (profiles/*.toml, docs/DESIGN.md §3): copied
@@ -37,7 +43,10 @@ if(WIN32)
 else()
   set(FV_PROFILE_BUILD_DIR "${CMAKE_BINARY_DIR}/share/fvoyager/profiles")
   set(FV_PROFILE_INSTALL_DIR "${CMAKE_INSTALL_DATADIR}/fvoyager/profiles")
-  set(FV_PROFILE_RELATIVE_DIRS "../share/fvoyager/profiles")
+  # The build tree, then the install tree; the first that exists is used.
+  fv_relative_dir(fv_build_rel "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}" "${FV_PROFILE_BUILD_DIR}")
+  fv_relative_dir(fv_install_rel "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_DATADIR}/fvoyager/profiles")
+  set(FV_PROFILE_RELATIVE_DIRS "${fv_build_rel}|${fv_install_rel}")
 endif()
 
 # fv_add_plugin(<name> SOURCES <files...> [LIBRARIES <targets...>])
@@ -55,8 +64,7 @@ function(fv_add_plugin name)
     RUNTIME_OUTPUT_DIRECTORY "${FV_PLUGIN_BUILD_DIR}"
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
-    # lib64/fvoyager/plugins -> lib64
-    INSTALL_RPATH "${FV_RPATH_ORIGIN}/../..")
+    INSTALL_RPATH "${FV_RPATH_ORIGIN}/${FV_PLUGIN_TO_LIB}")
   target_link_libraries(${target} PRIVATE fv::ui fv::warnings ${ARG_LIBRARIES})
   install(TARGETS ${target}
     LIBRARY DESTINATION "${FV_PLUGIN_INSTALL_DIR}"

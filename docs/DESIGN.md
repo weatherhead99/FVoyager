@@ -1518,8 +1518,14 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   logged and listed in Help ▸ Plugins…; `fvoyager --list-plugins` prints
   them (exit 1 if any failed).
 - **Search path:** `$FV_PLUGIN_PATH` (':'-separated; ';' on Windows), then
-  relative to the executable: `../lib/fvoyager/plugins` (build tree and
-  installs; `../lib64/…` too), `plugins` on Windows. "The executable" is
+  relative to the executable: the build tree's `../lib/fvoyager/plugins`,
+  then the install's `<LIBDIR>/fvoyager/plugins`, `plugins` on Windows.
+  The install-relative paths (plugins, profiles, and the RPATHs of the
+  executables and plugins) are worked out at configure time from
+  GNUInstallDirs' full paths (`fv_relative_dir` in the top
+  `CMakeLists.txt`), not assumed to be `../lib`, so any layout works: a
+  multiarch or absolute `LIBDIR`, or a deeper `BINDIR`. They stay
+  relative, so an install can be moved. "The executable" is
   the real file with symlinks followed (`PluginManager::executableDir()`,
   also used for the shipped profiles), so a link such as
   `~/.local/bin/fvoyager` into a build tree finds them. The first plugin

@@ -30,14 +30,33 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 include(GNUInstallDirs)
+
+# fv_relative_dir(<out> <from> <to>): the path from one absolute folder to
+# another ("." if they are the same). Paths between install folders are
+# worked out from GNUInstallDirs' full paths, not assumed to be "../lib":
+# any layout then works, a BINDIR deeper than one level or an absolute
+# LIBDIR (as some packagers pass) included. They stay relative, so an
+# install can still be moved or installed with another --prefix.
+function(fv_relative_dir out from to)
+  file(RELATIVE_PATH rel "${from}" "${to}")
+  string(REGEX REPLACE "/$" "" rel "${rel}")   # "../../" when <to> holds <from>
+  if(rel STREQUAL "")
+    set(rel ".")
+  endif()
+  set(${out} "${rel}" PARENT_SCOPE)
+endfunction()
+
 # Installed binaries find fvcore and fvui relative to themselves: $ORIGIN is
-# ELF's name for "this file's folder", @loader_path is Mach-O's.
+# ELF's name for "this file's folder", @loader_path is Mach-O's. The
+# executables (BINDIR) need the way to LIBDIR, the libraries there their
+# own folder.
 if(APPLE)
   set(FV_RPATH_ORIGIN "@loader_path")
 else()
   set(FV_RPATH_ORIGIN "$ORIGIN")
 endif()
-set(CMAKE_INSTALL_RPATH "${FV_RPATH_ORIGIN}/../${CMAKE_INSTALL_LIBDIR}")
+fv_relative_dir(FV_BIN_TO_LIB "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+set(CMAKE_INSTALL_RPATH "${FV_RPATH_ORIGIN}/${FV_BIN_TO_LIB}" "${FV_RPATH_ORIGIN}")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
