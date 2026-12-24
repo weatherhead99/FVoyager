@@ -14,6 +14,9 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -306,6 +309,52 @@ void testFitsMosaic() {
     FV_CHECK(!grid.layers()[0].crop);
 }
 
+// A mosaic placed from its headers first, its pixels read afterwards (as
+// the window shows a large one while it loads).
+void testPlannedMosaic() {
+    io::FitsFile file = io::FitsFile::open(writeMosaicFile(true).string());
+    const Frame whole = io::loadFitsMosaic(file);
+    std::vector<io::ImageFile*> files{&file};
+    const std::optional<Frame> planned = io::planFitsMosaic(files);
+    FV_CHECK(planned.has_value());
+    if (!planned) return;
+    FV_CHECK(planned->layoutName() == whole.layoutName());
+    FV_CHECK(planned->layers().size() == whole.layers().size());
+    for (std::size_t i = 0; i < planned->layers().size() && i < whole.layers().size(); ++i) {
+        const Layer& p = planned->layers()[i];
+        const Layer& w = whole.layers()[i];
+        FV_CHECK(p.pending() && !w.pending() && p.hasPixels());
+        FV_CHECK(p.name == w.name && p.source == w.source);
+        FV_CHECK(p.width() == w.width() && p.height() == w.height());
+        FV_CHECK(p.toFrame == w.toFrame && p.crop == w.crop);
+        FV_CHECK(p.metadata().value("DETSEC") == w.metadata().value("DETSEC"));
+    }
+    const Bounds a = planned->bounds(), b = whole.bounds();
+    FV_CHECK(a.xMin == b.xMin && a.xMax == b.xMax && a.yMin == b.yMin && a.yMax == b.yMax);
+    // Nothing to sample yet; the sections' outlines are there already.
+    FV_CHECK(!planned->hitTest(31.0, 0.0) || planned->layers()[planned->hitTest(31.0, 0.0)->layer].pending());
+    FV_CHECK(io::frameSectionRegions(*planned).size() == io::frameSectionRegions(whole).size());
+
+    // Each layer read, once, the size planned.
+    std::vector<int> seen(planned->layers().size(), 0);
+    std::mutex mutex;
+    io::readPlannedLayers(*planned, files, [&](std::size_t i, std::shared_ptr<ImageDocument> doc) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        FV_CHECK(i < seen.size() && doc);
+        if (i >= seen.size() || !doc) return;
+        ++seen[i];
+        FV_CHECK(doc->width() == planned->layers()[i].width() && doc->height() == planned->layers()[i].height());
+        FV_CHECK(sampleAt(planeView(*doc), 2, 0) == 1000.0 * static_cast<double>(i) + 2.0);
+    });
+    for (int n : seen) FV_CHECK(n == 1);
+
+    // Given up before it starts: nothing read.
+    std::size_t read = 0;
+    io::readPlannedLayers(*planned, files, [&](std::size_t, std::shared_ptr<ImageDocument>) { ++read; },
+                          [] { return true; });
+    FV_CHECK(read == 0);
+}
+
 } // namespace
 
 int main() {
@@ -316,6 +365,7 @@ int main() {
     test::run("frame hit test", testFrameHitTest);
     test::run("multi-plane statistics", testMultiPlaneStats);
     test::run("FITS mosaic", testFitsMosaic);
+    test::run("FITS mosaic planned, then read", testPlannedMosaic);
     std::error_code ec;
     fs::remove_all(tempDir(), ec);
     return test::report();

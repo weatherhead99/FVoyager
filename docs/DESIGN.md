@@ -3838,8 +3838,51 @@ Steps:
    2 s load, the slowest in 28 ms. Tested: `core.hdf5` "threads" (three
    threads reading two files 200 times each); the window's side by hand
    in a virtual display.
-3. **Mosaics that appear progressively:** layers are placed from their
-   headers first and drawn as their pixels arrive.
+3. **Mosaics that appear progressively** (written): a mosaic of FITS
+   files with 32 MB of stored pixels or more (from each HDU's axes and
+   BITPIX) is placed from its headers first, shown at once with its
+   outlines and header sections, and drawn layer by layer as the pixels
+   arrive. As written: `fv::io::planFitsMosaic` lays the layers out from
+   their headers (FITS only, as only their sizes are known without
+   reading) with placeholder `fv::PendingPixels` (a `RemotePixels` of the
+   planned size and header, whose tile source has no tiles; `Layer::pending()`),
+   and `fv::io::readPlannedLayers` reads them, one thread per file (up to
+   four), calling back per layer and stopping once cancelled.
+   `loadTarget(..., plan)` plans when it is worth it; the load's work
+   then delivers the placed target early through its `LoadSink` (the
+   `done` step runs as for any load: names, memory, showing) and goes on
+   reading on the same worker, posting the layers read to the window at
+   most every 200 ms. `TargetStore::fillPending` swaps the documents in
+   for the pending layers of every target holding them (matched by the
+   placeholder's pointer, so a copy made meanwhile fills too) through
+   `showFrame`; when none holds them any more (closed, replaced,
+   superseded) the read is cancelled, as it is when a later load with
+   the same key starts or the window closes. `ImageView` keeps the
+   pyramids of layers whose document is unchanged across these updates
+   and makes its auto levels again from what has arrived until every
+   layer is there (the user's own levels win); levels of a mosaic still
+   being read are not remembered for it. A request that needs the pixels
+   (Python's `data()`, ROI data and statistics, Image Math, histograms
+   and profiles through `pullFrame`) reads the layers still pending
+   itself (`TargetStore::resolvePixels`) rather than answer with some of
+   them. Gzipped files gain little: cfitsio unpacks the whole file when
+   opening it, before any layer can be placed; tile-compressed (`.fz`)
+   and plain files on slow disks gain most. Measured on a 16-HDU
+   tile-compressed file (2048 × 4096 int16 each, 119 MB): the placed
+   mosaic shows at once and fills in over about a second, where it
+   showed nothing until all was read before. Tested: `core.mosaic`
+   "FITS mosaic planned, then read" (the plan matches the full load,
+   each layer read once, cancelling); the window by hand in a virtual
+   display (levels as layers arrive, quick switches back and forth,
+   Python reading mid-load, quitting mid-load).
+   Wanted eventually, not a priority: HDF5 mosaics placed first the same
+   way. HDF5 gives each dataset's shape and type without reading it, so
+   nothing in the library stands in the way; it needs an HDF5
+   counterpart of `planFitsMosaic` (from the dataset listing and its
+   attributes, checking the listed shape is what a read returns), and
+   reads would take turns under the HDF5 lock unless a thread-safe HDF5
+   is used. HDF5 files mostly hold one large dataset, so step 4 matters
+   more for them.
 4. **Partial reads:** level-0 tiles of images too large for memory read
    from disk on demand (cfitsio subsets, HDF5 hyperslabs), through the
    pyramid's `TileSource`.

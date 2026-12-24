@@ -78,6 +78,11 @@ public:
     /// Creates or updates a target from a frame built here (layers pulled
     /// from a server); shown in the window if `display`.
     void showFrame(const QString& name, fv::Frame frame, bool display);
+    /// Pixels read for layers that were placed before (fv::PendingPixels):
+    /// each goes into whichever target still holds that pending layer
+    /// (whatever it is called by now), as an update that keeps the view and
+    /// levels. False if no target holds any of them any more.
+    bool fillPendingLayers(const remote::TargetStore::PendingRead& read);
     void setTargetDisplay(const remote::DisplayCommand& command);
     /// Closes a target as if a client had (clients get a Removed event).
     void closeTarget(const QString& name);

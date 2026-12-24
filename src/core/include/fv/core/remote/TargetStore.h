@@ -161,6 +161,13 @@ public:
     /// so a viewer can keep its view when one replaces the other.
     static bool sameGeometry(const Frame& a, const Frame& b);
 
+    /// Pixels read for layers placed before them (fv::PendingPixels, a
+    /// mosaic loading in the background): each goes into every target
+    /// holding that pending layer, through showFrame(). False if none holds
+    /// any of them any more (closed or replaced: stop reading).
+    using PendingRead = std::vector<std::pair<std::shared_ptr<const RemotePixels>, std::shared_ptr<ImageDocument>>>;
+    bool fillPending(const PendingRead& read);
+
     /// Creates or updates a target from a frame built elsewhere (e.g. layers
     /// pulled from a server); show() builds its frame and calls this.
     /// `resetView` is for subclasses that drive a window. Throws
@@ -345,6 +352,9 @@ private:
     /// if outside the roots.
     std::filesystem::path resolveInRoots(const std::string& path) const;
 
+    /// resolve(), with the pixels of layers still pending read now (a
+    /// request that needs them does not wait for the background load).
+    Target& resolvePixels(const std::string& name);
     /// The frame a pull request names (a target or the window's frame).
     const Frame& pullFrame(const std::string& target);
     /// pullFrame's layers with pixels, with the query's layer states, and

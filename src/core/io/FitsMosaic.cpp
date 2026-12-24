@@ -3,6 +3,9 @@
 #include "fv/core/io/FitsSections.h"
 
 #include <algorithm>
+#include <thread>
+#include <mutex>
+#include <atomic>
 #include <cctype>
 #include <exception>
 #include <filesystem>
@@ -119,6 +122,99 @@ Frame loadFitsMosaic(const std::vector<ImageFile*>& files, const std::vector<std
     return frame;
 }
 
+std::optional<Frame> planFitsMosaic(const std::vector<ImageFile*>& files,
+                                    const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
+    for (const ImageFile* file : files)
+        if (file->formatName() != "FITS") return std::nullopt;
+    std::vector<std::string> paths;
+    for (const ImageFile* file : files) paths.push_back(file->path());
+    const std::vector<std::string> tags = distinctNameParts(paths);
+
+    Frame frame;
+    std::vector<std::optional<Metadata>> primaries(files.size());
+    std::vector<std::size_t> fileOf;
+    for (std::size_t f = 0; f < files.size(); ++f) {
+        ImageFile& file = *files[f];
+        if (!file.hdus().empty()) {
+            try {
+                primaries[f] = file.readHeader(file.hdus().front().index);
+            } catch (const std::exception&) {
+            }
+        }
+        for (int hdu : mosaicHdus(file)) {
+            const ImageFileEntry& entry = file.hdus()[static_cast<std::size_t>(hdu)];
+            if (entry.axes.size() < 2) return std::nullopt;
+            std::size_t planes = 1;
+            for (std::size_t a = 2; a < entry.axes.size(); ++a) planes *= static_cast<std::size_t>(entry.axes[a]);
+            Layer layer;
+            layer.name = entry.extName.empty() ? "HDU " + std::to_string(hdu) : entry.extName;
+            if (files.size() > 1) layer.name = (tags[f].empty() ? std::to_string(f + 1) : tags[f]) + " " + layer.name;
+            layer.source = SourceRef{file.path(), hdu};
+            layer.remote = std::make_shared<PendingPixels>(
+                static_cast<std::size_t>(entry.axes[0]), static_cast<std::size_t>(entry.axes[1]), planes,
+                file.readHeader(hdu), layer.source.displayName());
+            frame.layers().push_back(std::move(layer));
+            fileOf.push_back(f);
+        }
+    }
+    std::vector<LayoutInput> inputs;
+    inputs.reserve(frame.layers().size());
+    for (std::size_t i = 0; i < frame.layers().size(); ++i) {
+        const Layer& layer = frame.layers()[i];
+        const std::optional<Metadata>& primary = primaries[fileOf[i]];
+        inputs.push_back({&layer.metadata(), layer.width(), layer.height(), primary ? &*primary : nullptr});
+    }
+    LayoutResult layout = autoLayout(inputs, providers);
+    for (std::size_t i = 0; i < frame.layers().size() && i < layout.placements.size(); ++i) {
+        frame.layers()[i].toFrame = layout.placements[i].toFrame;
+        frame.layers()[i].crop = layout.placements[i].crop;
+        frame.layers()[i].readout = layout.placements[i].readout;
+    }
+    frame.setLayoutName(std::move(layout.name));
+    return frame;
+}
+
+void readPlannedLayers(const Frame& planned, const std::vector<ImageFile*>& files,
+                       const std::function<void(std::size_t, std::shared_ptr<ImageDocument>)>& onRead,
+                       const std::function<bool()>& cancelled, std::size_t threads) {
+    // The layers of each file, read in order by one thread per file (a
+    // file's handle is not shared between threads).
+    std::vector<std::vector<std::size_t>> byFile(files.size());
+    for (std::size_t i = 0; i < planned.layers().size(); ++i) {
+        const Layer& layer = planned.layers()[i];
+        for (std::size_t f = 0; f < files.size(); ++f)
+            if (files[f]->path() == layer.source.path) {
+                byFile[f].push_back(i);
+                break;
+            }
+    }
+    std::atomic<std::size_t> nextFile{0};
+    std::mutex errorMutex;
+    std::exception_ptr error;
+    std::atomic<bool> failed{false};
+    auto worker = [&] {
+        for (std::size_t f; (f = nextFile++) < files.size();) {
+            for (std::size_t i : byFile[f]) {
+                if ((cancelled && cancelled()) || failed) return;
+                try {
+                    onRead(i, files[f]->readImage(planned.layers()[i].source.hdu));
+                } catch (...) {
+                    const std::lock_guard<std::mutex> lock(errorMutex);
+                    if (!error) error = std::current_exception();
+                    failed = true;
+                    return;
+                }
+            }
+        }
+    };
+    const std::size_t n = std::max<std::size_t>(1, std::min(threads, files.size()));
+    std::vector<std::thread> pool;
+    for (std::size_t t = 1; t < n; ++t) pool.emplace_back(worker);
+    worker();
+    for (std::thread& t : pool) t.join();
+    if (error) std::rethrow_exception(error);
+}
+
 std::vector<UnreadableSection> frameUnreadableSections(const Frame& frame) {
     std::vector<UnreadableSection> out;
     for (const Layer& layer : frame.layers()) {
@@ -136,8 +232,8 @@ std::vector<Region> frameSectionRegions(const Frame& frame) {
     const bool detsecFrame = frame.layoutName() == "DETSEC";
     for (std::size_t i = 0; i < frame.layers().size(); ++i) {
         const Layer& layer = frame.layers()[i];
-        if (!layer.document) continue;
-        for (Region r : headerSectionRegions(layer.document->metadata())) {
+        if (!layer.document && !layer.pending()) continue;   // a layer still being read has its header
+        for (Region r : headerSectionRegions(layer.metadata())) {
             r.description = layer.name + "  " + r.description;
             r.layer = static_cast<int>(i);
             if (isImageFrameSection(r.name)) {
