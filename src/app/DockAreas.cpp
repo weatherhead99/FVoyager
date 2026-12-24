@@ -169,12 +169,24 @@ void DockAreas::release(QDockWidget* dock) {
 
 void DockAreas::watch(QDockWidget* dock) {
     dock->installEventFilter(this);   // clicks on a folded dock's title bar
-    connect(dock->toggleViewAction(), &QAction::triggered, this, [this, dock](bool on) {
-        if (!on) return;
-        dock->raise();   // the dock asked for comes to the front of its tabs
+    // The View menu entry (and its shortcut) closes a panel only when it is
+    // in front: one behind another's tab, or in a folded area, is brought
+    // forward instead. This replaces QDockWidget's own handler, which
+    // closes it whenever it is open.
+    QAction* toggle = dock->toggleViewAction();
+    disconnect(toggle, &QAction::triggered, dock, nullptr);
+    connect(toggle, &QAction::triggered, this, [this, dock, toggle](bool on) {
         const Qt::DockWidgetArea area = window_->dockWidgetArea(dock);
+        const bool folded = !dock->isFloating() && collapsed(area);
+        if (!on && !dock->isHidden() && !folded && !dock->visibleRegion().isEmpty()) {
+            dock->close();   // in front: close it, as Qt's own handler does
+            return;
+        }
+        if (!on) toggle->setChecked(true);   // open, but behind a tab or folded: stays open
+        if (dock->isHidden()) dock->show();
+        dock->raise();   // the dock asked for comes to the front of its tabs
         foldWhenFilled_.erase(area);   // asked for: shown unfolded
-        if (!dock->isFloating() && collapsed(area)) setCollapsed(area, false);
+        if (folded) setCollapsed(area, false);
     });
     connect(dock, &QDockWidget::visibilityChanged, this, [this, dock](bool visible) {
         // A dock shown in a folded area by the program (not from the View

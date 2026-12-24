@@ -2,7 +2,8 @@
 
 Press **L** (Tools ▸ Draw Cut Line) and drag to
 draw a line; hold **Ctrl** to keep it horizontal or vertical. Ends snap to
-pixel centres. The **Cut Lines** panel plots the values along every line
+pixel centres. The **Cut Lines** panel (View ▸ Cut Lines, **Ctrl+Shift+L**;
+it also opens when the first line is drawn) plots the values along every line
 against the distance from its start; *Width* averages an odd number of
 pixels across the line (shown as a dashed band) using the *Mean* or
 *Median*. The list beside the plot has an *Image* and a *Plot* checkbox

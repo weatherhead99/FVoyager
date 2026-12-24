@@ -576,6 +576,9 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
             QMessageBox::information(host_->window(), tr("FFT"), tr("The FFT plugin is not loaded."));
     });
     QDockWidget* dock = host.addDock(panel, tr("Cut Lines"), QStringLiteral("cutLineDock"));
+    // The panel's own shortcut, beside L for drawing (as Ctrl+R / Ctrl+Shift+R
+    // pair Regions and ROIs; Ctrl+L is Layers).
+    dock->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
     // Show the plot when the first line is drawn.
     connect(&model_, &Model::changed, this, [this, dock, count = std::size_t{0}]() mutable {
         if (model_.lines().size() > count && !dock->isVisible()) dock->show();

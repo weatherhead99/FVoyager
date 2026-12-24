@@ -90,7 +90,10 @@ are open, and where, are kept between runs. By default the viewer
 starts with every dock area folded, so even a small screen shows the
 image: panels that open when a file does (HDUs, Layers, Header…) appear
 as tabs, and a click on one unfolds its area; a panel opened from the
-View menu opens unfolded. Untick File ▸ Settings ▸ *Start with the
+View menu opens unfolded. A panel's View menu entry or shortcut (Ctrl+E,
+Ctrl+R, Ctrl+T…) closes it only when it is in front: one open behind
+another panel's tab, or in a folded area, is brought to the front
+instead, so the shortcut always shows it first. Untick File ▸ Settings ▸ *Start with the
 panels folded* to have them open as they were left. *Reset Panel
 Layout* folds them again too.
 
