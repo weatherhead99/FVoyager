@@ -951,7 +951,7 @@ void testRois() {
     store.setRoi("raw", Region::pixelRect("roi1", 0, 2, 0, 0));
     FV_CHECK(regionEvents.back() == "raw");
     FV_CHECK_NEAR(store.roiStats("raw", "roi1", 0).mean, 1.0, 1e-12);
-    store.clearFileRois();
+    store.clearFileRegions();
     FV_CHECK(store.rois("raw").empty());
 
     // Copy an ROI to every image: other targets and the file get it at the

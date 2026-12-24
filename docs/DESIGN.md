@@ -925,7 +925,8 @@ Modelled on `pg.ImageView` / `pg.show()`:
   they are in other frames), interactive ROIs (rectangular Regions with
   source "roi", plus handles and statistics; milestone 4 notes), regions
   added by plugins (CCD Regions, §7) and ROIs set over the remote API.
-  Region files (ds9 .reg): next (§12, "Exporting other data"). Drawn by
+  Region files (ds9 `.reg`): `fv/core/Ds9Regions.h` reads and writes them
+  (below). Drawn by
   `RegionOverlayItem` above the image layer (other shapes as screen-space
   paths; markers, arrowheads and text keep their screen size; angles
   through the scale maps, so flips turn them); listed in
@@ -2969,6 +2970,71 @@ layout descriptions and instrument plugins (milestone 6).
     `AUTO`/`SYSTEM`/`FETCH` switch like pybind11's. Sky images are not the
     focus yet, so this waits. Celestial regions also need wcslib, which
     the Windows and macOS (Conan) builds lack.
+
+    As written (2026-12-24): stage 1 (the shapes, drawn, through the API
+    and Python) and stage 2 (the files) are in.
+    - `readDs9Regions` / `writeDs9Regions` (`fv/core/Ds9Regions.h`, no
+      Qt): our own line parser for format 4.x (`;`-separated shapes,
+      `# text(...)`-style commented shapes, `global` defaults, `+`/`-`
+      prefixes ignored), the properties text, tag, color, width, dash,
+      fill, font, textangle, point, line and vector; skipped lines come
+      back as warnings naming the line. Files are written as format 4.1:
+      a label as `text={...}`, a hidden label's name as `tag={...}`,
+      colours by ds9 name or `#rrggbb`.
+    - `Ds9Coordinates` places a file on a frame: `imageToFrame` (a single
+      image's placement, turns included, so `image` is its own pixels
+      from 1; identity for a mosaic), `physicalToImage` from LTM/LTV
+      (`ds9PhysicalToImage`), and the `FrameWorld` for sky systems.
+    - Sky regions: positions go through the header WCS; a centred shape
+      is built in local offsets (degrees west and north) and mapped
+      through the WCS's local Jacobian at its centre (central
+      differences of 1″), so rotation, scale and parity (east left or
+      right, where ds9's angles turn the other way) come out as ds9
+      draws them. Sizes are exact at the centre for conformal
+      projections. `Wcs::celestialSystem()` gives ds9's name for the
+      header's system (from wcslib's lngtyp, RADESYS and EQUINOX);
+      another system is refused, as decided.
+    - Boxes are mapped as boxes (centre, sides, angle), not through
+      `transformed()`'s axis-aligned path, and a box turned by a
+      multiple of 90° is made unrotated, so it can be an ROI.
+    - The window: File ▸ Import Regions…, Export Regions… (asks image or
+      sky when there is a sky WCS; writes the visible rows of the
+      Regions dock) and Remove Added Regions. Imported regions are
+      "added" regions with source "ds9", kept like Python's
+      (`TargetStore::addRegions`): a target's `remoteRegions`, or for
+      the window's file the new `fileRegions_`, cleared with its ROIs
+      when another file opens (`clearFileRegions`). So `add_region` now
+      also works on an opened file.
+    - Python: `Viewer.load_regions` / `save_regions` call the window's
+      `regions.import_ds9` / `regions.export_ds9` JSON methods (like
+      `canvas.export`), with the file read and written on the client;
+      skipped lines are a `RegionFileWarning`. The test server answers
+      those two with the same reader and writer.
+    - Tests: `core.ds9_regions` (shapes, properties, bad lines, physical,
+      a turned image, round trips; with wcslib, a TAN header in both
+      parities and its round trips) and `test_region_files`.
+    - Not yet: drawing shapes other than rectangles in the viewer; CRTF
+      and astropy-regions files; the shared data-export dialog.
+  - **Circular and elliptical regions and ROIs (wanted, 2026-12-24):**
+    draw circles and ellipses on the canvas (as the ROI tool draws
+    rectangles: drag out, then handles to resize, move and, for an
+    ellipse, turn), as annotations and as ROIs. An elliptical ROI needs
+    statistics, cut-outs and the plugins that read ROIs to work on a
+    pixel mask rather than a rectangle: decide whether a pixel counts by
+    its centre (as rectangles do now) or by area, what `roi.data()`
+    returns (the bounding box with a mask, or the inside pixels flat),
+    and what the API and Python's `pixels` say for a round ROI.
+    Trimming, overscan and Show Only stay rectangles.
+  - **Radial cut lines (wanted, 2026-12-24):** a profile out from a
+    centre, for PSFs, halos and vignetting, in the cut-line plugin.
+    How it averages is to be decided: in full annuli (azimuthal mean,
+    median or sum per radius bin), in a sector (a wedge between two
+    angles), or along a ray with a width as straight cut lines have;
+    circular or elliptical annuli (following an elliptical region); bin
+    width and sub-pixel handling (pixel centres, or splitting a pixel
+    across bins by area); and where the centre comes from (a click, a
+    circle region, or a centroid near the click). The reply to Python
+    would give radius, value and error (spread or counts per bin).
   - **Compositing several images (big, future):** layers from different
     files or targets drawn over one another, each with its own levels,
     colour map, opacity and blend mode (over, add, screen, multiply,

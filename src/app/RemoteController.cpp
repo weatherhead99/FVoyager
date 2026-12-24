@@ -54,10 +54,10 @@ public:
     }
 
     void addRegions(remote::RegionsCommand command) override {
-        const std::string name = resolve(command.target).name;
+        const bool file = windowFrame(command.target) != nullptr;
+        const std::string name = file ? std::string() : resolve(command.target).name;
         TargetStore::addRegions(std::move(command));
-        pending.regions.insert(name);
-        changed();
+        markRegions(file, name);
     }
 
     fv::Region setRoi(const std::string& target, fv::Region roi) override {
@@ -179,8 +179,16 @@ remote::TargetStore::RoiCopy RemoteController::copyRoiToAll(const QString& name,
     return store_->copyRoiToAll("", name.toStdString(), dryRun);
 }
 
-void RemoteController::clearFileRois() {
-    store_->clearFileRois();
+std::vector<fv::Region> RemoteController::fileRegions() const {
+    return store_->fileRegions();
+}
+
+void RemoteController::addRegions(std::vector<fv::Region> regions, bool replace) {
+    store_->addRegions({"", std::move(regions), replace});
+}
+
+void RemoteController::clearFileRegions() {
+    store_->clearFileRegions();
 }
 
 void RemoteController::windowShowsFile() {

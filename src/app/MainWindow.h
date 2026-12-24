@@ -3,6 +3,7 @@
 #include "SettingsDialog.h"
 
 #include "fv/core/Display.h"
+#include "fv/core/Ds9Regions.h"
 #include "fv/core/Frame.h"
 #include "fv/core/Metadata.h"
 #include "fv/core/Profile.h"
@@ -136,6 +137,16 @@ private:
     /// when there is something to say, the status bar.
     void showWorldStatus();
     void editWorld();   ///< View ▸ World Coordinates…
+    void importRegions();        ///< File ▸ Import Regions…
+    void exportRegions();        ///< File ▸ Export Regions…
+    void removeAddedRegions();   ///< File ▸ Remove Added Regions
+    /// How ds9 region files land on the frame shown: its world coordinates,
+    /// and a single image's placement and LTM/LTV.
+    fv::Ds9Coordinates ds9Coordinates() const;
+    /// Python: viewer.load_regions() and save_regions() (regions.import_ds9,
+    /// regions.export_ds9), for what the window shows.
+    remote::PluginResult remoteImportRegions(const QJsonObject& params);
+    remote::PluginResult remoteExportRegions(const QJsonObject& params);
     void applySettings();
 
     /// Reads and displays an image HDU of the open file. Returns false (after

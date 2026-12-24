@@ -7,8 +7,14 @@
 // then serves until stdin is closed (so a test harness stops it portably by
 // closing the pipe).
 
+#include "fv/core/Ds9Regions.h"
 #include "fv/core/remote/RemoteServer.h"
 #include "fv/core/remote/TargetStore.h"
+
+#include <QByteArray>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <algorithm>
 #include <cstdint>
@@ -18,6 +24,7 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 int main(int argc, char** argv) {
@@ -49,9 +56,11 @@ int main(int argc, char** argv) {
         store.setRegionsListener([&](const std::string& t) { server.notifyRegions(t); });
         // A stand-in for the application's plugins: "test.echo" returns its
         // parameters and an array; "histogram.get" and "fft.get" fixed
-        // results in those plugins' formats.
-        store.setPluginHandler([](const std::string& plugin, const std::string& method,
-                                  const std::string& params) -> PluginResult {
+        // results in those plugins' formats; "regions.import_ds9" and
+        // "regions.export_ds9" read and write ds9 region files for the
+        // displayed target, in image coordinates, as the window does.
+        store.setPluginHandler([&store](const std::string& plugin, const std::string& method,
+                                        const std::string& params) -> PluginResult {
             const auto vector = [](const char* name, std::initializer_list<double> values) {
                 dip::Image image({values.size()}, 1, dip::DT_DFLOAT);
                 auto* p = static_cast<double*>(image.Origin());
@@ -64,6 +73,31 @@ int main(int argc, char** argv) {
                         R"({"id":"fft","name":"FFT","methods":["get"]}]})",
                         {}};
             if (plugin == "test" && method == "echo") return {params, {vector("ramp", {0, 1, 2})}};
+            if (plugin == "regions" && (method == "import_ds9" || method == "export_ds9")) {
+                const QJsonObject p = QJsonDocument::fromJson(QByteArray::fromStdString(params)).object();
+                const auto strings = [](const std::vector<std::string>& lines) {
+                    QJsonArray out;
+                    for (const std::string& line : lines) out.append(QString::fromStdString(line));
+                    return out;
+                };
+                QJsonObject out;
+                if (method == "import_ds9") {
+                    const QByteArray text = p.value("text").toString().toUtf8();
+                    fv::Ds9ReadResult read =
+                        fv::readDs9Regions(std::string_view(text.constData(), static_cast<std::size_t>(text.size())), {});
+                    out["count"] = static_cast<int>(read.regions.size());
+                    out["warnings"] = strings(read.warnings);
+                    store.addRegions({"", std::move(read.regions), p.value("replace").toBool()});
+                } else {
+                    const std::vector<fv::Region> regions = store.regions("");
+                    const fv::Ds9WriteResult written = fv::writeDs9Regions(regions, fv::Ds9System::Image, {});
+                    out["text"] = QString::fromStdString(written.text);
+                    out["system"] = "image";
+                    out["count"] = static_cast<int>(regions.size());
+                    out["warnings"] = strings(written.warnings);
+                }
+                return {QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString(), {}};
+            }
             // A 2 × 1 RGBA image (red, green), or the bytes of a "file" of the format.
             if (plugin == "canvas" && method == "export") {
                 const bool rgba = params.find("\"format\": \"rgba\"") != std::string::npos ||

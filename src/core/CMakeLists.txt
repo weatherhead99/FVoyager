@@ -17,6 +17,7 @@ add_library(fvcore SHARED
   include/fv/core/ImagePlane.h
   include/fv/core/Layout.h
   include/fv/core/Metadata.h
+  include/fv/core/Ds9Regions.h
   include/fv/core/Region.h
   include/fv/core/Render.h
   include/fv/core/Roi.h
@@ -60,6 +61,7 @@ add_library(fvcore SHARED
   ImagePlane.cpp
   Layout.cpp
   Metadata.cpp
+  Ds9Regions.cpp
   Region.cpp
   Render.cpp
   Roi.cpp

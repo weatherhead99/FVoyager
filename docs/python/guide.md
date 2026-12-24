@@ -33,6 +33,9 @@ v.frame("dark").add_regions([              # ds9's shapes, as annotations
     fv.Region.line("cut", 0, 50, 300, 50, arrow_end=True),
     fv.Region.box("tilted", 700, 500, 60, 20, angle=15),
 ])
+v.load_regions("marks.reg")                # a ds9 region file, read here; replace=True drops
+                                           # the regions added before
+v.save_regions("out.reg", system="sky")    # the regions shown, as a ds9 file ("image": pixels)
 img = v.frame("dark").data()               # numpy array back
 img = v.frame().data()                     # whatever is on screen, opened files too
 raw = v.frame("raw").data()                # an opened file you named "raw" (see below)
@@ -93,6 +96,15 @@ for frame in camera:                       # live data: newer frames replace
   unrotated rectangle can be an ROI: `set_roi` refuses the others. Read
   back, `shape`, `cx`, `cy`, `rx`, `ry`, `angle` and `points` give the
   geometry and `bounds` the bounding box.
+- `load_regions(path, replace=False)` and `save_regions(path=None,
+  system="image")` read and write ds9 region files for what the window
+  shows, as File ▸ Import Regions… and Export Regions… do (see the
+  manual's Regions page for the shapes, properties and coordinate
+  systems). The file is read and written on the Python side;
+  `save_regions()` without a path returns the text. Lines that cannot be
+  read, and regions that cannot be written, come as a
+  `fv.RegionFileWarning`. `add_region` and `load_regions` work on an
+  opened file as well as on a frame shown from Python.
 - `set_view()` uses the same pixel coordinates; `zoom` is screen pixels per
   image pixel (1 = one to one). Values left out are kept. It changes the
   window when that target is on screen; otherwise the view is kept and

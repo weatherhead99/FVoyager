@@ -13,6 +13,7 @@
 #include <wcslib/wcserr.h>
 #include <wcslib/wcsfix.h>
 #include <wcslib/wcshdr.h>
+#include <wcslib/wcsmath.h>
 #endif
 
 namespace fv {
@@ -99,6 +100,7 @@ struct Wcs::Impl {
     std::vector<WcsAxis> axes;
     int lng = -1, lat = -1;
     bool linear = false;
+    std::string sky;   // celestialSystem()
     mutable std::mutex mutex;   // wcslib may touch the wcsprm while transforming
 #ifdef FV_HAVE_WCSLIB
     wcsprm wcs{};
@@ -126,6 +128,7 @@ const std::vector<WcsAxis>& Wcs::axes() const { return impl_->axes; }
 int Wcs::longitudeAxis() const { return impl_->lng; }
 int Wcs::latitudeAxis() const { return impl_->lat; }
 bool Wcs::linear() const { return impl_->linear; }
+const std::string& Wcs::celestialSystem() const { return impl_->sky; }
 
 std::optional<std::vector<double>> Wcs::pixelToWorld(double x, double y) const {
     const double pixel[2] = {x, y};
@@ -208,6 +211,26 @@ std::string trimmed(const char* text) {
     return s;
 }
 
+/// ds9's name for a description's celestial system (see
+/// Wcs::celestialSystem). wcsset has filled in RADESYS and EQUINOX from
+/// their defaults where the header gives none.
+std::string skySystem(const wcsprm& w) {
+    if (w.lng < 0 || w.lat < 0) return {};
+    const std::string type = trimmed(w.lngtyp);
+    if (type == "GLON") return "galactic";
+    if (type == "ELON") return "ecliptic";
+    if (type != "RA") return "the " + type + " system";
+    std::string frame = trimmed(w.radesys);
+    for (char& c : frame) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool noEquinox = undefined(w.equinox);
+    if (frame == "icrs") return "icrs";
+    if (frame == "fk5" && (noEquinox || w.equinox == 2000.0)) return "fk5";
+    if (frame == "fk4" && (noEquinox || w.equinox == 1950.0)) return "fk4";
+    if (!noEquinox && (frame == "fk5" || frame == "fk4"))
+        return frame + " (equinox " + std::to_string(static_cast<int>(std::lround(w.equinox))) + ")";
+    return frame.empty() ? std::string("an unnamed RA/Dec system") : frame;
+}
+
 } // namespace
 
 bool Wcs::available() { return true; }
@@ -257,6 +280,7 @@ void Wcs::Impl::adopt(wcsprm& src, char description, const Metadata* header) {
     for (int i = 0; i < w.naxis; ++i) axes.push_back({trimmed(w.ctype[i]), trimmed(w.cunit[i])});
     lng = w.lng;
     lat = w.lat;
+    sky = skySystem(w);
     linear = w.lng < 0 && w.lat < 0 && w.spec < 0 && w.cubeface < 0 && w.ntab == 0 &&
                   w.lin.dispre == nullptr && w.lin.disseq == nullptr;
 }

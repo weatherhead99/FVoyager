@@ -230,6 +230,7 @@ const Frame* TargetStore::windowFrame(const std::string& target) const {
 std::vector<Region> TargetStore::regions(const std::string& target) {
     if (const Frame* shown = windowFrame(target)) {
         std::vector<Region> out = io::frameSectionRegions(*shown);
+        out.insert(out.end(), fileRegions_.begin(), fileRegions_.end());
         out.insert(out.end(), fileRois_.begin(), fileRois_.end());
         return out;
     }
@@ -634,13 +635,24 @@ void TargetStore::setDisplay(const DisplayCommand& command) {
 }
 
 void TargetStore::addRegions(RegionsCommand command) {
-    Target& t = resolve(command.target);
-    if (command.replace) t.remoteRegions.clear();
+    std::vector<Region>* list = nullptr;
+    std::string name;
+    if (windowFrame(command.target)) {   // the window's file
+        list = &fileRegions_;
+        name = command.target;
+        if (name.empty() && windowFrameSource_)
+            if (const auto w = windowFrameSource_()) name = w->name;
+    } else {
+        Target& t = resolve(command.target);
+        list = &t.remoteRegions;
+        name = t.name;
+    }
+    if (command.replace) list->clear();
     for (Region& r : command.regions) {
         if (r.source.empty()) r.source = "remote";
-        t.remoteRegions.push_back(std::move(r));
+        list->push_back(std::move(r));
     }
-    emitRegions(t.name);
+    emitRegions(name);
 }
 
 void TargetStore::closeTarget(const std::string& target) {

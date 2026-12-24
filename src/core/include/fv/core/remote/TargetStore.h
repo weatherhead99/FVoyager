@@ -68,8 +68,14 @@ public:
     /// ROIs of a target or of the window's file (see WindowFrameSource);
     /// throws RemoteError(NotFound).
     std::vector<Region> rois(const std::string& target);
-    /// Forgets the window file's ROIs (another file was opened).
-    void clearFileRois() { fileRois_.clear(); }
+    /// Regions added to the window's file (addRegions while it is shown).
+    const std::vector<Region>& fileRegions() const { return fileRegions_; }
+    /// Forgets the window file's ROIs and added regions (another file was
+    /// opened).
+    void clearFileRegions() {
+        fileRois_.clear();
+        fileRegions_.clear();
+    }
 
     /// A frame the window has besides targets: a file the user opened.
     struct WindowFrame {
@@ -244,7 +250,8 @@ private:
     bool keepView_ = false;
     std::vector<std::string> keepParts_;
     PluginHandler pluginHandler_;
-    std::vector<Region> fileRois_;   ///< ROIs of the window's file
+    std::vector<Region> fileRois_;      ///< ROIs of the window's file
+    std::vector<Region> fileRegions_;   ///< regions added to the window's file
     std::vector<std::filesystem::path> roots_;   ///< canonical
 
     /// `path` resolved (links followed); NotFound if missing, BadRequest

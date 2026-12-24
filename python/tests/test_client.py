@@ -216,6 +216,31 @@ def test_region_shapes(viewer):
         fv.Region.point("p", 1, 1, marker="star")
 
 
+def test_region_files(viewer, tmp_path):
+    t = viewer.show(np.zeros((40, 60)), "region files")
+    reg = tmp_path / "in.reg"
+    reg.write_text(
+        "# Region file format: DS9 version 4.1\n"
+        "global color=green width=1\n"
+        "image\n"
+        "circle(11,21,5) # text={ring}\n"
+        "box(31,21,4,2,0) # color=red tag={amp}\n"
+        "annulus(11,21,2,4)\n"
+    )
+    with pytest.warns(fv.RegionFileWarning, match="annulus"):
+        assert viewer.load_regions(reg) == 2
+    r = {region.name: region for region in t.regions()}
+    assert r["ring"].shape == "circle" and (r["ring"].cx, r["ring"].cy, r["ring"].rx) == (10, 20, 5)
+    assert r["amp"].bounds == (28, 32, 19, 21)   # ds9 counts pixels from 1
+    text = viewer.save_regions()
+    assert "\nimage\n" in text and "circle(11,21,5) # text={ring}" in text and "tag={amp} color=red" in text
+    out = tmp_path / "out.reg"
+    assert viewer.save_regions(out) is None and out.read_text() == text
+    assert viewer.load_regions(out, replace=True) == 2   # the same two again, not four
+    assert sorted(region.name for region in t.regions()) == ["amp", "ring"]
+    with pytest.raises(ValueError):
+        viewer.save_regions(system="galactic")
+
 def test_rois(viewer):
     img = np.arange(6 * 8, dtype=np.float32).reshape(6, 8)  # rows y, columns x: value 8 y + x
     t = viewer.show(img, "roi")

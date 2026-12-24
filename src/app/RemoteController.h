@@ -51,7 +51,13 @@ public:
     /// Copies the ROI `name` of what is shown to every other image (targets
     /// and the file); see TargetStore::copyRoiToAll. Throws remote::RemoteError.
     remote::TargetStore::RoiCopy copyRoiToAll(const QString& name, bool dryRun);
-    void clearFileRois();
+    void clearFileRegions();
+    /// Regions added to the window's file (imported, or from add_region).
+    std::vector<fv::Region> fileRegions() const;
+    /// Adds regions to what the window shows (the displayed target, else
+    /// the file), as add_region does; `replace` drops the earlier added
+    /// ones first. Throws remote::RemoteError if nothing is shown.
+    void addRegions(std::vector<fv::Region> regions, bool replace);
 
     /// The window now shows a file: remote updates no longer take over the
     /// window until a target is shown again.

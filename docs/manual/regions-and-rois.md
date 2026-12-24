@@ -22,6 +22,37 @@ holds one section per layer and becomes one ROI each (`DATASEC_1`,
 `DATASEC_2`, …). Dashed sections are converted where they are drawn,
 i.e. in this image's pixels.
 
+## Region files (ds9)
+
+**File ▸ Import Regions…** adds the regions of a ds9 region file (`.reg`)
+to the image shown, and **File ▸ Export Regions…** saves the regions
+shown in the Regions panel (header sections, ROIs and added regions; not
+the ones you have hidden) as one. **File ▸ Remove Added Regions** takes
+off what was imported, and regions added from Python.
+
+- **Shapes:** circle, ellipse, box (turned or not), polygon, point (ds9's
+  point types and sizes), line (with arrowheads), vector and text.
+  Annuli, pandas, projections, rulers, compasses, segments and composite
+  regions are skipped, and the lines skipped are listed when the import
+  is done.
+- **Properties:** `text` becomes the region's label (a region without
+  one is named after its `tag`, or its shape, with no label); `color`,
+  `width`, `dash`, `fill`, `font` (text size), `textangle`, `point`,
+  `line` and `vector` are kept. ds9 has one dash pattern, so dotted
+  outlines come back dashed.
+- **Coordinates:** `image` is the image's own pixels counted from 1, as
+  in ds9; in a mosaic it is the mosaic's pixels counted from 1.
+  `physical` goes through the header's `LTM`/`LTV` keywords when there
+  are any, else it is `image`. Sky coordinates (`fk5`, `icrs`, `fk4`,
+  `galactic`, `ecliptic`, `wcs`) go through the header's WCS, in
+  sexagesimal or degrees, with sizes in `"`, `'` or degrees, and only
+  when the file's sky system is the header's own (`fk5` and `icrs`
+  count as one): FVoyager does not convert between sky systems.
+- **Exporting** asks whether to write image pixels or, if the header has
+  a sky WCS, its sky system, in degrees with sizes in arcseconds.
+- A box turned by a multiple of 90° (as many files have) is read as an
+  unrotated rectangle, so it can be made an ROI or used to trim.
+
 ## Trimming
 
 Right-click a row of the Regions panel ▸ *Show Only “…”* to

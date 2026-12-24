@@ -41,6 +41,11 @@ add_executable(test_region test_region.cpp testing.h)
 target_link_libraries(test_region PRIVATE fv::core fv::warnings)
 add_test(NAME core.region COMMAND test_region)
 
+# ds9 region files: reading and writing, image, physical and sky coordinates.
+add_executable(test_ds9_regions test_ds9_regions.cpp testing.h)
+target_link_libraries(test_ds9_regions PRIVATE fv::core fv::warnings)
+add_test(NAME core.ds9_regions COMMAND test_ds9_regions)
+
 # SpaceNavigator plugin: 3Dconnexion HID reports (Windows raw input), tested everywhere.
 add_executable(test_spacenav_hid test_spacenav_hid.cpp ${PROJECT_SOURCE_DIR}/plugins/spacenav/HidReports.cpp)
 target_include_directories(test_spacenav_hid PRIVATE ${PROJECT_SOURCE_DIR}/plugins/spacenav)

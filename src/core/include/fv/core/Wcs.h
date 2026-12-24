@@ -64,6 +64,11 @@ public:
     int longitudeAxis() const;
     int latitudeAxis() const;
     bool celestial() const { return longitudeAxis() >= 0 && latitudeAxis() >= 0; }
+    /// The celestial system in ds9's names: "icrs", "fk5" (equinox J2000),
+    /// "fk4" (B1950), "galactic" or "ecliptic". Others (an FK5 of another
+    /// equinox, GAPPT, ...) give a description that is none of those; a
+    /// description that is not celestial gives "".
+    const std::string& celestialSystem() const;
     /// No celestial or spectral axes, no distortions: world is an affine
     /// function of pixel.
     bool linear() const;

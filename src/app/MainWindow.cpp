@@ -11,6 +11,8 @@
 #include "fv/core/BuildInfo.h"
 #include "fv/core/ColorMap.h"
 #include "fv/core/ColorMapLibrary.h"
+#include "fv/core/Ds9Regions.h"
+#include "fv/core/ImageDocument.h"
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/ImageFile.h"
 #include "fv/core/io/FitsMosaic.h"
@@ -58,6 +60,8 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QFont>
 #include <QKeySequence>
@@ -65,6 +69,8 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QSaveFile>
 #include <QTimer>
 #include <QMenu>
 #include <QLoggingCategory>
@@ -549,6 +555,11 @@ void MainWindow::loadPlugins() {
     pluginHost_->addRemoteMethod(QStringLiteral("canvas"), QStringLiteral("export"), [this](const QJsonObject& params) {
         return remoteExport(*imageView_, params, remoteExporting_);
     });
+    // Python: viewer.load_regions(...), viewer.save_regions(...).
+    pluginHost_->addRemoteMethod(QStringLiteral("regions"), QStringLiteral("import_ds9"),
+                                 [this](const QJsonObject& params) { return remoteImportRegions(params); });
+    pluginHost_->addRemoteMethod(QStringLiteral("regions"), QStringLiteral("export_ds9"),
+                                 [this](const QJsonObject& params) { return remoteExportRegions(params); });
 }
 
 void MainWindow::showPlugins() {
@@ -657,6 +668,14 @@ void MainWindow::createMenus() {
     });
     copyImage->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
     copyImage->setToolTip(tr("Copy the visible area, as shown, to the clipboard"));
+    file->addSeparator();
+    QAction* importRegions = file->addAction(tr("&Import Regions…"), this, &MainWindow::importRegions);
+    importRegions->setToolTip(tr("Add the regions of a ds9 region file (.reg) to the image shown"));
+    QAction* exportRegions = file->addAction(tr("Export &Regions…"), this, &MainWindow::exportRegions);
+    exportRegions->setToolTip(tr("Save the regions shown as a ds9 region file (.reg), in image pixels or in the "
+                                 "header's sky coordinates"));
+    QAction* removeAdded = file->addAction(tr("Remove Added Re&gions"), this, &MainWindow::removeAddedRegions);
+    removeAdded->setToolTip(tr("Remove the regions imported from region files or added from Python"));
     file->addSeparator();
     QAction* settings = file->addAction(tr("&Settings…"), this, &MainWindow::showSettings);
     settings->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
@@ -899,7 +918,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
             fileView_ = {};
             filePythonName_.clear();
             mosaicMode_ = false;
-            remote_->clearFileRois();
+            remote_->clearFileRegions();
             remote_->windowShowsFile();
             if (pluginHost_) pluginHost_->notifyFileChanged();
             showWithoutImage(table);
@@ -930,7 +949,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
                 if (showMosaic()) {
                     fileView_ = {};
                     filePythonName_.clear();
-                    remote_->clearFileRois();
+                    remote_->clearFileRegions();
                     refreshRegions();
                     remote_->windowShowsFile();
                     hduList_->setHdus(file_->hdus());
@@ -968,7 +987,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         showingFile_ = true;
         fileView_ = {};
         filePythonName_.clear();
-        remote_->clearFileRois();
+        remote_->clearFileRegions();
         remote_->windowShowsFile();
         hduList_->setHdus(file_->hdus());
         mosaicMode_ = false;
@@ -1501,7 +1520,7 @@ void MainWindow::closeFile() {
     showingFile_ = false;
     fileView_ = {};
     filePythonName_.clear();
-    remote_->clearFileRois();
+    remote_->clearFileRegions();
     hduList_->clearHdus();
     hduDock_->hide();
     if (wasShown) {
@@ -2028,12 +2047,201 @@ void MainWindow::orientLayers(const std::vector<std::size_t>& layers, fv::Orient
     notifyShownSettings();
 }
 
+namespace {
+
+/// Up to a dozen warnings, one a line, and how many more there are.
+QString warningList(const std::vector<std::string>& warnings) {
+    QStringList lines;
+    const std::size_t shown = std::min<std::size_t>(warnings.size(), 12);
+    for (std::size_t i = 0; i < shown; ++i) lines << QString::fromStdString(warnings[i]);
+    if (warnings.size() > shown) lines << QObject::tr("…and %n more", "", static_cast<int>(warnings.size() - shown));
+    return lines.join(QLatin1Char('\n'));
+}
+
+} // namespace
+
+fv::Ds9Coordinates MainWindow::ds9Coordinates() const {
+    fv::Ds9Coordinates c;
+    const fv::Frame& frame = imageView_->frame();
+    if (!imageView_->world().empty()) c.world = &imageView_->world();
+    if (frame.layers().size() == 1) {   // its own pixels, as in ds9; a mosaic's are frame coordinates
+        const fv::Layer& layer = frame.layers().front();
+        c.imageToFrame = layer.toFrame;
+        if (layer.document) c.physicalToImage = fv::ds9PhysicalToImage(layer.document->metadata());
+    }
+    if (const fv::Bounds b = frame.bounds(); b.valid) {
+        c.referenceX = (b.xMin + b.xMax) / 2.0;
+        c.referenceY = (b.yMin + b.yMax) / 2.0;
+    }
+    return c;
+}
+
+void MainWindow::importRegions() {
+    if (!fileShown() && !remote_->displayedTarget()) {
+        statusBar()->showMessage(tr("Open an image before importing regions."), 4000);
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(this, tr("Import Regions"), lastDirectory_,
+                                                      tr("ds9 region files (*.reg);;All files (*)"));
+    if (path.isEmpty()) return;
+    lastDirectory_ = QFileInfo(path).absolutePath();
+    const QString name = QFileInfo(path).fileName();
+    QFile file(path);
+    constexpr qint64 kMaxBytes = 64 * 1024 * 1024;
+    if (!file.open(QIODevice::ReadOnly) || file.size() > kMaxBytes) {
+        QMessageBox::warning(this, tr("Import Regions"),
+                             file.isOpen() ? tr("%1 is too large for a region file.").arg(name)
+                                           : tr("Cannot read %1: %2").arg(QDir::toNativeSeparators(path), file.errorString()));
+        return;
+    }
+    const QByteArray bytes = file.readAll();
+    fv::Ds9ReadResult read =
+        fv::readDs9Regions(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())), ds9Coordinates());
+    if (read.regions.empty()) {
+        QString message = tr("No regions could be read from %1.").arg(name);
+        if (!read.warnings.empty()) message += QStringLiteral("\n\n") + warningList(read.warnings);
+        QMessageBox::warning(this, tr("Import Regions"), message);
+        return;
+    }
+    const int count = static_cast<int>(read.regions.size());
+    try {
+        remote_->addRegions(std::move(read.regions), false);
+    } catch (const remote::RemoteError& e) {
+        QMessageBox::warning(this, tr("Import Regions"), QString::fromStdString(e.what()));
+        return;
+    }
+    regionDock_->show();
+    statusBar()->showMessage(tr("%n region(s) imported from %1.", "", count).arg(name), 5000);
+    if (!read.warnings.empty())
+        QMessageBox::information(this, tr("Import Regions"),
+                                 tr("%n region(s) imported from %1. Some were skipped:", "", count).arg(name) +
+                                     QStringLiteral("\n\n") + warningList(read.warnings));
+}
+
+void MainWindow::exportRegions() {
+    std::vector<fv::Region> regions;
+    for (const fv::Region& r : regionList_->regions())
+        if (r.visible) regions.push_back(r);
+    if (regions.empty()) {
+        statusBar()->showMessage(tr("No regions are shown to export."), 4000);
+        return;
+    }
+    const fv::Ds9Coordinates coordinates = ds9Coordinates();
+    fv::Ds9System system = fv::Ds9System::Image;
+    if (!fv::ds9SkyUnavailable(coordinates.world)) {
+        const QString sky = QString::fromStdString(coordinates.world->wcs()->celestialSystem()).toUpper();
+        QMessageBox box(QMessageBox::Question, tr("Export Regions"),
+                        tr("Write the regions in image pixels, or in the header's sky coordinates (%1)?").arg(sky),
+                        QMessageBox::Cancel, this);
+        QPushButton* pixels = box.addButton(tr("Image Pixels"), QMessageBox::AcceptRole);
+        QPushButton* skyButton = box.addButton(tr("Sky (%1)").arg(sky), QMessageBox::AcceptRole);
+        box.setDefaultButton(pixels);
+        box.exec();
+        if (box.clickedButton() == skyButton) system = fv::Ds9System::Sky;
+        else if (box.clickedButton() != pixels) return;
+    }
+    QString path = QFileDialog::getSaveFileName(this, tr("Export Regions"), QDir(lastDirectory_).filePath(QStringLiteral("regions.reg")),
+                                                tr("ds9 region files (*.reg)"));
+    if (path.isEmpty()) return;
+    if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".reg");
+    lastDirectory_ = QFileInfo(path).absolutePath();
+    const fv::Ds9WriteResult written = fv::writeDs9Regions(regions, system, coordinates);
+    QSaveFile out(path);
+    const qint64 size = static_cast<qint64>(written.text.size());
+    if (!out.open(QIODevice::WriteOnly) || out.write(written.text.data(), size) != size || !out.commit()) {
+        QMessageBox::warning(this, tr("Export Regions"),
+                             tr("Cannot write %1: %2").arg(QDir::toNativeSeparators(path), out.errorString()));
+        return;
+    }
+    const int count = static_cast<int>(regions.size() - written.warnings.size());
+    statusBar()->showMessage(tr("%n region(s) written to %1.", "", count).arg(QFileInfo(path).fileName()), 5000);
+    if (!written.warnings.empty())
+        QMessageBox::information(this, tr("Export Regions"),
+                                 tr("%n region(s) written. Some were left out:", "", count) + QStringLiteral("\n\n") +
+                                     warningList(written.warnings));
+}
+
+namespace {
+
+QJsonArray jsonStrings(const std::vector<std::string>& lines) {
+    QJsonArray out;
+    for (const std::string& line : lines) out.append(QString::fromStdString(line));
+    return out;
+}
+
+/// Refuses parameters other than `known`, naming them for the error.
+void checkParams(const QJsonObject& params, const QStringList& known, const std::string& method) {
+    for (auto it = params.begin(); it != params.end(); ++it)
+        if (!known.contains(it.key()))
+            throw remote::RemoteError(remote::RemoteError::Code::BadRequest,
+                                      method + ": unknown parameter '" + it.key().toStdString() + "' (" +
+                                          known.join(QStringLiteral(", ")).toStdString() + ")");
+}
+
+} // namespace
+
+remote::PluginResult MainWindow::remoteImportRegions(const QJsonObject& params) {
+    using remote::RemoteError;
+    checkParams(params, {QStringLiteral("text"), QStringLiteral("replace")}, "import_ds9");
+    const QJsonValue text = params.value(QLatin1String("text"));
+    if (!text.isString()) throw RemoteError(RemoteError::Code::BadRequest, "import_ds9: 'text' must be the file's text");
+    const QJsonValue replace = params.value(QLatin1String("replace"));
+    if (!replace.isUndefined() && !replace.isNull() && !replace.isBool())
+        throw RemoteError(RemoteError::Code::BadRequest, "import_ds9: 'replace' must be true or false");
+    if (!fileShown() && !remote_->displayedTarget())
+        throw RemoteError(RemoteError::Code::NotFound, "import_ds9: no image is shown");
+    const QByteArray bytes = text.toString().toUtf8();
+    fv::Ds9ReadResult read =
+        fv::readDs9Regions(std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())), ds9Coordinates());
+    const int count = static_cast<int>(read.regions.size());
+    if (count > 0 || replace.toBool()) remote_->addRegions(std::move(read.regions), replace.toBool());
+    const QJsonObject out{{QStringLiteral("count"), count}, {QStringLiteral("warnings"), jsonStrings(read.warnings)}};
+    return {QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString(), {}};
+}
+
+remote::PluginResult MainWindow::remoteExportRegions(const QJsonObject& params) {
+    using remote::RemoteError;
+    checkParams(params, {QStringLiteral("system")}, "export_ds9");
+    const QString systemName = params.value(QLatin1String("system")).toString(QStringLiteral("image"));
+    if (systemName != QLatin1String("image") && systemName != QLatin1String("sky"))
+        throw RemoteError(RemoteError::Code::BadRequest, "export_ds9: 'system' must be \"image\" or \"sky\"");
+    if (!fileShown() && !remote_->displayedTarget())
+        throw RemoteError(RemoteError::Code::NotFound, "export_ds9: no image is shown");
+    const fv::Ds9Coordinates coordinates = ds9Coordinates();
+    const fv::Ds9System system = systemName == QLatin1String("sky") ? fv::Ds9System::Sky : fv::Ds9System::Image;
+    if (system == fv::Ds9System::Sky)
+        if (const auto why = fv::ds9SkyUnavailable(coordinates.world))
+            throw RemoteError(RemoteError::Code::BadRequest, "export_ds9: no sky coordinates: " + *why);
+    std::vector<fv::Region> regions;
+    for (const fv::Region& r : regionList_->regions())
+        if (r.visible) regions.push_back(r);
+    const fv::Ds9WriteResult written = fv::writeDs9Regions(regions, system, coordinates);
+    const QString writtenSystem = system == fv::Ds9System::Sky
+                                      ? QString::fromStdString(coordinates.world->wcs()->celestialSystem())
+                                      : QStringLiteral("image");
+    const QJsonObject out{{QStringLiteral("text"), QString::fromStdString(written.text)},
+                          {QStringLiteral("system"), writtenSystem},
+                          {QStringLiteral("count"), static_cast<int>(regions.size() - written.warnings.size())},
+                          {QStringLiteral("warnings"), jsonStrings(written.warnings)}};
+    return {QJsonDocument(out).toJson(QJsonDocument::Compact).toStdString(), {}};
+}
+
+void MainWindow::removeAddedRegions() {
+    try {
+        remote_->addRegions({}, true);
+    } catch (const remote::RemoteError&) {
+        // nothing shown: nothing to remove
+    }
+}
+
 void MainWindow::refreshRegions() {
     std::vector<fv::Region> regions;
     std::vector<io::UnreadableSection> unreadable;
     if (fileShown()) {
         regions = baseRegions_;
         unreadable = baseUnreadable_;
+        const std::vector<fv::Region> added = remote_->fileRegions();
+        regions.insert(regions.end(), added.begin(), added.end());
         const std::vector<fv::Region> rois = remote_->currentRois();
         regions.insert(regions.end(), rois.begin(), rois.end());
     } else if (const remote::Target* t = remote_->displayedTarget()) {

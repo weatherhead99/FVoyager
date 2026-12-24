@@ -8,6 +8,7 @@ import math
 import threading
 import time
 import traceback
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
@@ -78,6 +79,11 @@ class FVoyagerError(Exception):
         super().__init__(f"{message} ({code})")
         self.code = code
         self.message = message
+
+
+class RegionFileWarning(UserWarning):
+    """Lines of a ds9 region file that load_regions() skipped, or regions
+    save_regions() left out."""
 
 
 _LINE_STYLES = {"": "", "default": "", "solid": "solid", "dashed": "dashed", "dash": "dashed",
@@ -1550,6 +1556,45 @@ class Viewer:
         if path is None:
             return raw.tobytes()
         Path(path).write_bytes(raw.tobytes())
+        return None
+
+    def load_regions(self, path: Union[str, Path], *, replace: bool = False) -> int:
+        """Adds the regions of a ds9 region file (.reg) to what the window
+        shows, as add_region() does, and returns how many were added. The
+        file is read here, on the client.
+
+        Positions in image, physical or sky coordinates are placed as ds9
+        places them; sky coordinates need a celestial WCS in the image
+        header in the same system (fk5 and icrs count as one). Lines the
+        viewer cannot read (annuli, pandas, other sky systems, ...) are
+        skipped, with a RegionFileWarning listing them. replace=True first
+        removes the regions added earlier (from files or add_region())."""
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+        result, _ = self._call_plugin("regions", "import_ds9", {"text": text, "replace": bool(replace)})
+        skipped = [str(w) for w in result.get("warnings", [])]
+        if skipped:
+            warnings.warn(f"{Path(path).name}: " + "; ".join(skipped), RegionFileWarning, stacklevel=2)
+        return int(result.get("count", 0))
+
+    def save_regions(self, path: Union[str, Path, None] = None, *, system: str = "image") -> Optional[str]:
+        """Writes the regions the viewer lists and shows (header sections,
+        ROIs, added and plugin regions) as a ds9 region file, written here,
+        on the client. Without a path, returns the file's text.
+
+        system="image" writes ds9 image coordinates (pixels counted from
+        1); system="sky" writes the header WCS's own celestial system, in
+        degrees with sizes in arcseconds. Regions that cannot be written
+        (outside the sky projection) are left out with a RegionFileWarning."""
+        if system not in ("image", "sky"):
+            raise ValueError(f"system must be 'image' or 'sky', not {system!r}")
+        result, _ = self._call_plugin("regions", "export_ds9", {"system": system})
+        left_out = [str(w) for w in result.get("warnings", [])]
+        if left_out:
+            warnings.warn("; ".join(left_out), RegionFileWarning, stacklevel=2)
+        text = str(result["text"])
+        if path is None:
+            return text
+        Path(path).write_text(text, encoding="utf-8")
         return None
 
     def fit_models(self) -> List[FitModel]:
