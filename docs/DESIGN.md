@@ -2400,11 +2400,41 @@ v.on("regions_changed", callback)     # events, on a background thread
   Not tried with MSVC yet. Without it `FV_HAVE_WCSLIB` is off and FITS
   headers give no world coordinates.
 
+### Packaging
+Released as many ways as feasible, in this order of priority: Flatpak,
+AppImage, a Windows installer, a macOS `.dmg`, a conda package, and a
+portable Windows `.zip`. CPack makes whatever it can (NSIS and ZIP on
+Windows, DragNDrop on macOS, AppImage, archives); Flatpak and conda build
+from source with their own recipes, through the same install rules.
+Decisions (2026-12-24): licence BSD-3-Clause (`LICENSE`); application ID
+`io.github.weatherhead99.FVoyager` (`FV_APP_ID`); NSIS for the Windows
+installer; AppImages built with Conan on an old-glibc (manylinux) base.
+Everything packaging-specific lives in `packaging/`.
+- **Stage 0 (as written, 2026-12-24):** `LICENSE`; the desktop entry
+  (`data/fvoyager.desktop.in`), hicolor icons and AppStream metainfo
+  (`packaging/fvoyager.metainfo.xml.in`) installed under the app ID, which
+  is also the Wayland/portal desktop file name; `packaging/FVPackaging.cmake`
+  (CPack metadata, licence and README in the doc folder, default generators,
+  a source package); `packaging/icons/fvoyager.ico` and `.icns`, packed from
+  the PNGs by `make_platform_icons.py`, not used yet. Settings stay under the
+  organisation name "FVoyager".
+- **Next:** Flatpak (manifest on the KDE runtime, the other libraries as
+  modules, a CI build); AppImage (Conan on manylinux, the libraries
+  bundled, CPack's AppImage generator, CMake ≥ 4.2 for packaging); the
+  Windows installer (NSIS with the icon and the non-Qt DLLs bundled, the
+  executable's icon); the macOS app bundle (plugins and profiles inside it,
+  `macdeployqt`, ad-hoc signing, DragNDrop); conda (a recipe on
+  conda-forge's packages); a release workflow that attaches them all to a
+  GitHub release on a `v*` tag. Every package must carry libpython, which
+  fvcore links for the embedded interpreter.
+
 ### Repository layout
 ```
 CMakeLists.txt
 conanfile.py
+LICENSE
 cmake/                FindQwt.cmake, FVPlugins.cmake, helpers
+packaging/            CPack setup, AppStream template, platform icons, package recipes
 docs/                 DESIGN.md, BUILDING.md, the manual (Sphinx: index.md, manual/, python/, developer/)
 proto/fvoyager/v1/    fvoyager.proto (remote API schema)
 src/core/             fvcore: document, frame, pyramid, render, io, remote API

@@ -255,6 +255,29 @@ empty. From a CMake build configured with `-DFV_BUILD_DOCS=ON`, `cmake
 *Docs* CI workflow builds it on every push and publishes it to GitHub
 Pages from `main` (Settings ▸ Pages ▸ Source: *GitHub Actions*).
 
+## Packages
+
+Everything for packaging is in `packaging/`: the CPack setup
+(`FVPackaging.cmake`), the AppStream metadata template, the Windows and
+macOS icons (`icons/`, made from `data/icons` by `make_platform_icons.py`),
+and the recipes for the formats CPack does not make. The application ID is
+`io.github.weatherhead99.FVoyager` (`FV_APP_ID`): the desktop entry, icon
+and AppStream file are installed under that name.
+
+From a configured build, CPack packs the install tree:
+
+```bash
+cmake --build --preset linux-release --target package
+```
+
+The defaults are a setup `.exe` (NSIS) and a portable `.zip` on Windows, a
+`.dmg` on macOS and a `.tar.gz` on Linux, each with a `.sha256` beside it;
+`cpack -G <generator>` in the build folder picks another. `cpack --config
+CPackSourceConfig.cmake` makes a source tarball. Making these packages
+self-contained (the Qt and other libraries inside them), and the Flatpak,
+AppImage, macOS app bundle and conda package, are being added one at a time
+(`docs/DESIGN.md` §10, "Packaging").
+
 ## Versions
 
 Versions come from git tags: tag a release `vX.Y.Z` (`git tag -a v0.2.0

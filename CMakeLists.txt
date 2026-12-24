@@ -10,7 +10,12 @@ message(STATUS "FVoyager version ${FV_VERSION}")
 project(FVoyager
   VERSION ${FV_VERSION_NUMERIC}
   DESCRIPTION "Scientific image viewer for FITS, HDF5 and live data"
+  HOMEPAGE_URL "https://github.com/weatherhead99/FVoyager"
   LANGUAGES C CXX)   # C is required by FindHDF5
+
+# The reverse-DNS application ID: the desktop entry, icon and AppStream file
+# names, the Wayland app ID, the Flatpak ID and the macOS bundle ID.
+set(FV_APP_ID "io.github.weatherhead99.FVoyager")
 
 # --- Global settings ---------------------------------------------------------
 
@@ -84,6 +89,10 @@ endif()
 
 # Windows: copy Qt next to fvoyager.exe (after the app and plugin targets exist).
 include(FVDeployQt)
+
+# Packages (CPack), after every install() rule; packaging/ holds the
+# packaging files (CPack setup, AppStream template, package recipes).
+include("${PROJECT_SOURCE_DIR}/packaging/FVPackaging.cmake")
 
 if(FV_BUILD_TESTS)
   enable_testing()

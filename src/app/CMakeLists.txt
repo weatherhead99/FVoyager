@@ -40,7 +40,8 @@ qt_add_resources(fvoyager "app_icons"
 install(TARGETS fvoyager RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 # Shipped instrument profiles, beside the executable's data (FVPlugins.cmake).
-target_compile_definitions(fvoyager PRIVATE FV_PROFILE_RELATIVE_DIRS="${FV_PROFILE_RELATIVE_DIRS}")
+target_compile_definitions(fvoyager PRIVATE FV_PROFILE_RELATIVE_DIRS="${FV_PROFILE_RELATIVE_DIRS}"
+                                            FV_APP_ID="${FV_APP_ID}")
 add_custom_target(fvoyager_profiles ALL
   COMMAND "${CMAKE_COMMAND}" -E copy_directory "${PROJECT_SOURCE_DIR}/profiles" "${FV_PROFILE_BUILD_DIR}"
   COMMENT "Copying instrument profiles"

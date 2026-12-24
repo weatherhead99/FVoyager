@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metadata: what software centres (GNOME Software, Discover)
+     and Flathub show. Installed as share/metainfo/@FV_APP_ID@.metainfo.xml.
+     Check with: appstreamcli validate (or flatpak-builder-lint appstream). -->
+<component type="desktop-application">
+  <id>@FV_APP_ID@</id>
+  <name>FVoyager</name>
+  <summary>View scientific detector images</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>BSD-3-Clause</project_license>
+  <developer id="io.github.weatherhead99">
+    <name>Dan Weatherill</name>
+  </developer>
+  <description>
+    <p>
+      FVoyager is a viewer for images from scientific detectors such as
+      CCDs and CMOS sensors, meant as a successor to SAOImage ds9.
+    </p>
+    <ul>
+      <li>Opens FITS (multi-extension, compressed, cubes), HDF5, MATLAB v7.3
+        MAT-files, NumPy .npy and Archon .raw frames</li>
+      <li>Shows multi-output detectors and mosaics placed by instrument
+        profiles</li>
+      <li>Regions and ROIs, with statistics, and ds9 region files</li>
+      <li>Cut lines, histograms, FFTs and overscan correction as plugins</li>
+      <li>Shows images sent from Python and Jupyter, and connects over SSH
+        to a server where the data is</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">@FV_APP_ID@.desktop</launchable>
+  <icon type="stock">@FV_APP_ID@</icon>
+  <url type="homepage">@PROJECT_HOMEPAGE_URL@</url>
+  <url type="bugtracker">@PROJECT_HOMEPAGE_URL@/issues</url>
+  <url type="vcs-browser">@PROJECT_HOMEPAGE_URL@</url>
+  <categories>
+    <category>Science</category>
+    <category>DataVisualization</category>
+  </categories>
+  <keywords>
+    <keyword>FITS</keyword>
+    <keyword>HDF5</keyword>
+    <keyword>detector</keyword>
+    <keyword>astronomy</keyword>
+  </keywords>
+  <provides>
+    <binary>fvoyager</binary>
+    <binary>fvoyager-server</binary>
+    <mediatype>image/fits</mediatype>
+    <mediatype>application/fits</mediatype>
+    <mediatype>application/x-hdf5</mediatype>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@PROJECT_VERSION@" date="@FV_RELEASE_DATE@"/>
+  </releases>
+</component>
