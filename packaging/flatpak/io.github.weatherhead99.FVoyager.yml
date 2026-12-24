@@ -78,6 +78,18 @@ modules:
         tag: v3.4.0
         commit: 30172438cee64926dc41fdd9c11fb3ba5b2ba9de
 
+  - name: exprtk
+    # One header, for Image Math; installed where find_path looks.
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 exprtk.hpp /app/include/exprtk.hpp
+    cleanup: ['*']
+    sources:
+      - type: git
+        url: https://github.com/ArashPartow/exprtk.git
+        tag: 0.0.3
+        commit: a4b17d543f072d2e3ba564e4bc5c3a0d2b05c338
+
   - name: pybind11
     buildsystem: cmake-ninja
     config-opts:

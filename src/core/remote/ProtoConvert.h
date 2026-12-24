@@ -77,6 +77,8 @@ LineProfile fromPb(const fvpb::ProfileReply& reply);
 void toPb(const FileListing& listing, fvpb::FileList* out);
 FileListing fromPb(const fvpb::FileList& list);
 void toPb(const HduListing& listing, fvpb::HduList* out);
+void toPb(const MathOutcome& outcome, fvpb::MathReply* out);
+MathOutcome fromPb(const fvpb::MathReply& reply);
 HduListing fromPb(const fvpb::HduList& list);
 void encodeRaster(const FrameRaster& raster, fvpb::RasterReply* out, std::vector<zmq::message_t>& buffers);
 FrameRaster decodeRaster(const fvpb::RasterReply& reply, std::vector<zmq::message_t>& frames, std::size_t first);

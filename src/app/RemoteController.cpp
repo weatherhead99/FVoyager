@@ -113,6 +113,16 @@ public:
         changed();
     }
 
+    remote::MathOutcome math(const remote::MathCommand& command) override {
+        remote::MathOutcome out = TargetStore::math(command);
+        if (out.target) {
+            pending.regions.insert(out.target->name);   // its ROIs, copied from the reference
+            pending.listChanged = true;                 // its source
+            changed();
+        }
+        return out;
+    }
+
     // The viewer's own disk: any file the user can read (a client holds the
     // connection key and runs as the user), loaded as the window loads it.
     std::function<std::string(const remote::OpenFileCommand&)> fileOpener;

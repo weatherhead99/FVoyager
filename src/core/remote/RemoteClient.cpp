@@ -322,6 +322,19 @@ TargetSummary RemoteClient::openFile(const OpenFileCommand& command) {
     return fromPb(r.targets().targets(0));
 }
 
+MathOutcome RemoteClient::math(const MathCommand& command) {
+    fvpb::Request req;
+    fvpb::MathRequest* m = req.mutable_math();
+    m->set_expression(command.expression);
+    m->set_target(command.target);
+    for (const auto& [label, name] : command.bindings) (*m->mutable_bindings())[label] = name;
+    m->set_float64(command.float64);
+    m->set_check_only(command.checkOnly);
+    const fvpb::Reply r = impl_->call(req);
+    if (!r.has_math()) throw RemoteError(RemoteError::Code::Internal, "math: no result in reply");
+    return fromPb(r.math());
+}
+
 HduListing RemoteClient::listHdus(const std::string& path) {
     fvpb::Request req;
     req.mutable_list_hdus()->set_path(path);

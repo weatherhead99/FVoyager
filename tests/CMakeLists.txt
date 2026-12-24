@@ -36,6 +36,11 @@ add_executable(test_trim test_trim.cpp testing.h)
 target_link_libraries(test_trim PRIVATE fv::core fv::warnings)
 add_test(NAME core.trim COMMAND test_trim)
 
+# Image Math: expressions over images (tokens, broadcasting, reductions, layers).
+add_executable(test_math test_math.cpp testing.h)
+target_link_libraries(test_math PRIVATE fv::core fv::warnings)
+add_test(NAME core.math COMMAND test_math)
+
 # Regions in ds9's shapes: bounds, layer transforms, which can be ROIs.
 add_executable(test_region test_region.cpp testing.h)
 target_link_libraries(test_region PRIVATE fv::core fv::warnings)

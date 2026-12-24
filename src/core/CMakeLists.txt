@@ -14,6 +14,7 @@ add_library(fvcore SHARED
   include/fv/core/Frame.h
   include/fv/core/Geometry.h
   include/fv/core/ImageDocument.h
+  include/fv/core/ImageMath.h
   include/fv/core/ImagePlane.h
   include/fv/core/Layout.h
   include/fv/core/Metadata.h
@@ -58,6 +59,9 @@ add_library(fvcore SHARED
   Display.cpp
   Frame.cpp
   ImageDocument.cpp
+  ImageMath.cpp
+  ImageMathKernel.cpp
+  ImageMathKernel.h
   ImagePlane.cpp
   Layout.cpp
   Metadata.cpp
@@ -116,6 +120,7 @@ target_link_libraries(fvcore
     fv::hdf5
     fv::cppzmq
     fv::tomlplusplus
+    fv::exprtk
     fv::ceres
     fv::pybind11
     Python::Python)

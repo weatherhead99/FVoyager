@@ -97,6 +97,31 @@ for frame in camera:                       # live data: newer frames replace
   without extensions; opening the same file again reloads it. On a
   `fvoyager-server`, `open_file` reads files under its `--root` folders
   instead.
+- `v.math(expression, name="", float64=False, **labels)` computes a
+  numpy-like expression over targets into a new target and shows it
+  (Image Math), on a viewer or a `fvoyager-server` alike:
+  `v.math("flat1 - flat2")`, `v.math("(A - B) / 2", "half", A="flat1",
+  B="flat2")`, `v.math("raw - mean(raw, axis=1)")` (each row's mean
+  removed: reductions keep the reduced axis, as numpy's `keepdims=True`),
+  `v.math("flat1 / flat1.EXPTIME")` (a header value: the layer's header,
+  then its file's primary header). Inputs are target names (the open file
+  by its Python name too), `` `backquoted names` `` for any others, or
+  labels bound by keyword (`bindings={...}` for labels that clash with
+  the method's own parameters). The functions are numpy's (`where`,
+  `clip`, `sqrt`, `isnan`, …) with reductions `mean`, `median`, `sum`,
+  `min`, `max`, `std`, `var`, `percentile` and their `nan…` forms, taking
+  `axis=` (a number, `'x'`, `'y'` or `'plane'`). `&`, `|` and `~` are
+  logical and bind below comparisons, so `where(A > 1 & B < 2, A, nan)`
+  needs no brackets. Mosaics are computed per layer, matched by name,
+  then label, then position; a one-layer input applies to every layer.
+  The result is float32 (or float64), named `math (<first input>)` by
+  default, and has the first multi-layer input's placement, trims, turns,
+  world coordinates and ROIs, so `t.rois()[0].stats()` measures it at
+  once; its source is `math:<expression>`. A target of that name is
+  replaced, never one of the inputs. Layers left out come as a
+  `MathWarning`; errors raise `FVoyagerError` with the place marked under
+  the expression. `v.check_math(...)` checks an expression without
+  computing it (`MathCheck`: inputs, reference, notes, summary).
 - ROIs use the same 0-based, bottom-up pixel indices; `pixels` is
   inclusive. `Region.bounds` are pixel edges (`x0 - 0.5` … `x1 + 0.5`). Adding
   an ROI with an existing name moves it. Drawing, moving or deleting an ROI

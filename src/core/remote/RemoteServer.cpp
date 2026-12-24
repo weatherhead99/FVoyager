@@ -62,6 +62,10 @@ TargetSummary RemoteApi::openFile(const OpenFileCommand&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
 }
 
+MathOutcome RemoteApi::math(const MathCommand&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this viewer has no Image Math");
+}
+
 HduListing RemoteApi::listHdus(const std::string&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
 }
@@ -648,6 +652,19 @@ void RemoteServer::Impl::handleCommand() {
             if (req.open_file().has_hdu()) cmd.hdu = req.open_file().hdu();
             hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>&) {
                 toPb(a->openFile(cmd), r.mutable_targets()->add_targets());
+            });
+            break;
+        }
+        case fvpb::Request::kMath: {
+            MathCommand cmd;
+            const fvpb::MathRequest& m = req.math();
+            cmd.expression = m.expression();
+            cmd.target = m.target();
+            cmd.bindings.insert(m.bindings().begin(), m.bindings().end());
+            cmd.float64 = m.float64();
+            cmd.checkOnly = m.check_only();
+            hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                toPb(a->math(cmd), r.mutable_math());
             });
             break;
         }

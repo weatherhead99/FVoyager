@@ -87,6 +87,11 @@ class RegionFileWarning(UserWarning):
     save_regions() left out."""
 
 
+class MathWarning(UserWarning):
+    """What Viewer.math() noted, e.g. layers left out of the result because
+    an input lacks them."""
+
+
 _LINE_STYLES = {"": "", "default": "", "solid": "solid", "dashed": "dashed", "dash": "dashed",
                 "dotted": "dotted", "dot": "dotted", "dash-dot": "dash-dot", "dashdot": "dash-dot"}
 
@@ -1172,6 +1177,23 @@ _HDU_KINDS = {
 
 
 @dataclass
+class MathCheck:
+    """What Viewer.check_math() worked out, without computing: the target
+    each input is bound to (in order of first use), the target whose
+    layers, placement and settings the result has, notes, and a summary
+    such as "2 layers, 2048 × 4096, float32"."""
+
+    inputs: List[str]
+    reference: str
+    notes: List[str]
+    summary: str
+
+    @classmethod
+    def _from_pb(cls, m: Any) -> "MathCheck":
+        return cls(list(m.inputs), m.reference, list(m.notes), m.summary)
+
+
+@dataclass
 class HduInfo:
     """An entry of a file (Viewer.list_hdus()): a FITS HDU, an HDF5 dataset,
     a MAT variable or an .npy array. `index` is what open_file(hdu=...)
@@ -1444,6 +1466,50 @@ class Viewer:
         reply, _ = self._call(request)
         h = reply.hdus
         return HduList(h.path, [HduInfo._from_pb(x) for x in h.hdus], [int(i) for i in h.mosaic])
+
+    def _math_request(self, expression: str, name: str, float64: bool, bindings: Optional[Mapping[str, str]],
+                      labels: Mapping[str, str], check_only: bool) -> Any:
+        request = pb.Request()
+        m = request.math
+        m.expression = expression
+        m.target = name
+        for label, target in {**(bindings or {}), **labels}.items():
+            m.bindings[str(label)] = str(target.name if isinstance(target, Target) else target)
+        m.float64 = bool(float64)
+        m.check_only = check_only
+        reply, _ = self._call(request)
+        return reply.math
+
+    def math(self, expression: str, name: str = "", *, float64: bool = False,
+             bindings: Optional[Mapping[str, str]] = None, **labels: Union[str, "Target"]) -> "Target":
+        """Computes a numpy-like expression over targets into a new target,
+        and shows it (Image Math). Inputs are target names, `backquoted
+        names` for any others, or labels bound by keyword:
+
+            v.math("flat1 - flat2")
+            v.math("(A - B) / 2", "half", A="flat1", B="flat2")
+            v.math("raw - mean(raw, axis=1)")      # each row's mean removed
+            v.math("flat1 / flat1.EXPTIME")         # a header value
+
+        Mosaics are computed per layer (matched by name, then label, then
+        position); the result has the first multi-layer input's placement,
+        trims, turns, world coordinates and ROIs. `name`: default
+        "math (<first input>)"; an existing target of that name is replaced,
+        but never one of the inputs. float32 unless `float64`. `bindings`
+        takes labels that clash with this method's own parameters. Notes,
+        such as layers left out, come as MathWarning; errors raise
+        FVoyagerError with the place marked."""
+        m = self._math_request(expression, name, float64, bindings, labels, check_only=False)
+        if m.notes:
+            warnings.warn("; ".join(m.notes), MathWarning, stacklevel=2)
+        return Target(self, m.target.name)
+
+    def check_math(self, expression: str, *, float64: bool = False,
+                   bindings: Optional[Mapping[str, str]] = None, **labels: Union[str, "Target"]) -> MathCheck:
+        """Checks an expression as math() would, without computing or storing
+        anything: raises FVoyagerError if it does not parse or resolve."""
+        m = self._math_request(expression, "", float64, bindings, labels, check_only=True)
+        return MathCheck._from_pb(m)
 
     def open_file(self, path: Union[str, Path], name: str = "", hdu: Optional[int] = None) -> "Target":
         """Opens a file (FITS, HDF5, MAT, .npy, Archon .raw) as a target, named

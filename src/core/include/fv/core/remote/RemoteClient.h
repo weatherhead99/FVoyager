@@ -87,6 +87,7 @@ public:
     FileListing listFiles(const std::string& path = {});
     TargetSummary openFile(const OpenFileCommand& command);
     HduListing listHdus(const std::string& path);
+    MathOutcome math(const MathCommand& command);
     /// The colour map names `colormap` takes there (list_color_maps).
     ColorMapNames colorMaps();
 

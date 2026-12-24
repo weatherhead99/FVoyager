@@ -2,6 +2,7 @@
 
 #include "fv/core/ColorMap.h"
 #include "fv/core/ColorMapLibrary.h"
+#include "fv/core/ImageMath.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Layout.h"
 #include "fv/core/Pyramid.h"
@@ -173,6 +174,8 @@ void TargetStore::showFrame(const std::string& name, Frame frame, bool display, 
                 if (old.name == layer.name) layer.visible = old.visible;
         existing->frame = std::move(frame);
         existing->revision = ++lastRevision_;
+        existing->expression.clear();   // shown anew: no longer a computed result
+        existing->bindings.clear();
         if (resetLevels) existing->display.levels.reset();
         notifyEvent(name, TargetEvent::Updated);
     } else {
@@ -235,7 +238,7 @@ std::vector<TargetSummary> TargetStore::targets() {
         for (const Layer& l : t.frame.layers()) s.layers.push_back(l.name);
         s.layout = t.frame.layoutName();
         s.displayed = t.name == displayed_;
-        s.source = t.file.empty() ? "remote" : "file:" + t.file;
+        s.source = !t.expression.empty() ? "math:" + t.expression : t.file.empty() ? "remote" : "file:" + t.file;
         s.hdu = t.fileHdu;
         s.revision = t.revision;
         s.worldSource =
@@ -877,6 +880,67 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
     for (const TargetSummary& s : targets())
         if (s.name == name) return s;
     throw RemoteError(RemoteError::Code::Internal, "the opened target vanished");
+}
+
+MathOutcome TargetStore::math(const MathCommand& command) {
+    math::Request request{command.expression, command.bindings,
+                          command.float64 ? math::ResultType::Float64 : math::ResultType::Float32};
+    const math::Resolver resolver = [this](const std::string& name) -> std::optional<math::Operand> {
+        if (name.empty() || (!windowFrame(name) && !find(name))) return std::nullopt;
+        math::Operand op;
+        op.frame = pullFrame(name);   // shares the layers' pixels
+        return op;
+    };
+    // The error, with a caret under where it is.
+    auto badExpression = [&](const math::MathError& e) {
+        std::string message = e.what();
+        if (e.end() > e.begin() && e.end() <= command.expression.size()) {
+            message += "\n  " + command.expression + "\n  " + std::string(e.begin(), ' ') +
+                       std::string(e.end() - e.begin(), '^');
+        }
+        return badRequest(message);
+    };
+    MathOutcome out;
+    math::Result result;
+    try {
+        const math::Plan plan = math::plan(request, resolver);
+        out.inputs = plan.names;
+        out.reference = plan.reference;
+        out.notes = plan.notes;
+        out.summary = plan.summary();
+        const std::string name = command.target.empty() ? "math (" + plan.names.front() + ")" : command.target;
+        if (std::find(plan.names.begin(), plan.names.end(), name) != plan.names.end())
+            throw badRequest("the result cannot replace its input " + name + ": give it another name");
+        if (command.checkOnly) return out;
+        result = math::evaluate(request, resolver);
+        // The reference's settings (trims, turns, world) and ROIs, so the
+        // result looks and measures like it; none for the window's file.
+        FrameSettings settings;
+        std::vector<Region> rois;
+        if (!windowFrame(plan.reference))
+            if (const Target* ref = find(plan.reference)) {
+                settings = ref->settings;
+                rois = ref->rois;
+            }
+        showFrame(name, std::move(result.frame), /*display=*/false, /*resetView=*/true, /*resetLevels=*/true);
+        Target& t = *find(name);
+        t.file.clear();
+        t.fileHdu.reset();
+        t.mosaicFiles.clear();
+        t.expression = command.expression;
+        t.bindings = command.bindings;
+        t.settings = std::move(settings);
+        t.rois = std::move(rois);
+        t.remoteRegions.clear();
+        notifyEvent(name, TargetEvent::Settings);
+        emitRegions(name);
+        setDisplayed(name);
+        for (const TargetSummary& s : targets())
+            if (s.name == name) out.target = s;
+    } catch (const math::MathError& e) {
+        throw badExpression(e);
+    }
+    return out;
 }
 
 HduListing TargetStore::listHdus(const std::string& path) {

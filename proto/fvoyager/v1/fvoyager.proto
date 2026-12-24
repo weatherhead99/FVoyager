@@ -552,6 +552,25 @@ message ColorMapList {
   repeated string own = 2;      // the colour map folder's, sorted; also "<name>_r"
 }
 
+// Image Math (docs/DESIGN.md §7): computes a numpy-like expression over
+// targets (by name, or labels bound to them) into a new target, shown.
+// Reply: math.
+message MathRequest {
+  string expression = 1;        // e.g. "flat1 - flat2", "(A - B) / 2", "raw - mean(raw, axis=1)"
+  string target = 2;            // the result's name; "" = "math (<first input's target>)"
+  map<string, string> bindings = 3;   // label -> target name
+  bool float64 = 4;             // the result's type; false: float32
+  bool check_only = 5;          // only check it: nothing is computed or stored (reply: no target)
+}
+
+message MathReply {
+  TargetInfo target = 1;        // the result (unset with check_only)
+  repeated string inputs = 2;   // per input, in order of first use: the target it was bound to
+  string reference = 3;         // the target whose layers, placement and settings the result has
+  repeated string notes = 4;    // e.g. layers left out
+  string summary = 5;           // e.g. "2 layers, 2048 × 4096, float32"
+}
+
 message Request {
   string key = 1;               // auth key from the connection file
   uint64 id = 2;                // echoed in the reply
@@ -583,6 +602,7 @@ message Request {
     GetFrameSettingsRequest get_frame_settings = 34;   // reply: frame_settings
     SetFrameSettingsRequest set_frame_settings = 35;   // reply: frame_settings (after the change)
     ListColorMapsRequest list_color_maps = 36;          // reply: color_maps
+    MathRequest math = 37;                              // reply: math
   }
 }
 
@@ -611,7 +631,8 @@ message TargetInfo {
   repeated string layers = 2;
   string layout = 3;
   bool displayed = 4;
-  string source = 5;            // "remote"; "file" (a viewer's file); "file:<path>" (opened on a server)
+  string source = 5;            // "remote"; "file" (a viewer's file); "file:<path>" (opened from a file);
+                                // "math:<expression>" (Image Math)
   optional int32 hdu = 6;       // "file:<path>": the entry shown; unset: several as one frame
   string world_source = 7;      // "", "manual", "profile", "header" (FrameSettingsReply)
   // Changes whenever the pixels or geometry do (each show or update), unique
@@ -675,6 +696,7 @@ message Reply {
     HduList hdus = 25;
     FrameSettingsReply frame_settings = 26;
     ColorMapList color_maps = 27;
+    MathReply math = 28;
   }
 }
 

@@ -67,7 +67,7 @@ struct TargetSummary {
     std::vector<std::string> layers;
     std::string layout;
     bool displayed = false;
-    std::string source;          ///< "remote", "file", "file:<path>" (opened on a server)
+    std::string source;          ///< "remote", "file", "file:<path>" (opened from a file), "math:<expression>"
     std::optional<int> hdu;      ///< "file:<path>": the entry shown; unset: several as one frame
     WorldSource worldSource = WorldSource::None;   ///< where its world coordinates come from
     /// Changes whenever its pixels or geometry do (each show() or update),
@@ -226,6 +226,23 @@ struct OpenFileCommand {
     std::optional<int> hdu;      ///< unset: all image HDUs as one frame if several, else the default
 };
 
+/// Image Math (docs/DESIGN.md §7, fv/core/ImageMath.h) into a target.
+struct MathCommand {
+    std::string expression;
+    std::string target;                          ///< empty = "math (<first input's target>)"
+    std::map<std::string, std::string> bindings; ///< label -> target name
+    bool float64 = false;
+    bool checkOnly = false;                      ///< nothing computed or stored
+};
+
+struct MathOutcome {
+    std::optional<TargetSummary> target;   ///< the result (unset when only checked)
+    std::vector<std::string> inputs;       ///< per input: the target it was bound to
+    std::string reference;                 ///< whose layers, placement and settings the result has
+    std::vector<std::string> notes;
+    std::string summary;                   ///< e.g. "2 layers, 2048 × 4096, float32"
+};
+
 /// A file's entries on the server's disk (list_hdus).
 struct HduListing {
     std::string path;                        ///< resolved
@@ -359,6 +376,11 @@ public:
     virtual TargetSummary openFile(const OpenFileCommand& command);
     /// The file's entries (HDUs, datasets, variables), as the HDU list shows them.
     virtual HduListing listHdus(const std::string& path);
+
+    /// Computes an expression over targets into a new one, shown
+    /// (BadRequest for an expression that does not parse or resolve, or a
+    /// result named after one of its inputs). The default throws Unsupported.
+    virtual MathOutcome math(const MathCommand& command);
 };
 
 } // namespace fv::remote

@@ -637,6 +637,24 @@ FileListing fromPb(const fvpb::FileList& in) {
     return l;
 }
 
+void toPb(const MathOutcome& m, fvpb::MathReply* out) {
+    if (m.target) toPb(*m.target, out->mutable_target());
+    for (const std::string& s : m.inputs) out->add_inputs(s);
+    out->set_reference(m.reference);
+    for (const std::string& s : m.notes) out->add_notes(s);
+    out->set_summary(m.summary);
+}
+
+MathOutcome fromPb(const fvpb::MathReply& in) {
+    MathOutcome m;
+    if (in.has_target()) m.target = fromPb(in.target());
+    m.inputs.assign(in.inputs().begin(), in.inputs().end());
+    m.reference = in.reference();
+    m.notes.assign(in.notes().begin(), in.notes().end());
+    m.summary = in.summary();
+    return m;
+}
+
 void toPb(const HduListing& l, fvpb::HduList* out) {
     out->set_path(l.path);
     for (const io::ImageFileEntry& e : l.hdus) {

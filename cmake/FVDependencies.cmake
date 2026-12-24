@@ -2,7 +2,7 @@
 # fv::<name> target, so the rest of the build never cares whether it came from
 # a distro package (Linux), Conan (Windows) or FetchContent.
 #
-#   fv::diplib  fv::cfitsio  fv::hdf5  fv::zmq  fv::cppzmq  fv::protobuf  fv::tomlplusplus
+#   fv::diplib  fv::cfitsio  fv::hdf5  fv::zmq  fv::cppzmq  fv::protobuf  fv::tomlplusplus  fv::exprtk
 #   fv::pybind11  Qwt via fv::qwt  (Qt and Python are used directly as Qt6::* and Python::Python)
 
 include(FetchContent)
@@ -205,6 +205,25 @@ if(NOT _fv_have_toml AND NOT TARGET PkgConfig::TOMLPP_PC)
 endif()
 fv_dependency_target(tomlplusplus CANDIDATES
   ${_fv_toml_config_targets} PkgConfig::TOMLPP_PC fv_tomlplusplus_plain)
+
+# --- ExprTk (one header) -----------------------------------------------------
+# Image Math's per-pixel expressions (docs/DESIGN.md §7). Few distros package
+# it: an installed exprtk.hpp (Conan's exprtk, or a distro's) is used if
+# found, else the header is fetched at a pinned tag.
+set(FV_EXPRTK_GIT_TAG 0.0.3 CACHE STRING "ExprTk tag fetched when not installed")
+find_path(FV_EXPRTK_INCLUDE_DIR exprtk.hpp)
+if(NOT FV_EXPRTK_INCLUDE_DIR)
+  FetchContent_Declare(exprtk
+    GIT_REPOSITORY https://github.com/ArashPartow/exprtk.git
+    GIT_TAG ${FV_EXPRTK_GIT_TAG}
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR do-not-configure)   # the header only
+  FetchContent_MakeAvailable(exprtk)
+  set(FV_EXPRTK_INCLUDE_DIR "${exprtk_SOURCE_DIR}" CACHE PATH "Directory of exprtk.hpp" FORCE)
+endif()
+add_library(fv_dep_exprtk INTERFACE)
+target_include_directories(fv_dep_exprtk SYSTEM INTERFACE "${FV_EXPRTK_INCLUDE_DIR}")
+add_library(fv::exprtk ALIAS fv_dep_exprtk)
 
 # --- Ceres Solver ------------------------------------------------------------
 # Histogram fitting (docs/DESIGN.md §7). Upstream's CMake config (the distro

@@ -49,6 +49,10 @@ struct Target {
     /// Made from several files (a whole exposure): all of them, in order,
     /// also while one entry is shown, so the mosaic can come back; else empty.
     std::vector<std::string> mosaicFiles;
+    /// Computed by Image Math: its expression and bindings (label -> target);
+    /// empty otherwise (cleared when the target is shown anew).
+    std::string expression;
+    std::map<std::string, std::string> bindings;
     std::uint64_t revision = 0;             ///< TargetSummary::revision: set by showFrame
 };
 
@@ -247,6 +251,10 @@ public:
     /// Reads on the calling thread (the server's: other requests wait).
     TargetSummary openFile(const OpenFileCommand& command) override;
     HduListing listHdus(const std::string& path) override;
+    /// Inputs resolve as pullFrame does (targets, or the window's file by
+    /// its name for clients); the result copies the reference target's
+    /// settings and ROIs. Computes on the calling thread.
+    MathOutcome math(const MathCommand& command) override;
 
 protected:
     /// The target a request names: `name`, or the displayed one if empty.

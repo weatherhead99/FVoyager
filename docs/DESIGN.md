@@ -2218,10 +2218,24 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     to every layer, so `raw - mean(raw, axis=1)` on a split Archon frame
     removes each tap's own row means. Layers are matched by name, then by
     label, then by position (see below).
-  - **Output:** a target (default `math`), float32 by default (float64 as
-    an option), computed in double; integer images are converted on read;
+  - **Output:** always a new target, never the inputs changed in place
+    (also for one input, `image**2`); float32 by default (float64 as an
+    option), computed in double; integer images are converted on read;
     NaN means no data, as elsewhere. Optionally recomputed when an operand
     changes, so `raw - dark` follows a live stream from Python.
+    - *Its name* (decided 2026-12-24): given, or by default `math (flat1)`
+      after the first input's image, the word first so it shows when
+      that name is a long file name. Python's `v.math()` replaces a
+      target of that name, as `show()` does; the panel's *Run* takes the
+      next free one (`math (flat1) (2)`, `TargetStore::freeName`) unless
+      a name was typed, so a quick expression never silently replaces
+      an earlier result.
+    - *Not an input's name:* writing the result over one of its inputs is
+      refused. Its pixels are needed while computing, recomputing on
+      change would set itself off, a target made from files would lose
+      its files (HDU list, Ctrl+M, reloading), and it cannot be undone.
+      Close the input and rename the result instead; an explicit
+      "replace the input" could come later if wanted.
   - **Since the first design** (Files as targets, profiles' `[labels]`,
     target settings, the server's `open_file`):
     - *Operands are names, or labels bound to them* (both, so not the
@@ -2381,6 +2395,65 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     (3) `ExpressionEdit` and the panel with inputs, history and
     recipes. (4) Recomputing on change and on rename. The node (§6)
     follows with the graph.
+  - **As written, step 1** (2026-12-24): `fv/core/ImageMath.h`
+    (`fv::math`): `tokenize` (never throws; brackets carry their
+    partner's index, for matching in the editor), `functions()` and
+    `constants()` for completion, `inputs`, `plan` and `evaluate` with a
+    `Resolver` (name → `Operand`: a frame, and optionally how to get a
+    layer's primary header; unset, it is read from the layer's source
+    file). ExprTk sits alone in `ImageMathKernel.cpp` (about a minute
+    and 1.4 GB to compile, with its string, I/O, vector and loop-control
+    features switched off), fetched at tag 0.0.3 unless an `exprtk.hpp`
+    is installed (`fv::exprtk`; a module in the Flatpak manifest).
+    - The expression is parsed by a small recursive-descent parser into a
+      tree, and each kernel's ExprTk text is emitted fully bracketed, so
+      ExprTk's precedence never matters. Python's `%` and `//` are
+      emitted as such (the sign of the divisor), `**` and `^` are both
+      powers, `where` is ExprTk's `if`, `min`/`max` with two values or
+      more are pixel by pixel, otherwise reductions.
+    - Differences from numpy, deliberate: `&`, `|` and `~` are logical
+      and bind below comparisons (`A > 1 & B < 2` works without
+      brackets); reductions keep the reduced axis with size 1 (numpy's
+      `keepdims=True`), so `raw - mean(raw, axis=1)` subtracts each
+      row's mean; `round` takes halves away from zero. Axes are numpy's,
+      counted on the argument's own dimensions (2 for an image, 3 for a
+      cube), with `'x'`, `'y'` and `'plane'`.
+    - ExprTk folds a literal `0 * x` (and `0 / x`) to 0, which is wrong
+      where x is NaN, whatever its compile options say; numbers are
+      therefore passed as variables, never as literals.
+    - Reductions are computed in fvcore's own code (numpy's linear
+      interpolation for percentiles and medians, `ddof` for `std` and
+      `var`), not DIPlib projections: one thread per reduction for now.
+      Kernels run on several threads, by rows, each with its own
+      compiled copy; each operand's row is read in its native type into
+      a row of doubles (the blank value becomes NaN), so there are no
+      full-size temporaries except a reduction's argument. On 16
+      threads, 4096 × 4096 uint16: `flat1 - flat2` 45 ms, with `where`
+      45 ms, `flat1 - median(flat1, axis=1)` 290 ms.
+    - Complex images are read as their modulus (the display image), for
+      now. The result's header is the reference layer's without
+      BSCALE, BZERO, BLANK and BITPIX, with a HISTORY card giving the
+      expression; a layer's crop and readout carry over only when the
+      result has the layer's size. Tests in `tests/test_math.cpp`.
+  - **As written, step 2** (2026-12-24): `RemoteApi::math(MathCommand)`
+    → `MathOutcome` (the result's `TargetSummary`, the inputs' targets,
+    the reference, notes, summary), the `math` request (`MathRequest`:
+    expression, target, bindings map, `float64`, `check_only`; reply
+    `MathReply`; field 37/28, no protocol version change: older servers
+    answer Unsupported). `TargetStore::math` resolves inputs as
+    `pullFrame` does (the open file by its Python name too) and computes
+    on the calling thread (in the viewer, the GUI thread: a 16-layer
+    exposure blocks the window for a moment). The result copies the
+    reference target's settings and ROIs (none when the reference is the
+    window's file), clears any file it replaced, and keeps
+    `Target::expression` and `bindings`; `showFrame` clears them, so a
+    target shown anew is no longer a result. A `MathError` becomes
+    BadRequest with the expression and a caret line under the place.
+    The viewer's store marks the result's regions and the target list for
+    its flush. Python: `Viewer.math` (labels as keywords or `bindings=`,
+    a `Target` as a binding's value too; notes as `MathWarning`),
+    `Viewer.check_math` → `MathCheck`. Tests: `python/tests/test_math.py`
+    against the test server.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).
