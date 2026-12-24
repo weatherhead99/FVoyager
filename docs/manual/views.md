@@ -19,8 +19,10 @@ its own zoom, history (Image ▸ Swap with Previous) and flips.
 
 Any number of views can show the same target, opened files included;
 they show the same HDU or mosaic. To see two HDUs of one file side by
-side, Image ▸ Duplicate Target (Ctrl+Shift+T) and switch the copy to the
-other HDU.
+side, right-click the other HDU in the HDU list ▸ *Show in New View*: it
+becomes its own target (`mef[AMPB]`) in a new view, and the first view
+stays as it was. Image ▸ Duplicate Target (Ctrl+Shift+T) is the other
+way: copy, then switch the copy.
 
 Window ▸ Next View (Ctrl+Tab) and Previous View (Ctrl+Shift+Tab) step
 through the views; Rename View… names one (views are numbered `1`, `2`,

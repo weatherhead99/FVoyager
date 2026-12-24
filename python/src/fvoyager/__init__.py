@@ -1,6 +1,14 @@
 """Python client for the FVoyager image viewer.
 
+The quick interface, for a console (see fvoyager.quick):
+
     import fvoyager as fv
+    fv.show(a)                               # into the viewer (start=True starts one)
+    a2 = fv.get()                            # what the current view shows, as numpy
+    fv.open("/data/flat1.fits"); fv.header()["EXPTIME"]; fv.levels("zscale")
+
+The full interface, through a Viewer object:
+
     v = fv.connect()                         # the viewer on this machine
     v.show(image, "dark")                    # create or update target "dark"
     v.show({"amp0": a0, "amp1": a1}, "ccd")  # several layers: a mosaic
@@ -68,10 +76,25 @@ from .client import (
     World,
     WorldAxis,
     WorldSettings,
-    connect,
     level_sizes,
 )
 from .connection import ConnectionInfo, list_viewers, runtime_dir
+from .quick import (
+    Header,
+    close,
+    connect,
+    get,
+    header,
+    levels,
+    open,
+    roi,
+    rois,
+    show,
+    start,
+    targets,
+    use,
+    viewer,
+)
 
 try:  # written by setuptools-scm at install time, from git tags
     from ._version import version as __version__
@@ -128,4 +151,18 @@ __all__ = [
     "list_viewers",
     "runtime_dir",
     "translation",
+    # the quick interface (fv.open too, left out here so that
+    # `from fvoyager import *` keeps the builtin open)
+    "Header",
+    "close",
+    "get",
+    "header",
+    "levels",
+    "roi",
+    "rois",
+    "show",
+    "start",
+    "targets",
+    "use",
+    "viewer",
 ]

@@ -4,6 +4,24 @@ Everything below is importable from the `fvoyager` package
 (`import fvoyager as fv`). The [Python guide](guide.md) shows how the pieces
 fit together.
 
+## The quick interface
+
+```{eval-rst}
+.. autofunction:: fvoyager.show
+.. autofunction:: fvoyager.get
+.. autofunction:: fvoyager.open
+.. autofunction:: fvoyager.header
+.. autoclass:: fvoyager.Header
+.. autofunction:: fvoyager.levels
+.. autofunction:: fvoyager.rois
+.. autofunction:: fvoyager.roi
+.. autofunction:: fvoyager.targets
+.. autofunction:: fvoyager.close
+.. autofunction:: fvoyager.viewer
+.. autofunction:: fvoyager.use
+.. autofunction:: fvoyager.start
+```
+
 ## Connecting
 
 ```{eval-rst}

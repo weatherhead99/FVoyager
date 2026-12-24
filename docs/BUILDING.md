@@ -268,8 +268,15 @@ Everything for packaging is in `packaging/`: the CPack setup
 (`FVPackaging.cmake`), the AppStream metadata template, the Windows and
 macOS icons (`icons/`, made from `data/icons` by `make_platform_icons.py`),
 and the recipes for the formats CPack does not make. The application ID is
-`io.github.weatherhead99.FVoyager` (`FV_APP_ID`): the desktop entry, icon
-and AppStream file are installed under that name.
+`io.github.weatherhead99.FVoyager` (`FV_APP_ID`): the desktop entry, icon,
+AppStream file and MIME types (`share/mime/packages/`, from
+`data/fvoyager-mime.xml`) are installed under that name. The MIME file adds
+the types the shared database lacks: NumPy `.npy` (`application/x-npy`, by
+name and by its magic bytes), MATLAB MAT-files (`application/x-matlab-data`)
+and compressed FITS by name (`*.fits.gz`, `*.fits.fz`, as
+`application/fits`); FITS and HDF5 are in the shared database already.
+Native packages run `update-mime-database` after installing; Flatpak exports
+the file itself.
 
 From a configured build, CPack packs the install tree:
 

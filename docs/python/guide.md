@@ -7,6 +7,45 @@ and events back. The [API reference](api.md) lists every class and method.
 pip install ./python          # numpy, pyzmq, protobuf
 ```
 
+## The quick interface
+
+For getting arrays to and from a console, a handful of functions work on
+the package itself, the way matplotlib's `pyplot` works on a current
+figure:
+
+```python
+import numpy as np
+import fvoyager as fv
+
+fv.show(a)                         # into the viewer as target "image"
+fv.show(a, start=True)             # the same, starting a viewer if none runs
+fv.show(b, "dark")                 # as "dark"; a later fv.show(c) updates "dark"
+img = fv.get()                     # what the current view shows, as numpy
+dark = fv.get("dark")
+name = fv.open("/data/flat1.fits") # a file into the viewer, shown; returns its name
+fv.header()["EXPTIME"]             # header records; h.get(), "KEY" in h, h.keys()
+fv.levels(0, 1000)                 # or fv.levels("zscale"), stretch=, colormap=
+fv.rois(); cut = fv.roi()          # ROI names; the pixels of the last one drawn
+fv.targets(); fv.close("dark")
+```
+
+- The first call connects to the viewer most recently started on this
+  machine. With no viewer running, `start=True` starts one (the
+  `fvoyager` program on `PATH`, or the one `$FVOYAGER` names; or pass
+  its path as `start="/path/to/fvoyager"`), waits until it answers and
+  leaves it running after Python exits. `fv.start()` does the same
+  without showing anything.
+- `fv.get()`, `fv.header()` and `fv.roi()` return a **{layer name: …}
+  dict** for a mosaic (several layers, such as a file opened as all its
+  HDUs), not one array; pass `layer=` to `header()` for one layer.
+- `fv.connect(...)` returns a full `Viewer` and makes it the current one,
+  and `fv.viewer()` hands over the current one, so the two styles mix.
+  `fv.use(v)` switches to another viewer.
+
+## The full interface
+
+Everything else goes through a `Viewer` object:
+
 ```python
 import numpy as np
 import fvoyager as fv

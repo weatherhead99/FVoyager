@@ -292,6 +292,9 @@ private:
     void relayoutShown(bool forgetView);
     /// HDU list selection for a file target on screen.
     void selectFileTargetHdu(int hdu);
+    /// HDU list ▸ Show in New View: that entry of the shown file as its
+    /// own target (reused if there is one), in a new view.
+    void showHduInNewView(int hdu);
     /// One file as a target: entry `hdu`, or as the window would show it;
     /// named `wanted`, or from the file (replacing its earlier target).
     /// Throws (RemoteError or the readers' errors); notes go to `notes`.

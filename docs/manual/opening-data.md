@@ -49,7 +49,9 @@ it survives a file whose entries are renumbered. Each HDU is shown as you last
 left it (zoom and pan, levels, colour map, flips, trims); one not shown
 before keeps the zoom and pan of a same-sized HDU, with its own levels.
 To carry the current settings along instead, use
-[Keep View](keep-view-and-memory.md#keep-view).
+[Keep View](keep-view-and-memory.md#keep-view). Right-click an image entry
+▸ *Show in New View* to see it beside the one shown, as its own target
+in a [new view](views.md).
 
 ## Mosaics
 
