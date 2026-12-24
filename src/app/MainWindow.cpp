@@ -566,6 +566,7 @@ void MainWindow::resetPanelLayout() {
 }
 
 MainWindow::~MainWindow() {
+    for (auto& [id, cancelled] : runningCancels_) *cancelled = true;   // the load pool waits for them
     rememberAll();   // while the view is still there to record
     saveWindowLayout();   // plugin docks still exist, so they keep their places
     // Before the widgets plugins added go away.
@@ -1386,7 +1387,9 @@ fv::ViewRecord MainWindow::captureRecord() const {
     if (v.width() > 0 && v.height() > 0) r.view = fv::ViewRect{v.left(), v.right(), v.top(), v.bottom()};
     r.plane = imageView_->plane();
     const fv::DisplaySettings& d = imageView_->displaySettings();
-    r.levels = d.levels;
+    // Auto levels of a mosaic still being read are no one's choice: made
+    // afresh when it is shown again.
+    if (!imageView_->autoLevelsPending()) r.levels = d.levels;
     r.perLayerLevels = imageView_->perLayerLevels();
     r.stretch = d.stretch;
     r.colorMap = d.colorMap;

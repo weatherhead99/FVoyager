@@ -32,6 +32,11 @@ the window stays usable meanwhile, also while switching HDUs or to the
 mosaic of a large or gzipped file. Pressing Ctrl+PgDn several times
 quickly goes straight to the last HDU asked for, and of several files
 dropped one after another to replace the one shown, the last one stays.
+A large FITS mosaic (from 32 MB of pixels) is shown placed, with its
+outlines, as soon as its headers are read, and its layers are drawn one
+by one as their pixels arrive; the automatic levels follow until every
+layer is there. Asking Python for its pixels meanwhile reads the rest at
+once rather than giving only some of the layers.
 
 Quote names with brackets, as the shell would otherwise read them as a
 pattern. A file whose name really ends in brackets still opens as itself.

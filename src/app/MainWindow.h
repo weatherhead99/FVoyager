@@ -25,6 +25,7 @@
 #include <QThreadPool>
 #include <QString>
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -287,8 +288,11 @@ private:
                                QStringList& notes);
     /// The load itself: touches nothing of the window, so it runs on a
     /// worker thread (files through io::FileCache).
+    /// With `plan`, a large mosaic of FITS files comes back placed from its
+    /// headers, its layers' pixels still to read (fv::PendingPixels; see
+    /// readPending()).
     static LoadedTarget loadTarget(const LoadContext& context, const QStringList& paths, std::optional<int> hdu,
-                                   const QString& entryFile, QStringList& notes);
+                                   const QString& entryFile, QStringList& notes, bool plan = false);
     /// A file's profile from `context`: chosen by hand, else the best match.
     static const fv::Profile* profileFor(const LoadContext& context, io::ImageFile& file, const QString& path,
                                          QString* note);
@@ -299,12 +303,39 @@ private:
         QStringList errors;                 // one per file that failed ("" for those that loaded)
         QStringList notes;
     };
+    /// What a load's work can do besides filling its outcome.
+    class LoadSink {
+    public:
+        /// Runs `done` on the window's thread now, with what is in `out` so
+        /// far (a mosaic placed, its pixels still to come); it is not run
+        /// again at the end.
+        virtual void deliver(LoadOutcome& out) = 0;
+        /// Runs `f` on the window's thread (after what was delivered or
+        /// posted before), unless the load was superseded or the window is gone.
+        virtual void post(std::function<void()> f) = 0;
+        /// A later load superseded this one, or it was given up.
+        virtual bool cancelled() const = 0;
+        virtual void cancel() = 0;
+        /// cancel(), usable after the load is over (from what it posted).
+        virtual std::function<void()> canceller() const = 0;
+
+    protected:
+        ~LoadSink() = default;
+    };
+    class Sink;   // startLoad's LoadSink
     /// Runs `work` on the loading threads and `done` back on the window's
     /// thread. A later load with the same non-empty `key` supersedes this
     /// one: its result is dropped. `what` is shown in the status bar
     /// meanwhile, with the busy cursor.
-    void startLoad(const QString& key, const QString& what, std::function<void(LoadOutcome&)> work,
+    void startLoad(const QString& key, const QString& what, std::function<void(LoadOutcome&, LoadSink&)> work,
                    std::function<void(LoadOutcome&)> done);
+    /// After deliver(): reads the pixels of the placed layers of `planned`
+    /// and puts them in place a batch at a time (RemoteController::
+    /// fillPendingLayers), so the mosaic fills in as it is read.
+    static void readPending(const fv::Frame& planned, LoadSink& sink, QPointer<MainWindow> self);
+    /// After a load with `plan`: a mosaic still to read is delivered as it
+    /// is (placed, empty), then read with readPending().
+    static void deliverThenRead(LoadOutcome& out, LoadSink& sink, QPointer<MainWindow> self);
     void updateLoadingStatus();
     /// One entry of a file as a frame, with its readout when `profile`
     /// knows it (for CCD Regions).
@@ -611,7 +642,7 @@ private:
         QString note;                            ///< what the status bar should say about the profile
     };
     static LoadedMosaic loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile,
-                                   bool untrimmed);
+                                   bool untrimmed, bool plan = false);
     /// Replaces the layer outlines in the Regions panel after the frame's
     /// crops changed (trimming), keeping the other regions.
     void updateLayerOutlines();
@@ -629,7 +660,9 @@ private:
     QThreadPool* loadPool_ = nullptr;
     std::uint64_t loadSerial_ = 0;
     std::map<QString, std::uint64_t> latestLoad_;   // by key: the load that counts
+    std::map<QString, std::shared_ptr<std::atomic<bool>>> loadCancels_;   // by key: to stop the one superseded
     std::map<std::uint64_t, QString> runningLoads_;   // what each is loading, for the status bar
+    std::map<std::uint64_t, std::shared_ptr<std::atomic<bool>>> runningCancels_;   // all, to stop them on quitting
     /// The entry a file target is being reloaded to (unset: its mosaic),
     /// so stepping through HDUs goes on from there before it lands.
     std::map<QString, std::optional<int>> pendingEntry_;

@@ -19,7 +19,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 #include <utility>
 
 namespace fv::ui {
@@ -331,7 +330,15 @@ void ImageView::updateFrame(fv::Frame frame, bool resetLevels) {
     }
     planeBar_->setVisible(planes > 1);
     stretchedDirty_ = true;
+    // Auto levels made before all the pixels were there (a mosaic filling
+    // in as it is read, remote overviews): made again with what is there now.
+    const bool redoAuto = autoLevelsPending_ && !resetLevels;
     showPlane(/*resetView=*/false, resetLevels);
+    if (redoAuto && autoLevelsPending_) {
+        computeAutoLevels(pendingAuto_);
+        updateHistogram();   // its clipped fractions, for the new levels
+        scheduleRender();
+    }
 }
 
 void ImageView::setLevels(fv::Levels levels) {
@@ -556,7 +563,14 @@ void ImageView::showPlane(bool resetView, bool resetLevels) {
         views_.push_back(layer.document ? fv::planeView(*layer.document, plane_) : fv::PlaneView{});
         LayerPyramid lp;
         Overview ov;
-        if (!layer.document && layer.remote) {
+        if (layer.document) {
+            for (LayerPyramid& old : oldPyramids)
+                if (old.source && old.document == layer.document && old.version == layer.document->version() &&
+                    old.plane == plane_) {
+                    lp = std::move(old);
+                    break;
+                }
+        } else if (layer.remote) {
             for (LayerPyramid& old : oldPyramids)
                 if (old.source && old.remote == layer.remote && old.plane == plane_) {
                     lp = std::move(old);
@@ -729,7 +743,7 @@ void ImageView::render(bool resetView) {
             if (remote) {
                 // The server's tiles cover its shown pixels; a local crop
                 // (trims) only clips them.
-                if (!lp.source) lp = {layer.remote->tiles(plane_), {}, layer.remote, plane_};
+                if (!lp.source) lp = {layer.remote->tiles(plane_), {}, layer.remote, plane_, nullptr, 0};
                 const fv::PixelRect tiled = layer.remote->tiledPixels();
                 out.origin = QPoint(static_cast<int>(tiled.x0), static_cast<int>(tiled.y0));
             } else {
@@ -737,7 +751,8 @@ void ImageView::render(bool resetView) {
                     const fv::PlaneView part = fv::cropView(
                         views_[i], static_cast<std::size_t>(shown.x0), static_cast<std::size_t>(shown.y0),
                         static_cast<std::size_t>(shown.width()), static_cast<std::size_t>(shown.height()));
-                    lp = {std::make_shared<const fv::Pyramid>(part, layer.document), shown, nullptr, plane_};
+                    lp = {std::make_shared<const fv::Pyramid>(part, layer.document), shown, nullptr, plane_,
+                          layer.document, layer.document->version()};
                 }
                 out.origin = QPoint(static_cast<int>(shown.x0), static_cast<int>(shown.y0));
             }

@@ -301,6 +301,10 @@ void RemoteController::showFrame(const QString& name, fv::Frame frame, bool disp
     store_->showFrame(name.toStdString(), std::move(frame), display, /*resetView=*/false, /*resetLevels=*/false);
 }
 
+bool RemoteController::fillPendingLayers(const remote::TargetStore::PendingRead& read) {
+    return store_->fillPending(read);
+}
+
 void RemoteController::setTargetDisplay(const remote::DisplayCommand& command) {
     store_->setDisplay(command);
 }

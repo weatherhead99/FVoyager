@@ -50,6 +50,28 @@ public:
     virtual std::shared_ptr<FrameServer> server() const { return nullptr; }
 };
 
+/// Pixels still being read (docs/DESIGN.md, milestone 7, step 3): a layer
+/// placed from its header before its pixels arrive. Its tiles never come;
+/// the layer is drawn empty until a document replaces it
+/// (TargetStore::fillLayers).
+class FV_CORE_EXPORT PendingPixels final : public RemotePixels {
+public:
+    PendingPixels(std::size_t width, std::size_t height, std::size_t planes, Metadata metadata,
+                  std::string displayName);
+    std::size_t width() const override { return width_; }
+    std::size_t height() const override { return height_; }
+    std::size_t planeCount() const override { return planes_; }
+    const Metadata& metadata() const override { return metadata_; }
+    std::string displayName() const override { return displayName_; }
+    PixelRect tiledPixels() const override;
+    std::shared_ptr<const TileSource> tiles(std::size_t plane) const override;
+
+private:
+    std::size_t width_, height_, planes_;
+    Metadata metadata_;
+    std::string displayName_;
+};
+
 struct FV_CORE_EXPORT Layer {
     std::string name;   ///< e.g. EXTNAME "Segment05"
     SourceRef source;
@@ -74,6 +96,8 @@ struct FV_CORE_EXPORT Layer {
     }
     /// Has pixels to show: a document or remote pixels.
     bool hasPixels() const { return document || remote; }
+    /// Placed, but its pixels are still being read (PendingPixels).
+    bool pending() const { return !document && dynamic_cast<const PendingPixels*>(remote.get()) != nullptr; }
     /// The header: the document's or the remote layer's.
     const Metadata& metadata() const;
     /// The pixels drawn: crop clipped to the image, or the whole image.

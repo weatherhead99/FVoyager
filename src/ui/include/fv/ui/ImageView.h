@@ -112,6 +112,9 @@ public:
     // Display settings set from outside the panel (remote API); the panel
     // follows. Manual levels end per-layer levels.
     void setLevels(fv::Levels levels);
+    /// Auto levels made before every layer's pixels were there (a mosaic
+    /// still being read, remote overviews): made again as they arrive.
+    bool autoLevelsPending() const { return autoLevelsPending_; }
     void applyAutoLevels(fv::AutoLevelMode mode);
     void applyAutoLevels(const fv::AutoLevels& method);
     /// Auto levels from only the pixels inside a frame-coordinate rectangle
@@ -251,6 +254,10 @@ private:
         fv::PixelRect shown;
         std::shared_ptr<const fv::RemotePixels> remote;   // remote layers: what `source` serves
         std::size_t plane = 0;
+        // Local layers: the pixels it was built from, so an update that
+        // keeps them (another layer filled in) keeps the pyramid too.
+        std::shared_ptr<const fv::ImageDocument> document;
+        std::uint64_t version = 0;
     };
     std::vector<LayerPyramid> pyramids_;
     // Remote layers: the coarsest pyramid level, standing in for the pixels

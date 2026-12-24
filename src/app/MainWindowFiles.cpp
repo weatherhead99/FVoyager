@@ -35,6 +35,9 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <mutex>
 #include <filesystem>
 #include <system_error>
 
@@ -92,7 +95,8 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
     lastDirectory_ = QFileInfo(paths.back()).absolutePath();
     const bool oneEntry = !asMosaic && paths.size() == 1;
     LoadContext context = loadContext(paths);
-    auto work = [context, paths, oneEntry, picked, fileName](LoadOutcome& out) {
+    const QPointer<MainWindow> self(this);
+    auto work = [context, paths, oneEntry, picked, fileName, self](LoadOutcome& out, LoadSink& sink) {
         std::optional<int> hdu;   // unset: the files as one mosaic
         if (oneEntry) {
             // One file: its default image, else its first table (a catalogue).
@@ -103,7 +107,8 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
             if (entry < 0) throw std::runtime_error(tr("%1 contains no image or table data.").arg(fileName).toStdString());
             hdu = entry;
         }
-        out.loaded.push_back(loadTarget(context, paths, hdu, {}, out.notes));
+        out.loaded.push_back(loadTarget(context, paths, hdu, {}, out.notes, /*plan=*/true));
+        deliverThenRead(out, sink, self);
     };
     auto done = [this, paths, replaced, fileName](LoadOutcome& out) {
         if (!out.errors.isEmpty()) {
@@ -168,7 +173,7 @@ void MainWindow::addFilesAsTargets(const QStringList& paths, bool showLast, cons
     if (paths.isEmpty()) return;
     lastDirectory_ = QFileInfo(paths.back()).absolutePath();
     LoadContext context = loadContext(paths);
-    auto work = [context, paths](LoadOutcome& out) {
+    auto work = [context, paths](LoadOutcome& out, LoadSink&) {
         for (const QString& path : paths) {   // one after another; a failed one does not stop the rest
             try {
                 out.loaded.push_back(loadTarget(context, {path}, std::nullopt, {}, out.notes));
@@ -226,41 +231,145 @@ QString MainWindow::addFileAsTarget(const QString& path, std::optional<int> hdu,
 
 // --- loading in the background ----------------------------------------------------
 
-void MainWindow::startLoad(const QString& key, const QString& what, std::function<void(LoadOutcome&)> work,
+/// One running load's side of LoadSink: posts to the window's thread through
+/// qApp, checking there that the window is still alive and the load not
+/// superseded.
+class MainWindow::Sink final : public MainWindow::LoadSink {
+public:
+    using Check = std::function<bool()>;   // on the window's thread: still wanted?
+    Sink(QPointer<MainWindow> self, Check wanted, std::shared_ptr<std::atomic<bool>> cancelled,
+         std::function<void(MainWindow::LoadOutcome&)> done)
+        : self_(std::move(self)), wanted_(std::move(wanted)), cancelled_(std::move(cancelled)), done_(std::move(done)) {}
+
+    void deliver(MainWindow::LoadOutcome& out) override {
+        delivered_ = true;
+        auto copy = std::make_shared<MainWindow::LoadOutcome>(std::move(out));
+        out = {};
+        post([copy, done = done_] { done(*copy); });
+    }
+    void post(std::function<void()> f) override {
+        QMetaObject::invokeMethod(
+            qApp,
+            [self = self_, wanted = wanted_, f = std::move(f)] {
+                if (self && wanted()) f();
+            },
+            Qt::QueuedConnection);
+    }
+    bool cancelled() const override { return *cancelled_; }
+    void cancel() override { *cancelled_ = true; }
+    std::function<void()> canceller() const override {
+        return [flag = cancelled_] { *flag = true; };
+    }
+    bool delivered() const { return delivered_; }
+
+private:
+    QPointer<MainWindow> self_;
+    Check wanted_;
+    std::shared_ptr<std::atomic<bool>> cancelled_;
+    std::function<void(MainWindow::LoadOutcome&)> done_;
+    bool delivered_ = false;   // only the worker touches it
+};
+
+
+void MainWindow::startLoad(const QString& key, const QString& what, std::function<void(LoadOutcome&, LoadSink&)> work,
                            std::function<void(LoadOutcome&)> done) {
     if (!loadPool_) {
         loadPool_ = new QThreadPool(this);   // waits for its loads when the window goes
         loadPool_->setMaxThreadCount(2);
     }
     const std::uint64_t id = ++loadSerial_;
-    if (!key.isEmpty()) latestLoad_[key] = id;
+    auto cancelled = std::make_shared<std::atomic<bool>>(false);
+    if (!key.isEmpty()) {
+        latestLoad_[key] = id;
+        if (auto& previous = loadCancels_[key]) *previous = true;   // stop reading what is no longer wanted
+        loadCancels_[key] = cancelled;
+    }
     runningLoads_[id] = what;
+    runningCancels_[id] = cancelled;
     updateLoadingStatus();
     const QPointer<MainWindow> self(this);
-    loadPool_->start([self, id, key, work = std::move(work), done = std::move(done)]() mutable {
+    // Still wanted (on the window's thread): not superseded by a later load.
+    auto wanted = [self, id, key] {
+        if (!self || key.isEmpty()) return bool(self);
+        const auto it = self->latestLoad_.find(key);
+        return it != self->latestLoad_.end() && it->second == id;
+    };
+    loadPool_->start([self, id, key, wanted, cancelled, work = std::move(work), done = std::move(done)]() mutable {
         auto out = std::make_shared<LoadOutcome>();
+        Sink sink(self, wanted, cancelled, done);
         try {
-            work(*out);
+            work(*out, sink);
         } catch (const std::exception& e) {
             out->errors << QString::fromLocal8Bit(e.what());
         } catch (...) {
             out->errors << tr("unknown error");
         }
+        const bool delivered = sink.delivered();
         QMetaObject::invokeMethod(
             qApp,
-            [self, id, key, out, done = std::move(done)]() {
+            [self, id, key, wanted, out, delivered, done = std::move(done)]() {
                 if (!self) return;
                 self->runningLoads_.erase(id);
+                self->runningCancels_.erase(id);
                 self->updateLoadingStatus();
-                if (!key.isEmpty()) {
-                    const auto it = self->latestLoad_.find(key);
-                    if (it == self->latestLoad_.end() || it->second != id) return;   // superseded
-                    self->latestLoad_.erase(it);
+                const bool current = wanted();
+                if (current && !key.isEmpty()) {
+                    self->latestLoad_.erase(key);
+                    self->loadCancels_.erase(key);
                 }
-                done(*out);
+                if (!current) return;   // superseded
+                if (!delivered) done(*out);
+                else if (!out->errors.isEmpty())   // the pixels, after the mosaic was shown
+                    QMessageBox::warning(self, tr("Could not read every layer"), out->errors.front());
             },
             Qt::QueuedConnection);
     });
+}
+
+void MainWindow::deliverThenRead(LoadOutcome& out, LoadSink& sink, QPointer<MainWindow> self) {
+    if (out.loaded.size() != 1) return;
+    const fv::Frame& frame = out.loaded.front().frame;
+    if (std::none_of(frame.layers().begin(), frame.layers().end(), [](const fv::Layer& l) { return l.pending(); }))
+        return;
+    const fv::Frame planned = frame;   // shares the PendingPixels the target will hold
+    sink.deliver(out);                 // placed now, shown with its outlines
+    readPending(planned, sink, self);
+}
+
+void MainWindow::readPending(const fv::Frame& planned, LoadSink& sink, QPointer<MainWindow> self) {
+    // The files, open again (FileCache: the same handles loadTarget used).
+    std::vector<io::FileCache::Lease> leases;
+    std::vector<io::ImageFile*> files;
+    for (const fv::Layer& layer : planned.layers()) {
+        if (std::any_of(files.begin(), files.end(), [&](io::ImageFile* f) { return f->path() == layer.source.path; }))
+            continue;
+        leases.push_back(io::FileCache::shared().open(layer.source.path));
+        files.push_back(leases.back().get());
+    }
+    using Read = std::vector<std::pair<std::shared_ptr<const fv::RemotePixels>, std::shared_ptr<fv::ImageDocument>>>;
+    std::mutex mutex;
+    Read batch;
+    auto lastPost = std::chrono::steady_clock::now();
+    const std::function<void()> cancel = sink.canceller();
+    auto flush = [&](bool last) {   // with `mutex` held
+        if (batch.empty()) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (!last && now - lastPost < std::chrono::milliseconds(200)) return;   // a few updates a second, not one per layer
+        lastPost = now;
+        sink.post([self, read = std::exchange(batch, {}), cancel] {
+            if (!self->remote_->fillPendingLayers(read)) cancel();   // closed or replaced meanwhile: stop reading
+        });
+    };
+    fv::io::readPlannedLayers(
+        planned, files,
+        [&](std::size_t i, std::shared_ptr<fv::ImageDocument> document) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            batch.emplace_back(planned.layers()[i].remote, std::move(document));
+            flush(false);
+        },
+        [&] { return sink.cancelled(); });
+    const std::lock_guard<std::mutex> lock(mutex);
+    flush(true);
 }
 
 void MainWindow::updateLoadingStatus() {
@@ -320,8 +429,24 @@ std::string MainWindow::openFileForClient(const remote::OpenFileCommand& given) 
 
 // --- loading ---------------------------------------------------------------------
 
+namespace {
+/// A mosaic big enough to show placed before its pixels are read: 32 MB
+/// of stored pixels (a few tenths of a second to read, more if gzipped).
+bool worthPlanning(const std::vector<io::ImageFile*>& files) {
+    double bytes = 0;
+    for (io::ImageFile* f : files)
+        for (int hdu : io::mosaicHdus(*f)) {
+            const io::ImageFileEntry& e = f->hdus()[static_cast<std::size_t>(hdu)];
+            double n = std::abs(e.bitpix) / 8.0;
+            for (long long a : e.axes) n *= static_cast<double>(a);
+            bytes += n;
+        }
+    return bytes >= 32.0 * 1024 * 1024;
+}
+} // namespace
+
 MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile,
-                                                bool untrimmed) {
+                                                bool untrimmed, bool plan) {
     LoadedMosaic out;
     QStringList notes;
     // The profile, if any, places the layers first; the DETSEC and grid
@@ -345,7 +470,9 @@ MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*
             profile = nullptr;
         }
     }
-    out.frame = io::loadFitsMosaic(files, providers);
+    std::optional<fv::Frame> planned;
+    if (plan && worthPlanning(files)) planned = io::planFitsMosaic(files, providers);
+    out.frame = planned ? std::move(*planned) : io::loadFitsMosaic(files, providers);
     out.profilePlaced = profile && !profileLayout.empty() && out.frame.layoutName() == profileLayout;
     if (profile && !profileLayout.empty() && !out.profilePlaced) {
         if (out.world && !out.world->fixed) out.world->map.reset();
@@ -418,7 +545,8 @@ MainWindow::LoadedTarget MainWindow::loadForTarget(const QStringList& paths, std
 }
 
 MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, const QStringList& paths,
-                                                std::optional<int> hdu, const QString& entryFile, QStringList& notes) {
+                                                std::optional<int> hdu, const QString& entryFile, QStringList& notes,
+                                                bool plan) {
     LoadedTarget out;
     std::vector<io::FileCache::Lease> files;   // open files stay open for the next load (FileCache)
     for (const QString& p : paths) files.push_back(io::FileCache::shared().open(QFile::encodeName(p).toStdString()));
@@ -468,7 +596,8 @@ MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, cons
         std::vector<io::ImageFile*> pointers;
         for (const auto& f : files) pointers.push_back(f.get());
         const auto untrimmed = context.untrimmed.find(main.path());
-        LoadedMosaic m = loadMosaic(pointers, profile, untrimmed != context.untrimmed.end() && untrimmed->second);
+        LoadedMosaic m =
+            loadMosaic(pointers, profile, untrimmed != context.untrimmed.end() && untrimmed->second, plan);
         out.frame = std::move(m.frame);
         world = m.world;
         profile = m.profile;
@@ -724,8 +853,10 @@ void MainWindow::reloadFileTarget(const QString& name, const QStringList& paths,
     }
     LoadContext context = loadContext(paths, entryFile);
     pendingEntry_[name] = hdu;
-    auto work = [context, paths, hdu, entryFile](LoadOutcome& out) {
-        out.loaded.push_back(loadTarget(context, paths, hdu, entryFile, out.notes));
+    const QPointer<MainWindow> self(this);
+    auto work = [context, paths, hdu, entryFile, self](LoadOutcome& out, LoadSink& sink) {
+        out.loaded.push_back(loadTarget(context, paths, hdu, entryFile, out.notes, /*plan=*/true));
+        deliverThenRead(out, sink, self);
     };
     auto done = [this, name, paths, hdu, forgetView, loaded = std::move(loaded)](LoadOutcome& out) {
         finishReload(name, paths, hdu, forgetView, out, loaded);

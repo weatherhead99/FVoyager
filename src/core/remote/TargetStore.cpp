@@ -76,6 +76,42 @@ Target& TargetStore::resolve(const std::string& name) {
     return *t;
 }
 
+Target& TargetStore::resolvePixels(const std::string& name) {
+    Target& t = resolve(name);
+    PendingRead read;
+    for (const Layer& l : t.frame.layers())
+        if (l.pending()) {
+            const io::FileCache::Lease file = io::FileCache::shared().open(l.source.path);
+            read.emplace_back(l.remote, file->readImage(l.source.hdu));
+        }
+    if (read.empty()) return t;
+    const std::string kept = t.name;   // showFrame replaces the frame (and may move targets)
+    fillPending(read);
+    return resolve(kept);
+}
+
+bool TargetStore::fillPending(const PendingRead& read) {
+    std::vector<std::pair<std::string, Frame>> updates;
+    for (const Target& t : targets_) {
+        Frame frame = t.frame;
+        bool changed = false;
+        for (Layer& layer : frame.layers()) {
+            if (!layer.remote || layer.document) continue;
+            for (const auto& [pending, document] : read)
+                if (layer.remote == pending) {
+                    layer.document = document;
+                    layer.remote.reset();
+                    changed = true;
+                    break;
+                }
+        }
+        if (changed) updates.emplace_back(t.name, std::move(frame));
+    }
+    for (auto& [name, frame] : updates)
+        showFrame(name, std::move(frame), /*display=*/false, /*resetView=*/false, /*resetLevels=*/false);
+    return !updates.empty();
+}
+
 void TargetStore::notifyEvent(const std::string& target, TargetEvent event) {
     if (listener_) listener_(target, event);
 }
@@ -372,6 +408,7 @@ TargetStore::RoiCopy TargetStore::copyRoiToAll(const std::string& from, const st
 
 std::vector<LayerData> TargetStore::roiData(const std::string& target, const std::string& roi,
                                             std::optional<std::size_t> plane) {
+    resolvePixels(target);
     const RoiOwner owner = roiOwner(target);
     const Region& r = findRoi(*owner.rois, roi);
     if (plane) checkFramePlane(*owner.frame, *plane);
@@ -396,6 +433,7 @@ std::vector<LayerData> TargetStore::roiData(const std::string& target, const std
 }
 
 RoiStats TargetStore::roiStats(const std::string& target, const std::string& roi, std::size_t plane) {
+    resolvePixels(target);
     const RoiOwner owner = roiOwner(target);
     const Region& r = findRoi(*owner.rois, roi);
     checkFramePlane(*owner.frame, plane);
@@ -552,7 +590,7 @@ void TargetStore::setFrameSettings(const FrameSettingsCommand& command) {
 
 std::vector<LayerData> TargetStore::data(const std::string& target, const std::string& layer,
                                          std::optional<std::size_t> plane) {
-    const Target& t = resolve(target);
+    const Target& t = resolvePixels(target);
     const std::string name = "target '" + t.name + "'";
     const Frame* frame = &t.frame;
     std::vector<LayerData> out;
@@ -677,7 +715,7 @@ void TargetStore::closeTarget(const std::string& target) {
 }
 
 const Frame& TargetStore::pullFrame(const std::string& target) {
-    return resolve(target).frame;
+    return resolvePixels(target).frame;
 }
 
 std::vector<LayerInfo> TargetStore::geometry(const std::string& target) {

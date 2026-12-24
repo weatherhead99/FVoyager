@@ -1,9 +1,11 @@
 #include "fv/core/Frame.h"
 
 #include "fv/core/FrameServer.h"
+#include "fv/core/TileSource.h"
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <filesystem>
 #include <limits>
 #include <tuple>
@@ -116,6 +118,35 @@ std::string SourceRef::displayName() const {
 }
 
 RemotePixels::~RemotePixels() = default;
+
+namespace {
+/// The tiles of pixels still being read: none, ever.
+class NoTiles final : public TileSource {
+public:
+    NoTiles(std::size_t w, std::size_t h) : sizes_(levelSizes(w, h)) {}
+    std::size_t levelCount() const override { return sizes_.size(); }
+    std::size_t width(std::size_t level) const override { return sizes_.at(level).first; }
+    std::size_t height(std::size_t level) const override { return sizes_.at(level).second; }
+    PlaneView readyTile(const TileIndex&, std::shared_ptr<const void>&) const override { return {}; }
+    void request(std::vector<TileIndex>, std::function<void()>) const override {}
+
+private:
+    std::vector<std::pair<std::size_t, std::size_t>> sizes_;
+};
+} // namespace
+
+PendingPixels::PendingPixels(std::size_t width, std::size_t height, std::size_t planes, Metadata metadata,
+                             std::string displayName)
+    : width_(width), height_(height), planes_(planes), metadata_(std::move(metadata)),
+      displayName_(std::move(displayName)) {}
+
+PixelRect PendingPixels::tiledPixels() const {
+    return PixelRect{0, static_cast<long long>(width_) - 1, 0, static_cast<long long>(height_) - 1};
+}
+
+std::shared_ptr<const TileSource> PendingPixels::tiles(std::size_t) const {
+    return std::make_shared<NoTiles>(width_, height_);
+}
 
 FrameServer::~FrameServer() = default;
 
