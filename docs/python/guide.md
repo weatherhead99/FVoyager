@@ -78,8 +78,8 @@ for frame in camera:                       # live data: newer frames replace
   like matplotlib's `origin="lower"`); pass `origin="upper"` for top-down
   images. Any integer, float32/64, complex or bool dtype, either byte order.
 - `show()` to an existing name updates it in place, keeping zoom, pan and
-  levels. The window shows the most recently shown target; the **Remote
-  Targets** panel (Ctrl+T) lists them all, click one to show it. An open
+  levels. The window shows the most recently shown target; the **Targets**
+  panel (Ctrl+T) lists them all, click one to show it. An open
   FITS file stays open behind them, listed first as *name.fits (file)*:
   click it to go back to it with the HDU (or mosaic), levels and zoom you
   had. Right-click an entry to close the file or a target (closing a target
@@ -88,6 +88,15 @@ for frame in camera:                       # live data: newer frames replace
   shown: `v.frame("raw").data()`, and `v.targets()` lists it with
   `source="file"`. Files are read-only from Python, and a target shown
   under the same name takes precedence.
+- `v.open_file(path, name="", hdu=None)` opens a file on the viewer's
+  own computer as a target, as File ▸ *Open as Targets…* does (its
+  mosaic placed by its profile; `hdu` for one entry, see
+  `v.list_hdus(path)`). Any file you can read works; `~` is expanded, but
+  a relative path is taken from the viewer's working folder, not
+  Python's, so pass absolute paths. The default name is the file's name
+  without extensions; opening the same file again reloads it. On a
+  `fvoyager-server`, `open_file` reads files under its `--root` folders
+  instead.
 - ROIs use the same 0-based, bottom-up pixel indices; `pixels` is
   inclusive. `Region.bounds` are pixel edges (`x0 - 0.5` … `x1 + 0.5`). Adding
   an ROI with an existing name moves it. Drawing, moving or deleting an ROI

@@ -32,6 +32,11 @@ FV_CORE_EXPORT Frame loadFitsMosaic(ImageFile& file,
 FV_CORE_EXPORT Frame loadFitsMosaic(const std::vector<ImageFile*>& files,
                                     const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
 
+/// A file's name without its folder, a compression suffix (.gz, .fz,
+/// .bz2) and its format's extension (.fits, .fit, .fts, .h5, .hdf5, .mat,
+/// .npy, .raw; case ignored): "flat_0.8.fits.fz" gives "flat_0.8".
+FV_CORE_EXPORT std::string fileStem(const std::string& path);
+
 /// What tells these file names apart: each name without the prefix and
 /// suffix they all share (cut back to a break between words, so "1" and
 /// "10" stay whole), and without .fits, .fz, .gz and the like. One name, or

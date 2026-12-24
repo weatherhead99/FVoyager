@@ -9,7 +9,12 @@ the *Colour map's low end* (so reversed grey gives a white canvas); it
 applies to plugin panels such as FFT too. *Colour the stretched
 histogram with the colour map* (on by default) fills the histogram
 beside each colour bar with the colours it maps to. *Memory* is
-described under [Memory](keep-view-and-memory.md#memory). Settings are saved between runs.
+described under [Memory](keep-view-and-memory.md#memory). *Dropped files*
+says what dropping files on the window does: *Open, replacing the open
+file* (the default; several files become one mosaic) or *Add to
+targets* (each becomes its own target, see [Several files at
+once](opening-data.md#several-files-at-once-targets)); holding Ctrl
+while dropping does the other one. Settings are saved between runs.
 
 ## Where things are kept
 

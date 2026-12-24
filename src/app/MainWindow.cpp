@@ -103,6 +103,13 @@ namespace fv::app {
 Q_LOGGING_CATEGORY(lcMirror, "fv.mirror", QtWarningMsg)
 
 namespace {
+/// What identifies a layer's pixels: its document, or its remote pixels.
+const void* pixelsOf(const fv::Layer& layer) {
+    return layer.document ? static_cast<const void*>(layer.document.get()) : layer.remote.get();
+}
+} // namespace
+
+namespace {
 /// Targets list: true on the open file's entry (Qt::UserRole holds target names).
 constexpr int kIsFileRole = Qt::UserRole + 1;
 
@@ -219,7 +226,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     targetList_->setToolTip(tr("The open file and images sent from Python; click one to show it, "
                                "right-click to close it"));
     targetList_->setContextMenuPolicy(Qt::CustomContextMenu);
-    targetDock_ = new QDockWidget(tr("Remote Targets"), this);
+    targetDock_ = new QDockWidget(tr("Targets"), this);
     targetDock_->setObjectName(QStringLiteral("targetDock"));
     targetDock_->setWidget(targetList_);
     addDockWidget(Qt::LeftDockWidgetArea, targetDock_);
@@ -236,6 +243,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
     remote_->setWindowView([this] { return currentView(); },
                            [this](const remote::ViewCommand& command) { applyView(command); });
+    remote_->setFileOpener([this](const remote::OpenFileCommand& command) { return openFileForClient(command); });
     remote_->setWindowSettings([this](const std::string& target) { return windowSettingsState(target); },
                                [this](const std::string& target, const remote::FrameSettings& settings) {
                                    applyClientSettings(target, settings);
@@ -267,10 +275,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         if (!item) return;
         QMenu menu(this);
         if (item->data(kIsFileRole).toBool()) {
+            QAction* add = menu.addAction(tr("Add to Targets"), this, [this] {
+                if (!fileShown()) showFile();
+                addShownToTargets();
+            });
+            add->setToolTip(tr("Keep what the file shows (its HDU or mosaic) as a target"));
             menu.addAction(tr("Set Python Name…"), this, &MainWindow::nameFileForPython);
             menu.addAction(tr("Close File"), this, &MainWindow::closeFile);
         } else {
             const QString name = item->data(Qt::UserRole).toString();
+            menu.addAction(tr("Rename…"), this, [this, name] { renameTargetInteractive(name); });
             menu.addAction(tr("Close Target"), this, [this, name] { remote_->closeTarget(name); });
         }
         menu.exec(targetList_->viewport()->mapToGlobal(pos));
@@ -282,6 +296,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(remote_, &RemoteController::displayedRegionsChanged, this, &MainWindow::showRemoteRegions);
     connect(remote_, &RemoteController::displayedTargetClosed, this, &MainWindow::closeRemoteTarget);
     connect(remote_, &RemoteController::targetsChanged, this, &MainWindow::updateTargetList);
+    connect(remote_, &RemoteController::targetRenamed, this, &MainWindow::targetRenamed);
     connect(remote_, &RemoteController::fileRegionsChanged, this, [this] {
         if (fileShown()) refreshRegions();
     });
@@ -687,6 +702,13 @@ void MainWindow::createMenus() {
     exposureAction_ = file->addAction(tr("Open Whole &Exposure"), this, &MainWindow::openWholeExposure);
     exposureAction_->setToolTip(tr("Show the open file with the other files of its exposure, as its profile's "
                                    "[group] finds them in the same folder"));
+    file->addSeparator();
+    addToTargetsAction_ = file->addAction(tr("Add to &Targets"), this, &MainWindow::addShownToTargets);
+    addToTargetsAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
+    addToTargetsAction_->setToolTip(tr("Keep the image on screen (this HDU or the mosaic) as a target, so it "
+                                       "stays at hand in the Targets panel while other files are opened"));
+    QAction* openTargets = file->addAction(tr("Open as Ta&rgets…"), this, &MainWindow::openAsTargets);
+    openTargets->setToolTip(tr("Open one or more files, each as its own target, leaving the open file as it is"));
     QAction* connectServer = file->addAction(tr("Connect to &Server…"), this, [this] {
         serverDock_->show();
         serverPanel_->connectToServer();
@@ -899,7 +921,7 @@ void MainWindow::createMenus() {
     showServers->setText(tr("&Servers"));
     view->addAction(showServers);
     QAction* showTargets = targetDock_->toggleViewAction();
-    showTargets->setText(tr("Remote &Targets"));
+    showTargets->setText(tr("&Targets"));
     showTargets->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
     view->addAction(showTargets);
     QAction* showHeader = headerDock_->toggleViewAction();
@@ -946,13 +968,17 @@ QStringList MainWindow::chooseImageFiles(const QString& caption, const QString& 
     return paths;
 }
 
+QString MainWindow::imageFileFilters() const {
+    return tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy *.h5 *.hdf5 *.he5 *.nxs *.mat *.raw);;"
+              "FITS files (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz);;"
+              "HDF5 files (*.h5 *.hdf5 *.he5 *.nxs);;"
+              "MATLAB v7.3 files (*.mat);;"
+              "NumPy arrays (*.npy);;"
+              "Archon GUI frames (*.raw);;All files (*)");
+}
+
 void MainWindow::showOpenDialog(bool asMosaic) {
-    const QString filters = tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy *.h5 *.hdf5 *.he5 *.nxs *.mat *.raw);;"
-           "FITS files (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz);;"
-           "HDF5 files (*.h5 *.hdf5 *.he5 *.nxs);;"
-           "MATLAB v7.3 files (*.mat);;"
-           "NumPy arrays (*.npy);;"
-           "Archon GUI frames (*.raw);;All files (*)");
+    const QString filters = imageFileFilters();
     if (asMosaic) {
         const QStringList paths = chooseImageFiles(tr("Open files as one mosaic"), filters, /*several=*/true);
         if (paths.size() == 1) openFile(paths.front(), true);
@@ -1135,6 +1161,10 @@ bool MainWindow::showHdu(int hdu) {
 }
 
 void MainWindow::selectHdu(int hdu) {
+    if (shownFileTarget()) {   // a file target's entries
+        selectFileTargetHdu(hdu);
+        return;
+    }
     if (!fileShown()) {   // a server file's entries
         selectMirrorHdu(hdu);
         return;
@@ -1195,75 +1225,88 @@ void MainWindow::showHeaderRegions(const fv::Metadata& header) {
     refreshRegions();   // adds the file's ROIs
 }
 
+MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile,
+                                                bool untrimmed) const {
+    LoadedMosaic out;
+    QStringList notes;
+    // The profile, if any, places the layers first; the DETSEC and grid
+    // layouts remain for files it does not fit.
+    std::vector<std::shared_ptr<fv::ILayoutProvider>> providers;
+    std::string profileLayout;
+    if (profile) {
+        try {
+            if (fv::ProfileLayout::hasLayout(*profile)) {
+                auto layout = std::make_shared<fv::ProfileLayout>(*profile);
+                layout->setTrimmed(!untrimmed);
+                profileLayout = layout->name();
+                providers = {layout, std::make_shared<fv::DetsecLayout>(), std::make_shared<fv::GridLayout>()};
+            }
+            out.world = fv::profileWorld(*profile);
+        } catch (const std::exception& e) {
+            providers.clear();
+            out.world.reset();
+            notes << tr("profile %1 not used: %2")
+                         .arg(QString::fromStdString(profile->name()), QString::fromLocal8Bit(e.what()));
+            profile = nullptr;
+        }
+    }
+    out.frame = io::loadFitsMosaic(files, providers);
+    out.profilePlaced = profile && !profileLayout.empty() && out.frame.layoutName() == profileLayout;
+    if (profile && !profileLayout.empty() && !out.profilePlaced) {
+        if (out.world && !out.world->fixed) out.world->map.reset();
+        notes << tr("profile %1 does not fit this file").arg(QString::fromStdString(profile->name()));
+    } else if (out.profilePlaced && untrimmed && out.world && out.world->map) {
+        // Spread apart, the layout is no longer to scale.
+        out.world->map.reset();
+        notes << tr("outputs shown whole and spread apart, so no focal-plane coordinates");
+    }
+    if (profile) {
+        try {
+            if (const auto labels = fv::ProfileLabels::of(*profile)) {
+                // Each layer's header, then its file's primary header.
+                std::map<std::string, fv::Metadata> primaries;
+                for (io::ImageFile* f : files)
+                    if (!f->hdus().empty()) try {
+                            primaries[f->path()] = f->readHeader(f->hdus().front().index);
+                        } catch (const std::exception&) {
+                        }
+                for (fv::Layer& layer : out.frame.layers()) {
+                    const auto p = primaries.find(layer.source.path);
+                    if (const auto label = labels->layerLabel(layer.hasPixels() ? &layer.metadata() : nullptr,
+                                                              p != primaries.end() ? &p->second : nullptr))
+                        layer.label = *label;
+                }
+            }
+        } catch (const std::exception& e) {
+            notes << tr("layer labels not used: %1").arg(QString::fromLocal8Bit(e.what()));
+        }
+    }
+    out.profile = profile;
+    out.note = notes.join(QStringLiteral("; "));
+    return out;
+}
+
 bool MainWindow::showMosaic() {
     if (!file_) return false;
     try {
         QApplication::setOverrideCursor(Qt::WaitCursor);
         const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
-        // The profile, if any, places the layers first; the DETSEC and
-        // grid layouts remain for files it does not fit.
         QString profileNote;
-        const fv::Profile* profile = profileForFile(profileNote);
-        std::vector<std::shared_ptr<fv::ILayoutProvider>> providers;
-        std::optional<fv::ProfileWorld> world;
-        std::string profileLayout;
-        if (profile) {
-            try {
-                if (fv::ProfileLayout::hasLayout(*profile)) {
-                    auto layout = std::make_shared<fv::ProfileLayout>(*profile);
-                    layout->setTrimmed(!fileUntrimmed_);
-                    profileLayout = layout->name();
-                    providers = {layout, std::make_shared<fv::DetsecLayout>(), std::make_shared<fv::GridLayout>()};
-                }
-                world = fv::profileWorld(*profile);
-            } catch (const std::exception& e) {
-                providers.clear();
-                world.reset();
-                profileNote = tr("profile %1 not used: %2")
-                                  .arg(QString::fromStdString(profile->name()), QString::fromLocal8Bit(e.what()));
-                profile = nullptr;
-            }
-        }
+        const fv::Profile* chosen = profileForFile(profileNote);
         std::vector<io::ImageFile*> files{file_.get()};
         for (const auto& extra : extraFiles_) files.push_back(extra.get());
-        fv::Frame frame = io::loadFitsMosaic(files, providers);
-        if (frame.layers().size() < 2) {
+        LoadedMosaic loaded = loadMosaic(files, chosen, fileUntrimmed_);
+        if (loaded.frame.layers().size() < 2) {
             updateModeActions();
             return false;
         }
-        const bool profilePlaced = profile && !profileLayout.empty() && frame.layoutName() == profileLayout;
-        if (profile && !profileLayout.empty() && !profilePlaced) {
-            if (world && !world->fixed) world->map.reset();
-            profileNote = tr("profile %1 does not fit this file").arg(QString::fromStdString(profile->name()));
-        } else if (profilePlaced && fileUntrimmed_ && world && world->map) {
-            // Spread apart, the layout is no longer to scale.
-            world->map.reset();
-            profileNote = tr("outputs shown whole and spread apart, so no focal-plane coordinates");
-        }
+        if (!loaded.note.isEmpty())
+            profileNote = profileNote.isEmpty() ? loaded.note : profileNote + QStringLiteral("; ") + loaded.note;
+        const fv::Profile* profile = loaded.profile;
+        const bool profilePlaced = loaded.profilePlaced;
+        fv::Frame& frame = loaded.frame;
         leaveShown();
-        shownProfileWorld_ = world;
-        if (profile) {
-            try {
-                if (const auto labels = fv::ProfileLabels::of(*profile)) {
-                    // Each layer's header, then its file's primary header.
-                    std::map<std::string, fv::Metadata> primaries;
-                    for (io::ImageFile* f : files)
-                        if (!f->hdus().empty()) try {
-                                primaries[f->path()] = f->readHeader(f->hdus().front().index);
-                            } catch (const std::exception&) {
-                            }
-                    for (fv::Layer& layer : frame.layers()) {
-                        const auto p = primaries.find(layer.source.path);
-                        if (const auto label = labels->layerLabel(layer.hasPixels() ? &layer.metadata() : nullptr,
-                                                                  p != primaries.end() ? &p->second : nullptr))
-                            layer.label = *label;
-                    }
-                }
-            } catch (const std::exception& e) {
-                const QString note = tr("layer labels not used: %1").arg(QString::fromLocal8Bit(e.what()));
-                profileNote = profileNote.isEmpty() ? note : profileNote + QStringLiteral("; ") + note;
-            }
-        }
+        shownProfileWorld_ = loaded.world;
 
         imageView_->setFrame(frame);
         layerPanel_->setFrame(frame);
@@ -1305,6 +1348,26 @@ bool MainWindow::showMosaic() {
 }
 
 void MainWindow::toggleMosaic(bool mosaic) {
+    if (const remote::Target* t = shownFileTarget()) {
+        const QString name = QString::fromStdString(t->name);
+        if (mosaic && t->fileHdu) {
+            reloadFileTarget(name, mosaicPaths(*t), std::nullopt);
+        } else if (!mosaic && !t->fileHdu && !imageView_->frame().empty()) {
+            // One entry: the layer shown alone, else the first.
+            const auto& layers = imageView_->frame().layers();
+            const fv::Layer& layer = layers[soleVisibleLayer().value_or(0)];
+            QString file = QFile::decodeName(QByteArray::fromStdString(layer.source.path));
+            int hdu = layer.source.hdu;
+            if (file.isEmpty() || hdu < 0) {
+                file = QFile::decodeName(QByteArray::fromStdString(t->file));
+                const auto listing = fileListing(t->file);
+                hdu = listing->mosaic.empty() ? -1 : listing->mosaic.front();
+            }
+            if (hdu >= 0) reloadFileTarget(name, mosaicPaths(*t), hdu, file);
+        }
+        updateModeActions();
+        return;
+    }
     if (!fileShown()) {
         const Mirror* m = displayedMirror();
         if (m && m->hdus && mosaic == m->hdu.has_value()) {
@@ -1345,6 +1408,19 @@ void MainWindow::showLayerHeader(std::size_t layer) {
 
 void MainWindow::updateModeActions() {
     if (!mosaicAction_) return;   // menus not created yet
+    if (const remote::Target* t = shownFileTarget()) {
+        const auto listing = fileListing(t->file);
+        const bool canMosaic = listing->mosaic.size() >= 2 || t->mosaicFiles.size() >= 2;
+        mosaicAction_->setEnabled(canMosaic);
+        mosaicAction_->setChecked(canMosaic && !t->fileHdu);
+        const bool step = t->fileHdu.has_value() || stepsLayers();
+        nextHduAction_->setEnabled(step);
+        previousHduAction_->setEnabled(step);
+        addFilesAction_->setEnabled(true);
+        exposureAction_->setEnabled(true);
+        addToTargetsAction_->setEnabled(false);
+        return;
+    }
     if (!fileShown()) {
         const Mirror* m = displayedMirror();
         const bool entries = m && m->hdus && !m->reopening;
@@ -1355,12 +1431,14 @@ void MainWindow::updateModeActions() {
         previousHduAction_->setEnabled(step);
         addFilesAction_->setEnabled(false);
         exposureAction_->setEnabled(false);
+        addToTargetsAction_->setEnabled(false);
         return;
     }
     const bool canMosaic = fileShown() && (io::mosaicHdus(*file_).size() >= 2 || !extraFiles_.empty());
     mosaicAction_->setEnabled(canMosaic);
     addFilesAction_->setEnabled(fileShown());
     exposureAction_->setEnabled(fileShown());
+    addToTargetsAction_->setEnabled(fileShown() && !imageView_->frame().empty());
     mosaicAction_->setChecked(fileShown() && mosaicMode_);
     const bool step = (fileShown() && !mosaicMode_) || stepsLayers();
     nextHduAction_->setEnabled(step);
@@ -1390,6 +1468,12 @@ void MainWindow::stepHdu(int step) {
                                               : tr("Showing layer %1 — view not kept (another size)").arg(name),
                                      5000);
         }
+        return;
+    }
+    if (const remote::Target* t = shownFileTarget()) {
+        if (!t->fileHdu) return;
+        const int hdu = hduList_->nextImageHdu(*t->fileHdu, step);
+        if (hdu >= 0 && hdu != *t->fileHdu) selectFileTargetHdu(hdu);
         return;
     }
     if (!fileShown()) {
@@ -1425,8 +1509,16 @@ void MainWindow::dropEvent(QDropEvent* event) {
     QStringList paths;
     for (const QUrl& url : urls)
         if (url.isLocalFile()) paths << url.toLocalFile();
+    if (paths.isEmpty()) return;
+    // The setting says what a drop does; Ctrl does the other one.
+    const bool ctrl = event->modifiers().testFlag(Qt::ControlModifier);
+    if (settings_.dropAddsTargets != ctrl) {
+        addFilesAsTargets(paths, /*showLast=*/true, ctrl ? tr("Ctrl: added instead of opened") : QString());
+        return;
+    }
     if (paths.size() == 1) openFile(paths.front());
-    else if (paths.size() > 1) openFilesAsMosaic(paths);   // several files: one mosaic
+    else openFilesAsMosaic(paths);   // several files: one mosaic
+    if (ctrl) statusBar()->showMessage(tr("Ctrl: opened instead of added to targets"), 8000);
 }
 
 void MainWindow::showWorldStatus() {
@@ -1953,6 +2045,357 @@ void MainWindow::swapWithPrevious() {
     if (ok && (mosaicMode_ || hdu != displayedHdu_)) showHdu(hdu);
 }
 
+fv::Frame MainWindow::placedFrame() const {
+    fv::Frame frame = imageView_->frame();
+    // The crops before trimming, when they belong to these layers.
+    bool trimmed = trimBase_.size() == frame.layers().size();
+    for (std::size_t i = 0; trimmed && i < frame.layers().size(); ++i)
+        trimmed = trimBase_[i].first == pixelsOf(frame.layers()[i]);
+    for (std::size_t i = 0; i < frame.layers().size(); ++i) {
+        fv::Layer& layer = frame.layers()[i];
+        // Shown = turn × given, so given = turn⁻¹ × shown.
+        layer.toFrame = imageView_->layerTurn(i).inverse() * layer.toFrame;
+        if (trimmed) layer.crop = trimBase_[i].second;
+    }
+    return frame;
+}
+
+void MainWindow::addShownToTargets() {
+    if (!fileShown() || imageView_->frame().empty()) return;
+    const std::string path = file_->path();
+    QString base = QString::fromStdString(io::fileStem(path));
+    std::optional<int> hdu;
+    if (!mosaicMode_) {
+        hdu = displayedHdu_;
+        // One HDU of several: say which.
+        if (io::mosaicHdus(*file_).size() > 1 && displayedHdu_ >= 0) {
+            const std::string& ext = file_->hdus()[static_cast<std::size_t>(displayedHdu_)].extName;
+            base += QStringLiteral("[%1]").arg(ext.empty() ? QString::number(displayedHdu_) : QString::fromStdString(ext));
+        }
+    } else if (!extraFiles_.empty()) {
+        base += tr(" +%n file(s)", "", static_cast<int>(extraFiles_.size()));
+    }
+    const QString name = remote_->freeName(base, QString::fromStdString(path), hdu);
+
+    remote::FileTarget from;
+    from.file = path;
+    from.hdu = hdu;
+    if (!extraFiles_.empty()) {   // the mosaic's files, so Ctrl+M can bring it back
+        from.mosaicFiles.push_back(path);
+        for (const auto& f : extraFiles_) from.mosaicFiles.push_back(f->path());
+    }
+    from.settings = shownFrameSettings();
+    from.rois = remote_->currentRois();
+    from.regions = remote_->fileRegions();
+    // It looks as the file did: the window's record of it, settings aside
+    // (the store keeps those for a target).
+    fv::ViewRecord record = captureRecord();
+    record.settings = {};
+    records_[targetKey(name.toStdString())] = record;
+    try {
+        remote_->addFileFrame(name, placedFrame(), std::move(from), /*display=*/true);
+    } catch (const remote::RemoteError& e) {
+        records_.erase(targetKey(name.toStdString()));
+        QMessageBox::warning(this, tr("Add to Targets"), QString::fromLocal8Bit(e.what()));
+        return;
+    }
+    targetDock_->show();
+    nextTargetNote_ = tr("Added %1 to targets; the file is still open (Targets panel)").arg(name);
+}
+
+void MainWindow::openAsTargets() {
+    const QStringList paths = chooseImageFiles(tr("Open files as targets"), imageFileFilters(), /*several=*/true);
+    if (!paths.isEmpty()) addFilesAsTargets(paths, /*showLast=*/true);
+}
+
+MainWindow::LoadedTarget MainWindow::loadForTarget(const QStringList& paths, std::optional<int> hdu,
+                                                  const QString& entryFile, QStringList& notes) const {
+    LoadedTarget out;
+    std::vector<std::unique_ptr<io::ImageFile>> files;
+    for (const QString& p : paths) files.push_back(io::openImageFile(QFile::encodeName(p).toStdString()));
+    io::ImageFile& main = *files.front();
+    const QString fileName = QFileInfo(paths.front()).fileName();
+    const fv::Profile* profile = bestProfile(main, paths.front());
+    const std::vector<int> mosaic = io::mosaicHdus(main);
+    std::optional<fv::ProfileWorld> world;
+    out.base = QString::fromStdString(io::fileStem(main.path()));
+    if (files.size() > 1) out.from.mosaicFiles.reserve(files.size());
+    for (std::size_t i = 0; files.size() > 1 && i < files.size(); ++i) out.from.mosaicFiles.push_back(files[i]->path());
+    if (hdu) {   // that entry alone, of `entryFile` (one of the files) or the first
+        std::unique_ptr<io::ImageFile> other;
+        io::ImageFile* file = &main;
+        if (!entryFile.isEmpty()) {
+            std::error_code e;
+            const auto it = std::find_if(files.begin(), files.end(), [&](const auto& f) {
+                return std::filesystem::equivalent(std::filesystem::path(f->path()),
+                                                   std::filesystem::path(QFile::encodeName(entryFile).toStdString()), e);
+            });
+            if (it != files.end()) file = it->get();
+            else file = (other = io::openImageFile(QFile::encodeName(entryFile).toStdString())).get();
+        }
+        const int n = static_cast<int>(file->hdus().size());
+        if (*hdu < 0 || *hdu >= n)
+            throw remote::RemoteError(remote::RemoteError::Code::BadRequest,
+                                      "no entry " + std::to_string(*hdu) + " (" + std::to_string(n) + " entries)");
+        const io::ImageFileEntry& entry = file->hdus()[static_cast<std::size_t>(*hdu)];
+        if (!entry.hasImageData())
+            throw remote::RemoteError(remote::RemoteError::Code::BadRequest,
+                                      "entry " + std::to_string(*hdu) + " holds no image");
+        out.frame = fv::Frame::single(file->readImage(*hdu));
+        out.from.file = file->path();
+        if (file != &main) out.base = QString::fromStdString(io::fileStem(file->path()));
+        if (io::mosaicHdus(*file).size() > 1)
+            out.base += QStringLiteral("[%1]").arg(entry.extName.empty() ? QString::number(*hdu)
+                                                                         : QString::fromStdString(entry.extName));
+    } else if (files.size() > 1 || mosaic.size() > 1) {   // as Ctrl+M would show it
+        std::vector<io::ImageFile*> pointers;
+        for (const auto& f : files) pointers.push_back(f.get());
+        LoadedMosaic m = loadMosaic(pointers, profile, /*untrimmed=*/false);
+        out.frame = std::move(m.frame);
+        world = m.world;
+        profile = m.profile;
+        if (!m.note.isEmpty()) notes << tr("%1: %2").arg(fileName, m.note);
+        out.from.file = main.path();
+        if (files.size() > 1) out.base += tr(" +%n file(s)", "", static_cast<int>(files.size() - 1));
+    } else {
+        const int h = main.defaultImageHdu();
+        if (h < 0) throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "no image in " + main.path());
+        out.frame = fv::Frame::single(main.readImage(h));
+        out.from.file = main.path();
+        hdu = h;
+    }
+    out.from.hdu = hdu;
+    if (profile) {   // what the profile's [defaults] say
+        try {
+            if (const auto defaults = fv::ProfileDefaults::of(*profile)) {
+                const fv::ViewRecord d = defaults->record(keepFrame(out.frame).layerNames);
+                out.from.settings.trims = d.settings.trims;
+                out.from.settings.turns = d.settings.turns;
+                out.record.visible = d.visible;
+            }
+        } catch (const std::exception& e) {
+            notes << tr("%1: the profile's defaults were not used: %2").arg(fileName, QString::fromUtf8(e.what()));
+        }
+    }
+    if (world && world->map) {
+        fv::WorldSettings w;
+        w.profile = world->map;
+        w.useHeader = world->useHeader;
+        out.from.settings.world = w;
+    }
+    return out;
+}
+
+QString MainWindow::addFileAsTarget(const QString& path, std::optional<int> hdu, const QString& wanted,
+                                    bool display, QStringList& notes) {
+    LoadedTarget loaded = loadForTarget({path}, hdu, {}, notes);
+    const QString name = wanted.isEmpty()
+                             ? remote_->freeName(loaded.base, QString::fromStdString(loaded.from.file), loaded.from.hdu)
+                             : wanted;
+    records_.erase(targetKey(name.toStdString()));   // a target replaced starts afresh
+    if (loaded.record.visible) records_[targetKey(name.toStdString())] = loaded.record;
+    remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), display);
+    return name;
+}
+
+const remote::Target* MainWindow::shownFileTarget() const {
+    if (fileShown() || displayedMirror()) return nullptr;
+    const remote::Target* t = remote_->displayedTarget();
+    return t && !t->file.empty() ? t : nullptr;
+}
+
+QStringList MainWindow::mosaicPaths(const remote::Target& t) {
+    QStringList paths;
+    if (t.mosaicFiles.empty()) paths << QFile::decodeName(QByteArray::fromStdString(t.file));
+    for (const std::string& f : t.mosaicFiles) paths << QFile::decodeName(QByteArray::fromStdString(f));
+    return paths;
+}
+
+std::shared_ptr<const remote::HduListing> MainWindow::fileListing(const std::string& path) {
+    if (const auto it = fileListings_.find(path); it != fileListings_.end()) return it->second;
+    auto listing = std::make_shared<remote::HduListing>();
+    listing->path = path;
+    try {
+        const auto file = io::openImageFile(path);
+        listing->hdus = file->hdus();
+        listing->mosaic = io::mosaicHdus(*file);
+    } catch (const std::exception&) {   // gone or unreadable: no list
+    }
+    fileListings_[path] = listing;
+    return listing;
+}
+
+bool MainWindow::reloadFileTarget(const QString& name, const QStringList& paths, std::optional<int> hdu,
+                                  const QString& entryFile) {
+    const std::string n = name.toStdString();
+    if (!remote_->store().find(n) || paths.isEmpty()) return false;
+    for (const QString& p : paths) fileListings_.erase(QFile::encodeName(p).toStdString());
+    QStringList notes;
+    LoadedTarget loaded;
+    try {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+        loaded = loadForTarget(paths, hdu, entryFile, notes);
+    } catch (const std::exception& e) {
+        QMessageBox::warning(this, tr("Could not reload %1").arg(name), QString::fromLocal8Bit(e.what()));
+        updateModeActions();
+        return false;
+    }
+    const QString key = targetKey(n);
+    const bool shown = shownKey_ == key;
+    // What the window has goes into the store and records first; then the
+    // target comes back as if entered afresh, with its settings and levels
+    // but not its view (another size) or layer visibility (other layers).
+    if (shown) {
+        leaveShown();
+        leaving_.reset();
+        leftKey_.clear();
+        reenterTarget_ = true;
+    }
+    const remote::Target* t = remote_->store().find(n);
+    remote::FrameSettings settings = t->settings;
+    // The profile's map belongs to the placement: the new one's, or none.
+    const std::optional<fv::LinearWorld> map =
+        loaded.from.settings.world ? loaded.from.settings.world->profile : std::nullopt;
+    if (settings.world) {
+        settings.world->profile = map;
+        if (map) settings.world->useHeader = loaded.from.settings.world->useHeader;
+    } else {
+        settings.world = loaded.from.settings.world;
+    }
+    // The profile's trims and turns where the target has none yet.
+    if (!settings.trims) settings.trims = loaded.from.settings.trims;
+    if (!settings.turns) settings.turns = loaded.from.settings.turns;
+    else if (loaded.from.settings.turns)
+        for (const auto& [k, v] : *loaded.from.settings.turns) settings.turns->try_emplace(k, v);
+    loaded.from.settings = std::move(settings);
+    loaded.from.rois = t->rois;
+    loaded.from.regions = t->remoteRegions;
+    fv::ViewRecord& record = records_[key];
+    record.view.reset();
+    record.visible = loaded.record.visible;
+    const QString what =
+        hdu ? tr("HDU %1 of %2")
+                  .arg(*hdu)
+                  .arg(QFileInfo(QFile::decodeName(QByteArray::fromStdString(loaded.from.file))).fileName())
+        : paths.size() > 1 ? tr("the mosaic of %n file(s)", "", static_cast<int>(paths.size()))
+                           : tr("its mosaic");
+    remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), /*display=*/shown);
+    if (shown)
+        nextTargetNote_ = tr("Target %1 now shows %2").arg(name, what) +
+                          (notes.isEmpty() ? QString() : QStringLiteral(" — ") + notes.join(QStringLiteral("; ")));
+    return true;
+}
+
+void MainWindow::selectFileTargetHdu(int hdu) {
+    const remote::Target* t = shownFileTarget();
+    if (!t || t->fileHdu == hdu) return;
+    const auto listing = fileListing(t->file);
+    const auto& entries = listing->hdus;
+    const auto e = std::find_if(entries.begin(), entries.end(), [hdu](const io::ImageFileEntry& x) { return x.index == hdu; });
+    if (e == entries.end()) return;
+    if (!e->hasImageData()) {
+        statusBar()->showMessage(e->isTable() ? tr("HDU %1 is a table: open the file to see it").arg(hdu)
+                                              : tr("HDU %1 has no image data").arg(hdu),
+                                 5000);
+        showMirrorHdus();   // the selection back
+        return;
+    }
+    reloadFileTarget(QString::fromStdString(t->name), mosaicPaths(*t), hdu, QString::fromStdString(t->file));
+}
+
+QStringList MainWindow::addFilesAsTargets(const QStringList& paths, bool showLast, const QString& note) {
+    QStringList added, failed, notes;
+    {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+        for (const QString& path : paths) {
+            try {
+                added << addFileAsTarget(path, std::nullopt, {}, /*display=*/false, notes);
+            } catch (const std::exception& e) {
+                failed << tr("%1 (%2)").arg(QFileInfo(path).fileName(), QString::fromLocal8Bit(e.what()));
+            }
+        }
+    }
+    if (showLast && !added.isEmpty()) remote_->displayTarget(added.back());
+    if (!added.isEmpty()) targetDock_->show();
+    QString message = added.isEmpty() ? tr("No files added to targets")
+                                      : tr("Added %n file(s) to targets: %1", "", static_cast<int>(added.size()))
+                                            .arg(added.join(QStringLiteral(", ")));
+    if (!failed.isEmpty()) message += tr(" — not added: %1").arg(failed.join(QStringLiteral("; ")));
+    if (!notes.isEmpty()) message += QStringLiteral(" — ") + notes.join(QStringLiteral("; "));
+    if (!note.isEmpty()) message += QStringLiteral(" (") + note + QStringLiteral(")");
+    if (showLast && !added.isEmpty()) nextTargetNote_ = message;   // said when it is shown
+    else statusBar()->showMessage(message, 10000);
+    if (!paths.isEmpty()) lastDirectory_ = QFileInfo(paths.back()).absolutePath();
+    return added;
+}
+
+std::string MainWindow::openFileForClient(const remote::OpenFileCommand& command) {
+    QString path = QString::fromStdString(command.path);
+    if (path == QLatin1String("~") || path.startsWith(QLatin1String("~/")))
+        path = QDir::homePath() + path.mid(1);
+    const QFileInfo info(path);   // relative: from the viewer's working folder
+    if (!info.exists())
+        throw remote::RemoteError(remote::RemoteError::Code::NotFound, "no such file: " + command.path);
+    if (!info.isFile()) throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "not a file: " + command.path);
+    QStringList notes;
+    QString name;
+    try {
+        name = addFileAsTarget(info.absoluteFilePath(), command.hdu, QString::fromStdString(command.target),
+                               /*display=*/true, notes);
+    } catch (const remote::RemoteError&) {
+        throw;
+    } catch (const std::exception& e) {
+        const std::string what = e.what();
+        throw remote::RemoteError(remote::RemoteError::Code::BadRequest,
+                                  what.find(command.path) != std::string::npos ? what
+                                                                                : "cannot open " + command.path + ": " + what);
+    }
+    nextTargetNote_ = tr("Python opened %1 as target %2").arg(info.fileName(), name) +
+                      (notes.isEmpty() ? QString() : QStringLiteral(" — ") + notes.join(QStringLiteral("; ")));
+    return name.toStdString();
+}
+
+void MainWindow::renameTargetInteractive(const QString& name) {
+    bool ok = false;
+    const QString to = QInputDialog::getText(this, tr("Rename Target"),
+                                             tr("New name for “%1”, as Python and Image Math will know it:").arg(name),
+                                             QLineEdit::Normal, name, &ok)
+                           .trimmed();
+    if (!ok || to.isEmpty() || to == name) return;
+    if (to == filePythonName_) {
+        QMessageBox::warning(this, tr("Name in use"),
+                             tr("The open file is called “%1” in Python; choose another name.").arg(to));
+        return;
+    }
+    try {
+        remote_->renameTarget(name, to);
+    } catch (const remote::RemoteError& e) {
+        QMessageBox::warning(this, tr("Rename Target"), QString::fromLocal8Bit(e.what()));
+    }
+}
+
+void MainWindow::targetRenamed(const QString& from, const QString& to) {
+    const QString a = targetKey(from.toStdString()), b = targetKey(to.toStdString());
+    if (auto node = records_.extract(a)) {
+        node.key() = b;
+        records_.insert(std::move(node));
+    }
+    for (QString* key : {&shownKey_, &leftKey_, &previousKey_})
+        if (*key == a) *key = b;
+    if (auto node = targetMemory_.extract(from.toStdString())) {
+        node.key() = to.toStdString();
+        targetMemory_.insert(std::move(node));
+    }
+    if (shownKey_ == b) {
+        const remote::Target* t = remote_->displayedTarget();
+        const QString source = t ? QFileInfo(QString::fromStdString(t->file)).fileName() : QString();
+        setWindowTitle(source.isEmpty() ? tr("%1 (target) — FVoyager").arg(to)
+                                        : tr("%1 (target from %2) — FVoyager").arg(to, source));
+    }
+}
+
 void MainWindow::nameFileForPython() {
     if (!file_) return;
     const QString path = QFile::decodeName(QByteArray::fromStdString(file_->path()));
@@ -1968,7 +2411,7 @@ void MainWindow::nameFileForPython() {
     if (!ok) return;
     if (!name.isEmpty() && remote_->store().find(name.toStdString())) {
         QMessageBox::warning(this, tr("Name in use"),
-                             tr("A remote target is already called “%1”; choose another name.").arg(name));
+                             tr("A target is already called “%1”; choose another name.").arg(name));
         return;
     }
     filePythonName_ = name;
@@ -1998,7 +2441,7 @@ void MainWindow::clearView() {
 void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLevels) {
     const remote::Target* t = remote_->displayedTarget();
     if (!t || t->frame.empty()) return;
-    const bool entering = newTarget || fileShown();
+    const bool entering = newTarget || fileShown() || std::exchange(reenterTarget_, false);
     if (fileShown()) saveFileView();   // the file as it was on screen, before leaveShown()
     if (entering) leaveShown();
     if (fileShown()) {   // the file stays open behind the target
@@ -2042,10 +2485,16 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
 
     if (newTarget) updateTargetList();   // the bold mark moves
     const QString name = QString::fromStdString(t->name);
-    setWindowTitle(tr("%1 (remote) — FVoyager").arg(name));
-    if (newTarget) {
+    const QString source = QFileInfo(QString::fromStdString(t->file)).fileName();
+    setWindowTitle(source.isEmpty() ? tr("%1 (target) — FVoyager").arg(name)
+                                    : tr("%1 (target from %2) — FVoyager").arg(name, source));
+    if (!nextTargetNote_.isEmpty()) {
+        statusBar()->showMessage(std::exchange(nextTargetNote_, {}) +
+                                     (kept.isEmpty() ? QString() : QStringLiteral(" — ") + kept),
+                                 10000);
+    } else if (newTarget) {
         const fv::Bounds b = frame.bounds();
-        statusBar()->showMessage(tr("Remote target %1: %2 layer(s), %3 x %4 pixels")
+        statusBar()->showMessage(tr("Target %1: %2 layer(s), %3 x %4 pixels")
                                      .arg(name)
                                      .arg(frame.layers().size())
                                      .arg(b.xMax - b.xMin)
@@ -2409,13 +2858,6 @@ void MainWindow::toggleTrim(const QString& region, fv::TrimMode mode) {
     notifyShownSettings();
 }
 
-namespace {
-/// What identifies a layer's pixels: its document, or its remote pixels.
-const void* pixelsOf(const fv::Layer& layer) {
-    return layer.document ? static_cast<const void*>(layer.document.get()) : layer.remote.get();
-}
-} // namespace
-
 void MainWindow::applyTrims(bool userAction) {
     regionList_->setTrims(trims_);
     fv::Frame frame = imageView_->frame();
@@ -2689,7 +3131,7 @@ void MainWindow::renameRoi(const QString& name, const QString& newName) {
 }
 
 void MainWindow::closeRemoteTarget() {
-    statusBar()->showMessage(tr("Remote target closed"), 5000);
+    statusBar()->showMessage(tr("Target closed"), 5000);
     if (file_) {   // back to the file behind it
         showFile();
         return;
@@ -2712,10 +3154,11 @@ void MainWindow::updateTargetList() {
     targetList_->clear();
     if (file_) {
         const QString path = QFile::decodeName(QByteArray::fromStdString(file_->path()));
+        QString shown = QFileInfo(path).fileName();
+        if (!extraFiles_.empty()) shown += tr(" +%n file(s)", "", static_cast<int>(extraFiles_.size()));
         auto* item = new QListWidgetItem(style()->standardIcon(QStyle::SP_FileIcon),
-                                         filePythonName_.isEmpty()
-                                             ? tr("%1  (file)").arg(QFileInfo(path).fileName())
-                                             : tr("%1  (file: %2)").arg(QFileInfo(path).fileName(), filePythonName_),
+                                         filePythonName_.isEmpty() ? tr("%1  (file)").arg(shown)
+                                                                   : tr("%1  (file: %2)").arg(shown, filePythonName_),
                                          targetList_);
         item->setData(kIsFileRole, true);
         item->setToolTip(filePythonName_.isEmpty()
@@ -2730,10 +3173,21 @@ void MainWindow::updateTargetList() {
     const remote::Target* shown = remote_->displayedTarget();
     for (const remote::Target& t : remote_->store().all()) {
         const QString name = QString::fromStdString(t.name);
-        auto* item = new QListWidgetItem(
-            t.frame.layers().size() > 1 ? tr("%1  (%2 layers)").arg(name).arg(t.frame.layers().size()) : name,
-            targetList_);
+        const std::size_t layers = t.frame.layers().size();
+        const bool files = t.mosaicFiles.size() > 1 && !t.fileHdu;
+        auto* item = new QListWidgetItem(files ? tr("%1  (%2 files, %3 layers)").arg(name).arg(t.mosaicFiles.size()).arg(layers)
+                                         : layers > 1 ? tr("%1  (%2 layers)").arg(name).arg(layers)
+                                                      : name,
+                                         targetList_);
         item->setData(Qt::UserRole, name);
+        if (files) {
+            QStringList names;
+            for (const std::string& f : t.mosaicFiles) names << QString::fromStdString(f);
+            item->setToolTip(tr("From %n file(s):\n%1", "", static_cast<int>(names.size())).arg(names.join(u'\n')));
+        } else if (!t.file.empty()) {
+            item->setToolTip(tr("From %1%2").arg(QString::fromStdString(t.file),
+                                                  t.fileHdu ? tr(", HDU %1").arg(*t.fileHdu) : QString()));
+        }
         if (shown && shown->name == t.name) {
             QFont font = item->font();
             font.setBold(true);
@@ -3086,6 +3540,23 @@ void MainWindow::fetchMirrorFile(const QString& name) {
 
 void MainWindow::showMirrorHdus() {
     if (fileShown()) return;   // the file's own list
+    if (const remote::Target* t = shownFileTarget()) {
+        const auto listing = fileListing(t->file);
+        if (listing->hdus.size() < 2) {
+            hduList_->clearHdus();
+            hduDock_->hide();
+            return;
+        }
+        const QSignalBlocker blocker(hduList_);
+        hduList_->setHdus(listing->hdus);
+        hduList_->setDisplayedHdu(t->fileHdu.value_or(-1));
+        if (!t->fileHdu) {   // the mosaic: none selected
+            hduList_->setCurrentItem(nullptr);
+            hduList_->clearSelection();
+        }
+        hduDock_->show();
+        return;
+    }
     const Mirror* m = displayedMirror();
     if (!m || !m->hdus || m->hdus->hdus.size() < 2) {
         hduList_->clearHdus();
@@ -3225,23 +3696,38 @@ void MainWindow::reloadProfiles(bool relayout) {
 }
 
 fv::ProfileMatchInput MainWindow::profileMatchInput(std::vector<fv::Metadata>& headers) const {
+    if (!file_) {
+        headers.clear();
+        return {};
+    }
+    return matchInput(*file_, filePath_, headers);
+}
+
+const fv::Profile* MainWindow::bestProfile(io::ImageFile& file, const QString& path) const {
+    if (!profiles_) return nullptr;
+    std::vector<fv::Metadata> headers;
+    return profiles_->best(matchInput(file, path, headers)).profile;
+}
+
+fv::ProfileMatchInput MainWindow::matchInput(io::ImageFile& file, const QString& path,
+                                             std::vector<fv::Metadata>& headers) {
     fv::ProfileMatchInput in;
     headers.clear();
-    if (!file_ || file_->hdus().empty()) return in;
-    in.fileName = QFileInfo(filePath_).fileName().toStdString();
-    const std::vector<int> images = io::mosaicHdus(*file_);
+    if (file.hdus().empty()) return in;
+    in.fileName = QFileInfo(path).fileName().toStdString();
+    const std::vector<int> images = io::mosaicHdus(file);
     headers.reserve(images.size() + 1);
     auto read = [&](int hdu) {
         try {
-            headers.push_back(file_->readHeader(hdu));
+            headers.push_back(file.readHeader(hdu));
         } catch (const std::exception&) {
         }
     };
-    const int primary = file_->hdus().front().index;
+    const int primary = file.hdus().front().index;
     read(primary);
     for (int hdu : images) {
         if (hdu != primary) read(hdu);
-        const std::vector<long long>& axes = file_->hdus()[static_cast<std::size_t>(hdu)].axes;
+        const std::vector<long long>& axes = file.hdus()[static_cast<std::size_t>(hdu)].axes;
         if (axes.size() >= 2)
             in.imageSizes.push_back({static_cast<std::size_t>(axes[0]), static_cast<std::size_t>(axes[1])});
     }
@@ -3420,6 +3906,18 @@ bool MainWindow::openFilesAsMosaic(const QStringList& paths) {
 }
 
 bool MainWindow::addFiles(const QStringList& paths) {
+    if (const remote::Target* t = shownFileTarget()) {   // into the target's mosaic
+        QStringList all = mosaicPaths(*t);
+        for (const QString& path : paths) {
+            const bool present = std::any_of(all.begin(), all.end(), [&](const QString& p) {
+                std::error_code e;
+                return std::filesystem::equivalent(std::filesystem::path(QFile::encodeName(p).toStdString()),
+                                                   std::filesystem::path(QFile::encodeName(path).toStdString()), e);
+            });
+            if (!present) all << path;
+        }
+        return reloadFileTarget(QString::fromStdString(t->name), all, std::nullopt);
+    }
     if (!file_ || !showingFile_) return false;
     QStringList failed;
     int added = 0;
@@ -3454,12 +3952,8 @@ bool MainWindow::addFiles(const QStringList& paths) {
 }
 
 void MainWindow::addFilesAsLayers() {
-    if (!file_ || !showingFile_) return;
-    const QStringList paths = chooseImageFiles(
-        tr("Add files as layers"),
-        tr("Images (*.fits *.fit *.fts *.fits.gz *.fit.gz *.fz *.fits.fz *.npy *.h5 *.hdf5 *.he5 *.nxs *.mat *.raw);;"
-           "All files (*)"),
-        /*several=*/true);
+    if (!shownFileTarget() && (!file_ || !showingFile_)) return;
+    const QStringList paths = chooseImageFiles(tr("Add files as layers"), imageFileFilters(), /*several=*/true);
     if (!paths.isEmpty()) addFiles(paths);
 }
 
@@ -3483,9 +3977,25 @@ std::optional<fv::Metadata> MainWindow::cachedPrimaryHeader(const std::filesyste
 }
 
 void MainWindow::openWholeExposure() {
-    if (!file_ || !showingFile_) return;
+    const remote::Target* target = shownFileTarget();
+    if (!target && (!file_ || !showingFile_)) return;
     QString note;
-    const fv::Profile* profile = profileForFile(note);
+    std::unique_ptr<io::ImageFile> targetFile;   // a target's first file, for its profile
+    std::string mainPath;
+    const fv::Profile* profile = nullptr;
+    if (target) {
+        mainPath = target->mosaicFiles.empty() ? target->file : target->mosaicFiles.front();
+        try {
+            targetFile = io::openImageFile(mainPath);
+            profile = bestProfile(*targetFile, QFile::decodeName(QByteArray::fromStdString(mainPath)));
+        } catch (const std::exception& e) {
+            statusBar()->showMessage(QString::fromLocal8Bit(e.what()), 10000);
+            return;
+        }
+    } else {
+        mainPath = file_->path();
+        profile = profileForFile(note);
+    }
     if (!profile) {
         statusBar()->showMessage(tr("No profile for this file, so nothing says which files belong with it"), 8000);
         return;
@@ -3505,7 +4015,7 @@ void MainWindow::openWholeExposure() {
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
-    const std::filesystem::path mine(file_->path());
+    const std::filesystem::path mine(mainPath);
     const auto members = group->members(mine, [this](const std::filesystem::path& p) { return cachedPrimaryHeader(p); });
     QStringList others;
     for (const auto& p : members) {
@@ -3516,6 +4026,7 @@ void MainWindow::openWholeExposure() {
         statusBar()->showMessage(tr("No other files of this exposure in its folder"), 8000);
         return;
     }
+    if (target) others.prepend(QFile::decodeName(QByteArray::fromStdString(mainPath)));   // first: names it
     addFiles(others);
 }
 

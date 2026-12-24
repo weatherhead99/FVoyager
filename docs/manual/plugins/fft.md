@@ -13,7 +13,7 @@ and a Hann or Hamming *Window* reduce the zero-frequency spike and edge
 leakage. An area over 64 million pixels (a large mosaic's *Whole image*)
 is refused: the panel then says why in place of the spectrum; pick the
 *Visible area* or an ROI, or show one layer. 2-D results are also targets `fft.magnitude` / `fft.phase` (or
-`fft.real` / `fft.imag`), listed in Remote Targets; *Show … in Viewer*
+`fft.real` / `fft.imag`), listed in Targets; *Show … in Viewer*
 puts one in the main window with the usual levels, stretch and colour-map
 tools. Their headers give the frequency axes (CRPIX/CDELT in cycles per
 pixel). The panel's images pan and zoom like the main view and follow

@@ -1808,6 +1808,77 @@ void writeHdf5(const fs::path& path) {
     H5Fclose(f);
 }
 
+void testFileTargets() {
+    TargetStore store;
+    std::vector<std::pair<std::string, TargetEvent>> events;
+    std::vector<std::string> regionEvents;
+    store.setListener([&](const std::string& t, TargetEvent e) { events.emplace_back(t, e); });
+    store.setRegionsListener([&](const std::string& t) { regionEvents.push_back(t); });
+
+    // A file's frame, with its settings, ROIs and regions.
+    Metadata md;
+    md.append({"DATASEC", "[2:7,1:6]", ""});
+    Frame frame = TargetStore::buildFrame({"x", {layer("AMPE", filled(8, 6, 1), md)}, "", false, false});
+    frame.layers()[0].label = "5E";
+    FileTarget from;
+    from.file = "/data/flat_001.fits";
+    from.hdu = 1;
+    from.settings.trims = std::vector<Trim>{{TrimMode::ShowOnly, "DATASEC"}};
+    Region roi = Region::pixelRect("roi1", 1, 3, 1, 3);
+    roi.source = "whatever";
+    from.rois = {roi};
+    from.regions = {Region::pixelRect("star", 0, 1, 0, 1)};
+    FV_CHECK(store.freeName("flat_001") == "flat_001");
+    store.addFileFrame("flat_001", frame, from);
+    const Target* t = store.find("flat_001");
+    FV_CHECK(t && t->file == "/data/flat_001.fits" && t->fileHdu == 1);
+    FV_CHECK(t && t->settings.trims && t->settings.trims->size() == 1);
+    FV_CHECK(t && t->rois.size() == 1 && t->rois[0].source == kRoiSource && t->remoteRegions.size() == 1);
+    FV_CHECK(t && t->frame.layers()[0].label == "5E");
+    FV_CHECK(store.displayed() == "flat_001");
+    FV_CHECK((events == std::vector<std::pair<std::string, TargetEvent>>{{"flat_001", TargetEvent::Added},
+                                                                        {"flat_001", TargetEvent::Settings},
+                                                                        {"flat_001", TargetEvent::Displayed}}));
+    FV_CHECK(regionEvents == std::vector<std::string>{"flat_001"});
+    FV_CHECK(store.targets().at(0).source == "file:/data/flat_001.fits" && store.targets().at(0).hdu == 1);
+    FV_CHECK_THROWS(store.addFileFrame("", frame, from), RemoteError);
+    // A whole exposure keeps its files, also while one entry is shown.
+    FileTarget exposure = from;
+    exposure.mosaicFiles = {"/data/flat_001.fits", "/data/flat_002.fits"};
+    store.addFileFrame("exposure", frame, exposure, false);
+    FV_CHECK(store.find("exposure") && store.find("exposure")->mosaicFiles.size() == 2);
+    store.closeTarget("exposure");
+    events.clear();
+    regionEvents.clear();
+
+    // Names: the same file and entry is free (replaced), anything else is not.
+    FV_CHECK(store.freeName("flat_001", "/data/flat_001.fits", 1) == "flat_001");
+    FV_CHECK(store.freeName("flat_001", "/data/flat_001.fits", 2) == "flat_001 (2)");
+    FV_CHECK(store.freeName("flat_001", "/other/flat_001.fits", 1) == "flat_001 (2)");
+    FV_CHECK(store.freeName("flat_001") == "flat_001 (2)");
+    store.addFileFrame("flat_001 (2)", frame, {"/other/flat_001.fits", std::nullopt, {}, {}, {}, {}}, false);
+    FV_CHECK(store.freeName("flat_001") == "flat_001 (3)");
+    FV_CHECK(store.displayed() == "flat_001");   // not displayed: the window keeps what it shows
+
+    // Renaming: the shown one follows, events say what happened.
+    events.clear();
+    store.renameTarget("flat_001", "flat1");
+    FV_CHECK(!store.find("flat_001") && store.find("flat1") && store.displayed() == "flat1");
+    FV_CHECK(store.find("flat1")->rois.size() == 1);   // its things go with it
+    FV_CHECK((events == std::vector<std::pair<std::string, TargetEvent>>{{"flat_001", TargetEvent::Removed},
+                                                                        {"flat1", TargetEvent::Added},
+                                                                        {"flat1", TargetEvent::Displayed}}));
+    events.clear();
+    store.renameTarget("flat_001 (2)", "flat2");   // not shown: no Displayed
+    FV_CHECK(events.size() == 2 && store.displayed() == "flat1");
+    store.renameTarget("flat2", "flat2");          // the same name: nothing
+    FV_CHECK(events.size() == 2);
+    FV_CHECK_THROWS(store.renameTarget("flat2", "flat1"), RemoteError);   // taken
+    FV_CHECK_THROWS(store.renameTarget("flat2", ""), RemoteError);
+    FV_CHECK(errorCode([&] { store.renameTarget("nope", "x"); }) == RemoteError::Code::NotFound);
+    FV_CHECK(store.data("flat2", "").size() == 1);   // reachable by the new name
+}
+
 void testFileHdus() {
     const fs::path dir = tempDir("hdus");
     const fs::path root = dir / "data";
@@ -1988,5 +2059,6 @@ int main() {
     fv::test::run("remote analyses", testRemoteAnalyses);
     fv::test::run("files", testFiles);
     fv::test::run("file entries", testFileHdus);
+    fv::test::run("files as targets", testFileTargets);
     return fv::test::report();
 }

@@ -2271,7 +2271,7 @@ Each viewer binds three ZeroMQ sockets:
   window's frame (simple mode for one array, mosaic for several);
   the API already carries frame and layer names so clients do not change.
 
-### Files as targets (planned)
+### Files as targets
 Asked for on 2026-12-24, as the first step towards a gain / photon
 transfer plugin (§12), which needs two flats and two biases open at once,
 and towards Image Math (§7), whose operands are other images. Today the
@@ -2381,6 +2381,70 @@ need a request; left for later unless the gain plugin wants it.
 
 Image Math then takes target names as operands (`flat1 - flat2`), which
 settles its open choice (§7) in favour of names over slots.
+
+**As written** (2026-12-24, all three steps).
+- Core: `TargetStore::addFileFrame(name, frame, FileTarget, display)`
+  (`FileTarget`: file, hdu, settings, ROIs, regions; ROIs are forced to
+  the ROI source), `renameTarget(from, to)` (NotFound, BadRequest for an
+  empty or taken name; clients see Removed, Added and Displayed) and
+  `freeName(base, file, hdu)`, which returns the existing name for the
+  same file and entry. `io::fileStem` strips a compression suffix, then a
+  format extension, and `distinctNameParts` uses it too.
+- Window: `placedFrame()` undoes the window's turns
+  (`layerTurn(i)⁻¹ × toFrame`) and restores the crops from before
+  trimming, since the target gets those back as settings; the window's
+  record (settings cleared) goes into `records_` under the target's key
+  before the store shows it, so it enters looking the same.
+  `loadMosaic()` is the loading half of `showMosaic`, and
+  `addFileAsTarget()` uses it for *Open as Targets…*, drops and Python.
+  A target made from a file has the title "name (target from file)" and
+  its file and HDU as its tooltip. `nextTargetNote_` carries the status
+  message past the queued flush that shows the target. Renaming moves the
+  target's record, memory and the window's keys
+  (`RemoteController::targetRenamed`); a name equal to the file's Python
+  name is refused.
+- Dropping: `AppSettings::dropAddsTargets` (`files/dropAction`), in a
+  new *Files* group in Settings; Ctrl inverts it for one drop.
+- Python: the viewer's store gets a file opener from the window, so
+  `open_file` and `list_hdus` read any file (`~` expanded, relative to
+  the viewer's working folder) and load as the window does, profile
+  included. A name is the file's stem (`flat1`) where the server uses
+  the file name (`flat1.fits`). No test drives the window (it needs a
+  display); checked by hand against an offscreen viewer: names, entries,
+  reloading, and the errors for missing files, folders and entries.
+- Follow-up the same day: a target made from files also does what the
+  open file does with them, as server files' targets (mirrors) already
+  did. `Target::mosaicFiles` (also in `FileTarget`) holds all the files of
+  a mosaic of several, kept while one entry is shown; `file` is the file
+  of the entry shown. `shownFileTarget()` is the target on screen when it
+  came from files here. Ctrl+M, the HDU list (`fileListing()`, cached by
+  path), stepping HDUs, *Open Whole Exposure* and *Add Files as Layers…*
+  all go through `reloadFileTarget(name, paths, hdu, entryFile)`. That
+  leaves the target (its settings into the store, its record into
+  `records_`), drops the record's view and layer visibility, loads with
+  `loadForTarget()`, keeps the target's trims, turns, world settings,
+  ROIs and regions (the profile's map follows the new placement; the
+  profile's trims and turns fill only what the target lacks), and shows
+  it again entered afresh (`reenterTarget_`). Ctrl+M to one HDU takes
+  the layer shown alone, else the first, by its `SourceRef`. The panel
+  says "name (8 files, 16 layers)", with the files in the tooltip, and
+  the open file's entry shows "+N files" when files were added to it.
+  The GUI says *Targets* instead of *Remote Targets*.
+
+**Later, perhaps: every opened file a target.** The window still has
+one special open file (`file_`, `extraFiles_`, `showingFile_`, the
+`file:` records, the file's Python name, `PluginHost::openFile`) beside
+targets that now do most of what it does. The cleaner end state is no
+open file at all: File ▸ Open makes a target that holds its
+`ImageFile`s (HDU list, tables, header-only HDUs and the per-file memory
+then belong to the target), Open replaces the target shown (or adds one,
+by the *Dropped files* setting), and *Add to Targets* disappears. It
+touches most of `MainWindow` (records and memory keys, `showFile`,
+`showHdu`, `showMosaic`, Keep View between entries), the plugins' access
+to the file (Table, CCD Regions, Overscan, Archon read `openFile()`),
+and the Python name, so it is left until a reason comes up, such as
+Image Math or the gain plugin needing files' tables or headers that a
+target lacks.
 
 ### Target settings and Keep View
 *Written (steps 1–3 below); what differs from this plan is listed at
@@ -3133,7 +3197,7 @@ layout descriptions and instrument plugins (milestone 6).
   analyses go to the server (below). A server's target
   is shown as a remote target of the window's own store named
   `host:server/target` (`local:` on this computer) through
-  `TargetStore::showFrame`, so the Remote Targets list, switching, views,
+  `TargetStore::showFrame`, so the Targets list, switching, views,
   ROIs and trims work unchanged; its layers are
   `remote::RemoteLayerPixels` over one `TileFetcher` per connection.
 - `ImageView` draws a remote layer from its tile source, placed at the
@@ -3287,7 +3351,7 @@ layout descriptions and instrument plugins (milestone 6).
     older servers); `madStd` is derived from `mad` on the client. Python:
     `RoiStats.mad` stays unscaled, with `mad_std`, `skew`, `kurtosis`.
   - **A gain plugin (photon transfer, roughly):** needs several files
-    open at once (§8, Files as targets, planned) and is simpler with
+    open at once (§8, Files as targets, done) and is simpler with
     Image Math (§7) for the differences. Pick an area (an ROI) on
     two flats of the same level and two biases; gain K = (mean₁ + mean₂ −
     2·bias) / (var(flat₁ − flat₂) − var(bias₁ − bias₂)) e⁻/ADU, read noise
@@ -3530,9 +3594,10 @@ layout descriptions and instrument plugins (milestone 6).
   editor, tilted detectors.
 - Several views in one window, side by side or blinked, with linked pan,
   zoom and levels, as operands for Image Math (§5; not started).
-- Several files: remembering the added files between runs, and opening
-  several files from Python and on the server. Files as targets (§8,
-  planned) holds several at once, one shown at a time.
+- Several files: remembering the files added as targets between runs;
+  renaming targets from Python; profiles on `fvoyager-server` for its
+  `open_file`. Files as targets (§8) holds several at once, one shown at
+  a time.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
   sections; files from the downstream DAQ (taps as separate HDUs, HDR

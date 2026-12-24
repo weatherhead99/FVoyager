@@ -75,6 +75,46 @@ every layer with its name, or a short label from an instrument profile
 (see [Layer outlines](regions-and-rois.md#layer-outlines)). Ctrl+M again
 returns to single-HDU view.
 
+## Several files at once: targets
+
+The window has one open file, but it can hold any number of images as
+**targets**, listed in the **Targets** panel (Ctrl+T); click one to show
+it. Two flats and two biases, say, can sit side by side there while you
+open other files.
+
+- **File ▸ Add to Targets** (Ctrl+Shift+T, or right-click the file's
+  entry in the Targets panel) keeps what is on screen, the HDU shown or
+  the mosaic, as a target, with its trims, turns, world coordinates,
+  levels, view, ROIs and regions. The file stays open underneath, so you
+  can pick another HDU and add that too. The pixels are shared, not
+  copied, but stay in memory until the target is closed.
+- **File ▸ Open as Targets…** opens one or more files, each as its own
+  target, the way the window would show it (its image or, with several
+  image HDUs, its mosaic, placed by its [profile](profiles.md)). The open
+  file doesn't change; the last one is shown.
+- **Dropping files** opens them, replacing the open file, unless File ▸
+  Settings ▸ *Dropped files* says *Add to targets*. Hold Ctrl while
+  dropping to do the other one for that drop.
+- A target is named after its file, without extensions (`flat_001`),
+  plus the extension name for one HDU of several (`flat_001[AMPE]`).
+  Adding the same file and HDU again replaces its target. Right-click a
+  target ▸ **Rename…** to give it a short name such as `flat1`, which is
+  how Python (`v.frame("flat1")`) knows it. The tooltip says which file
+  it came from.
+- A target made from a file still knows its file, or all its files for
+  a whole exposure. The HDU list shows the file's entries, Ctrl+M switches
+  between the mosaic and one HDU (the layer shown alone, else the first),
+  and *Open Whole Exposure* and *Add Files as Layers…* add files to the
+  target's mosaic. Each reloads the target from disk under the same name,
+  keeping its trims, turns, levels, ROIs and regions, though not the
+  zoom. The Targets panel says how many files and layers a mosaic has.
+- Closing or replacing the open file leaves its targets alone;
+  right-click ▸ *Close Target* frees one. Targets are not remembered
+  between runs.
+
+From Python, `v.open_file("/data/flat1.fits", name="flat1")` does the
+same as *Open as Targets…* (see the [Python guide](../python/guide.md)).
+
 ## Servers
 
 For data on another computer: run `fvoyager-server` on the

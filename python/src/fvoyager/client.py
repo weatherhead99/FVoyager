@@ -1408,7 +1408,7 @@ class Viewer:
     def frame(self, name: str = "") -> "Target":
         """A handle on target `name`. Empty: whatever the window shows, a
         file opened in the viewer included. A file the user named in the
-        viewer (Remote Targets ▸ Set Python Name…) is reachable by that name.
+        viewer (Targets ▸ Set Python Name…) is reachable by that name.
         Files are read-only: data(), layers() and regions()."""
         return Target(self, name)
 
@@ -1446,9 +1446,13 @@ class Viewer:
         return HduList(h.path, [HduInfo._from_pb(x) for x in h.hdus], [int(i) for i in h.mosaic])
 
     def open_file(self, path: Union[str, Path], name: str = "", hdu: Optional[int] = None) -> "Target":
-        """Opens a file on the server (FITS, HDF5, MAT, .npy, Archon .raw) as a target,
-        named `name` (default: the file's name); opening it again reloads
-        it. `hdu`: that entry (see list_hdus()); None: all image HDUs as one
+        """Opens a file (FITS, HDF5, MAT, .npy, Archon .raw) as a target, named
+        `name`; opening it again reloads it. On fvoyager-server: a file under
+        its --root folders, named by default after the file. On a viewer:
+        any file it can read (pass an absolute path; relative ones are from
+        the viewer's working folder), loaded as File > Open as Targets does
+        (profile included), named by default after the file without its
+        extensions. `hdu`: that entry (see list_hdus()); None: all image HDUs as one
         frame if there are several (by DETSEC, else a grid), else the
         default image. Pixels stay on the server: use the target's tiles(),
         histogram(), raster() etc., or data() to fetch them all."""

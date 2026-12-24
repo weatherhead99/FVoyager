@@ -22,16 +22,29 @@ Frame loadFitsMosaic(ImageFile& file, const std::vector<std::shared_ptr<ILayoutP
     return loadFitsMosaic(std::vector<ImageFile*>{&file}, providers);
 }
 
+std::string fileStem(const std::string& path) {
+    std::string n = std::filesystem::path(path).filename().string();
+    const auto lower = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    // A compression suffix, then the format's own (case ignored).
+    static const std::vector<std::vector<std::string>> groups{
+        {".gz", ".fz", ".bz2"}, {".fits", ".fit", ".fts", ".h5", ".hdf5", ".mat", ".npy", ".raw"}};
+    for (const std::vector<std::string>& group : groups)
+        for (const std::string& ext : group) {
+            const std::string& e = ext;
+            if (n.size() > e.size() && lower(n.substr(n.size() - e.size())) == e) {
+                n.erase(n.size() - e.size());
+                break;
+            }
+        }
+    return n;
+}
+
 std::vector<std::string> distinctNameParts(const std::vector<std::string>& fileNames) {
     std::vector<std::string> names;
-    for (const std::string& path : fileNames) {
-        std::string n = std::filesystem::path(path).filename().string();
-        for (const char* ext : {".gz", ".fz", ".bz2", ".fits", ".fit", ".fts", ".FITS", ".FIT", ".FTS"}) {
-            const std::string e(ext);
-            if (n.size() > e.size() && n.compare(n.size() - e.size(), e.size(), e) == 0) n.erase(n.size() - e.size());
-        }
-        names.push_back(std::move(n));
-    }
+    for (const std::string& path : fileNames) names.push_back(fileStem(path));
     std::vector<std::string> out(names.size());
     if (names.size() < 2) return out;
     const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0; };

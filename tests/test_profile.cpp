@@ -114,6 +114,9 @@ int main() {
                   std::vector<std::string>{"1", "5"}));
         FV_CHECK((distinctNameParts({"run_1_x.fits", "run_10_x.fits"}) == std::vector<std::string>{"1", "10"}));
         FV_CHECK((distinctNameParts({"a.fits.fz", "b.fits.gz"}) == std::vector<std::string>{"a", "b"}));
+        FV_CHECK(fv::io::fileStem("/d/flat_0.8_2026.627.FITS.fz") == "flat_0.8_2026.627");
+        FV_CHECK(fv::io::fileStem("run.h5") == "run" && fv::io::fileStem("frame_raw.raw") == "frame_raw");
+        FV_CHECK(fv::io::fileStem("notes.txt") == "notes.txt" && fv::io::fileStem(".fits") == ".fits");
         FV_CHECK((distinctNameParts({"only.fits"}) == std::vector<std::string>{""}));
 
         const std::string base = "version = 1\nid = \"g\"\n";

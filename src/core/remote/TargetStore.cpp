@@ -187,6 +187,46 @@ void TargetStore::showFrame(const std::string& name, Frame frame, bool display, 
     if (display) setDisplayed(name);
 }
 
+std::string TargetStore::freeName(const std::string& base, const std::string& file, std::optional<int> hdu) const {
+    std::string name = base;
+    for (int k = 2; const Target* t = find(name); ++k) {
+        if (!file.empty() && t->file == file && t->fileHdu == hdu) break;   // the same entry: replaced
+        name = base + " (" + std::to_string(k) + ")";
+    }
+    return name;
+}
+
+void TargetStore::addFileFrame(const std::string& name, Frame frame, FileTarget from, bool display) {
+    if (name.empty()) throw badRequest("a target needs a name");
+    showFrame(name, std::move(frame), /*display=*/false, /*resetView=*/true, /*resetLevels=*/true);
+    Target& t = *find(name);
+    t.file = std::move(from.file);
+    t.fileHdu = from.hdu;
+    t.mosaicFiles = std::move(from.mosaicFiles);
+    t.settings = std::move(from.settings);
+    for (Region& r : from.rois) r.source = kRoiSource;
+    t.rois = std::move(from.rois);
+    t.remoteRegions = std::move(from.regions);
+    notifyEvent(name, TargetEvent::Settings);
+    emitRegions(name);
+    if (display) setDisplayed(name);
+}
+
+void TargetStore::renameTarget(const std::string& from, const std::string& to) {
+    Target& t = resolve(from);
+    if (to.empty()) throw badRequest("a target needs a name");
+    if (to == t.name) return;
+    if (find(to)) throw badRequest("a target named '" + to + "' exists");
+    const std::string old = t.name;
+    t.name = to;
+    const bool shown = displayed_ == old;
+    if (shown) displayed_ = to;
+    notifyEvent(old, TargetEvent::Removed);
+    notifyEvent(to, TargetEvent::Added);
+    if (shown) notifyEvent(to, TargetEvent::Displayed);
+    emitRegions(to);
+}
+
 std::vector<TargetSummary> TargetStore::targets() {
     std::vector<TargetSummary> out;
     for (const Target& t : targets_) {
@@ -832,6 +872,7 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
     Target& t = *find(name);
     t.file = file.string();
     t.fileHdu = shown;
+    t.mosaicFiles.clear();
     emitRegions(name);
     for (const TargetSummary& s : targets())
         if (s.name == name) return s;

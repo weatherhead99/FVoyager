@@ -46,7 +46,22 @@ struct Target {
     FrameSettings settings;                 ///< trims, turns, world settings; kept across updates
     std::string file;                       ///< opened from this file (openFile); empty otherwise
     std::optional<int> fileHdu;             ///< the file's entry shown; unset: several as one frame
+    /// Made from several files (a whole exposure): all of them, in order,
+    /// also while one entry is shown, so the mosaic can come back; else empty.
+    std::vector<std::string> mosaicFiles;
     std::uint64_t revision = 0;             ///< TargetSummary::revision: set by showFrame
+};
+
+/// What a target made from a file starts with (docs/DESIGN.md §8, "Files
+/// as targets"): where it came from, and the settings, ROIs and regions it
+/// had when it was shown as the file.
+struct FileTarget {
+    std::string file;               ///< the file's path
+    std::optional<int> hdu;         ///< the entry shown; unset: several as one frame
+    std::vector<std::string> mosaicFiles;   ///< Target::mosaicFiles
+    FrameSettings settings;         ///< trims, turns and world (the profile's map included)
+    std::vector<Region> rois;       ///< source "roi"
+    std::vector<Region> regions;    ///< added regions (Target::remoteRegions)
 };
 
 class FV_CORE_EXPORT TargetStore : public RemoteApi {
@@ -153,6 +168,21 @@ public:
     /// RemoteError(BadRequest) for an empty name.
     virtual void showFrame(const std::string& name, Frame frame, bool display = true, bool resetView = false,
                            bool resetLevels = false);
+
+    /// `base`, or the first free of "base (2)", "base (3)", …; a target
+    /// made from the same file and entry counts as free (it is replaced).
+    std::string freeName(const std::string& base, const std::string& file = {},
+                         std::optional<int> hdu = std::nullopt) const;
+    /// Creates target `name` from a file's frame (or replaces the one of
+    /// that name), with the settings, ROIs and regions in `from`; then
+    /// shows it if `display`. Throws RemoteError(BadRequest) for an empty
+    /// name.
+    virtual void addFileFrame(const std::string& name, Frame frame, FileTarget from, bool display = true);
+    /// Gives target `from` the name `to`: TargetEvent::Removed for the old
+    /// name, then Added (and Displayed, if it is shown) for the new one.
+    /// Throws RemoteError: NotFound, or BadRequest for an empty name or one
+    /// another target has.
+    virtual void renameTarget(const std::string& from, const std::string& to);
 
     // RemoteApi
     void show(ShowCommand command) override;

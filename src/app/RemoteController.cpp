@@ -2,7 +2,11 @@
 
 #include "fv/core/BuildInfo.h"
 #include "fv/core/io/FitsMosaic.h"
+#include "fv/core/io/ImageFile.h"
 
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QMetaObject>
 #include <QPointer>
 #include <QTimer>
@@ -94,6 +98,50 @@ public:
         TargetStore::closeTarget(target);
         pending.listChanged = true;
         changed();
+    }
+
+    // Its frame goes through showFrame (above); its ROIs and regions are new.
+    void addFileFrame(const std::string& name, Frame frame, remote::FileTarget from, bool display) override {
+        TargetStore::addFileFrame(name, std::move(frame), std::move(from), display);
+        pending.regions.insert(name);
+        changed();
+    }
+
+    void renameTarget(const std::string& from, const std::string& to) override {
+        TargetStore::renameTarget(from, to);
+        pending.listChanged = true;
+        changed();
+    }
+
+    // The viewer's own disk: any file the user can read (a client holds the
+    // connection key and runs as the user), loaded as the window loads it.
+    std::function<std::string(const remote::OpenFileCommand&)> fileOpener;
+
+    remote::TargetSummary openFile(const remote::OpenFileCommand& command) override {
+        if (!fileOpener) return TargetStore::openFile(command);
+        const std::string name = fileOpener(command);
+        for (const remote::TargetSummary& s : targets())
+            if (s.name == name) return s;
+        throw remote::RemoteError(remote::RemoteError::Code::Internal, "the opened target vanished");
+    }
+
+    remote::HduListing listHdus(const std::string& path) override {
+        if (!fileOpener) return TargetStore::listHdus(path);
+        QString p = QString::fromStdString(path);
+        if (p == QLatin1String("~") || p.startsWith(QLatin1String("~/"))) p = QDir::homePath() + p.mid(1);
+        const QFileInfo info(p);
+        if (!info.exists()) throw remote::RemoteError(remote::RemoteError::Code::NotFound, "no such file: " + path);
+        if (!info.isFile()) throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "not a file: " + path);
+        remote::HduListing out;
+        out.path = QFile::encodeName(info.absoluteFilePath()).toStdString();
+        try {
+            std::unique_ptr<io::ImageFile> f = io::openImageFile(out.path);
+            out.hdus = f->hdus();
+            out.mosaic = io::mosaicHdus(*f);
+        } catch (const std::exception& e) {
+            throw remote::RemoteError(remote::RemoteError::Code::BadRequest, std::string("cannot open ") + path + ": " + e.what());
+        }
+        return out;
     }
 };
 
@@ -274,6 +322,26 @@ std::optional<remote::ViewCommand> RemoteController::takePendingView(const std::
     remote::Target* t = store_->find(target);
     if (!t) return std::nullopt;
     return std::exchange(t->pendingView, std::nullopt);
+}
+
+QString RemoteController::freeName(const QString& base, const QString& file, std::optional<int> hdu) const {
+    return QString::fromStdString(store_->freeName(base.toStdString(), file.toStdString(), hdu));
+}
+
+void RemoteController::addFileFrame(const QString& name, fv::Frame frame, remote::FileTarget from, bool display) {
+    store_->addFileFrame(name.toStdString(), std::move(frame), std::move(from), display);
+}
+
+void RemoteController::setFileOpener(std::function<std::string(const remote::OpenFileCommand&)> opener) {
+    store_->fileOpener = std::move(opener);
+}
+
+void RemoteController::renameTarget(const QString& from, const QString& to) {
+    const std::string old = from.toStdString(), now = to.toStdString();
+    store_->renameTarget(old, now);   // throws before anything changes
+    if (old == now) return;
+    if (shownTarget_ == old) shownTarget_ = now;   // still the same target on screen
+    emit targetRenamed(from, to);
 }
 
 void RemoteController::closeTarget(const QString& name) {

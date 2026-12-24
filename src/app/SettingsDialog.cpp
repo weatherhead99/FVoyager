@@ -4,6 +4,7 @@
 
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QColorDialog>
 #include <QHBoxLayout>
 #include <QPainter>
@@ -31,6 +32,7 @@ const QString kColouredTiles = QStringLiteral("pyramid/colouredTilesMB");
 const QString kRememberFiles = QStringLiteral("memory/rememberFiles");
 const QString kColoredHistogram = QStringLiteral("canvas/coloredHistogram");
 const QString kFoldPanels = QStringLiteral("window/foldPanels");
+const QString kDropAction = QStringLiteral("files/dropAction");
 } // namespace
 
 AppSettings AppSettings::load() {
@@ -44,6 +46,7 @@ AppSettings AppSettings::load() {
     s.rememberFiles = store.value(kRememberFiles, s.rememberFiles).toBool();
     s.coloredHistogram = store.value(kColoredHistogram, s.coloredHistogram).toBool();
     s.foldPanels = store.value(kFoldPanels, s.foldPanels).toBool();
+    s.dropAddsTargets = store.value(kDropAction, QStringLiteral("open")).toString() == QLatin1String("targets");
     s.background = fv::ui::ImageView::canvasBackground();
     return s;
 }
@@ -58,6 +61,7 @@ void AppSettings::save() const {
     store.setValue(kRememberFiles, rememberFiles);
     store.setValue(kColoredHistogram, coloredHistogram);
     store.setValue(kFoldPanels, foldPanels);
+    store.setValue(kDropAction, dropAddsTargets ? QStringLiteral("targets") : QStringLiteral("open"));
     fv::ui::ImageView::setCanvasBackground(background);   // stores it and updates every view
 }
 
@@ -127,6 +131,24 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     canvasLayout->addWidget(backgroundHelp);
     canvasLayout->addWidget(coloredHistogram_);
     canvasLayout->addWidget(foldPanels_);
+
+    // Files dropped on the window (docs/DESIGN.md §8, "Files as targets").
+    dropAction_ = new QComboBox(this);
+    dropAction_->addItem(tr("Open, replacing the open file"));
+    dropAction_->addItem(tr("Add to targets"));
+    dropAction_->setCurrentIndex(settings_.dropAddsTargets ? 1 : 0);
+    auto* dropHelp = new QLabel(tr("Added to targets, each dropped file becomes its own image in the Targets "
+                                   "panel and the open file stays. Hold Ctrl while dropping to do the other "
+                                   "one."),
+                                this);
+    dropHelp->setWordWrap(true);
+    dropHelp->setForegroundRole(QPalette::PlaceholderText);
+    auto* filesGroup = new QGroupBox(tr("Files"), this);
+    auto* filesLayout = new QVBoxLayout(filesGroup);
+    auto* filesForm = new QFormLayout;
+    filesForm->addRow(tr("Dropped files:"), dropAction_);
+    filesLayout->addLayout(filesForm);
+    filesLayout->addWidget(dropHelp);
 
     remoteApi_ = new QCheckBox(tr("Accept connections from Python"), this);
     remoteApi_->setChecked(settings_.remoteApi);
@@ -222,6 +244,7 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
 
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(canvasGroup);
+    layout->addWidget(filesGroup);
     layout->addWidget(pyramidGroup);
     layout->addWidget(remoteGroup);
     layout->addWidget(memoryGroup);
@@ -239,6 +262,7 @@ AppSettings SettingsDialog::settings() const {
     s.rememberFiles = rememberFiles_->isChecked();
     s.coloredHistogram = coloredHistogram_->isChecked();
     s.foldPanels = foldPanels_->isChecked();
+    s.dropAddsTargets = dropAction_->currentIndex() == 1;
     s.pyramid = pyramid_->isChecked();
     s.pyramidMemoryMB = pyramidMemory_->value();
     s.colouredTilesMB = colouredTiles_->value();

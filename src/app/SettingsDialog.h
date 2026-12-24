@@ -7,6 +7,7 @@
 #include <cstddef>
 
 class QCheckBox;
+class QComboBox;
 class QSpinBox;
 class QRadioButton;
 class QToolButton;
@@ -24,6 +25,9 @@ struct AppSettings {
     bool rememberFiles = true;    ///< remember how each file was shown, between runs (fv::ViewMemory)
     bool coloredHistogram = true; ///< stretched histograms in the colour map's colours (GradientEditor)
     bool foldPanels = true;       ///< panels start folded to their tabs (DockAreas::foldAll)
+    /// Dropped files become targets instead of replacing the open file
+    /// (Ctrl on a drop does the other); stored as "targets" or "open".
+    bool dropAddsTargets = false;
     /// Kept by ImageView (it applies to plugin views too); save() sets it.
     fv::ui::CanvasBackground background;
 
@@ -52,6 +56,7 @@ private:
     QCheckBox* livePanning_ = nullptr;
     QCheckBox* coloredHistogram_ = nullptr;
     QCheckBox* foldPanels_ = nullptr;
+    QComboBox* dropAction_ = nullptr;
     QCheckBox* remoteApi_ = nullptr;
     QCheckBox* rememberFiles_ = nullptr;
     QCheckBox* pyramid_ = nullptr;

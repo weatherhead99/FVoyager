@@ -14,6 +14,7 @@
 #include "fv/core/ViewRecord.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/core/remote/RemoteApi.h"
+#include "fv/core/remote/TargetStore.h"
 
 #include <QByteArray>
 #include <QJsonObject>
@@ -239,6 +240,64 @@ private:
     /// Asks for the name Python reaches the open file by (fv.frame(name)).
     void nameFileForPython();
 
+    // Files as targets (docs/DESIGN.md §8).
+    /// The frame on screen as it was placed, before the window's turns and
+    /// trims (which a target keeps as settings instead).
+    fv::Frame placedFrame() const;
+    /// File ▸ Add to Targets: the file's HDU or mosaic on screen becomes a
+    /// target, with its settings, view, ROIs and regions, and is shown.
+    void addShownToTargets();
+    /// File ▸ Open as Targets…
+    void openAsTargets();
+    /// Each file becomes a target, loaded as the window would show it (its
+    /// default image, or its mosaic placed by its profile), without
+    /// touching the open file; shows the last one if `showLast`. Says what
+    /// was done in the status bar; returns the targets' names.
+    QStringList addFilesAsTargets(const QStringList& paths, bool showLast, const QString& note = {});
+    /// A file target's frame and what it starts with, loaded as the window
+    /// would show it: entry `hdu` of `entryFile` (default: the first path),
+    /// or else all the paths as one mosaic (one path: its mosaic, or its
+    /// default image). Throws; notes go to `notes`.
+    struct LoadedTarget {
+        fv::Frame frame;
+        remote::FileTarget from;   // settings: the profile's [defaults] and map
+        fv::ViewRecord record;     // the profile's hidden layers
+        QString base;              // a name for it
+    };
+    LoadedTarget loadForTarget(const QStringList& paths, std::optional<int> hdu, const QString& entryFile,
+                               QStringList& notes) const;
+    /// The target on screen when it was made from files here (not a server's).
+    const remote::Target* shownFileTarget() const;
+    /// A file target's files: its mosaic's, or its one file.
+    static QStringList mosaicPaths(const remote::Target& t);
+    /// A file's entries for the HDU list of its targets (cached; empty if
+    /// it cannot be read).
+    std::shared_ptr<const remote::HduListing> fileListing(const std::string& path);
+    /// Loads a file target again from `paths` (entry `hdu` of `entryFile`,
+    /// or all as one mosaic) under the same name, keeping its settings,
+    /// levels, ROIs and regions; false (after saying why) if it fails.
+    bool reloadFileTarget(const QString& name, const QStringList& paths, std::optional<int> hdu,
+                          const QString& entryFile = {});
+    /// HDU list selection for a file target on screen.
+    void selectFileTargetHdu(int hdu);
+    /// One file as a target: entry `hdu`, or as the window would show it;
+    /// named `wanted`, or from the file (replacing its earlier target).
+    /// Throws (RemoteError or the readers' errors); notes go to `notes`.
+    QString addFileAsTarget(const QString& path, std::optional<int> hdu, const QString& wanted, bool display,
+                            QStringList& notes);
+    /// A client's open_file: any file the user can read; returns the target.
+    std::string openFileForClient(const remote::OpenFileCommand& command);
+    /// Asks for a new name for target `name`.
+    void renameTargetInteractive(const QString& name);
+    /// Moves what the window keeps under a target's old name to its new one.
+    void targetRenamed(const QString& from, const QString& to);
+    /// The best-matching profile for any file (not the open one's choice).
+    const fv::Profile* bestProfile(io::ImageFile& file, const QString& path) const;
+    /// What profile matching looks at in `file` (headers are kept in `headers`).
+    static fv::ProfileMatchInput matchInput(io::ImageFile& file, const QString& path, std::vector<fv::Metadata>& headers);
+    /// The file filters of the open dialogs.
+    QString imageFileFilters() const;
+
     // Records of how each file entry and target was shown, and Keep View
     // (docs/DESIGN.md §8, "Target settings and Keep View"). Keys:
     // "file:hdu:<n>", "file:mosaic", "target:<name>".
@@ -387,6 +446,17 @@ private:
     std::vector<io::UnreadableSection> baseUnreadable_;   // its *SEC keywords that cannot be drawn
     /// The Regions panel's layer outlines for the frame shown (fv::io::layerOutlineRegions).
     std::vector<fv::Region> layerOutlines() const;
+    /// A mosaic of files' image HDUs as showMosaic places it: by `profile`
+    /// if it fits (outputs shown whole when `untrimmed`), else DETSEC or a
+    /// grid, with the profile's labels and world; nothing is shown.
+    struct LoadedMosaic {
+        fv::Frame frame;
+        std::optional<fv::ProfileWorld> world;
+        const fv::Profile* profile = nullptr;   ///< null if it could not be used
+        bool profilePlaced = false;
+        QString note;                            ///< what the status bar should say about the profile
+    };
+    LoadedMosaic loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile, bool untrimmed) const;
     /// Replaces the layer outlines in the Regions panel after the frame's
     /// crops changed (trimming), keeping the other regions.
     void updateLayerOutlines();
@@ -396,6 +466,14 @@ private:
     QAction* mosaicAction_ = nullptr;
     QAction* addFilesAction_ = nullptr;
     QAction* exposureAction_ = nullptr;
+    QAction* addToTargetsAction_ = nullptr;   // File ▸ Add to Targets
+    /// Said in the status bar instead of the usual message when the next
+    /// target shown arrives (after Add to Targets, which shows it later).
+    QString nextTargetNote_;
+    /// The next showing of the target on screen enters it afresh (after
+    /// reloadFileTarget, which left it first).
+    bool reenterTarget_ = false;
+    std::map<std::string, std::shared_ptr<const remote::HduListing>> fileListings_;   // by path
     QAction* nextHduAction_ = nullptr;
     QAction* previousHduAction_ = nullptr;
     QListWidget* targetList_ = nullptr;

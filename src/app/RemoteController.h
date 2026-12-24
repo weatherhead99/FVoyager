@@ -73,6 +73,20 @@ public:
     void setTargetDisplay(const remote::DisplayCommand& command);
     /// Closes a target as if a client had (clients get a Removed event).
     void closeTarget(const QString& name);
+    /// A name for a new target (TargetStore::freeName).
+    QString freeName(const QString& base, const QString& file = {}, std::optional<int> hdu = std::nullopt) const;
+    /// Creates (or replaces) a target from a file's frame, with its
+    /// settings, ROIs and regions (docs/DESIGN.md §8, "Files as targets");
+    /// shown in the window if `display`. Throws remote::RemoteError.
+    void addFileFrame(const QString& name, fv::Frame frame, remote::FileTarget from, bool display);
+    /// Renames a target (clients see it removed and added); emits
+    /// targetRenamed. Throws remote::RemoteError (NotFound, or BadRequest
+    /// for an empty or taken name).
+    void renameTarget(const QString& from, const QString& to);
+    /// Opens a file for a client's open_file and returns its target's name
+    /// (throws RemoteError); unset, open_file is Unsupported. list_hdus
+    /// then reads any file too (`~` expanded, relative to the working folder).
+    void setFileOpener(std::function<std::string(const remote::OpenFileCommand&)> opener);
     /// What the window shows when it is not a target (an opened file), so
     /// clients asking for the displayed data get it; see TargetStore.
     void setWindowFrameSource(remote::TargetStore::WindowFrameSource source);
@@ -99,6 +113,9 @@ public:
     std::optional<remote::ViewCommand> takePendingView(const std::string& target);
 
 signals:
+    /// A target was renamed (renameTarget): the window moves what it keeps
+    /// under the old name.
+    void targetRenamed(const QString& from, const QString& to);
     /// The displayed target is new to the window, or its data changed.
     /// newTarget: a different target than before (apply its display
     /// settings); resetView: fit the view (new target or new geometry).
