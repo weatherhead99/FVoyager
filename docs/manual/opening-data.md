@@ -70,7 +70,10 @@ file's, such as a split Archon frame, double-clicking a layer shows it
 alone. A hidden layer's regions (header sections, CCD regions, Archon
 taps) are hidden with it. Levels are shared across
 layers unless *Auto levels per layer* is ticked. The status bar names the
-layer under the cursor. Ctrl+M again returns to single-HDU view.
+layer under the cursor, and the Regions panel's *Layers* row outlines
+every layer with its name, or a short label from an instrument profile
+(see [Layer outlines](regions-and-rois.md#layer-outlines)). Ctrl+M again
+returns to single-HDU view.
 
 ## Servers
 

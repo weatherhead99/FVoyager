@@ -302,7 +302,10 @@ others); later ones reuse the modules from `.flatpak-builder/`. The app gets
 host file access (opening a file also reads its neighbours), the network
 (the Python API and server connections) and the SSH agent. The *Packages*
 workflow builds it in CI and keeps the `.flatpak` bundle as an artifact:
-`flatpak install --user FVoyager.flatpak` installs it.
+`flatpak install --user FVoyager.flatpak` installs it. It runs only for
+release tags `vX.Y.Z` (not pre-release tags such as `v1.0.0-alpha`) and
+when started by hand (Actions ▸ Packages ▸ Run workflow), e.g. to try a
+change to `packaging/`.
 
 ## Versions
 

@@ -13,9 +13,9 @@ does (it's kept between runs):
 - *Nothing* (the default).
 - *Zoom*: drag right/up to zoom in or left/down to zoom out about the
   point where you pressed.
-- *Contrast/bias*: the colours change as in ds9. Drag left/right to move
-  the colours along the values (bias) and up/down to squeeze or widen
-  them (contrast); the levels stay where they are. See
+- *Contrast/bias*: ds9's contrast and bias, for those used to it. Drag
+  left/right to move the colours along the values (bias) and up/down to
+  squeeze or widen them (contrast); the levels stay where they are. See
   [Contrast and bias](levels.md#contrast-and-bias).
 - *Window/level*: the same gesture changes the levels instead. See
   [Window/level drag](levels.md#windowlevel-drag).

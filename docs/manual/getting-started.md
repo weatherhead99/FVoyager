@@ -29,4 +29,21 @@ with; `fvoyager --self-test` checks them without opening a window.
 - **From Python:** `import fvoyager as fv; fv.connect().show(array, "name")`.
   See [Using FVoyager from Python](../python/guide.md).
 
+## Coming from ds9
+
+Much of what ds9 does is here under similar names:
+
+- **Right-drag contrast and bias:** off by default; choose *Right drag:
+  Contrast/bias* in the status bar. The numbers are ds9's. See
+  [Contrast and bias](levels.md#contrast-and-bias).
+- **ZScale** is one of the *Auto* levels methods, with ds9's contrast
+  setting. See [Levels and stretch](levels.md#levels).
+- **Region files:** File ▸ *Import Regions…* and *Export Regions…* read
+  and write ds9's `.reg` files. See [Region files](regions-and-rois.md#region-files-ds9).
+- **Colour maps:** ds9's `.sao` colour map files load from the gradient
+  bar's menu. See [Colour maps](colour-maps.md).
+- **Mosaics:** Ctrl+M shows a file's HDUs together, placed by DETSEC or an
+  [instrument profile](profiles.md), and the Regions panel's *Layers* row
+  outlines and labels each one. See [Mosaics](opening-data.md#mosaics).
+
 To build FVoyager yourself, see [Building FVoyager](../BUILDING.md).

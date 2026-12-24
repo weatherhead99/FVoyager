@@ -2697,8 +2697,8 @@ Everything packaging-specific lives in `packaging/`.
   lets CMake 4 configure the older CMake lists. Permissions: Wayland with
   X11 fallback, DRI, IPC, network, host files (neighbouring files are read
   without a portal grant), the SSH agent. CI: the *Packages* workflow
-  (`.github/workflows/packages.yml`; release tags, by hand, and changes
-  under `packaging/`) builds it in Flathub's KDE 6.10 container and keeps
+  (`.github/workflows/packages.yml`; release tags `vX.Y.Z` only, no
+  pre-releases, and by hand) builds it in Flathub's KDE 6.10 container and keeps
   the bundle. Open: whether the runtime has an `ssh` client for server
   connections (otherwise one must be built in, or `flatpak-spawn --host`
   used); wcslib; screenshots in the AppStream file for Flathub; a raise to

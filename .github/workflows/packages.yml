@@ -1,16 +1,14 @@
 name: Packages
 
-# Builds the packages (packaging/). Slower than CI, so not on every push:
-# on release tags, by hand (Actions ▸ Packages ▸ Run workflow), and on
-# pushes and pull requests that change the packaging.
+# Builds the packages (packaging/). Slow, so only for releases: on a
+# release tag vX.Y.Z (patch releases included), and by hand (Actions ▸
+# Packages ▸ Run workflow), e.g. to try a change to the packaging. Tag
+# filters match the whole name, so pre-release and development tags
+# (v1.0.0-alpha, v1.0.0rc1) do not run it; nor do branch pushes or pull
+# requests.
 on:
   push:
-    # Branch pushes need a change under paths; tag pushes ignore paths.
-    branches: ['**']
-    tags: ['v*']
-    paths: ['packaging/**', '.github/workflows/packages.yml']
-  pull_request:
-    paths: ['packaging/**', '.github/workflows/packages.yml']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
 
 concurrency:

@@ -6,7 +6,7 @@ The histogram right of the image sets which values the colour map spans, and how
 ## Levels
 
 Drag the yellow lines on the histogram to set the low/high
-levels, or the band between them to move both. *Min/Max* uses the data
+levels, or the yellow band between them to move both. *Min/Max* uses the data
 range. *Auto* uses the auto-levels method chosen from its arrow:
 *Percentiles* (0.5–99.5 % by default; 0.1–99.9 to 5–95 %, or
 *Custom…*), *ZScale* (as in ds9 and IRAF, good for sky images with
@@ -45,49 +45,75 @@ press on changes; press outside every layer to change them all.
 
 ## Contrast and bias
 
-With *Right drag: Contrast/bias*, right-dragging changes the colour
-map's contrast and bias, as ds9 does, and leaves the levels alone: the
-colours slide along the values (left/right, the bias) and squeeze or
-widen around them (up/down, the contrast) after the stretch. Contrast
-below 1 leaves the colour map's ends unused. The canvas, its colour bar
-and the coloured stretched histogram show it; the gradient bar keeps
-showing the colour map itself, for editing. While contrast and bias
-aren't 1 and 0.5, the histogram panel also shows:
+This is ds9's contrast and bias, for those used to it: the same
+right-drag gesture, the same formula and the same numbers (contrast 1
+and bias 0.5 change nothing), so values read off ds9's *Colormap
+Parameters* dialog give the same colours here, for the same levels and
+stretch. It is off by default:
+choose *Right drag: Contrast/bias* in the status bar (the choice is kept
+between runs).
 
-- blue dashed lines on the data histogram, inside the levels, at the
-  values where the colours reach the colour map's ends, with the region
-  between them shaded blue: that is where the colours actually change;
-- on the stretched histogram, blue dashed lines at the same places and
-  blue hatching beyond them, where every pixel gets an end colour; its ▲/▼
+Right-dragging then changes the colour map's contrast and bias and
+leaves the levels alone. Drag left or right to slide the colours along
+the values (the bias; rightwards darkens the image, as in ds9) and up or
+down to squeeze or widen them (the contrast; up raises it). Contrast
+below 1 leaves the colour map's ends unused. Shift makes the drag finer,
+Esc puts back the values from before the drag, and a right double-click
+resets to 1 and 0.5. Where FVoyager differs from ds9:
+
+- the drag is relative to where you press, so a click without moving
+  changes nothing (ds9 sets the values from the pointer's position in the
+  window);
+- contrast and bias are remembered with each file, like its colour map;
+- they can also be set on the histogram (below), and from Python with
+  `set_display(color_contrast=…, color_bias=…)` and `set_contrast_bias()`.
+
+### On the histogram
+
+The canvas, its colour bar and the coloured stretched histogram show the
+contrast and bias; the gradient bar keeps showing the colour map itself,
+for editing. While they aren't 1 and 0.5, the histogram panel also
+shows, in cyan (the levels are yellow):
+
+- dashed lines on the data histogram, inside the levels, at the values
+  where the colours reach the colour map's ends, with the region between
+  them shaded: that is where the colours actually change;
+- on the stretched histogram, dashed lines at the same places and
+  hatching beyond them, where every pixel gets an end colour; its ▲/▼
   percentages count those pixels too;
 - a button beside the stretch selector with the values, e.g.
-  `C 1.80  B 0.42`, which resets them to 1 and 0.5 when clicked (a
-  right double-click on the image does the same).
+  `C 1.80  B 0.42`, which resets them to 1 and 0.5 when clicked.
 
-Drag a blue dashed line on the data histogram to move where the
-colours reach that end of the map (the contrast); the other end stays
-put, and the levels don't change. Drag inside the blue region to slide
-the colours along the values without changing their spread (the
-bias), as dragging inside the orange band moves the levels. While
-contrast and bias are 1 and 0.5 the lines sit on the level edges and
-are hidden: Shift-drag a level edge to pull that end of the colours
-inwards, or Shift-drag inside the band to move the bias. Shift also
-grabs a blue line lying right next to a level edge, which the edge
-would otherwise take. Dragging the lines keeps both ends inside the
-levels, so it only raises the contrast; use the right-drag for
-contrast below 1.
+Drag a cyan line to move where the colours reach that end of the map
+(the contrast); the other end stays put, and the levels don't change.
+Drag inside the shaded region to slide the colours along the values
+without changing their spread (the bias), as dragging inside the yellow
+band moves the levels. While contrast and bias are 1 and 0.5 the lines
+sit on the level edges and are hidden: Shift-drag a level edge to pull
+that end of the colours inwards, or Shift-drag inside the band to move
+the bias. Shift also grabs a cyan line lying right next to a level
+edge, which the edge would otherwise take. Dragging the lines keeps both
+ends inside the levels, so it only raises the contrast; use the
+right-drag for contrast below 1.
 
 Contrast and bias are part of *Stretch and Colour Map*: a file opened
 again comes back with them, and [Keep View](keep-view-and-memory.md)
-carries them. From Python, `set_display(color_contrast=…,
-color_bias=…)` sets them.
+carries them.
 
-Contrast and bias work on the colour table, so a high contrast uses
-only part of it: at contrast 10, about 400 steps span the screen, and
-fine structure in 16- or 32-bit data with wide levels can look banded.
-The window/level drag narrows the levels themselves and doesn't band.
-For values beyond the levels, contrast/bias keeps the colour of the
-levels' ends, while window/level gives them colours of their own.
+### Contrast/bias or window/level?
+
+With a linear stretch both drags give the same picture; they differ in
+what they change:
+
+- Contrast/bias works on the colour table, so a high contrast uses only
+  part of it: at contrast 10, about 400 steps span the screen, and fine
+  structure in 16- or 32-bit data with wide levels can look banded. The
+  window/level drag narrows the levels themselves and doesn't band.
+- For values beyond the levels, contrast/bias keeps the colour of the
+  levels' ends, while window/level gives them colours of their own.
+- Window/level is ordinary levels: the histogram's yellow lines follow
+  it, and *Auto* or *Box* replace it. Contrast/bias stays on top of
+  whatever the levels are, as in ds9.
 
 ## Zooming the levels histogram
 
