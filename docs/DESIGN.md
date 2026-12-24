@@ -1275,6 +1275,128 @@ As written (step 4):
 - Python: `Viewer.colormaps(own=False)` (presets, then one's own; `own=True`:
   only one's own); `set_display`'s docstring names them.
 
+### Right-drag contrast/bias and window/level (planned)
+Asked for on 2026-12-24: ds9's "right-drag to change the colours" gesture.
+It comes as two more right-button navigation modes, beside *Right-drag
+zoom*. Both use the same gesture: horizontal moves the colours along the
+values (bias) and vertical squeezes or widens them (contrast). They differ
+in what they change.
+
+How a pixel is coloured now (§4, `renderPlane`): the value is scaled so
+`low` → 0 and `high` → 1 and clipped (levels), the stretch `f` (linear,
+sqrt, log, asinh) maps that to `s` in [0, 1], and `s` picks the colour,
+through one 4096-entry table that folds in the stretch.
+
+- **Contrast/bias (ds9's behaviour).** A new colour-map transform between
+  the stretch and the colour map: `index = (s − bias) · contrast + 0.5`,
+  clipped to [0, 1], defaults contrast 1, bias 0.5 (no change). The
+  levels stay where they are, and the colours slide and squeeze under
+  them. Like ds9, contrast below 1 leaves the map's ends unused.
+- **Window/level.** The same drag works out a contrast and bias, and turns
+  them into new levels instead: the ends of the colour map lie at
+  `s₀ = bias − 0.5/contrast` and `s₁ = bias + 0.5/contrast`; through the
+  inverse stretch `t₀ = f⁻¹(s₀)`, `t₁ = f⁻¹(s₁)`; then, from the levels at
+  the press, `low′ = low + t₀ · (high − low)` and
+  `high′ = low + t₁ · (high − low)`. Contrast/bias is never stored.
+
+How the two compare:
+- With a linear stretch they show the same picture. With sqrt, log or
+  asinh the same values land on the map's two ends, but the colours in
+  between are spread differently: contrast/bias squeezes the map along a
+  fixed stretch curve, while window/level redraws the curve between the
+  new levels.
+- Contrast/bias uses part of the 4096-entry table: at contrast 10 about
+  410 entries cover the screen, so a colour step is `(high − low)/410`
+  and fine structure in 16- or 32-bit detector data can band.
+  Window/level narrows in data units and keeps the whole table.
+- Window/level is ordinary levels: the histogram markers follow the
+  drag, Python reads and sets them, and auto levels or Box Levels
+  replace them. Contrast/bias stays on top of whatever the levels are,
+  as in ds9, and is invisible on the histogram.
+
+Decisions (proposed defaults):
+- **Modes.** `NavigationMode` gains `RightDragContrast` ("Right-drag
+  contrast/bias", ds9) and `RightDragLevels` ("Right-drag window/level").
+  Left-drag still pans and the wheel still zooms in every mode. Four radio
+  buttons are too many for the status bar, so the selector becomes a
+  combo box "Right drag:" with *Nothing* (today's Wheel zoom), *Zoom*,
+  *Contrast/bias*, *Window/level*. The choice is saved (`canvas/rightDrag`;
+  today the mode isn't saved). The context menu stays suppressed while
+  the right button belongs to a mode.
+- **Mapping.** Relative to the press, so a click without moving changes
+  nothing (ds9 maps the cursor's absolute position instead). Dragging the
+  canvas's full width changes bias by 1, rightwards raising it (the
+  colours move to higher values, so the image darkens, as in ds9).
+  Contrast changes by a factor of `exp(k · Δy)`, upwards raising it, with
+  `k` such that the canvas's full height is a factor of 10; contrast is
+  kept within [0.05, 50]. Shift slows the drag to a tenth. Window/level
+  starts from contrast 1, bias 0.5 at each press, so it begins at the
+  press levels; contrast/bias starts from the stored values.
+- **Feedback.** While dragging, the status bar shows `contrast 1.80,
+  bias 0.42`, or `low 1180, high 1420 (level 1300, window 240)`. Esc
+  cancels the drag and puts back the values from the press. The cursor is
+  a size-all arrow, as for right-drag zoom.
+- **Inverse stretches** (for window/level), extended past [0, 1] so
+  contrast below 1 and biases near the edges work: linear `t = s`; sqrt
+  `t = s²`, `−s²` below 0; log `t = (10^(s · log₁₀(a + 1)) − 1)/a`,
+  which is defined for every `s` (it tends to `−1/a` as `s` falls, so a
+  very low contrast can't push `low` far below the press levels); asinh
+  `t = sinh(s · asinh(k))/k`. `a` and `k` are `kLogExponent` and
+  `kAsinhSoftening` in `Display.cpp`.
+- **Window/level with per-layer levels** (mosaics): the drag changes the
+  levels of the layer under the press point, or the current layer if
+  there is none; with shared levels, all of them. `ImageView::setLevels`
+  can't be used for the per-layer case, since it folds per-layer levels
+  back into shared ones; it needs a `setLayerLevels(i, levels)` that
+  keeps them. Otherwise a move behaves like dragging the histogram's
+  level markers: manual levels win over pending auto levels, and remote
+  viewers see the change.
+- **Live updates while dragging.** The image redraws on each move, through
+  `scheduleRender()` as now.
+  - Window/level: the histogram panel's level markers follow the drag
+    when levels are shared. With per-layer levels they don't, because the
+    panel shows the shared levels (as today, for any per-layer change).
+    The histogram itself doesn't change, since the data hasn't. The
+    stretched histogram, if shown, is redrawn from a sample on each move
+    and exactly on release, as during a marker drag. That needs a flag
+    for a canvas drag: today `render()` asks `lut_->levelsDragging()`,
+    which is false for a drag on the canvas, so every move would redo the
+    exact stretched histogram.
+  - Contrast/bias: the levels and both histograms stay as they are; the
+    panel's gradient bar and the canvas colour bar redraw with the new
+    transform on each move.
+- **Contrast/bias storage.** `DisplaySettings` gains `colorContrast = 1`
+  and `colorBias = 0.5` (named so as not to clash with ZScale's
+  `contrast`), shared by all layers of a frame like the colour map and
+  stretch. They're folded into the table in `renderPlane`, so drawing
+  costs nothing more. The histogram panel's gradient, the canvas colour
+  bar and exported colour bars draw the map with the same transform, so
+  they match the image. Saved per file with the colour map
+  (`ViewRecord`/`ViewMemory`), carried by Keep View with the colour map,
+  and kept when the colour map is changed. *Reset Contrast/Bias* in the
+  histogram panel (and a double right-click in that mode) puts back 1
+  and 0.5.
+- **Remote API and Python** (contrast/bias only; window/level is levels):
+  `SetDisplayRequest` and the display state gain `color_contrast` and
+  `color_bias`; `set_display(color_contrast=…, color_bias=…)` and the
+  display state report them.
+
+Steps:
+1. Core: `inverseStretch(Stretch, s)` with the extensions above;
+   `contrastBiasLevels(Levels press, Stretch, contrast, bias)`;
+   `DisplaySettings` contrast/bias in `renderPlane` and the colour bar
+   drawing. Tests: inverse stretches round trip; contrast 1, bias 0.5
+   leaves levels and rendering unchanged; with a linear stretch, a frame
+   rendered with some contrast/bias matches one rendered at the levels
+   `contrastBiasLevels` gives (up to table rounding), which ties the two
+   modes together.
+2. Canvas: the two modes in `CanvasView` (press, move, release, Esc,
+   readout), the "Right drag:" selector and its setting, the layer under
+   the press for per-layer levels, *Reset Contrast/Bias*.
+3. Saving per file and Keep View; remote API, Python and their tests.
+4. Docs: the manual's canvas page (navigation) and levels page
+   (contrast/bias versus levels, the banding note), the Python guide.
+
 ### Keep View
 View ▸ Keep View carries the window's view, plane, levels, stretch and
 colour map, layers shown, trims, orientation and world settings (each a
@@ -2873,6 +2995,9 @@ layout descriptions and instrument plugins (milestone 6).
 
 ## 12. Open items
 
+- **Right-drag contrast/bias and window/level** (asked for 2026-12-24):
+  designed (§5, "Right-drag contrast/bias and window/level"), not
+  written.
 - Nice to have (asked for 2026-12-23, not designed yet):
   - **Start with the panels out of the way:** done. Settings ▸ *Start
     with the panels folded* (on by default, `window/foldPanels`):
