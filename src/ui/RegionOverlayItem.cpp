@@ -174,14 +174,22 @@ void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const Q
             painter->setBrush(Qt::NoBrush);
         }
 
-        if (!region.style.showLabel || region.name.empty()) continue;
+        if (!region.style.showLabel || region.shownLabel().empty()) continue;
         if (screen.width() < kMinLabelSize || screen.height() < kMinLabelSize) continue;
-        const QString text = QString::fromStdString(region.name);
-        // Top-left inside the outline, kept on screen when the corner is not.
-        const QPointF corner(std::max(screen.left(), canvasRect.left()), std::max(screen.top(), canvasRect.top()));
-        QRectF box(corner + QPointF(kLabelPadding, kLabelPadding),
-                   QSizeF(metrics.horizontalAdvance(text) + 2 * kLabelPadding, metrics.height()));
-        if (box.right() > screen.right() || box.bottom() > screen.bottom()) continue;
+        const QString text = QString::fromStdString(region.shownLabel());
+        const QSizeF size(metrics.horizontalAdvance(text) + 2 * kLabelPadding, metrics.height());
+        QRectF box;
+        if (region.centreLabel) {
+            // Centred in the part of the outline on screen, so it stays in view.
+            const QRectF seen = screen.intersected(canvasRect);
+            box = QRectF(seen.center() - QPointF(size.width() / 2.0, size.height() / 2.0), size);
+            if (box.width() > seen.width() || box.height() > seen.height()) continue;
+        } else {
+            // Top-left inside the outline, kept on screen when the corner is not.
+            const QPointF corner(std::max(screen.left(), canvasRect.left()), std::max(screen.top(), canvasRect.top()));
+            box = QRectF(corner + QPointF(kLabelPadding, kLabelPadding), size);
+            if (box.right() > screen.right() || box.bottom() > screen.bottom()) continue;
+        }
         painter->fillRect(box, QColor(0, 0, 0, 150));   // legible on bright and dark images
         painter->setPen(colour);
         painter->drawText(box, Qt::AlignCenter, text);
@@ -207,7 +215,7 @@ void RegionOverlayItem::drawShape(QPainter* painter, const fv::Region& region, c
     using fv::RegionShape;
     const QColor colour = toQColor(region.style.color);
     const QRectF visible = canvasRect.adjusted(-2, -2, 2, 2);
-    const QString name = QString::fromStdString(region.name);
+    const QString name = QString::fromStdString(region.shownLabel());
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(regionPen(region.style, selected ? 1.0 : 0.0));

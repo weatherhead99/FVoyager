@@ -47,6 +47,10 @@ pitch_um = 15
 7 = { type = "deimos-sci", x_mm = -31.51, y_mm = -61.8, turns = 0 }
 8 = { type = "deimos-sci", x_mm = -63.82, y_mm = -61.8, turns = 0 }
 
+# Each output's label in its outline (Regions panel: Layers): "5E", "5F", ...
+[labels]
+layer = "{DTU_POS}{EXTNAME:AMP*}"
+
 # The eight CCDs of one exposure are eight files in one folder, whose
 # primary headers share SEQNUM (File > Open Whole Exposure).
 [group]

@@ -45,6 +45,13 @@ FV_CORE_EXPORT std::vector<std::string> distinctNameParts(const std::vector<std:
 /// prefixed with the layer name; `layer` is set to the layer's index.
 FV_CORE_EXPORT std::vector<Region> frameSectionRegions(const Frame& frame);
 
+/// One rectangle round the pixels shown of each visible layer of a mosaic
+/// (none for a frame of one layer), in frame coordinates as the frame
+/// places them now (turns and trims included), named kLayerOutlinesName
+/// and labelled with the layer's label (Layer::label), else its name; the
+/// label is centred. Hidden until shown from the Regions panel.
+FV_CORE_EXPORT std::vector<Region> layerOutlineRegions(const Frame& frame);
+
 /// unreadableHeaderSections of every layer, with the layer name set.
 FV_CORE_EXPORT std::vector<UnreadableSection> frameUnreadableSections(const Frame& frame);
 

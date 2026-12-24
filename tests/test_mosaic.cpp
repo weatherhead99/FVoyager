@@ -277,6 +277,28 @@ void testFitsMosaic() {
     FV_CHECK(datasecs == 4);
     FV_CHECK(regions.front().description.rfind("Amp0", 0) == 0);
 
+    // Layer outlines: round each layer's pixels shown (its DATASEC here),
+    // labelled by the label given or the layer's name, hidden at first.
+    Frame labelled = frame;
+    labelled.layers()[0].label = "A";
+    labelled.layers()[2].label = "C";
+    auto outlines = io::layerOutlineRegions(labelled);
+    FV_CHECK(outlines.size() == 4);
+    for (const Region& r : outlines) {
+        FV_CHECK(r.name == kLayerOutlinesName && r.source == kLayerOutlinesSource && !r.visible && r.centreLabel);
+        FV_CHECK(r.width() == 16.0 && r.height() == 10.0);
+    }
+    FV_CHECK(outlines[0].shownLabel() == "A" && outlines[1].shownLabel() == "Amp1" && outlines[3].shownLabel() == "Amp3");
+    FV_CHECK(outlines[0].layer == 0 && outlines[3].layer == 3);
+    Frame hidden = frame;
+    hidden.layers()[1].visible = false;
+    outlines = io::layerOutlineRegions(hidden);
+    FV_CHECK(outlines.size() == 3 && outlines[1].layer == 2);
+    // One layer: nothing to tell apart.
+    Frame single;
+    single.layers().push_back(frame.layers()[0]);
+    FV_CHECK(io::layerOutlineRegions(single).empty());
+
     // Without DETSEC the same file falls back to a grid of whole images.
     io::FitsFile plain = io::FitsFile::open(writeMosaicFile(false).string());
     const Frame grid = io::loadFitsMosaic(plain);

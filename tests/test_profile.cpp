@@ -160,6 +160,56 @@ int main() {
         FV_CHECK(dtu && dtu->files == QStringLiteral("DTU_DT-SCI_*.fits") && dtu->same == std::vector<std::string>{"SEQNUM"});
     });
 
+    fv::test::run("layer labels", [] {
+        // The template itself: literal text, whole values and glob parts.
+        const HeaderTemplate t(QStringLiteral("CCD{DTU_POS} {EXTNAME:AMP*}"));
+        FV_CHECK(t.parts() == 2);
+        const Metadata ext = header({{"EXTNAME", "AMPE"}});
+        const Metadata primary = header({{"DTU_POS", "5"}, {"EXTNAME", "PRIMARY"}});
+        const auto filled = t.expand(&ext, &primary);   // the HDU's own EXTNAME wins over the primary's
+        FV_CHECK(filled && filled->text == QStringLiteral("CCD5 E") && filled->parts == QStringList({"5", "E"}));
+        FV_CHECK(!t.expand(&ext, nullptr));   // DTU_POS missing
+        const Metadata other = header({{"EXTNAME", "BIAS"}});
+        FV_CHECK(!t.expand(&other, &primary));   // EXTNAME does not match AMP*
+        const auto bad = [](const char* text, const std::string& what) {
+            try {
+                HeaderTemplate{QString::fromLatin1(text)};
+            } catch (const std::invalid_argument& e) {
+                return std::string(e.what()).find(what) != std::string::npos;
+            }
+            return false;
+        };
+        FV_CHECK(bad("", "empty"));
+        FV_CHECK(bad("CCD", "no {KEYWORD}"));
+        FV_CHECK(bad("{EXTNAME", "unbalanced"));
+        FV_CHECK(bad("{EXTNAME:AMPE}", "without '*'"));
+
+        // [labels] in a profile.
+        const std::string base = "version = 1\nid = \"l\"\n";
+        FV_CHECK(!ProfileLabels::of(Profile::parse(base)));
+        const auto labels = ProfileLabels::of(Profile::parse(base + "[labels]\nlayer = \"{DTU_POS}{EXTNAME:AMP*}\"\n"));
+        FV_CHECK(labels && labels->layerLabel(&ext, &primary) == std::optional<std::string>("5E"));
+        FV_CHECK(labels && !labels->layerLabel(&other, &primary));
+        const auto labelsThrow = [&](const std::string& text, const std::string& what) {
+            try {
+                ProfileLabels::of(Profile::parse(base + text));
+            } catch (const std::exception& e) {
+                return std::string(e.what()).find(what) != std::string::npos;
+            }
+            return false;
+        };
+        FV_CHECK(labelsThrow("[labels]\nlayer = \"CCD\"\n", "l: labels.layer: has no {KEYWORD}"));
+        FV_CHECK(labelsThrow("[labels]\nlayer = 3\n", "must be a template"));
+        FV_CHECK(labelsThrow("[labels]\nlayers = \"{X}\"\n", "unknown setting"));
+        // Save Current Settings as Profile copies it with the rest of the base.
+        const Profile withLabels = Profile::parse(base + "[labels]\nlayer = \"{DTU_POS}\"\n");
+        ProfileDraft draft;
+        draft.id = "copy";
+        draft.base = &withLabels;
+        FV_CHECK(draftProfile(draft).value(QStringLiteral("labels")).toObject().value(QStringLiteral("layer")).toString() ==
+                 QStringLiteral("{DTU_POS}"));
+    });
+
     fv::test::run("read a profile", [] {
         const Profile p = Profile::parse(kDeimos, "deimos.toml");
         FV_CHECK(p.id() == "deimos");

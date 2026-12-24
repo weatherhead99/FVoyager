@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 import math
@@ -1050,6 +1051,7 @@ class LayerGeometry:
     shown: PixelRect
     blank: Optional[float]   # no-data value of level-0 tiles, if any
     tile_size: int
+    label: str = ""          # drawn in the layer's outline; "" = the name
 
     @property
     def planes(self) -> int:
@@ -1082,6 +1084,7 @@ class LayerGeometry:
             shown=(s.x0, s.x1, s.y0, s.y1),
             blank=g.blank if g.HasField("blank") else None,
             tile_size=int(tile_size),
+            label=h.label,
         )
 
 
@@ -1224,6 +1227,16 @@ ShowData = Union[ArrayLike, Mapping[str, ArrayLike], Sequence[Layer]]
 EventCallback = Callable[[Event], None]
 
 
+def _with_labels(layers: List[Layer], labels: Optional[Mapping[str, str]]) -> List[Layer]:
+    """The layers, those named in `labels` given that label."""
+    if not labels:
+        return layers
+    unknown = set(labels) - {l.name for l in layers}
+    if unknown:
+        raise ValueError(f"labels name layers that are not given: {', '.join(sorted(unknown))}")
+    return [dataclasses.replace(l, label=str(labels[l.name])) if l.name in labels else l for l in layers]
+
+
 def _layers_from(data: ShowData, origin: str, metadata: MetadataLike) -> List[Layer]:
     if isinstance(data, Layer):
         return [data]
@@ -1349,17 +1362,21 @@ class Viewer:
         world: Union[None, LinearWorld, WorldSettings] = None,
         trims: Optional[Sequence[Tuple[str, str]]] = None,
         turns: Optional[Mapping[str, Union[str, Sequence[Sequence[int]]]]] = None,
+        labels: Optional[Mapping[str, str]] = None,
     ) -> "Target":
         """Shows an array, or several as a mosaic, as target `name`.
 
         `data` is an array, a {layer name: array} mapping, or a list of
         `Layer` objects (with transforms/crops). An existing target is
         updated in place, keeping view and levels unless reset.
+        `labels` {layer name: label} gives layers short labels, drawn in
+        their outlines (Regions panel ▸ Layers) instead of their names; a
+        Layer's own `label` does the same.
         `layout`: None/"auto", "grid", "detsec" or "explicit".
         `world`, `trims` and `turns`, if given, are then set as with
         Target.set_world(), set_trims() and set_turns().
         """
-        layers = _layers_from(data, origin, metadata)
+        layers = _with_labels(_layers_from(data, origin, metadata), labels)
         request, buffers = self._show_request(name, layers, layout, reset_view, reset_levels)
         self._call(request, buffers)
         target = Target(self, name)
@@ -1368,10 +1385,10 @@ class Viewer:
         return target
 
     def stream(self, data: ShowData, name: str = "stream", *, origin: str = "lower", metadata: MetadataLike = None,
-               layout: Optional[str] = None) -> None:
+               layout: Optional[str] = None, labels: Optional[Mapping[str, str]] = None) -> None:
         """Like show(), but fire-and-forget over the data socket: if frames
         come faster than the viewer shows them, older ones are dropped."""
-        layers = _layers_from(data, origin, metadata)
+        layers = _with_labels(_layers_from(data, origin, metadata), labels)
         request, buffers = self._show_request(name, layers, layout, False, False)
         with self._lock:
             if self._push is None:

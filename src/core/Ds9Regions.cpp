@@ -934,8 +934,8 @@ private:
                 p.push_back("textangle=" + fixed(normalAngle(*angle), 4));
             if (r.markerSize > 0)
                 p.push_back("font=\"helvetica " + std::to_string(std::lround(r.markerSize)) + " normal roman\"");
-        } else if (!r.name.empty() && s.showLabel) {
-            p.push_back("text=" + quoted(r.name));
+        } else if (!r.shownLabel().empty() && s.showLabel) {
+            p.push_back("text=" + quoted(r.shownLabel()));
         } else if (!r.name.empty() && r.name != regionShapeName(r.shape)) {
             p.push_back("tag=" + quoted(r.name));
         }

@@ -63,6 +63,9 @@ struct FV_CORE_EXPORT Layer {
     std::shared_ptr<const RemotePixels> remote;
     /// How the pixels were read out, when a profile placed the layer.
     std::optional<Readout> readout = std::nullopt;
+    /// A short label drawn in the layer's outline instead of its name (an
+    /// instrument profile's `[labels]`, or a client's); empty: the name.
+    std::string label = {};
 
     std::size_t width() const { return document ? document->width() : remote ? remote->width() : 0; }
     std::size_t height() const { return document ? document->height() : remote ? remote->height() : 0; }

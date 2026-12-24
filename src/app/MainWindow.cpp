@@ -1066,7 +1066,7 @@ bool MainWindow::openFile(const QString& path, bool asMosaic) {
         imageView_->setFrame(singleHduFrame(document));
         header_->setMetadata(document->metadata());
         showHeaderRegions(document->metadata());
-        if (!regionList_->regions().empty()) regionDock_->show();
+        if (hasRegionsToList()) regionDock_->show();
         displayedHdu_ = hdu;
         selectedHdu_ = hdu;
         hduList_->setDisplayedHdu(hdu);
@@ -1242,6 +1242,28 @@ bool MainWindow::showMosaic() {
         }
         leaveShown();
         shownProfileWorld_ = world;
+        if (profile) {
+            try {
+                if (const auto labels = fv::ProfileLabels::of(*profile)) {
+                    // Each layer's header, then its file's primary header.
+                    std::map<std::string, fv::Metadata> primaries;
+                    for (io::ImageFile* f : files)
+                        if (!f->hdus().empty()) try {
+                                primaries[f->path()] = f->readHeader(f->hdus().front().index);
+                            } catch (const std::exception&) {
+                            }
+                    for (fv::Layer& layer : frame.layers()) {
+                        const auto p = primaries.find(layer.source.path);
+                        if (const auto label = labels->layerLabel(layer.hasPixels() ? &layer.metadata() : nullptr,
+                                                                  p != primaries.end() ? &p->second : nullptr))
+                            layer.label = *label;
+                    }
+                }
+            } catch (const std::exception& e) {
+                const QString note = tr("layer labels not used: %1").arg(QString::fromLocal8Bit(e.what()));
+                profileNote = profileNote.isEmpty() ? note : profileNote + QStringLiteral("; ") + note;
+            }
+        }
 
         imageView_->setFrame(frame);
         layerPanel_->setFrame(frame);
@@ -1252,7 +1274,7 @@ bool MainWindow::showMosaic() {
         refreshRegions();
         hduDock_->hide();
         layerDock_->show();
-        if (!regionList_->regions().empty()) regionDock_->show();
+        if (hasRegionsToList()) regionDock_->show();
         layerPanel_->selectLayer(0);
         showLayerHeader(0);
         updateModeActions();
@@ -2310,6 +2332,22 @@ void MainWindow::removeAddedRegions() {
     }
 }
 
+bool MainWindow::hasRegionsToList() const {
+    const std::vector<fv::Region>& listed = regionList_->regions();
+    return std::any_of(listed.begin(), listed.end(), [](const fv::Region& r) { return r.source != fv::kLayerOutlinesSource; });
+}
+
+std::vector<fv::Region> MainWindow::layerOutlines() const {
+    return io::layerOutlineRegions(imageView_->frame());
+}
+
+void MainWindow::updateLayerOutlines() {
+    const std::vector<fv::Region>& listed = regionList_->regions();
+    if (std::none_of(listed.begin(), listed.end(), [](const fv::Region& r) { return r.source == fv::kLayerOutlinesSource; }))
+        return;   // none listed: nothing to follow
+    regionList_->replaceRegions(fv::kLayerOutlinesSource, layerOutlines());
+}
+
 void MainWindow::refreshRegions() {
     std::vector<fv::Region> regions;
     std::vector<io::UnreadableSection> unreadable;
@@ -2335,6 +2373,11 @@ void MainWindow::refreshRegions() {
         const fv::Affine2D turn = imageView_->layerTurn(static_cast<std::size_t>(layer));
         if (turn != fv::Affine2D{}) r = fv::transformed(std::move(r), turn);
     }
+    // Layer outlines are drawn where the layers are now: turned already.
+    if (fileShown() || remote_->displayedTarget()) {
+        const std::vector<fv::Region> outlines = layerOutlines();
+        regions.insert(regions.end(), outlines.begin(), outlines.end());
+    }
     if (fileShown() || remote_->displayedTarget())
         for (const auto& [owner, added] : pluginRegions_) regions.insert(regions.end(), added.begin(), added.end());
     // Regions of a hidden mosaic layer (its header sections, CCD regions,
@@ -2346,7 +2389,7 @@ void MainWindow::refreshRegions() {
         });
     regionList_->setUnreadableSections(std::move(unreadable));
     regionList_->setRegions(std::move(regions));   // -> canvas
-    if (!regionList_->regions().empty()) regionDock_->show();
+    if (hasRegionsToList()) regionDock_->show();
     applyTrims(false);
     updateRoiStats();
     if (pluginHost_) pluginHost_->notifyRoisChanged();
@@ -2401,6 +2444,7 @@ void MainWindow::applyTrims(bool userAction) {
                                view.top() <= before.yMin + 0.5 && view.bottom() >= before.yMax - 0.5;
         for (std::size_t i = 0; i < frame.layers().size(); ++i) frame.layers()[i].crop = result.crops[i];
         imageView_->updateFrame(std::move(frame));
+        updateLayerOutlines();   // they go round what is shown
         if (userAction || wasFitted) {
             remote::ViewCommand fit;
             fit.fit = true;

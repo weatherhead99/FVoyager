@@ -105,6 +105,20 @@ def test_explicit_layers(viewer):
     assert back["left"].transform == (1, 0, 0, 1, 0, 0)
 
 
+def test_layer_labels(viewer):
+    a = np.zeros((4, 4), np.uint8)
+    t = viewer.show({"DTU_DT-SCI_5 AMPE": a, "DTU_DT-SCI_5 AMPF": a + 1}, "labelled",
+                    labels={"DTU_DT-SCI_5 AMPE": "5E"})
+    back = {l.name: l.label for l in t.layers()}
+    assert back == {"DTU_DT-SCI_5 AMPE": "5E", "DTU_DT-SCI_5 AMPF": ""}
+    assert {l.name: l.label for l in t.geometry().layers}["DTU_DT-SCI_5 AMPE"] == "5E"
+    # A Layer's own label works too; labels must name layers given.
+    t = viewer.show([fv.Layer(a, "x", label="X"), fv.Layer(a, "y", transform=fv.translation(5, 0))], "own")
+    assert [l.label for l in t.layers()] == ["X", ""]
+    with pytest.raises(ValueError, match="not given"):
+        viewer.show({"x": a, "y": a}, "bad", labels={"z": "Z"})
+
+
 def test_detsec_from_metadata(viewer):
     a = np.zeros((6, 10), np.uint16)
     layers = [

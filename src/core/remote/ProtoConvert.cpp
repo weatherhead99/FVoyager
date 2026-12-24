@@ -365,6 +365,7 @@ void encodeLayers(const std::vector<LayerData>& layers,
         h->set_dtype(array.spec.dtype);
         for (std::uint64_t n : array.spec.shape) h->add_shape(n);
         h->set_name(layer.name);
+        h->set_label(layer.label);
         for (const MetadataRecord& rec : layer.metadata.records()) {
             fvpb::MetadataRecord* m = h->add_metadata();
             m->set_key(rec.key);
@@ -411,6 +412,7 @@ std::vector<LayerData> decodeLayers(const google::protobuf::RepeatedPtrField<fvp
         auto owner = std::make_shared<zmq::message_t>(std::move(frames[first + static_cast<std::size_t>(i)]));
         LayerData layer;
         layer.name = h.name();
+        layer.label = h.label();
         try {
             layer.image = decodeArray(spec, owner, owner->data(), owner->size());
         } catch (const ArrayError& e) {
@@ -437,6 +439,7 @@ void toPb(const LayerInfo& info, fvpb::LayerGeometry* out) {
     h->add_shape(info.height);
     h->add_shape(info.width);
     h->set_name(info.name);
+    h->set_label(info.label);
     for (const MetadataRecord& rec : info.metadata.records()) {
         fvpb::MetadataRecord* m = h->add_metadata();
         m->set_key(rec.key);
@@ -466,6 +469,7 @@ LayerInfo fromPb(const fvpb::LayerGeometry& geometry) {
     const fvpb::ArrayHeader& h = geometry.header();
     LayerInfo info;
     info.name = h.name();
+    info.label = h.label();
     try {
         info.type = dataTypeFromTypestr(h.dtype());
     } catch (const ArrayError& e) {

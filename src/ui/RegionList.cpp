@@ -67,6 +67,27 @@ void RegionList::setRegions(std::vector<fv::Region> regions) {
     emit regionsChanged(regions_);
 }
 
+void RegionList::replaceRegions(const std::string& source, std::vector<fv::Region> regions) {
+    std::vector<fv::Region> kept;
+    std::vector<fv::RegionStyle> styles;
+    for (std::size_t i = 0; i < regions_.size(); ++i) {
+        if (regions_[i].source == source) continue;
+        kept.push_back(std::move(regions_[i]));
+        styles.push_back(originalStyles_[i]);
+    }
+    for (fv::Region& r : regions) {
+        const auto chosen = chosenVisibility_.find(r.name);
+        if (chosen != chosenVisibility_.end()) r.visible = chosen->second;
+        styles.push_back(r.style);
+        kept.push_back(std::move(r));
+    }
+    regions_ = std::move(kept);
+    originalStyles_ = std::move(styles);
+    applyStyles();
+    rebuild();
+    emit regionsChanged(regions_);
+}
+
 void RegionList::setTrims(std::vector<fv::Trim> trims) {
     if (trims == trims_) return;
     trims_ = std::move(trims);
@@ -285,7 +306,9 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
             menu.addAction(tr("Default Style"), this, [this, name] { resetStyle(name); })
                 ->setToolTip(tr("Back to the region's own colour, line and no fill"));
         menu.addSeparator();
-        // Trimming: regions drawn in another frame (dashed) do not say which pixels to keep.
+        // Trimming: regions drawn in another frame (dashed) do not say which
+        // pixels to keep, and layer outlines go round what is shown already.
+        const bool outlines = first != regions_.end() && first->source == fv::kLayerOutlinesSource;
         bool inFrame = false;
         for (const fv::Region& r : regions_)
             if (r.name == names_[row] && !r.style.dashed) inFrame = true;
@@ -302,7 +325,10 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
         cut->setCheckable(true);
         cut->setChecked(has(fv::TrimMode::Remove));
         cut->setToolTip(tr("Cut this region off the edge of the image (each layer of a mosaic), e.g. BIASSEC"));
-        if (!inFrame) {
+        if (outlines) {
+            only->setVisible(false);
+            cut->setVisible(false);
+        } else if (!inFrame) {
             for (QAction* a : {only, cut}) {
                 a->setEnabled(false);
                 a->setToolTip(tr("This region is in another frame (e.g. the detector's), not this image's pixels"));

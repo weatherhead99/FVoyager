@@ -344,6 +344,7 @@ Layer RemoteLayerPixels::makeLayer(std::shared_ptr<TileFetcher> fetcher, const s
                                    std::shared_ptr<FrameServer> frameServer) {
     Layer out;
     out.name = layer.name;
+    out.label = layer.label;
     out.toFrame = layer.toFrame;
     out.crop = layer.crop;
     out.remote = std::make_shared<const RemoteLayerPixels>(std::move(fetcher), server, target, layer, std::string{},

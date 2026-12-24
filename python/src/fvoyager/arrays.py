@@ -26,7 +26,9 @@ _SUPPORTED_KINDS = "biufc"
 
 @dataclass
 class Layer:
-    """One array of a target, with optional placement in the frame."""
+    """One array of a target, with optional placement in the frame.
+    `label` is drawn in the layer's outline (the viewer's Regions panel ▸
+    Layers) instead of its name; "" = the name."""
 
     data: np.ndarray
     name: str = ""
@@ -34,6 +36,7 @@ class Layer:
     transform: Optional[Transform] = None
     crop: Optional[PixelRect] = None
     origin: str = "lower"
+    label: str = ""
 
 
 def translation(dx: float, dy: float) -> Transform:
@@ -78,6 +81,7 @@ def encode(layer: Layer, header: "pb.ArrayHeader") -> np.ndarray:
     header.dtype = a.dtype.str
     header.shape.extend(int(n) for n in a.shape)
     header.name = layer.name
+    header.label = layer.label
     for key, value, comment in normalize_metadata(layer.metadata):
         header.metadata.add(key=key, value=value, comment=comment)
     if layer.origin not in ("lower", "upper"):
@@ -110,4 +114,4 @@ def decode(header: "pb.ArrayHeader", buffer: Any) -> Layer:
         c = header.crop
         crop = (c.x0, c.x1, c.y0, c.y1)
     metadata = [(m.key, m.value, m.comment) for m in header.metadata]
-    return Layer(data=a, name=header.name, metadata=metadata, transform=transform, crop=crop)
+    return Layer(data=a, name=header.name, metadata=metadata, transform=transform, crop=crop, label=header.label)

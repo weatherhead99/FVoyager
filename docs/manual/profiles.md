@@ -156,6 +156,24 @@ offset = [-61.6, 0]
 unit = "mm"
 ```
 
+### `[labels]`: short names for the layers
+
+Layer names are the EXTNAME, after the part of the file name that tells
+the files apart when several are shown ("5 AMPE"), which crowds the
+canvas when 16 of them are drawn at once. `[labels]` gives each layer a short label from its headers, drawn in the
+middle of its outline when the Regions panel's **Layers** row is ticked
+(see [Layer outlines](regions-and-rois.md#layer-outlines)). It is a
+template, as in `[layout]`: the layer's own header first, then its file's
+primary header. A layer whose headers lack a keyword keeps its name.
+
+```toml
+[labels]
+layer = "{DTU_POS}{EXTNAME:AMP*}"   # DTU_POS = 5, EXTNAME = AMPE: "5E"
+```
+
+The labels are used whether or not the profile's `[layout]` placed the
+mosaic, so a profile with only `[match]` and `[labels]` is enough.
+
 ### `[defaults]`: how files start out
 
 Trims, turns and hidden layers used the first time each HDU or mosaic of

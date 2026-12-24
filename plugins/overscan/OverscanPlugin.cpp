@@ -448,7 +448,7 @@ void Panel::recompute() {
                 header2.append({"BIASLVL", QString::number(lr.model.level, 'g', 10).toStdString(), "mean overscan level subtracted"});
             }
             r.output.push_back({layer.name.empty() ? "corrected" : layer.name, fv::subtractOverscan(view, applied), header2,
-                                layer.toFrame, layer.crop});
+                                layer.toFrame, layer.crop, layer.label});
             r.layers.push_back(std::move(lr));
         }
         const bool any = std::any_of(r.layers.begin(), r.layers.end(), [](const LayerResult& l) { return l.corrected; });

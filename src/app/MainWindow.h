@@ -385,6 +385,14 @@ private:
     // (new ones: taken from the frame).
     std::vector<std::pair<const void*, std::optional<fv::PixelRect>>> trimBase_;
     std::vector<io::UnreadableSection> baseUnreadable_;   // its *SEC keywords that cannot be drawn
+    /// The Regions panel's layer outlines for the frame shown (fv::io::layerOutlineRegions).
+    std::vector<fv::Region> layerOutlines() const;
+    /// Replaces the layer outlines in the Regions panel after the frame's
+    /// crops changed (trimming), keeping the other regions.
+    void updateLayerOutlines();
+    /// Whether the Regions panel lists more than the layer outlines every
+    /// mosaic has (so it is worth opening).
+    bool hasRegionsToList() const;
     QAction* mosaicAction_ = nullptr;
     QAction* addFilesAction_ = nullptr;
     QAction* exposureAction_ = nullptr;

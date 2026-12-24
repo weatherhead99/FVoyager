@@ -1529,10 +1529,19 @@ void testTilesOverServer() {
     dip::Image u({700, 300}, 1, dip::DT_UINT16);
     for (dip::uint y = 0; y < 300; ++y)
         for (dip::uint x = 0; x < 700; ++x) u.At(x, y) = static_cast<double>((x + 3 * y) % 1000);
-    client.show({"u", {layer("amp", u)}, "", false, false});
+    LayerData labelled = layer("amp", u);
+    labelled.label = "A";
+    client.show({"u", {labelled}, "", false, false});
 
     std::vector<LayerInfo> g = client.geometry("u");
     FV_CHECK(g.size() == 1 && g[0].name == "amp" && g[0].type == dip::DT_UINT16);
+    // A layer's label travels with it: into the target and back out.
+    FV_CHECK(g[0].label == "A" && client.data("u").at(0).label == "A");
+    {
+        std::lock_guard lock(hostMutex);   // the server's thread uses the store too
+        const Target* t = store.find("u");
+        FV_CHECK(t && t->frame.layers().at(0).label == "A");
+    }
     FV_CHECK(g[0].width == 700 && g[0].height == 300 && g[0].shown.width() == 700);
     FV_CHECK(g[0].toFrame.a == 1.0 && g[0].toFrame.d == 1.0);
 

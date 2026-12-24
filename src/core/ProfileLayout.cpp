@@ -76,6 +76,82 @@ std::optional<long long> asInteger(const QString& s) {
 
 } // namespace
 
+HeaderTemplate::HeaderTemplate(const QString& text) {
+    auto bad = [](const char* what) { throw std::invalid_argument(what); };
+    if (text.trimmed().isEmpty()) bad("is empty");
+    qsizetype i = 0;
+    while (i < text.size()) {
+        if (text[i] == u'}') bad("has unbalanced braces");
+        if (text[i] != u'{') {
+            if (segments_.empty() || segments_.back().placeholder) segments_.push_back({});
+            segments_.back().text += text[i++];
+            continue;
+        }
+        const qsizetype end = text.indexOf(u'}', i + 1);
+        if (end < 0 || text.mid(i + 1, end - i - 1).contains(u'{')) bad("has unbalanced braces");
+        const QString inner = text.mid(i + 1, end - i - 1);
+        const qsizetype colon = inner.indexOf(u':');
+        Segment seg;
+        seg.placeholder = true;
+        seg.text = (colon < 0 ? inner : inner.left(colon)).trimmed();
+        if (seg.text.isEmpty()) bad("has a placeholder without a keyword");
+        seg.parts = 1;
+        if (colon >= 0) {
+            const QString glob = inner.mid(colon + 1).trimmed();
+            if (glob.isEmpty()) bad("has an empty glob after ':'");
+            QString re;
+            seg.parts = 0;
+            for (QChar c : glob) {
+                if (c == u'*') {
+                    re += QStringLiteral("(.*)");
+                    ++seg.parts;
+                } else if (c == u'?') {
+                    re += u'.';
+                } else {
+                    re += QRegularExpression::escape(QString(c));
+                }
+            }
+            seg.glob = QRegularExpression(QRegularExpression::anchoredPattern(re),
+                                          QRegularExpression::CaseInsensitiveOption);
+            if (seg.parts == 0) bad("has a glob without '*': nothing to take");
+        }
+        parts_ += seg.parts;
+        segments_.push_back(std::move(seg));
+        i = end + 1;
+    }
+    if (parts_ == 0) bad("has no {KEYWORD} placeholder");
+}
+
+std::optional<HeaderTemplate::Expanded> HeaderTemplate::expand(const Metadata* header, const Metadata* primary) const {
+    Expanded out;
+    for (const Segment& seg : segments_) {
+        if (!seg.placeholder) {
+            out.text += seg.text;
+            continue;
+        }
+        const std::string keyword = seg.text.toStdString();
+        std::optional<std::string> value;
+        if (header) value = header->value(keyword);
+        if (!value && primary) value = primary->value(keyword);
+        if (!value) return std::nullopt;
+        const QString v = QString::fromStdString(*value).trimmed();
+        if (seg.glob.pattern().isEmpty()) {   // {KEYWORD}: the whole value
+            out.parts << v;
+            out.text += v;
+            continue;
+        }
+        const QRegularExpressionMatch m = seg.glob.match(v);
+        if (!m.hasMatch()) return std::nullopt;
+        for (int k = 1; k <= seg.parts; ++k) {
+            const QString part = m.captured(k).trimmed();
+            out.parts << part;
+            out.text += part;
+        }
+    }
+    out.text = out.text.trimmed();
+    return out;
+}
+
 bool ProfileLayout::hasLayout(const Profile& profile) {
     return !profile.part(qs("layout")).value(qs("detectors")).toObject().isEmpty();
 }
@@ -88,58 +164,18 @@ ProfileLayout::ProfileLayout(const Profile& profile) : name_(profile.name().empt
     auto readKey = [](const QJsonValue& v, const std::string& at) {
         if (!v.isString())
             fail(at, "must be a template such as \"{EXTNAME:AMP*}\" (the table form with a pattern is gone)");
-        const QString text = v.toString();
-        if (text.trimmed().isEmpty()) fail(at, "is empty");
-        Key key;
-        qsizetype i = 0;
-        while (i < text.size()) {
-            if (text[i] == u'}') fail(at, "has unbalanced braces");
-            if (text[i] != u'{') {
-                if (key.segments.empty() || key.segments.back().placeholder) key.segments.push_back({});
-                key.segments.back().text += text[i++];
-                continue;
-            }
-            const qsizetype end = text.indexOf(u'}', i + 1);
-            if (end < 0 || text.mid(i + 1, end - i - 1).contains(u'{')) fail(at, "has unbalanced braces");
-            const QString inner = text.mid(i + 1, end - i - 1);
-            const qsizetype colon = inner.indexOf(u':');
-            Segment seg;
-            seg.placeholder = true;
-            seg.text = (colon < 0 ? inner : inner.left(colon)).trimmed();
-            if (seg.text.isEmpty()) fail(at, "has a placeholder without a keyword");
-            seg.parts = 1;
-            if (colon >= 0) {
-                const QString glob = inner.mid(colon + 1).trimmed();
-                if (glob.isEmpty()) fail(at, "has an empty glob after ':'");
-                QString re;
-                seg.parts = 0;
-                for (QChar c : glob) {
-                    if (c == u'*') {
-                        re += QStringLiteral("(.*)");
-                        ++seg.parts;
-                    } else if (c == u'?') {
-                        re += u'.';
-                    } else {
-                        re += QRegularExpression::escape(QString(c));
-                    }
-                }
-                seg.glob = QRegularExpression(QRegularExpression::anchoredPattern(re),
-                                              QRegularExpression::CaseInsensitiveOption);
-                if (seg.parts == 0) fail(at, "has a glob without '*': nothing to take");
-            }
-            key.parts += seg.parts;
-            key.segments.push_back(std::move(seg));
-            i = end + 1;
+        try {
+            return HeaderTemplate(v.toString());
+        } catch (const std::invalid_argument& e) {
+            fail(at, e.what());
         }
-        if (key.parts == 0) fail(at, "has no {KEYWORD} placeholder");
-        return key;
     };
 
     if (layout.contains(qs("key"))) {
         if (layout.contains(qs("detector")) || layout.contains(qs("output")))
             fail(where, "key cannot be given with detector or output");
         both_ = readKey(layout.value(qs("key")), where + ".key");
-        if (both_->parts != 2) fail(where + ".key", "needs two parts: two placeholders, or two '*'s");
+        if (both_->parts() != 2) fail(where + ".key", "needs two parts: two placeholders, or two '*'s");
     } else if (layout.contains(qs("detector"))) {
         detectorKey_ = readKey(layout.value(qs("detector")), where + ".detector");
         if (layout.contains(qs("output"))) outputKey_ = readKey(layout.value(qs("output")), where + ".output");
@@ -280,49 +316,19 @@ bool ProfileLayout::excluded(const LayoutInput& input) const {
                        [&](const QRegularExpression& re) { return re.match(name).hasMatch(); });
 }
 
-std::optional<ProfileLayout::Expanded> ProfileLayout::expand(const Key& key, const LayoutInput& input) const {
-    Expanded out;
-    for (const Segment& seg : key.segments) {
-        if (!seg.placeholder) {
-            out.text += seg.text;
-            continue;
-        }
-        const std::string keyword = seg.text.toStdString();
-        std::optional<std::string> value;
-        if (input.header) value = input.header->value(keyword);
-        if (!value && input.primary) value = input.primary->value(keyword);
-        if (!value) return std::nullopt;
-        const QString v = QString::fromStdString(*value).trimmed();
-        if (seg.glob.pattern().isEmpty()) {   // {KEYWORD}: the whole value
-            out.parts << v;
-            out.text += v;
-            continue;
-        }
-        const QRegularExpressionMatch m = seg.glob.match(v);
-        if (!m.hasMatch()) return std::nullopt;
-        for (int k = 1; k <= seg.parts; ++k) {
-            const QString part = m.captured(k).trimmed();
-            out.parts << part;
-            out.text += part;
-        }
-    }
-    out.text = out.text.trimmed();
-    return out;
-}
-
 std::optional<ProfileLayout::Slot> ProfileLayout::slot(const LayoutInput& input) const {
     std::optional<QString> detector, output;
     if (both_) {
-        const auto e = expand(*both_, input);
+        const auto e = both_->expand(input.header, input.primary);
         if (!e || e->parts.size() != 2) return std::nullopt;
         detector = e->parts.at(0);
         output = e->parts.at(1);
     } else {
-        const auto e = expand(*detectorKey_, input);
+        const auto e = detectorKey_->expand(input.header, input.primary);
         if (!e || e->text.isEmpty()) return std::nullopt;
         detector = e->text;
         if (outputKey_)
-            if (const auto out = expand(*outputKey_, input); out && !out->text.isEmpty()) output = out->text;
+            if (const auto out = outputKey_->expand(input.header, input.primary); out && !out->text.isEmpty()) output = out->text;
     }
 
     // The detector by its name, else by number ("05" is detector 5).
@@ -667,6 +673,29 @@ QJsonObject draftProfile(const ProfileDraft& draft) {
         out.insert(qs("world"), world);
     }
     return out;
+}
+
+std::optional<ProfileLabels> ProfileLabels::of(const Profile& profile) {
+    const QJsonValue v = profile.data().value(qs("labels"));
+    if (v.isUndefined()) return std::nullopt;
+    const std::string where = profile.id() + ": labels";
+    if (!v.isObject()) fail(where, "must be a table");
+    const QJsonObject labels = v.toObject();
+    for (auto it = labels.begin(); it != labels.end(); ++it)
+        if (it.key() != qs("layer")) fail(where, "unknown setting \"" + it.key().toStdString() + "\" (layer)");
+    const QJsonValue layer = labels.value(qs("layer"));
+    if (!layer.isString()) fail(where + ".layer", "must be a template such as \"{DTU_POS}{EXTNAME:AMP*}\"");
+    try {
+        return ProfileLabels{HeaderTemplate(layer.toString())};
+    } catch (const std::invalid_argument& e) {
+        fail(where + ".layer", e.what());
+    }
+}
+
+std::optional<std::string> ProfileLabels::layerLabel(const Metadata* header, const Metadata* primary) const {
+    const auto e = layer.expand(header, primary);
+    if (!e || e->text.isEmpty()) return std::nullopt;
+    return e->text.toStdString();
 }
 
 std::optional<ProfileGroup> ProfileGroup::of(const Profile& profile) {

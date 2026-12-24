@@ -46,6 +46,7 @@ struct FV_CORE_EXPORT LayerData {
     Metadata metadata;
     std::optional<Affine2D> toFrame;   ///< explicit placement (returned: always set)
     std::optional<PixelRect> crop;
+    std::string label = {};   ///< drawn in the layer's outline; "" = the name
 };
 
 /// Create or update a named target (docs/DESIGN.md §8, "Targets").
@@ -178,6 +179,7 @@ struct PluginResult {
 /// pulling from a server needs before asking for tiles.
 struct FV_CORE_EXPORT LayerInfo {
     std::string name;
+    std::string label;   ///< drawn in the layer's outline; "" = the name
     std::size_t width = 0;
     std::size_t height = 0;
     std::size_t planes = 1;

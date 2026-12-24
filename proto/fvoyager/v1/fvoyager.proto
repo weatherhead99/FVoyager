@@ -73,6 +73,9 @@ message ArrayHeader {
   Origin origin = 6;
   Transform transform = 7;      // layer -> frame placement; unset = automatic
   PixelRect crop = 9;           // pixels shown; unset = all
+  // Short label drawn in the layer's outline (the Regions panel's Layers
+  // row) instead of its name; "" = the name.
+  string label = 11;
   reserved 8, 10;
 }
 

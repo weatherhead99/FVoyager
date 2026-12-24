@@ -26,6 +26,38 @@ namespace fv {
 
 class Profile;
 
+/// Text made from header keywords, as profiles write it: literal text and
+/// placeholders, `{KEYWORD}` for a keyword's value, or `{KEYWORD:GLOB}`
+/// for the part of it that the glob's `*`s match (`?` matches one
+/// character; case is ignored), e.g. "CCD{DTU_POS} {EXTNAME:AMP*}".
+class FV_CORE_EXPORT HeaderTemplate {
+public:
+    /// Throws std::invalid_argument (what is wrong, e.g. "has unbalanced
+    /// braces") if the text is empty, malformed or has no placeholder.
+    explicit HeaderTemplate(const QString& text);
+
+    struct Expanded {
+        QString text;        ///< literal text and the parts, in order, trimmed
+        QStringList parts;   ///< what each placeholder (or each `*`) gave
+    };
+    /// Fills the placeholders from the source's own header, then the
+    /// primary's (either may be null); nullopt if a keyword is in neither,
+    /// or its value does not match the glob.
+    std::optional<Expanded> expand(const Metadata* header, const Metadata* primary) const;
+    /// How many parts expand() gives.
+    int parts() const { return parts_; }
+
+private:
+    struct Segment {
+        QString text;                 ///< literal text, or the keyword of a placeholder
+        bool placeholder = false;
+        QRegularExpression glob;      ///< `{KEYWORD:GLOB}`: anchored, one capture per `*`
+        int parts = 0;                ///< parts this placeholder gives (1, or its `*`s)
+    };
+    std::vector<Segment> segments_;
+    int parts_ = 0;
+};
+
 /// The `layout` part of a profile, as an ILayoutProvider.
 ///
 /// - `detector` and `output` name each source's detector and output with a
@@ -91,22 +123,6 @@ public:
     std::optional<Readout> readout(const LayoutInput& input) const;
 
 private:
-    /// A parsed template: literal text and placeholders.
-    struct Segment {
-        QString text;                 ///< literal text, or the keyword of a placeholder
-        bool placeholder = false;
-        QRegularExpression glob;      ///< `{KEYWORD:GLOB}`: anchored, one capture per `*`
-        int parts = 0;                ///< parts this placeholder gives (1, or its `*`s)
-    };
-    struct Key {
-        std::vector<Segment> segments;
-        int parts = 0;
-    };
-    struct Expanded {
-        QString text;        ///< literal text and the parts, in order
-        QStringList parts;
-    };
-    std::optional<Expanded> expand(const Key& key, const LayoutInput& input) const;
     /// A yes/no that may come from a header keyword.
     struct Flag {
         bool fixed = false;              ///< the value when there is no keyword
@@ -146,7 +162,7 @@ private:
 
     std::string name_;
     double pitchUm_ = 0.0;
-    std::optional<Key> both_, detectorKey_, outputKey_;
+    std::optional<HeaderTemplate> both_, detectorKey_, outputKey_;
     std::map<std::string, Type> types_;
     std::map<std::string, Detector> detectors_;
     std::vector<QRegularExpression> exclude_;
@@ -196,6 +212,23 @@ struct FV_CORE_EXPORT ProfileGroup {
     std::vector<std::filesystem::path> members(
         const std::filesystem::path& file,
         const std::function<std::optional<Metadata>(const std::filesystem::path&)>& readPrimary) const;
+};
+
+/// The `[labels]` part: short names for a mosaic's layers, drawn in each
+/// layer's outline (the Regions panel's "Layers" row) instead of the
+/// layer's name, which holds the file name when several files are shown.
+///
+///     [labels]
+///     layer = "{DTU_POS}{EXTNAME:AMP*}"
+struct FV_CORE_EXPORT ProfileLabels {
+    HeaderTemplate layer;
+
+    /// Nullopt if the profile has no `[labels]`; throws std::runtime_error
+    /// ("<id>: labels: what") if it is malformed.
+    static std::optional<ProfileLabels> of(const Profile& profile);
+    /// A layer's label from its header, then its file's primary header;
+    /// nullopt if a keyword is missing (the layer keeps its name).
+    std::optional<std::string> layerLabel(const Metadata* header, const Metadata* primary) const;
 };
 
 /// The `[defaults]` part: how a file's HDUs and mosaics start out, beneath

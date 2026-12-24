@@ -22,6 +22,9 @@ dark.set_contrast_bias()                   # back to 1 and 0.5
 v.colormaps()                              # the names colormap= takes: presets, then your own
 v.show({"amp0": a0, "amp1": a1}, "ccd")    # several arrays: a mosaic (grid, or
                                            # DETSEC from metadata=...)
+v.show({"ccd5_ampE": a0, "ccd5_ampF": a1}, "fp",
+       labels={"ccd5_ampE": "5E", "ccd5_ampF": "5F"})  # short labels in the layer outlines
+                                           # (Regions ▸ Layers); or fv.Layer(..., label="5E")
 for r in v.frame("ccd").regions():         # header sections and added regions
     print(r.name, r.bounds)
 v.frame("dark").add_regions(fv.Region.from_pixels("star", 100, 120, 200, 220))

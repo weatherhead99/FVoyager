@@ -107,6 +107,7 @@ Frame TargetStore::buildFrame(const ShowCommand& command) {
             anyTransform = true;
         }
         layer.crop = in.crop;
+        layer.label = in.label;
         frame.layers().push_back(std::move(layer));
     }
 
@@ -365,7 +366,7 @@ std::vector<LayerData> TargetStore::roiData(const std::string& target, const std
         toFrame.tx += toFrame.a * static_cast<double>(p.x0) + toFrame.b * static_cast<double>(p.y0);
         toFrame.ty += toFrame.c * static_cast<double>(p.x0) + toFrame.d * static_cast<double>(p.y0);
         out.push_back(LayerData{layer.name, image.At(ranges).Copy(), layer.document->metadata(), toFrame,
-                                std::nullopt});
+                                std::nullopt, layer.label});
     }
     return out;
 }
@@ -572,13 +573,13 @@ std::vector<LayerData> TargetStore::data(const std::string& target, const std::s
         if (!layer.empty() && l.name != layer) continue;
         const ImageDocument& doc = *l.document;
         if (!plane) {
-            out.push_back(LayerData{l.name, doc.image(), doc.metadata(), l.toFrame, l.crop});
+            out.push_back(LayerData{l.name, doc.image(), doc.metadata(), l.toFrame, l.crop, l.label});
             continue;
         }
         if (*plane >= std::max<std::size_t>(doc.planeCount(), 1))
             throw badRequest("plane " + std::to_string(*plane) + " out of range: layer '" + l.name + "' has " +
                              std::to_string(std::max<std::size_t>(doc.planeCount(), 1)) + " plane(s)");
-        out.push_back(LayerData{l.name, planeOf(doc.image(), *plane), doc.metadata(), l.toFrame, l.crop});
+        out.push_back(LayerData{l.name, planeOf(doc.image(), *plane), doc.metadata(), l.toFrame, l.crop, l.label});
     }
     if (out.empty())
         throw RemoteError(RemoteError::Code::NotFound, name + " has no layer '" + layer + "'");
@@ -697,6 +698,7 @@ std::vector<LayerInfo> TargetStore::geometry(const std::string& target) {
         const ImageDocument& doc = *l.document;
         LayerInfo info;
         info.name = l.name;
+        info.label = l.label;
         info.width = doc.width();
         info.height = doc.height();
         info.planes = std::max<std::size_t>(doc.planeCount(), 1);

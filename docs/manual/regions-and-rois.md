@@ -22,6 +22,21 @@ holds one section per layer and becomes one ROI each (`DATASEC_1`,
 `DATASEC_2`, …). Dashed sections are converted where they are drawn,
 i.e. in this image's pixels.
 
+## Layer outlines
+
+In a mosaic, the Regions panel has a **Layers** row: tick it to outline
+every layer shown, with its label in the middle, to see which file and
+HDU each part of the image comes from. The label is the layer's name
+(as in the Layers panel), or a shorter one an
+[instrument profile's `[labels]`](profiles.md#labels-short-names-for-the-layers)
+makes from the headers, such as `5E` for output E of detector 5, or
+that Python gives (`show(..., labels={...})`, see the
+[Python guide](../python/guide.md)). The
+outlines go round the pixels shown, so they follow trimming, turns and
+hidden layers; a label is left out when its layer is too small on
+screen. Like any row, it can be given a colour, line style and fill, and
+it is saved by *Export Regions…*; it cannot trim the image.
+
 ## Region files (ds9)
 
 **File ▸ Import Regions…** adds the regions of a ds9 region file (`.reg`)

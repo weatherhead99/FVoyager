@@ -45,6 +45,9 @@ public:
     /// Replaces the list, applying remembered visibility; emits regionsChanged.
     void setRegions(std::vector<fv::Region> regions);
     const std::vector<fv::Region>& regions() const { return regions_; }
+    /// Replaces only the regions from `source` (e.g. layer outlines after a
+    /// trim), keeping the others as they are; emits regionsChanged.
+    void replaceRegions(const std::string& source, std::vector<fv::Region> regions);
     /// Header sections that could not be read; shown as greyed rows.
     void setUnreadableSections(std::vector<fv::io::UnreadableSection> sections);
     /// The trimming in effect, to mark the rows it uses.

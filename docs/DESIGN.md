@@ -472,6 +472,9 @@ this, YAML would read better; nothing planned does.
   header WCS, and which alternate. Falls through as in §3.
 - `grouping` (several files): the keyword or file-name pattern that ties
   files into one exposure (`IExposureGrouper`), e.g. `FRAMENO`.
+- `labels`: a short label for each layer of a mosaic, from a template
+  on its headers (`layer = "{DTU_POS}{EXTNAME:AMP*}"`), drawn in each
+  layer's outline instead of its full name.
 - `defaults`: per-entry settings to start from, the same shape as a
   `ViewRecord`'s frame part: trims (e.g. DATASEC), turns, layers shown.
   Display defaults (stretch, colour map, auto-levels method) are allowed
@@ -806,6 +809,46 @@ As written (step 5):
   not one of the open file's HDUs). The added files are not remembered
   between runs, and the server and Python do not open several files
   yet.
+
+As written (layer outlines and labels, asked for 2026-12-24): the user
+wanted to see which layer each part of a mosaic came from, without the
+full (file-prefixed) layer names crowding the canvas.
+- `HeaderTemplate` (`ProfileLayout.h`): the template parser and
+  expansion `[layout]` used privately, now public and shared; it throws
+  `std::invalid_argument` and `ProfileLayout` adds where.
+- `ProfileLabels::of(profile)` reads `[labels] layer = "<template>"`
+  (only `layer` so far); `layerLabel(header, primary)` fills it from a
+  layer's header, then its file's primary header, nullopt when a keyword
+  is missing. A malformed `[labels]` is a note in the status bar, and the
+  mosaic is still shown. The shipped `deimos-dtu` profile labels outputs
+  `5E`, `5F`, …. `draftProfile` copies `[labels]` with the rest of the
+  base profile.
+- `io::layerOutlineRegions(frame, labels)`: one rectangle per visible
+  layer of a frame of two or more, round `shownPixels()` through
+  `toFrame`, named `kLayerOutlinesName` ("Layers") with source
+  `kLayerOutlinesSource`, so they are one row of the Regions panel,
+  hidden until ticked (visibility and style are remembered by name like
+  any row). `Region` gains `label` (what the canvas draws, `name` still
+  being the row) and `centreLabel` (centred in the part of the rectangle
+  on screen; left out when it does not fit). ds9 export writes the label.
+- `Layer::label` holds it (empty: the name). `showMosaic` fills it from
+  the profile in use (whether or not it placed the layers); `MainWindow`
+  builds the outlines from the frame as shown
+  in `refreshRegions` (after turns, so they are not turned again) and
+  again after trimming changes crops (`updateLayerOutlines`, through
+  `RegionList::replaceRegions`, which keeps the other rows' original
+  styles). Without labels a layer shows its name. The outline row offers
+  no Show Only / Trim Off, and it does not by itself open the Regions
+  dock.
+- Remote API: `ArrayHeader.label` (field 11), in `LayerData` and
+  `LayerInfo`, so a client's labels reach the target's layers and come
+  back in data and geometry replies, and a viewer mirroring a server's
+  target shows them. The Overscan plugin's corrected copy keeps them.
+  Python: `Layer.label`, `LayerGeometry.label`, and `show()`/`stream()`
+  `labels={layer name: label}` (naming a layer not given is a
+  ValueError). Not yet: labels from a profile on `fvoyager-server`
+  (the server does not read profiles), and showing the outlines from
+  Python (the Layers row is the window's).
 
 ## 4. Rendering
 

@@ -14,6 +14,11 @@
 
 namespace fv {
 
+/// The Regions panel row of a mosaic's layer outlines, and their source
+/// (fv::io::layerOutlineRegions).
+inline constexpr const char* kLayerOutlinesName = "Layers";
+inline constexpr const char* kLayerOutlinesSource = "layers";
+
 /// The shapes of ds9's region files. An unrotated Rectangle, a Circle and
 /// an Ellipse can be ROIs (isRoiShape); only an unrotated Rectangle is a
 /// trim or an overscan area. The others are annotations, drawn and listed
@@ -104,7 +109,15 @@ struct FV_CORE_EXPORT Region {
     /// The frame layer whose own pixels it describes (a mosaic layer's
     /// header section), or -1: the frame as a whole (ROIs, single images).
     int layer = -1;
+    /// Drawn on the canvas instead of `name` when set: `name` still says
+    /// which row of the Regions panel it is in, e.g. the "Layers" row, whose
+    /// outlines each show their layer's label.
+    std::string label;
+    /// Draw the label centred in the shape rather than at its corner.
+    bool centreLabel = false;
 
+    /// What is written on the canvas: `label`, else `name`.
+    const std::string& shownLabel() const { return label.empty() ? name : label; }
     double width() const { return xMax - xMin; }
     double height() const { return yMax - yMin; }
 

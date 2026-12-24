@@ -138,4 +138,25 @@ std::vector<Region> frameSectionRegions(const Frame& frame) {
     return out;
 }
 
+std::vector<Region> layerOutlineRegions(const Frame& frame) {
+    std::vector<Region> out;
+    if (frame.layers().size() < 2) return out;
+    for (std::size_t i = 0; i < frame.layers().size(); ++i) {
+        const Layer& layer = frame.layers()[i];
+        if (!layer.visible || !layer.hasPixels()) continue;
+        const PixelRect px = layer.shownPixels();
+        if (px.empty()) continue;
+        Region r = transformed(Region::pixelRect(kLayerOutlinesName, px.x0, px.x1, px.y0, px.y1), layer.toFrame);
+        r.source = kLayerOutlinesSource;
+        r.description = layer.name;
+        r.layer = static_cast<int>(i);
+        r.label = layer.label.empty() ? layer.name : layer.label;
+        r.centreLabel = true;
+        r.style.color = Rgba{255, 210, 0, 255};   // apart from the header sections' green
+        r.visible = false;
+        out.push_back(std::move(r));
+    }
+    return out;
+}
+
 } // namespace fv::io
