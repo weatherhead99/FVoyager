@@ -1186,6 +1186,24 @@ std::vector<Input> inputs(std::string_view expression) {
     return Parser(expression).parse().inputs;
 }
 
+std::string quoteName(const std::string& name) {
+    if (name.empty() || name.find('`') != std::string::npos) return {};
+    const std::vector<Token> t = tokenize(name);
+    if (t.size() == 1 && t[0].kind == TokenKind::Input && t[0].text == name) return name;
+    return "`" + name + "`";
+}
+
+std::optional<std::string> renameInput(const std::string& expression, const std::string& from, const std::string& to) {
+    const std::string written = quoteName(to);
+    if (written.empty()) return std::nullopt;
+    std::string out = expression;
+    const std::vector<Token> tokens = tokenize(expression);
+    for (auto it = tokens.rbegin(); it != tokens.rend(); ++it)
+        if ((it->kind == TokenKind::Input || it->kind == TokenKind::QuotedInput) && it->text == from)
+            out.replace(it->begin, it->end - it->begin, written);
+    return out;
+}
+
 Plan plan(const Request& request, const Resolver& resolve) {
     return makePlan(bind(request, resolve), request.type);
 }

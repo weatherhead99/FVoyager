@@ -233,6 +233,7 @@ struct MathCommand {
     std::map<std::string, std::string> bindings; ///< label -> target name
     bool float64 = false;
     bool checkOnly = false;                      ///< nothing computed or stored
+    bool recompute = false;                      ///< recompute the result when an input changes
 };
 
 struct MathOutcome {

@@ -188,6 +188,7 @@ void TargetStore::showFrame(const std::string& name, Frame frame, bool display, 
     }
     prunePyramids();
     if (display) setDisplayed(name);
+    if (!installing_) inputChanged(name);
 }
 
 std::string TargetStore::freeName(const std::string& base, const std::string& file, std::optional<int> hdu) const {
@@ -222,6 +223,21 @@ void TargetStore::renameTarget(const std::string& from, const std::string& to) {
     if (find(to)) throw badRequest("a target named '" + to + "' exists");
     const std::string old = t.name;
     t.name = to;
+    // Results computed from it follow the new name: a binding to it, or the
+    // name written in the expression (a binding if it cannot be written).
+    for (Target& r : targets_) {
+        if (r.expression.empty() || std::find(r.inputs.begin(), r.inputs.end(), old) == r.inputs.end()) continue;
+        for (auto& [label, bound] : r.bindings)
+            if (bound == old) bound = to;
+        if (!r.bindings.count(old)) {
+            const std::optional<std::string> rewritten =
+                r.bindings.count(to) ? std::nullopt : math::renameInput(r.expression, old, to);
+            if (rewritten) r.expression = *rewritten;
+            else r.bindings[old] = to;
+        }
+        std::replace(r.inputs.begin(), r.inputs.end(), old, to);
+        if (r.name != to) mathChanged(r.name);
+    }
     const bool shown = displayed_ == old;
     if (shown) displayed_ = to;
     notifyEvent(old, TargetEvent::Removed);
@@ -723,6 +739,13 @@ void TargetStore::closeTarget(const std::string& target) {
                    targets_.end());
     prunePyramids();
     notifyEvent(name, TargetEvent::Removed);
+    // Results computed from it keep what they have, but stop recomputing.
+    for (Target& r : targets_)
+        if (r.recompute && std::find(r.inputs.begin(), r.inputs.end(), name) != r.inputs.end()) {
+            r.recompute = false;
+            r.mathNote = "no longer recomputed: its input " + name + " was closed";
+            mathChanged(r.name);
+        }
     if (displayed_ == name) {
         displayed_.clear();
         if (!targets_.empty()) setDisplayed(targets_.back().name);
@@ -891,60 +914,239 @@ math::Resolver TargetStore::mathResolver() {
     };
 }
 
-MathOutcome TargetStore::math(const MathCommand& command) {
-    math::Request request{command.expression, command.bindings,
-                          command.float64 ? math::ResultType::Float64 : math::ResultType::Float32};
-    const math::Resolver resolver = mathResolver();
-    // The error, with a caret under where it is.
-    auto badExpression = [&](const math::MathError& e) {
-        std::string message = e.what();
-        if (e.end() > e.begin() && e.end() <= command.expression.size()) {
-            message += "\n  " + command.expression + "\n  " + std::string(e.begin(), ' ') +
-                       std::string(e.end() - e.begin(), '^');
-        }
-        return badRequest(message);
+namespace {
+
+math::Request mathRequest(const MathCommand& command) {
+    return {command.expression, command.bindings,
+            command.float64 ? math::ResultType::Float64 : math::ResultType::Float32};
+}
+
+/// A MathError as a request error, with a caret under where it is.
+RemoteError badExpression(const math::MathError& e, const std::string& expression) {
+    std::string message = e.what();
+    if (e.end() > e.begin() && e.end() <= expression.size())
+        message += "\n  " + expression + "\n  " + std::string(e.begin(), ' ') + std::string(e.end() - e.begin(), '^');
+    return badRequest(message);
+}
+
+/// Resolves from frames taken earlier: safe on a worker.
+math::Resolver snapshotResolver(std::shared_ptr<const std::map<std::string, std::optional<math::Operand>>> operands) {
+    return [operands](const std::string& name) -> std::optional<math::Operand> {
+        const auto it = operands->find(name);
+        return it == operands->end() ? std::nullopt : it->second;
     };
-    MathOutcome out;
-    math::Result result;
+}
+
+} // namespace
+
+TargetStore::MathStart TargetStore::prepareMath(const MathCommand& command) {
+    MathStart start;
+    start.request = mathRequest(command);
+    const math::Resolver resolver = mathResolver();
     try {
-        const math::Plan plan = math::plan(request, resolver);
-        out.inputs = plan.names;
-        out.reference = plan.reference;
-        out.notes = plan.notes;
-        out.summary = plan.summary();
-        const std::string name = command.target.empty() ? "math (" + plan.names.front() + ")" : command.target;
-        if (std::find(plan.names.begin(), plan.names.end(), name) != plan.names.end())
-            throw badRequest("the result cannot replace its input " + name + ": give it another name");
-        if (command.checkOnly) return out;
-        result = math::evaluate(request, resolver);
-        // The reference's settings (trims, turns, world) and ROIs, so the
-        // result looks and measures like it; none for the window's file.
-        FrameSettings settings;
-        std::vector<Region> rois;
-        if (!windowFrame(plan.reference))
-            if (const Target* ref = find(plan.reference)) {
-                settings = ref->settings;
-                rois = ref->rois;
-            }
-        showFrame(name, std::move(result.frame), /*display=*/false, /*resetView=*/true, /*resetLevels=*/true);
-        Target& t = *find(name);
+        start.plan = math::plan(start.request, resolver);
+    } catch (const math::MathError& e) {
+        throw badExpression(e, command.expression);
+    }
+    const std::vector<std::string>& names = start.plan.names;
+    start.name = command.target.empty() ? "math (" + names.front() + ")" : command.target;
+    if (std::find(names.begin(), names.end(), start.name) != names.end())
+        throw badRequest("the result cannot replace its input " + start.name + ": give it another name");
+    if (command.recompute && reaches(names, start.name))
+        throw badRequest("an input of " + start.name + " is computed from it: it cannot recompute in a loop");
+    for (const std::string& n : names) start.operands[n] = resolver(n);
+    return start;
+}
+
+void TargetStore::installResult(const std::string& name, Frame frame, const MathCommand& command,
+                                const math::Plan& plan, bool fresh) {
+    FrameSettings settings;
+    std::vector<Region> rois;
+    if (fresh && !windowFrame(plan.reference))
+        if (const Target* ref = find(plan.reference)) {
+            // The reference's trims, turns, world and ROIs, so the result
+            // looks and measures like it; none for the window's file.
+            settings = ref->settings;
+            rois = ref->rois;
+        }
+    installing_ = true;   // its dependents are recomputed below, once it is a result
+    try {
+        showFrame(name, std::move(frame), /*display=*/false, /*resetView=*/fresh, /*resetLevels=*/fresh);
+    } catch (...) {
+        installing_ = false;
+        throw;
+    }
+    installing_ = false;
+    Target& t = *find(name);
+    t.expression = command.expression;
+    t.bindings = command.bindings;
+    t.float64 = command.float64;
+    t.inputs = plan.names;
+    t.recompute = command.recompute;
+    t.mathNote.clear();
+    if (fresh) {
         t.file.clear();
         t.fileHdu.reset();
         t.mosaicFiles.clear();
-        t.expression = command.expression;
-        t.bindings = command.bindings;
         t.settings = std::move(settings);
         t.rois = std::move(rois);
         t.remoteRegions.clear();
         notifyEvent(name, TargetEvent::Settings);
         emitRegions(name);
         setDisplayed(name);
-        for (const TargetSummary& s : targets())
-            if (s.name == name) out.target = s;
-    } catch (const math::MathError& e) {
-        throw badExpression(e);
     }
+    mathChanged(name);
+    inputChanged(name);   // results computed from this one
+}
+
+MathOutcome TargetStore::math(const MathCommand& command) {
+    MathStart start = prepareMath(command);
+    MathOutcome out;
+    out.inputs = start.plan.names;
+    out.reference = start.plan.reference;
+    out.notes = start.plan.notes;
+    out.summary = start.plan.summary();
+    if (command.checkOnly) return out;
+    math::Result result;
+    try {
+        result = math::evaluate(start.request, mathResolver());
+    } catch (const math::MathError& e) {
+        throw badExpression(e, command.expression);
+    }
+    installResult(start.name, std::move(result.frame), command, result.plan, /*fresh=*/true);
+    for (const TargetSummary& s : targets())
+        if (s.name == start.name) out.target = s;
     return out;
+}
+
+void TargetStore::runJob(const std::string& key, Job job) {
+    if (taskRunner_) {
+        taskRunner_(key, std::move(job));
+        return;
+    }
+    if (std::function<void()> apply = job()) apply();
+}
+
+void TargetStore::startMath(const MathCommand& command, MathDone done) {
+    MathStart start = prepareMath(command);
+    MathCommand cmd = command;
+    cmd.target = start.name;
+    cmd.checkOnly = false;
+    auto operands = std::make_shared<const std::map<std::string, std::optional<math::Operand>>>(std::move(start.operands));
+    runJob("run:" + start.name, [this, cmd, request = start.request, operands, done]() -> std::function<void()> {
+        std::shared_ptr<math::Result> result;
+        std::string error;
+        try {
+            result = std::make_shared<math::Result>(math::evaluate(request, snapshotResolver(operands)));
+        } catch (const math::MathError& e) {
+            error = badExpression(e, cmd.expression).what();
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        return [this, cmd, result, error, done] {
+            if (!result) {
+                if (done) done(nullptr, error);
+                return;
+            }
+            MathOutcome out;
+            out.inputs = result->plan.names;
+            out.reference = result->plan.reference;
+            out.notes = result->plan.notes;
+            out.summary = result->plan.summary();
+            try {
+                installResult(cmd.target, std::move(result->frame), cmd, result->plan, /*fresh=*/true);
+            } catch (const std::exception& e) {
+                if (done) done(nullptr, e.what());
+                return;
+            }
+            for (const TargetSummary& s : targets())
+                if (s.name == cmd.target) out.target = s;
+            if (done) done(&out, {});
+        };
+    });
+}
+
+bool TargetStore::reaches(const std::vector<std::string>& inputs, const std::string& name) const {
+    std::vector<std::string> todo = inputs;
+    std::vector<std::string> seen;
+    while (!todo.empty()) {
+        const std::string n = todo.back();
+        todo.pop_back();
+        if (n == name) return true;
+        if (std::find(seen.begin(), seen.end(), n) != seen.end()) continue;
+        seen.push_back(n);
+        if (const Target* t = find(n); t && t->recompute) todo.insert(todo.end(), t->inputs.begin(), t->inputs.end());
+    }
+    return false;
+}
+
+void TargetStore::setRecompute(const std::string& target, bool on) {
+    Target& t = resolve(target);
+    if (t.expression.empty()) throw badRequest(t.name + " is not computed by Image Math");
+    if (on && reaches(t.inputs, t.name))
+        throw badRequest("an input of " + t.name + " is computed from it: it cannot recompute in a loop");
+    if (t.recompute == on) return;
+    t.recompute = on;
+    if (on) t.mathNote.clear();
+    mathChanged(t.name);
+}
+
+void TargetStore::recomputeNow(const std::string& target) {
+    const Target& t = resolve(target);
+    if (t.expression.empty()) throw badRequest(t.name + " is not computed by Image Math");
+    recompute(t.name);
+}
+
+void TargetStore::inputChanged(const std::string& name) {
+    std::vector<std::string> dependents;
+    for (const Target& t : targets_)
+        if (t.recompute && t.name != name && std::find(t.inputs.begin(), t.inputs.end(), name) != t.inputs.end())
+            dependents.push_back(t.name);
+    for (const std::string& d : dependents) recompute(d);
+}
+
+void TargetStore::recompute(const std::string& name) {
+    Target* t = find(name);
+    if (!t || t->expression.empty()) return;
+    MathCommand cmd;
+    cmd.expression = t->expression;
+    cmd.bindings = t->bindings;
+    cmd.float64 = t->float64;
+    cmd.recompute = t->recompute;
+    cmd.target = name;
+    MathStart start;
+    try {
+        start = prepareMath(cmd);
+    } catch (const RemoteError& e) {
+        // An input gone or no longer matching: keep the old result.
+        const std::string what = e.what();
+        t->mathNote = "not recomputed: " + what.substr(0, what.find('\n'));
+        mathChanged(name);
+        return;
+    }
+    auto operands = std::make_shared<const std::map<std::string, std::optional<math::Operand>>>(std::move(start.operands));
+    runJob("recompute:" + name, [this, cmd, request = start.request, operands]() -> std::function<void()> {
+        std::shared_ptr<math::Result> result;
+        std::string error;
+        try {
+            result = std::make_shared<math::Result>(math::evaluate(request, snapshotResolver(operands)));
+        } catch (const std::exception& e) {
+            error = e.what();
+        }
+        return [this, cmd, result, error] {
+            Target* r = find(cmd.target);
+            // Replaced or shown anew meanwhile: this result is out of date.
+            if (!r || r->expression != cmd.expression || r->bindings != cmd.bindings) return;
+            if (!result) {
+                r->mathNote = "not recomputed: " + error.substr(0, error.find('\n'));
+                mathChanged(cmd.target);
+                return;
+            }
+            MathCommand now = cmd;
+            now.recompute = r->recompute;
+            installResult(cmd.target, std::move(result->frame), now, result->plan, /*fresh=*/false);
+        };
+    });
 }
 
 HduListing TargetStore::listHdus(const std::string& path) {

@@ -82,3 +82,18 @@ def test_math_errors(viewer):
     with pytest.raises(fv.FVoyagerError, match="do not broadcast"):
         viewer.show(np.zeros((3, 3)), "other")
         viewer.math("img + other")
+
+
+def test_math_recompute(viewer):
+    viewer.show(np.full((3, 4), 10.0), "live")
+    viewer.show(np.full((3, 4), 1.0), "dark")
+    clean = viewer.math("live - dark", "clean", recompute=True)
+    once = viewer.math("live - dark", "once")
+    assert float(clean.data()[0, 0]) == 9.0
+    # A new frame of the input: the result follows, the other does not.
+    viewer.show(np.full((3, 4), 30.0), "live")
+    assert float(clean.data()[0, 0]) == 29.0
+    assert float(once.data()[0, 0]) == 9.0
+    # A loop is refused.
+    with pytest.raises(fv.FVoyagerError):
+        viewer.math("clean + 1", "live", recompute=True)

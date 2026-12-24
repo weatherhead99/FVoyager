@@ -11,11 +11,16 @@
 #include <QString>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace fv::ui {
+class LatestTask;
+}
 
 namespace fv::app {
 
@@ -90,6 +95,15 @@ public:
     /// Image Math from the window's panel, as a client's math request runs
     /// (throws RemoteError); the result is shown at the next flush.
     remote::MathOutcome math(const remote::MathCommand& command);
+    /// The same, computed on a worker so the window stays responsive:
+    /// checks at once (throws RemoteError), then calls `done` with the
+    /// outcome or an error message (TargetStore::startMath).
+    void startMath(const remote::MathCommand& command, remote::TargetStore::MathDone done);
+    /// Turns recomputing a result on or off (TargetStore::setRecompute);
+    /// throws RemoteError.
+    void setRecompute(const QString& target, bool on);
+    /// Recomputes a result now; throws RemoteError.
+    void recomputeNow(const QString& target);
     /// How math finds its inputs, for checking an expression as it is typed.
     math::Resolver mathResolver();
     /// What the window shows when it is not a target (an opened file), so
@@ -147,6 +161,7 @@ private:
     void flush();
 
     std::unique_ptr<Store> store_;
+    std::map<std::string, class ui::LatestTask*> tasks_;   // the store's jobs, latest wins per key
     std::unique_ptr<remote::RemoteServer> server_;
     std::string shownTarget_;     // what the window shows ("" = a file or nothing)
     bool flushQueued_ = false;

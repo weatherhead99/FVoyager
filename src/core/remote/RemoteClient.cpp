@@ -330,6 +330,7 @@ MathOutcome RemoteClient::math(const MathCommand& command) {
     for (const auto& [label, name] : command.bindings) (*m->mutable_bindings())[label] = name;
     m->set_float64(command.float64);
     m->set_check_only(command.checkOnly);
+    m->set_recompute(command.recompute);
     const fvpb::Reply r = impl_->call(req);
     if (!r.has_math()) throw RemoteError(RemoteError::Code::Internal, "math: no result in reply");
     return fromPb(r.math());

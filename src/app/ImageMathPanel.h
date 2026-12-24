@@ -18,6 +18,7 @@
 #include <map>
 #include <vector>
 
+class QCheckBox;
 class QComboBox;
 class QDialog;
 class QLabel;
@@ -37,7 +38,10 @@ public:
         std::function<math::Resolver()> resolver;                  // finds images by name
         std::function<std::vector<ui::ExpressionEdit::Name>()> images;   // what can be an input
         std::function<QString(const QString& base)> freeName;       // the first free target name
-        std::function<remote::MathOutcome(const remote::MathCommand&)> run;   // throws RemoteError
+        /// Computes the command: throws RemoteError if it cannot start, else
+        /// calls `done` later with the outcome or an error message.
+        using Done = std::function<void(const remote::MathOutcome* outcome, const std::string& error)>;
+        std::function<void(const remote::MathCommand&, Done done)> start;
     };
 
     explicit ImageMathPanel(Host host, QWidget* parent = nullptr);
@@ -46,6 +50,9 @@ public:
     void imagesChanged();
     /// Puts the cursor in the expression.
     void focusExpression();
+    /// Fills the panel from a result, to change and run it again.
+    void load(const QString& expression, const std::map<QString, QString>& bindings, const QString& output,
+              bool float64, bool recompute);
 
 private:
     struct Recipe {
@@ -77,6 +84,9 @@ private:
     QTableWidget* inputs_ = nullptr;
     QLineEdit* output_ = nullptr;
     QComboBox* type_ = nullptr;
+    QCheckBox* recompute_ = nullptr;
+    bool busy_ = false;   // a run is computing
+    QString made_;        // what the last run made, shown until the next change
     QTimer* checkTimer_ = nullptr;
     QPointer<QDialog> reference_;
 

@@ -7,6 +7,7 @@
 #include "fv/core/ImageDocument.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QElapsedTimer>
 #include <QKeyEvent>
@@ -65,7 +66,7 @@ struct Fixture {
             for (int n = 2; frames.count(name.toStdString()); ++n) name = QStringLiteral("%1 (%2)").arg(base).arg(n);
             return name;
         };
-        host.run = [this](const remote::MathCommand& cmd) {
+        host.start = [this](const remote::MathCommand& cmd, app::ImageMathPanel::Host::Done done) {
             runs.push_back(cmd);
             math::Result r = math::evaluate({cmd.expression, cmd.bindings, math::ResultType::Float32},
                                             [this](const std::string& name) -> std::optional<math::Operand> {
@@ -76,7 +77,7 @@ struct Fixture {
             frames[cmd.target] = r.frame;
             remote::MathOutcome out;
             out.summary = r.plan.summary();
-            return out;
+            done(&out, {});
         };
         panel = std::make_unique<app::ImageMathPanel>(std::move(host));
         panel->show();
@@ -143,6 +144,13 @@ int main(int argc, char** argv) {
         FV_CHECK(f.runs.size() == 1);
         FV_CHECK(f.runs.back().bindings.at("A") == "flat1" && f.runs.back().bindings.at("B") == "flat2");
         FV_CHECK(f.runs.back().target == "math (flat1)");
+        FV_CHECK(!f.runs.back().recompute);
+        f.panel->findChild<QCheckBox*>()->setChecked(true);
+        f.output()->setText("half");
+        settle();
+        f.runButton()->click();
+        FV_CHECK(f.runs.size() == 2 && f.runs.back().recompute && f.runs.back().target == "half");
+        FV_CHECK(f.status().contains("Made half"));
     });
 
     run("errors and a result named after an input", [] {

@@ -1468,7 +1468,7 @@ class Viewer:
         return HduList(h.path, [HduInfo._from_pb(x) for x in h.hdus], [int(i) for i in h.mosaic])
 
     def _math_request(self, expression: str, name: str, float64: bool, bindings: Optional[Mapping[str, str]],
-                      labels: Mapping[str, str], check_only: bool) -> Any:
+                      labels: Mapping[str, str], check_only: bool, recompute: bool = False) -> Any:
         request = pb.Request()
         m = request.math
         m.expression = expression
@@ -1477,10 +1477,11 @@ class Viewer:
             m.bindings[str(label)] = str(target.name if isinstance(target, Target) else target)
         m.float64 = bool(float64)
         m.check_only = check_only
+        m.recompute = bool(recompute)
         reply, _ = self._call(request)
         return reply.math
 
-    def math(self, expression: str, name: str = "", *, float64: bool = False,
+    def math(self, expression: str, name: str = "", *, float64: bool = False, recompute: bool = False,
              bindings: Optional[Mapping[str, str]] = None, **labels: Union[str, "Target"]) -> "Target":
         """Computes a numpy-like expression over targets into a new target,
         and shows it (Image Math). Inputs are target names, `backquoted
@@ -1495,11 +1496,14 @@ class Viewer:
         position); the result has the first multi-layer input's placement,
         trims, turns, world coordinates and ROIs. `name`: default
         "math (<first input>)"; an existing target of that name is replaced,
-        but never one of the inputs. float32 unless `float64`. `bindings`
+        but never one of the inputs. float32 unless `float64`. With
+        `recompute`, the result follows its inputs: it is computed again
+        whenever one is shown or updated (a stream, say: `raw - dark`), and
+        stops following when one is closed. `bindings`
         takes labels that clash with this method's own parameters. Notes,
         such as layers left out, come as MathWarning; errors raise
         FVoyagerError with the place marked."""
-        m = self._math_request(expression, name, float64, bindings, labels, check_only=False)
+        m = self._math_request(expression, name, float64, bindings, labels, check_only=False, recompute=recompute)
         if m.notes:
             warnings.warn("; ".join(m.notes), MathWarning, stacklevel=2)
         return Target(self, m.target.name)

@@ -97,7 +97,7 @@ for frame in camera:                       # live data: newer frames replace
   without extensions; opening the same file again reloads it. On a
   `fvoyager-server`, `open_file` reads files under its `--root` folders
   instead.
-- `v.math(expression, name="", float64=False, **labels)` computes a
+- `v.math(expression, name="", float64=False, recompute=False, **labels)` computes a
   numpy-like expression over targets into a new target and shows it
   (Image Math), on a viewer or a `fvoyager-server` alike:
   `v.math("flat1 - flat2")`, `v.math("(A - B) / 2", "half", A="flat1",
@@ -120,7 +120,12 @@ for frame in camera:                       # live data: newer frames replace
   once; its source is `math:<expression>`. A target of that name is
   replaced, never one of the inputs. Layers left out come as a
   `MathWarning`; errors raise `FVoyagerError` with the place marked under
-  the expression. `v.check_math(...)` checks an expression without
+  the expression. With `recompute=True` the result follows its inputs:
+  `v.math("raw - dark", "clean", recompute=True)` and then every
+  `v.show(frame, "raw")` (or a stream) computes `clean` again (in the
+  viewer on a worker thread, latest frame wins; on a server at once). It
+  stops following when an input is closed, and a result that would
+  recompute in a loop is refused. `v.check_math(...)` checks an expression without
   computing it (`MathCheck`: inputs, reference, notes, summary).
 - ROIs use the same 0-based, bottom-up pixel indices; `pixels` is
   inclusive. `Region.bounds` are pixel edges (`x0 - 0.5` … `x1 + 0.5`). Adding

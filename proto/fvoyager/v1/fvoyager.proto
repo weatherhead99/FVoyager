@@ -561,6 +561,7 @@ message MathRequest {
   map<string, string> bindings = 3;   // label -> target name
   bool float64 = 4;             // the result's type; false: float32
   bool check_only = 5;          // only check it: nothing is computed or stored (reply: no target)
+  bool recompute = 6;           // recompute the result whenever one of its inputs changes
 }
 
 message MathReply {

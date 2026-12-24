@@ -663,6 +663,7 @@ void RemoteServer::Impl::handleCommand() {
             cmd.bindings.insert(m.bindings().begin(), m.bindings().end());
             cmd.float64 = m.float64();
             cmd.checkOnly = m.check_only();
+            cmd.recompute = m.recompute();
             hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>&) {
                 toPb(a->math(cmd), r.mutable_math());
             });

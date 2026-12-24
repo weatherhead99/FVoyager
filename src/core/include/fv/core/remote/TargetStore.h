@@ -54,6 +54,14 @@ struct Target {
     /// empty otherwise (cleared when the target is shown anew).
     std::string expression;
     std::map<std::string, std::string> bindings;
+    bool float64 = false;                   ///< the result's type (MathCommand::float64)
+    std::vector<std::string> inputs;        ///< the targets it was computed from (Plan::names)
+    /// Recomputed when one of `inputs` changes (shown or updated, or itself
+    /// recomputed); turned off when one is closed.
+    bool recompute = false;
+    /// Why the last recompute did not happen (the old result is kept), or
+    /// why recomputing stopped; empty otherwise.
+    std::string mathNote;
     std::uint64_t revision = 0;             ///< TargetSummary::revision: set by showFrame
 };
 
@@ -260,7 +268,33 @@ public:
     /// (the viewer's panel) exactly as it will run. Valid while the store is.
     math::Resolver mathResolver();
 
+    /// Runs work off the host thread: `job` on a worker, then what it
+    /// returns on the host thread. Only the latest job of a key matters: one
+    /// waiting is replaced by a newer one of the same key (whose result is
+    /// then never applied). Unset (headless): jobs run at once, on the
+    /// calling thread.
+    using Job = std::function<std::function<void()>()>;
+    using TaskRunner = std::function<void(const std::string& key, Job job)>;
+    void setTaskRunner(TaskRunner runner) { taskRunner_ = std::move(runner); }
+
+    /// math() with the computing done through the task runner, so a window
+    /// stays responsive. Checks at once (throws RemoteError as math() does);
+    /// then `done` gets the outcome, or an error message, on the host
+    /// thread. Not called if another run to the same name replaced this
+    /// one before it started.
+    using MathDone = std::function<void(const MathOutcome* outcome, const std::string& error)>;
+    void startMath(const MathCommand& command, MathDone done);
+    /// Turns recomputing a result on or off. Throws RemoteError: NotFound,
+    /// or BadRequest if it is not a result or would recompute in a loop.
+    void setRecompute(const std::string& target, bool on);
+    /// Recomputes a result now (through the task runner), as a change of
+    /// one of its inputs would. Throws RemoteError(NotFound, BadRequest).
+    void recomputeNow(const std::string& target);
+
 protected:
+    /// A result was recomputed, or its mathNote or recompute changed, on
+    /// the host thread (after showFrame for a new result).
+    virtual void mathChanged(const std::string& /*target*/) {}
     /// The target a request names: `name`, or the displayed one if empty.
     /// Throws RemoteError(NotFound).
     Target& resolve(const std::string& name);
@@ -297,6 +331,28 @@ private:
     std::vector<Region> fileRois_;      ///< ROIs of the window's file
     std::vector<Region> fileRegions_;   ///< regions added to the window's file
     std::vector<std::filesystem::path> roots_;   ///< canonical
+    TaskRunner taskRunner_;
+    bool installing_ = false;   // inside installResult's showFrame
+
+    /// What a math command will do, checked; throws RemoteError.
+    struct MathStart {
+        math::Request request;
+        math::Plan plan;
+        std::string name;   ///< the result's
+        /// The inputs' frames as they are now, for computing on a worker.
+        std::map<std::string, std::optional<math::Operand>> operands;
+    };
+    MathStart prepareMath(const MathCommand& command);
+    /// Stores a computed result: a new one (`fresh`: the reference's
+    /// settings and ROIs, shown) or a recomputed one (keeping its own).
+    void installResult(const std::string& name, Frame frame, const MathCommand& command, const math::Plan& plan,
+                       bool fresh);
+    /// Recomputes the results that use `name` and have recompute on.
+    void inputChanged(const std::string& name);
+    void recompute(const std::string& name);
+    /// True if `inputs` reach the result `name` through results that recompute.
+    bool reaches(const std::vector<std::string>& inputs, const std::string& name) const;
+    void runJob(const std::string& key, Job job);
 
     /// `path` resolved (links followed); NotFound if missing, BadRequest
     /// if outside the roots.

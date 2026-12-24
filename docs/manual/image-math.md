@@ -88,8 +88,39 @@ Recipes and history are remembered between runs.
 From Python, `v.math("flat1 - flat2")` does the same (see the
 [Python guide](../python/guide.md)).
 
+## Results that follow their inputs
+
+Tick **Recompute when inputs change** before running, and the result is
+computed again whenever one of its inputs changes: shown anew, reloaded
+(Ctrl+M, *Open Whole Exposure*), updated from Python or streamed, or
+itself a result that was recomputed. So `raw - dark` follows a live
+stream from Python, and a chain of results follows its first input. The
+result keeps its own levels, colour map, ROIs and view when it is
+recomputed. Its Targets panel entry shows ⟳.
+
+- If an input no longer fits (a different size, say), the old result
+  stays, greyed in the Targets panel, with the reason in its tooltip; it
+  is recomputed again once the inputs fit.
+- Renaming an input carries over to the expression
+  (`raw - dark` becomes ``raw - `dark frame` ``) or to its label's
+  binding.
+- Closing an input stops the result following, keeping what it has.
+- A result that would recompute in a loop (its input computed from it)
+  is refused.
+
+Right-click a result in the Targets panel for **Recompute When Inputs
+Change** (on or off), **Recompute Now**, and **Edit in Image Math**,
+which puts its expression, bindings and name back in the panel to
+change and run again. Its tooltip shows the expression and bindings.
+
+Running from the panel and recomputing happen on a worker thread, so the
+window stays responsive ("Computing…" shows meanwhile). When a stream
+updates an input faster than the result can be computed, only the latest
+frame is computed.
+
 ## Not yet
 
-- A result is not recomputed when its inputs change.
-- The computation runs in the window, which pauses briefly for a whole
-  exposure.
+- Changes to the open file (shown by its Python name) do not recompute
+  results computed from it; add it to targets instead.
+- `v.math()` from Python computes on the window's thread, as other
+  requests do.

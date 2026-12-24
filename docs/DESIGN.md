@@ -2477,6 +2477,43 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     *Image Math* and View, Ctrl+Shift+M. Tests: `ui.expression_edit` and
     `ui.image_math_panel`, offscreen with synthetic keys. Manual page:
     `docs/manual/image-math.md`.
+  - **As written, step 4** (2026-12-24): `Target` gained `float64`,
+    `inputs` (the plan's names), `recompute` and `mathNote`;
+    `MathCommand::recompute` (`MathRequest.recompute = 6`, Python
+    `math(recompute=True)`). `TargetStore::showFrame` calls
+    `inputChanged`, which recomputes every result with recompute on that
+    lists the target among its inputs; `installResult` (shared by
+    `math`, `startMath` and recomputing) sets the result's fields before
+    announcing it, so chains follow. Recomputing plans on the host
+    thread (an input gone or no longer fitting keeps the old result with
+    `mathNote`), snapshots the inputs' frames (pixels shared: documents
+    are not changed in place), evaluates through a `TaskRunner`
+    (`setTaskRunner(key, job)`: unset, at once on the calling thread, as
+    on `fvoyager-server`; the viewer gives one `ui::LatestTask` per key,
+    `run:<name>` and `recompute:<name>`, latest wins), and installs on
+    the host thread unless the result's expression or bindings changed
+    meanwhile. A recomputed result keeps its settings, ROIs, display and
+    view. `startMath` is `math` through the runner (the panel's Run).
+    Loops are refused when recompute is turned on (`reaches`: through
+    results that recompute); renaming rewrites the expression with
+    `math::renameInput` (backquoted by `math::quoteName`), or the
+    binding, or adds a binding when the new name cannot be written or
+    clashes with a label; closing an input turns recompute off with a
+    note. The protected `mathChanged` hook lets the viewer refresh its
+    targets list (⟳, a greyed entry with the note in its tooltip; the
+    right-click menu toggles recompute, recomputes now, and loads the
+    result into the panel). Not done: the window's own file (named for
+    Python) does not trigger recomputing, and `math` requests still
+    compute on the host thread (a request needs its reply). Tests: "math
+    recompute" in `test_remote.cpp`, `test_math_recompute` in Python.
+  - **Queued next** (asked 2026-12-24):
+    - *A layer selector:* `flat1['AMPE']` picks one layer of a target by
+      its name or profile label (`flat1['5E']`), a one-layer operand
+      then; completion lists the target's layer names after `[`, and no
+      match is an error naming its layers.
+    - *Layers panel ▸ Add to Targets:* one layer of the open file or of a
+      mosaic target as its own target (`flat_001[AMPE]`), with its trims,
+      turns and ROIs.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).

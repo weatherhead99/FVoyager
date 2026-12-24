@@ -2,6 +2,7 @@
 
 #include "fv/core/remote/RemoteApi.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -79,6 +80,9 @@ ImageMathPanel::ImageMathPanel(Host host, QWidget* parent) : QWidget(parent), ho
     type_->addItem(tr("float32"));
     type_->addItem(tr("float64"));
     type_->setToolTip(tr("The result's pixel type; it is computed in double precision either way"));
+    recompute_ = new QCheckBox(tr("Recompute when inputs change"), this);
+    recompute_->setToolTip(tr("Compute the result again whenever one of its inputs is shown anew, reloaded or "
+                              "updated (a stream from Python, say); it stops when an input is closed"));
 
     auto* top = new QHBoxLayout;
     top->addWidget(edit_, 1);
@@ -93,14 +97,21 @@ ImageMathPanel::ImageMathPanel(Host host, QWidget* parent) : QWidget(parent), ho
     layout->addWidget(status_);
     layout->addWidget(inputs_, 1);
     layout->addLayout(resultRow);
+    layout->addWidget(recompute_);
     layout->addStretch(0);
 
     checkTimer_ = new QTimer(this);
     checkTimer_->setSingleShot(true);
     checkTimer_->setInterval(200);
     connect(checkTimer_, &QTimer::timeout, this, &ImageMathPanel::check);
-    connect(edit_, &QPlainTextEdit::textChanged, checkTimer_, qOverload<>(&QTimer::start));
-    connect(output_, &QLineEdit::textChanged, checkTimer_, qOverload<>(&QTimer::start));
+    connect(edit_, &QPlainTextEdit::textChanged, this, [this] {
+        made_.clear();
+        checkTimer_->start();
+    });
+    connect(output_, &QLineEdit::textChanged, this, [this] {
+        made_.clear();
+        checkTimer_->start();
+    });
     connect(type_, &QComboBox::currentIndexChanged, checkTimer_, qOverload<>(&QTimer::start));
     connect(edit_, &ui::ExpressionEdit::runRequested, this, &ImageMathPanel::run);
     connect(runButton_, &QPushButton::clicked, this, &ImageMathPanel::run);
@@ -146,6 +157,7 @@ remote::MathCommand ImageMathPanel::command() const {
         if (!image.isEmpty() && std::find(labels_.begin(), labels_.end(), label) != labels_.end())
             cmd.bindings[label.toStdString()] = image.toStdString();
     cmd.float64 = type_->currentIndex() == 1;
+    cmd.recompute = recompute_->isChecked();
     cmd.target = output_->text().trimmed().toStdString();
     return cmd;
 }
@@ -210,11 +222,12 @@ void ImageMathPanel::check() {
         showStatus(tr("The result cannot replace its input %1: give it another name").arg(target), true);
         return;
     }
-    QString status = tr("→ %1: %2").arg(target, QString::fromStdString(plan.summary()));
+    QString status = made_.isEmpty() ? QString() : made_ + QStringLiteral("\n");
+    status += tr("→ %1: %2").arg(target, QString::fromStdString(plan.summary()));
     for (const std::string& n : plan.notes) status += QStringLiteral("\n") + QString::fromStdString(n);
     showStatus(status, false);
     valid_ = true;
-    runButton_->setEnabled(true);
+    runButton_->setEnabled(!busy_);
 }
 
 void ImageMathPanel::rebuildInputs(const std::vector<math::Input>& inputs) {
@@ -270,19 +283,31 @@ void ImageMathPanel::rebuildInputs(const std::vector<math::Input>& inputs) {
 void ImageMathPanel::run() {
     checkTimer_->stop();
     check();
-    if (!valid_) return;
+    if (!valid_ || busy_) return;
     remote::MathCommand cmd = command();
     if (cmd.target.empty()) cmd.target = host_.freeName(defaultOutput_).toStdString();
+    const QString target = QString::fromStdString(cmd.target);
+    QPointer<ImageMathPanel> self(this);
     try {
-        const remote::MathOutcome out = host_.run(cmd);
-        QString status = tr("Made %1: %2").arg(QString::fromStdString(cmd.target), QString::fromStdString(out.summary));
-        for (const std::string& n : out.notes) status += QStringLiteral("\n") + QString::fromStdString(n);
-        showStatus(status, false);
-    } catch (const remote::RemoteError& e) {
-        showStatus(QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0), true);
-        return;
+        busy_ = true;
+        runButton_->setEnabled(false);
+        showStatus(tr("Computing %1…").arg(target), false);
+        host_.start(cmd, [self, target](const remote::MathOutcome* out, const std::string& error) {
+            if (!self) return;
+            self->busy_ = false;
+            if (!out) {
+                self->showStatus(QString::fromUtf8(error.c_str()).section(QLatin1Char('\n'), 0, 0), true);
+                self->runButton_->setEnabled(self->valid_);
+                return;
+            }
+            self->made_ = tr("Made %1: %2").arg(target, QString::fromStdString(out->summary));
+            for (const std::string& n : out->notes) self->made_ += QStringLiteral("\n") + QString::fromStdString(n);
+            self->check();   // the next run's free name, under what was made
+        });
     } catch (const std::exception& e) {
-        showStatus(QString::fromUtf8(e.what()), true);
+        busy_ = false;
+        showStatus(QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0), true);
+        runButton_->setEnabled(valid_);
         return;
     }
     const QString text = edit_->expression().trimmed();
@@ -291,8 +316,17 @@ void ImageMathPanel::run() {
     while (history_.size() > kHistorySize) history_.removeLast();
     QSettings().setValue(QLatin1String(kHistoryKey), history_);
     historyIndex_ = -1;
-    runButton_->setEnabled(false);   // until the next change or the result's name frees up
-    checkTimer_->start();
+}
+
+void ImageMathPanel::load(const QString& expression, const std::map<QString, QString>& bindings,
+                          const QString& output, bool float64, bool recompute) {
+    bindings_ = bindings;
+    inputs_->setProperty("fvKey", QString());   // rebuild the combos with these bindings
+    type_->setCurrentIndex(float64 ? 1 : 0);
+    recompute_->setChecked(recompute);
+    output_->setText(output);
+    edit_->setExpression(expression);
+    edit_->setFocus();
 }
 
 void ImageMathPanel::stepHistory(int step) {

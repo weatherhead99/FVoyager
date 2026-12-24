@@ -93,6 +93,17 @@ struct Input {
 /// expression does not parse.
 FV_CORE_EXPORT std::vector<Input> inputs(std::string_view expression);
 
+/// `name` as an expression writes it: as is if it reads as one input,
+/// else in backquotes (`flat_001[AMPE]`, a function's name such as `mean`);
+/// empty if it cannot be written (it contains a backquote).
+FV_CORE_EXPORT std::string quoteName(const std::string& name);
+
+/// `expression` with every use of the input `from` (as a name or in
+/// backquotes, header values included) written as `to`; nullopt if `to`
+/// cannot be written (see quoteName). Spaces and the rest are kept.
+FV_CORE_EXPORT std::optional<std::string> renameInput(const std::string& expression, const std::string& from,
+                                                      const std::string& to);
+
 // --- Evaluation -----------------------------------------------------------
 
 enum class ResultType { Float32, Float64 };

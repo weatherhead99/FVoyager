@@ -3,6 +3,7 @@
 #include "fv/core/BuildInfo.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/ImageFile.h"
+#include "fv/ui/plugin/LatestTask.h"
 
 #include <QDir>
 #include <QFile>
@@ -123,6 +124,13 @@ public:
         return out;
     }
 
+    // A result recomputed, or its note or recompute switch changed: the
+    // targets list shows them. Its pixels went through showFrame.
+    void mathChanged(const std::string& /*target*/) override {
+        pending.listChanged = true;
+        changed();
+    }
+
     // The viewer's own disk: any file the user can read (a client holds the
     // connection key and runs as the user), loaded as the window loads it.
     std::function<std::string(const remote::OpenFileCommand&)> fileOpener;
@@ -163,9 +171,26 @@ RemoteController::RemoteController(QObject* parent) : QObject(parent), store_(st
         if (server_) server_->notifyTarget(t, e);
         if (e == remote::TargetEvent::Settings) emit targetSettingsChanged(QString::fromStdString(t));
     });
+    // Image Math off the GUI thread: one worker job at a time per key.
+    store_->setTaskRunner([this](const std::string& key, remote::TargetStore::Job job) {
+        ui::LatestTask*& task = tasks_[key];
+        if (!task) {
+            task = new ui::LatestTask(this);
+            connect(task, &ui::LatestTask::busyChanged, this, [this, key](bool busy) {
+                if (busy) return;
+                const auto it = tasks_.find(key);
+                if (it == tasks_.end()) return;
+                it->second->deleteLater();
+                tasks_.erase(it);
+            });
+        }
+        task->run(std::move(job));
+    });
 }
 
 RemoteController::~RemoteController() {
+    for (auto& [key, task] : tasks_) delete task;   // drops results still to come, before the store goes
+    tasks_.clear();
     stop();   // before the store: queued requests are then skipped
 }
 
@@ -344,6 +369,18 @@ void RemoteController::addFileFrame(const QString& name, fv::Frame frame, remote
 
 remote::MathOutcome RemoteController::math(const remote::MathCommand& command) {
     return store_->math(command);
+}
+
+void RemoteController::startMath(const remote::MathCommand& command, remote::TargetStore::MathDone done) {
+    store_->startMath(command, std::move(done));
+}
+
+void RemoteController::setRecompute(const QString& target, bool on) {
+    store_->setRecompute(target.toStdString(), on);
+}
+
+void RemoteController::recomputeNow(const QString& target) {
+    store_->recomputeNow(target.toStdString());
 }
 
 math::Resolver RemoteController::mathResolver() {

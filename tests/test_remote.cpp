@@ -2032,6 +2032,115 @@ void testFiles() {
     fs::remove_all(dir, ec);
 }
 
+// Image Math results that follow their inputs (DESIGN §7, step 4): without
+// a task runner, recomputing happens at once.
+void testMathRecompute() {
+    TargetStore store;
+    auto value = [&](const std::string& name) {
+        const Target* t = store.find(name);
+        return t ? t->frame.layers()[0].document->image().At(0, 0).As<double>() : -1.0;
+    };
+    store.show({"raw", {layer("", filled(4, 3, 10))}, "", false, false});
+    store.show({"dark", {layer("", filled(4, 3, 1))}, "", false, false});
+    MathCommand cmd;
+    cmd.expression = "raw - dark";
+    cmd.target = "clean";
+    cmd.recompute = true;
+    store.math(cmd);
+    FV_CHECK_NEAR(value("clean"), 9, 0);
+    FV_CHECK(store.find("clean")->recompute);
+    FV_CHECK((store.find("clean")->inputs == std::vector<std::string>{"raw", "dark"}));
+
+    // A chain: a result of a result.
+    MathCommand twice;
+    twice.expression = "clean * 2";
+    twice.target = "twice";
+    twice.recompute = true;
+    store.math(twice);
+    FV_CHECK_NEAR(value("twice"), 18, 0);
+
+    // An input updated: both follow, and keep their own settings.
+    store.find("clean")->display.colormap = "viridis";
+    store.show({"raw", {layer("", filled(4, 3, 20))}, "", false, false});
+    FV_CHECK_NEAR(value("clean"), 19, 0);
+    FV_CHECK_NEAR(value("twice"), 38, 0);
+    FV_CHECK(store.find("clean")->display.colormap == "viridis");
+    FV_CHECK(store.find("clean")->expression == "raw - dark");
+
+    // Without recompute, a result stays as computed.
+    MathCommand once;
+    once.expression = "raw + 1";
+    once.target = "once";
+    store.math(once);
+    store.show({"raw", {layer("", filled(4, 3, 30))}, "", false, false});
+    FV_CHECK_NEAR(value("once"), 21, 0);
+    FV_CHECK_NEAR(value("clean"), 29, 0);
+
+    // A loop is refused: raw computed from twice, which follows raw.
+    MathCommand loop;
+    loop.expression = "twice / 2";
+    loop.target = "raw";
+    loop.recompute = true;
+    FV_CHECK_THROWS(store.math(loop), RemoteError);
+    loop.recompute = false;
+    store.math(loop);   // allowed: it does not follow
+    FV_CHECK_THROWS(store.setRecompute("raw", true), RemoteError);
+    store.show({"raw", {layer("", filled(4, 3, 30))}, "", false, false});   // shown anew: no longer a result
+
+    // An input that no longer matches: the old result stays, with a note.
+    store.show({"dark", {layer("", filled(5, 3, 1))}, "", false, false});
+    FV_CHECK_NEAR(value("clean"), 29, 0);
+    FV_CHECK(store.find("clean")->mathNote.find("not recomputed") != std::string::npos);
+    store.show({"dark", {layer("", filled(4, 3, 2))}, "", false, false});
+    FV_CHECK_NEAR(value("clean"), 28, 0);
+    FV_CHECK(store.find("clean")->mathNote.empty());
+
+    // A renamed input: the expression follows it, in backquotes if need be.
+    store.renameTarget("dark", "dark frame");
+    FV_CHECK(store.find("clean")->expression == "raw - `dark frame`");
+    FV_CHECK((store.find("clean")->inputs == std::vector<std::string>{"raw", "dark frame"}));
+    store.show({"dark frame", {layer("", filled(4, 3, 5))}, "", false, false});
+    FV_CHECK_NEAR(value("clean"), 25, 0);
+    // A bound label follows too.
+    MathCommand bound;
+    bound.expression = "A + 1";
+    bound.bindings = {{"A", "dark frame"}};
+    bound.target = "plus";
+    store.math(bound);
+    store.renameTarget("dark frame", "d");
+    FV_CHECK(store.find("plus")->bindings.at("A") == "d" && store.find("plus")->expression == "A + 1");
+
+    // Turned off and on, and now.
+    store.setRecompute("clean", false);
+    store.show({"raw", {layer("", filled(4, 3, 50))}, "", false, false});
+    FV_CHECK_NEAR(value("clean"), 25, 0);
+    store.recomputeNow("clean");
+    FV_CHECK_NEAR(value("clean"), 45, 0);
+    FV_CHECK_THROWS(store.setRecompute("raw", true), RemoteError);   // not a result
+    store.setRecompute("clean", true);
+
+    // A closed input stops it, keeping the result.
+    store.closeTarget("d");
+    FV_CHECK(!store.find("clean")->recompute);
+    FV_CHECK(!store.find("clean")->mathNote.empty());
+    FV_CHECK_NEAR(value("clean"), 45, 0);
+
+    // With a task runner, jobs wait for it; latest wins per key.
+    std::vector<std::pair<std::string, TargetStore::Job>> jobs;
+    store.setTaskRunner([&](const std::string& key, TargetStore::Job job) { jobs.emplace_back(key, std::move(job)); });
+    store.show({"dark", {layer("", filled(4, 3, 0))}, "", false, false});
+    MathCommand later;
+    later.expression = "raw - dark";
+    later.target = "later";
+    bool done = false;
+    store.startMath(later, [&](const MathOutcome* out, const std::string&) { done = out && out->target; });
+    FV_CHECK(!done && !store.find("later") && jobs.size() == 1 && jobs[0].first == "run:later");
+    if (!jobs.empty()) jobs[0].second()();
+    FV_CHECK(done);
+    FV_CHECK_NEAR(value("later"), 50, 0);
+    FV_CHECK_THROWS(store.startMath({"nothing + 1", "", {}, false, false, false}, {}), RemoteError);
+}
+
 int main() {
     fv::test::run("typestr", testTypestr);
     fv::test::run("decode contiguous (zero-copy)", testDecodeContiguousSharesBuffer);
@@ -2060,5 +2169,6 @@ int main() {
     fv::test::run("files", testFiles);
     fv::test::run("file entries", testFileHdus);
     fv::test::run("files as targets", testFileTargets);
+    fv::test::run("math recompute", testMathRecompute);
     return fv::test::report();
 }

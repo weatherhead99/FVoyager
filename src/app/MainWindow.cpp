@@ -286,6 +286,37 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             menu.addAction(tr("Close File"), this, &MainWindow::closeFile);
         } else {
             const QString name = item->data(Qt::UserRole).toString();
+            if (const remote::Target* t = remote_->store().find(name.toStdString()); t && !t->expression.empty()) {
+                QAction* follow = menu.addAction(tr("Recompute When Inputs Change"));
+                follow->setCheckable(true);
+                follow->setChecked(t->recompute);
+                connect(follow, &QAction::toggled, this, [this, name](bool on) {
+                    try {
+                        remote_->setRecompute(name, on);
+                    } catch (const std::exception& e) {
+                        statusBar()->showMessage(QString::fromUtf8(e.what()), 6000);
+                    }
+                });
+                menu.addAction(tr("Recompute Now"), this, [this, name] {
+                    try {
+                        remote_->recomputeNow(name);
+                    } catch (const std::exception& e) {
+                        statusBar()->showMessage(QString::fromUtf8(e.what()), 6000);
+                    }
+                });
+                menu.addAction(tr("Edit in Image Math"), this, [this, name] {
+                    const remote::Target* r = remote_->store().find(name.toStdString());
+                    if (!r) return;
+                    std::map<QString, QString> bindings;
+                    for (const auto& [label, bound] : r->bindings)
+                        bindings[QString::fromStdString(label)] = QString::fromStdString(bound);
+                    imageMathDock_->show();
+                    imageMathDock_->raise();
+                    imageMathPanel_->load(QString::fromStdString(r->expression), bindings, name, r->float64,
+                                          r->recompute);
+                });
+                menu.addSeparator();
+            }
             menu.addAction(tr("Rename…"), this, [this, name] { renameTargetInteractive(name); });
             menu.addAction(tr("Close Target"), this, [this, name] { remote_->closeTarget(name); });
         }
@@ -344,7 +375,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         return names;
     };
     mathHost.freeName = [this](const QString& base) { return remote_->freeName(base); };
-    mathHost.run = [this](const remote::MathCommand& cmd) { return remote_->math(cmd); };
+    mathHost.start = [this](const remote::MathCommand& cmd, ImageMathPanel::Host::Done done) {
+        remote_->startMath(cmd, std::move(done));
+    };
     imageMathPanel_ = new ImageMathPanel(std::move(mathHost), this);
     imageMathDock_ = new QDockWidget(tr("Image Math"), this);
     imageMathDock_->setObjectName(QStringLiteral("imageMathDock"));
@@ -3228,6 +3261,15 @@ void MainWindow::updateTargetList() {
         } else if (!t.file.empty()) {
             item->setToolTip(tr("From %1%2").arg(QString::fromStdString(t.file),
                                                   t.fileHdu ? tr(", HDU %1").arg(*t.fileHdu) : QString()));
+        } else if (!t.expression.empty()) {
+            QString tip = tr("Image Math: %1").arg(QString::fromStdString(t.expression));
+            for (const auto& [label, bound] : t.bindings)
+                tip += tr("\n  %1 = %2").arg(QString::fromStdString(label), QString::fromStdString(bound));
+            if (t.recompute) tip += tr("\nRecomputed when its inputs change");
+            if (!t.mathNote.empty()) tip += QStringLiteral("\n") + QString::fromStdString(t.mathNote);
+            item->setToolTip(tip);
+            if (t.recompute) item->setText(tr("%1  ⟳").arg(item->text()));
+            if (!t.mathNote.empty()) item->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
         }
         if (shown && shown->name == t.name) {
             QFont font = item->font();
