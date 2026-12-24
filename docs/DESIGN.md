@@ -1275,7 +1275,7 @@ As written (step 4):
 - Python: `Viewer.colormaps(own=False)` (presets, then one's own; `own=True`:
   only one's own); `set_display`'s docstring names them.
 
-### Right-drag contrast/bias and window/level (planned; step 1 written)
+### Right-drag contrast/bias and window/level (planned; steps 1–2 written)
 Asked for on 2026-12-24: ds9's "right-drag to change the colours" gesture.
 It comes as two more right-button navigation modes, beside *Right-drag
 zoom*. Both use the same gesture: horizontal moves the colours along the
@@ -1425,6 +1425,43 @@ As written (step 1, 2026-12-24):
   drags, the ends matching for every stretch, extreme drags finite) and
   "contrast/bias rendering" (a ramp rendered both ways agrees within 2
   per channel inside the start levels, for grey and viridis).
+
+As written (step 2, 2026-12-24):
+- `NavigationMode` gained `RightDragContrast` and `RightDragLevels`
+  (`isColorDragMode()`). `CanvasView` reports the gesture only:
+  `colorDragStarted(frame point)`, `colorDragged(bias added, contrast
+  factor)` built up move by move (Shift: a tenth of each move, so
+  pressing it mid-drag doesn't jump), `colorDragFinished`,
+  `colorDragCancelled` (Esc, or the mode changed) and
+  `colorResetRequested` (a right double-click; other modes keep
+  double-click = fit). The press is taken after plugin tools have had
+  it, as right-drag zoom's is; the wheel and other buttons are ignored
+  during the drag, and the context menu is suppressed in both modes.
+- `ImageView` applies it (`startColorDrag`, `moveColorDrag`,
+  `endColorDrag`, `resetColorDrag`): contrast/bias through the new
+  `setContrastBias()` / `resetContrastBias()` (contrast clamped to
+  [0.05, 50]); window/level from the press levels with
+  `contrastBiasLevels`, writing the shared levels (and the panel's
+  markers) or, with per-layer levels, the pressed layer's, or every
+  layer's from its own press levels when pressed outside all layers. No
+  `setLayerLevels()` was needed: the drag writes `layerLevels_`
+  directly. Esc restores the press values. `render()` samples the
+  stretched histogram during a window/level drag and the release redoes
+  it exactly. A right double-click resets contrast/bias, or applies auto
+  levels in window/level mode. `colorDragInfo(text)` feeds the status
+  bar's message area.
+- The histogram panel has `setContrastBias()`: the stretched histogram's
+  coloured bins follow it (`GradientEditor::setContrastBias`), and a
+  *C/B* reset button shows while it isn't 1 and 0.5. The gradient bar
+  shows the bare map.
+- The status bar's Navigation radio buttons became a "Right drag:"
+  combo box (*Nothing*, *Zoom*, *Contrast/bias*, *Window/level*), saved
+  as `canvas/rightDrag` (`none`, `zoom`, `contrast`, `levels`). The FFT
+  panel's views follow it as before.
+- Contrast/bias isn't yet saved per file, carried by Keep View or
+  reachable from Python (step 3): it stays as set while files change.
+- Manual: canvas.md (the Right drag choice) and levels.md ("Window/level
+  drag", "Contrast and bias").
 
 ### Keep View
 View ▸ Keep View carries the window's view, plane, levels, stretch and
@@ -3025,8 +3062,8 @@ layout descriptions and instrument plugins (milestone 6).
 ## 12. Open items
 
 - **Right-drag contrast/bias and window/level** (asked for 2026-12-24):
-  designed (§5, "Right-drag contrast/bias and window/level"); step 1
-  (the core maths and rendering) written.
+  designed (§5, "Right-drag contrast/bias and window/level"); steps 1
+  (the core maths and rendering) and 2 (the canvas modes) written.
 - Nice to have (asked for 2026-12-23, not designed yet):
   - **Start with the panels out of the way:** done. Settings ▸ *Start
     with the panels folded* (on by default, `window/foldPanels`):

@@ -794,6 +794,14 @@ void CanvasView::setNavigationMode(NavigationMode mode) {
         dragZoom_.reset();
         canvas()->unsetCursor();
     }
+    if (!isColorDragMode(mode)) cancelColorDrag();
+}
+
+void CanvasView::cancelColorDrag() {
+    if (!colorDrag_) return;
+    colorDrag_.reset();
+    canvas()->unsetCursor();
+    emit colorDragCancelled();
 }
 
 QRectF CanvasView::viewRect() const {
@@ -919,7 +927,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
     case QEvent::MouseButtonPress: {
         auto* mouse = static_cast<QMouseEvent*>(event);
         boxJustZoomed_ = false;
-        if (roiDrag_ || toolDrag_ || boxPress_) return true;   // another button during a drag
+        if (roiDrag_ || toolDrag_ || boxPress_ || colorDrag_) return true;   // another button during a drag
         if (boxTool() && mouse->button() == Qt::LeftButton && !pan_ && !dragZoom_) {
             boxPress_ = mouse->position();
             return true;
@@ -972,6 +980,14 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
                        xs.lowerBound(),     xs.upperBound(),            ys.lowerBound(),
                        ys.upperBound()};
             canvas()->setCursor(Qt::ClosedHandCursor);
+            return true;
+        }
+        if (isColorDragMode(navigationMode_) && mouse->button() == Qt::RightButton && !pan_) {
+            ColorDrag drag;
+            drag.lastPos = mouse->position();
+            colorDrag_ = drag;
+            canvas()->setCursor(Qt::SizeAllCursor);
+            emit colorDragStarted(toFrame(mouse->position()));
             return true;
         }
         if (navigationMode_ != NavigationMode::RightDragZoom || mouse->button() != Qt::RightButton || pan_) break;
@@ -1073,6 +1089,17 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
             return true;
         }
         if (boxTool()) {   // keep the cross while hovering
+            emit cursorMoved(QPointF(invTransform(QwtAxis::XBottom, pos.x()), invTransform(QwtAxis::YLeft, pos.y())));
+            return true;
+        }
+        if (colorDrag_) {
+            // Full width: bias + 1; full height upwards: contrast × 10.
+            const double slow = (mouse->modifiers() & Qt::ShiftModifier) ? 0.1 : 1.0;
+            const QPointF d = pos - colorDrag_->lastPos;
+            colorDrag_->lastPos = pos;
+            colorDrag_->bias += slow * d.x() / std::max(1, canvas()->width());
+            colorDrag_->logContrast -= slow * d.y() / std::max(1, canvas()->height());
+            emit colorDragged(colorDrag_->bias, std::pow(10.0, colorDrag_->logContrast));
             emit cursorMoved(QPointF(invTransform(QwtAxis::XBottom, pos.x()), invTransform(QwtAxis::YLeft, pos.y())));
             return true;
         }
@@ -1190,16 +1217,28 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
             canvas()->unsetCursor();
             return true;
         }
+        if (colorDrag_) {
+            if (mouse->button() != Qt::RightButton) return true;
+            colorDrag_.reset();
+            canvas()->unsetCursor();
+            emit colorDragFinished();
+            return true;
+        }
         break;
     }
     case QEvent::ContextMenu:
-        if (navigationMode_ == NavigationMode::RightDragZoom) return true;   // right button belongs to zoom
+        // The right button belongs to the mode.
+        if (navigationMode_ == NavigationMode::RightDragZoom || isColorDragMode(navigationMode_)) return true;
         break;
     case QEvent::Leave:
         emit cursorLeft();
         break;
     case QEvent::KeyPress: {
         auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape && colorDrag_) {
+            cancelColorDrag();
+            return true;
+        }
         if (key->key() == Qt::Key_Escape && boxTool()) {
             setBoxZoomTool(false);
             setBoxLevelsTool(false);
@@ -1249,13 +1288,17 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
         break;
     }
     case QEvent::Wheel: {
-        if (pan_ || dragZoom_ || boxPress_ || roiDrag_ || toolDrag_) return true;   // a drag owns the view until release
+        if (pan_ || dragZoom_ || boxPress_ || roiDrag_ || toolDrag_ || colorDrag_) return true;   // a drag owns the view until release
         auto* wheel = static_cast<QWheelEvent*>(event);
         const double notches = wheel->angleDelta().y() / 120.0;
         if (notches != 0.0) zoomAt(wheel->position(), std::pow(kWheelStep, notches));
         return true;
     }
     case QEvent::MouseButtonDblClick:
+        if (isColorDragMode(navigationMode_) && static_cast<QMouseEvent*>(event)->button() == Qt::RightButton) {
+            emit colorResetRequested();
+            return true;
+        }
         if (boxTool() || boxJustZoomed_) {   // the first click already zoomed or picked
             boxJustZoomed_ = false;
             return true;

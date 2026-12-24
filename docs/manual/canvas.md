@@ -6,11 +6,25 @@ Panning and zooming the image, the dock panels around it, cubes and the header.
 
 Left-drag pans, the wheel zooms about the cursor, double-click
 (or Ctrl+0) fits the image. The status bar shows the pixel under the cursor
-as 0-based indices and 1-based FITS coordinates. The **Navigation** radio
-buttons in the status bar add a *Right-drag zoom* mode: hold the right
-button and drag right/up to zoom in or left/down to zoom out about the
-point where you pressed. **Box zoom** (the *Box zoom* button beside the
-Navigation buttons, View ▸ Box Zoom, or Z) works in either mode: drag a
+as 0-based indices and 1-based FITS coordinates. The **Right drag**
+choice in the status bar sets what dragging with the right mouse button
+does (it's kept between runs):
+
+- *Nothing* (the default).
+- *Zoom*: drag right/up to zoom in or left/down to zoom out about the
+  point where you pressed.
+- *Contrast/bias*: the colours change as in ds9. Drag left/right to move
+  the colours along the values (bias) and up/down to squeeze or widen
+  them (contrast); the levels stay where they are. See
+  [Contrast and bias](levels.md#contrast-and-bias).
+- *Window/level*: the same gesture changes the levels instead. See
+  [Window/level drag](levels.md#windowlevel-drag).
+
+In both colour modes Shift makes the drag finer, Esc puts the colours
+back as they were before the drag, the status bar shows the values while
+you drag, and a right double-click resets (contrast 1 and bias 0.5, or
+auto levels). **Box zoom** (the *Box zoom* button beside the Right drag
+choice, View ▸ Box Zoom, or Z) works in every mode: drag a
 box on the image to zoom so it fills the canvas (pixels stay square, so
 the tighter side fits), or click to zoom in 2×; it then turns itself off,
 so dragging pans again. Esc cancels it. Over an image from a [server](opening-data.md#servers), a value

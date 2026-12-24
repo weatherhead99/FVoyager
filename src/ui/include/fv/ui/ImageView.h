@@ -17,6 +17,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -119,6 +120,11 @@ public:
     bool applyAutoLevelsInside(const fv::Region& rect, const fv::AutoLevels& method, bool* coarse = nullptr);
     void setStretch(fv::Stretch stretch);
     void setColorMap(const fv::ColorMap& map);
+    /// The colour map's contrast and bias, applied after the stretch as in
+    /// ds9 (fv::applyContrastBias). Contrast is kept within [0.05, 50].
+    void setContrastBias(double contrast, double bias);
+    /// Contrast 1, bias 0.5: the colour map as it is.
+    void resetContrastBias();
 
     /// Per-layer auto levels instead of one set of levels for the frame.
     bool perLayerLevels() const { return perLayerLevels_; }
@@ -166,9 +172,27 @@ signals:
     /// Levels were set from a box dragged with the box levels tool; false if
     /// it covered no valid pixels. `coarse`: from a remote overview.
     void boxLevelsApplied(bool applied, bool coarse);
+    /// During a right-drag in a colour mode: what it has set, e.g.
+    /// "Contrast 1.80, bias 0.42"; empty when the drag ends.
+    void colorDragInfo(const QString& text);
 
 private:
     void applyBackground();
+    // A right-drag in a colour mode (CanvasView's colorDrag* signals):
+    // window/level or contrast/bias from the values at the press.
+    void startColorDrag(QPointF frame);
+    void moveColorDrag(double bias, double contrast);
+    void endColorDrag(bool cancelled);
+    void resetColorDrag();   // a right double-click: what the mode changes
+    struct ColorDrag {
+        bool levels = false;                 // window/level, else contrast/bias
+        fv::Levels shared;                   // at the press
+        std::vector<fv::Levels> layers;      // at the press (per-layer levels)
+        std::optional<std::size_t> layer;    // per-layer: the one pressed on; unset = every layer
+        double contrast = fv::kDefaultColorContrast;
+        double bias = fv::kDefaultColorBias;
+    };
+    std::optional<ColorDrag> colorDrag_;
     void showPlane(bool resetView, bool resetLevels);
     void computeAutoLevels(const fv::AutoLevels& method);
     std::vector<fv::PlaneView> visibleViews() const;

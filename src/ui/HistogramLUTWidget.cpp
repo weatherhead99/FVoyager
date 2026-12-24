@@ -209,12 +209,21 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
                                  "to print astronomical images); also in the colour bar's right-click menu"));
     connect(reverseButton, &QToolButton::clicked, gradient_, &GradientEditor::reverse);
 
+    // Shown only while the colour map has a contrast or bias of its own.
+    contrastBiasButton_ = new QToolButton(this);
+    contrastBiasButton_->setText(tr("C/B"));
+    contrastBiasButton_->setToolTip(tr("Reset the colour map's contrast and bias (set by right-dragging the image "
+                                       "in Contrast/bias mode) to 1 and 0.5"));
+    contrastBiasButton_->hide();
+    connect(contrastBiasButton_, &QToolButton::clicked, this, &HistogramLUTWidget::contrastBiasResetRequested);
+
     auto* buttons = new QHBoxLayout;
     buttons->setContentsMargins(0, 0, 0, 0);
     buttons->addWidget(autoButton);
     buttons->addWidget(minMaxButton);
     buttons->addWidget(boxButton_);
     buttons->addStretch(1);
+    buttons->addWidget(contrastBiasButton_);
     buttons->addWidget(reverseButton);
     buttons->addWidget(logButton_);
 
@@ -364,6 +373,11 @@ void HistogramLUTWidget::setLevels(fv::Levels levels) {
 
 void HistogramLUTWidget::setColorMap(const fv::ColorMap& map) {
     gradient_->setColorMap(map);
+}
+
+void HistogramLUTWidget::setContrastBias(double contrast, double bias) {
+    gradient_->setContrastBias(contrast, bias);
+    contrastBiasButton_->setVisible(contrast != fv::kDefaultColorContrast || bias != fv::kDefaultColorBias);
 }
 
 void HistogramLUTWidget::setStretch(fv::Stretch stretch) {

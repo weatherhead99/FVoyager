@@ -33,6 +33,11 @@ public:
     const fv::ColorMap& colorMap() const { return map_; }
     /// Sets the map without emitting colorMapChanged.
     void setColorMap(const fv::ColorMap& map);
+    /// The colour map's contrast and bias (fv::applyContrastBias): the
+    /// coloured stretched histogram's bins take the colours they get on
+    /// screen. The bar itself shows the bare map, since its stops are
+    /// edited in map positions.
+    void setContrastBias(double contrast, double bias);
     /// Runs the map backwards (dark ↔ bright for grey) and emits
     /// colorMapChanged.
     void reverse();
@@ -87,6 +92,8 @@ private:
     void openColorMapFolder();
 
     fv::ColorMap map_;
+    double contrast_ = 1.0;
+    double bias_ = 0.5;
     int dragIndex_ = -1;
     fv::StretchedHistogram stretched_;
     bool showStretched_ = true;

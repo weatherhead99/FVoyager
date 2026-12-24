@@ -53,6 +53,9 @@ public:
     void setLevels(fv::Levels levels);
     fv::Levels levels() const { return levels_; }
     void setColorMap(const fv::ColorMap& map);
+    /// The colour map's contrast and bias: the coloured stretched histogram
+    /// follows them, and a reset button shows while they aren't 1 and 0.5.
+    void setContrastBias(double contrast, double bias);
     void setStretch(fv::Stretch stretch);
 
     /// Count scale of both histograms: log (default) or linear.
@@ -88,6 +91,8 @@ signals:
     void levelsDragFinished();
     void colorMapChanged(const fv::ColorMap& map);
     void stretchChanged(fv::Stretch stretch);
+    /// The contrast/bias reset button was pressed.
+    void contrastBiasResetRequested();
     void autoLevelsRequested(const fv::AutoLevels& method);
     /// The Box button was toggled: pick levels from a box dragged on the canvas.
     void boxLevelsRequested(bool on);
@@ -123,6 +128,7 @@ private:
     QComboBox* stretchBox_ = nullptr;
     QToolButton* logButton_ = nullptr;
     QToolButton* autoButton_ = nullptr;
+    QToolButton* contrastBiasButton_ = nullptr;
     QToolButton* boxButton_ = nullptr;
     QMenu* autoMenu_ = nullptr;
 

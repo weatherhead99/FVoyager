@@ -29,6 +29,39 @@ to *Auto* / *Min/Max* switches both histograms between log counts (the
 default) and linear counts. Right-click the histogram's value axis for
 *Scientific notation* (labels like `1.25e4`), which keeps the axis narrow.
 
+## Window/level drag
+
+With *Right drag: Window/level* in the status bar, right-dragging the
+image moves and resizes the levels. Drag left or right to move them
+(rightwards raises them, so the image darkens) and up or down to narrow
+or widen them (up narrows, for more contrast). Dragging across the
+canvas's full width moves them by their own width; its full height
+narrows or widens them tenfold. The steps are even in the stretch, so
+with a log stretch a drag moves through the faint values as smoothly as
+the bright ones. The level markers on the histogram follow the drag
+(unless the levels are per layer), and Auto or Box replace the result
+as they replace levels set by hand. With per-layer levels, the layer you
+press on changes; press outside every layer to change them all.
+
+## Contrast and bias
+
+With *Right drag: Contrast/bias*, right-dragging changes the colour
+map's contrast and bias, as ds9 does, and leaves the levels alone: the
+colours slide along the values (left/right, the bias) and squeeze or
+widen around them (up/down, the contrast) after the stretch. Contrast
+below 1 leaves the colour map's ends unused. The canvas, its colour bar
+and the coloured stretched histogram show it; the gradient bar keeps
+showing the colour map itself, for editing. While they aren't 1 and 0.5
+a *C/B* button appears under the histogram to reset them; a right
+double-click on the image does the same.
+
+Contrast and bias work on the colour table, so a high contrast uses
+only part of it: at contrast 10, about 400 steps span the screen, and
+fine structure in 16- or 32-bit data with wide levels can look banded.
+The window/level drag narrows the levels themselves and doesn't band.
+For values beyond the levels, contrast/bias keeps the colour of the
+levels' ends, while window/level gives them colours of their own.
+
 ## Zooming the levels histogram
 
 Right-drag on it to zoom the value axis

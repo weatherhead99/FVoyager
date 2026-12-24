@@ -187,6 +187,12 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
     });
     connect(planeSlider_, &QSlider::valueChanged, this,
             [this](int value) { setPlane(static_cast<std::size_t>(value)); });
+    connect(lut_, &HistogramLUTWidget::contrastBiasResetRequested, this, &ImageView::resetContrastBias);
+    connect(canvas_, &CanvasView::colorDragStarted, this, &ImageView::startColorDrag);
+    connect(canvas_, &CanvasView::colorDragged, this, &ImageView::moveColorDrag);
+    connect(canvas_, &CanvasView::colorDragFinished, this, [this] { endColorDrag(false); });
+    connect(canvas_, &CanvasView::colorDragCancelled, this, [this] { endColorDrag(true); });
+    connect(canvas_, &CanvasView::colorResetRequested, this, &ImageView::resetColorDrag);
     connect(canvas_, &CanvasView::cursorMoved, this, &ImageView::describePixel);
     connect(canvas_, &CanvasView::cursorLeft, this, [this] { emit pixelInfoChanged(QString()); });
     connect(canvas_, &CanvasView::clicked, this, [this](QPointF position) {
@@ -394,6 +400,110 @@ void ImageView::setColorMap(const fv::ColorMap& map) {
     lut_->setColorMap(map);
     applyBackground();
     scheduleRender();
+}
+
+namespace {
+constexpr double kMinColorContrast = 0.05;
+constexpr double kMaxColorContrast = 50.0;
+QString levelText(double v) { return QString::number(v, 'g', 6); }
+} // namespace
+
+void ImageView::setContrastBias(double contrast, double bias) {
+    if (!std::isfinite(contrast) || !(contrast > 0.0)) contrast = fv::kDefaultColorContrast;
+    if (!std::isfinite(bias)) bias = fv::kDefaultColorBias;
+    contrast = std::clamp(contrast, kMinColorContrast, kMaxColorContrast);
+    if (contrast == settings_.colorContrast && bias == settings_.colorBias) return;
+    settings_.colorContrast = contrast;
+    settings_.colorBias = bias;
+    lut_->setContrastBias(contrast, bias);
+    applyBackground();
+    scheduleRender();
+}
+
+void ImageView::resetContrastBias() {
+    setContrastBias(fv::kDefaultColorContrast, fv::kDefaultColorBias);
+}
+
+void ImageView::startColorDrag(QPointF frame) {
+    if (frame_.empty()) return;
+    ColorDrag drag;
+    drag.levels = canvas_->navigationMode() == NavigationMode::RightDragLevels;
+    drag.shared = settings_.levels;
+    drag.layers = layerLevels_;
+    drag.contrast = settings_.colorContrast;
+    drag.bias = settings_.colorBias;
+    if (drag.levels && perLayerLevels_)
+        if (const auto hit = frame_.hitTest(frame.x(), frame.y())) drag.layer = hit->layer;
+    colorDrag_ = std::move(drag);
+}
+
+void ImageView::moveColorDrag(double bias, double contrast) {
+    if (!colorDrag_) return;
+    const ColorDrag& d = *colorDrag_;
+    if (!d.levels) {
+        setContrastBias(d.contrast * contrast, d.bias + bias);
+        emit colorDragInfo(tr("Contrast %1, bias %2")
+                               .arg(settings_.colorContrast, 0, 'f', 2)
+                               .arg(settings_.colorBias, 0, 'f', 3));
+        return;
+    }
+    // Window/level: the same gesture from contrast 1 and bias 0.5, turned
+    // into levels through the stretch (fv::contrastBiasLevels).
+    const double c = std::clamp(contrast, kMinColorContrast, kMaxColorContrast);
+    const double b = fv::kDefaultColorBias + bias;
+    autoLevelsPending_ = false;   // the user's levels win over late overviews
+    fv::Levels shown;
+    if (!perLayerLevels_) {
+        shown = fv::contrastBiasLevels(d.shared, settings_.stretch, c, b);
+        settings_.levels = shown;
+        lut_->setLevels(shown);
+        layerLevels_.assign(views_.size(), shown);
+    } else {
+        for (std::size_t i = 0; i < layerLevels_.size() && i < d.layers.size(); ++i)
+            if (!d.layer || *d.layer == i) layerLevels_[i] = fv::contrastBiasLevels(d.layers[i], settings_.stretch, c, b);
+        shown = d.layer && *d.layer < layerLevels_.size() ? layerLevels_[*d.layer] : fv::Levels{};
+        stretchedDirty_ = true;
+    }
+    scheduleRender();
+    if (perLayerLevels_ && !d.layer)
+        emit colorDragInfo(tr("Every layer's levels: contrast %1, bias %2").arg(c, 0, 'f', 2).arg(b, 0, 'f', 3));
+    else
+        emit colorDragInfo(tr("%1low %2, high %3 (level %4, window %5)")
+                               .arg(d.layer && *d.layer < frame_.layers().size()
+                                        ? tr("Layer %1: ").arg(QString::fromStdString(frame_.layers()[*d.layer].name))
+                                        : QString(),
+                                    levelText(shown.low), levelText(shown.high), levelText(0.5 * (shown.low + shown.high)),
+                                    levelText(shown.high - shown.low)));
+}
+
+void ImageView::endColorDrag(bool cancelled) {
+    if (!colorDrag_) return;
+    const ColorDrag d = std::move(*colorDrag_);
+    colorDrag_.reset();
+    if (cancelled) {   // as at the press
+        if (d.levels) {
+            settings_.levels = d.shared;
+            lut_->setLevels(d.shared);
+            if (d.layers.size() == layerLevels_.size()) layerLevels_ = d.layers;
+            stretchedDirty_ = true;
+            scheduleRender();
+        } else {
+            setContrastBias(d.contrast, d.bias);
+        }
+    }
+    // Replace the sampled stretched histogram shown during the drag with an exact one.
+    if (d.levels && !renderQueued_) updateStretchedHistogram();
+    emit colorDragInfo(QString());
+}
+
+void ImageView::resetColorDrag() {
+    if (colorDrag_) return;
+    if (canvas_->navigationMode() == NavigationMode::RightDragLevels) {
+        if (frame_.empty()) return;
+        applyAutoLevels(HistogramLUTWidget::autoMethod());
+    } else {
+        resetContrastBias();
+    }
 }
 
 void ImageView::setLayerVisible(std::size_t layer, bool visible) {
@@ -644,7 +754,8 @@ void ImageView::render(bool resetView) {
         layers.push_back(std::move(out));
     }
     canvas_->setLayers(layers, resetView);
-    updateStretchedHistogram(lut_->levelsDragging());   // no-op for colour-map-only changes
+    // Sampled while levels are being dragged, on the panel or the canvas.
+    updateStretchedHistogram(lut_->levelsDragging() || (colorDrag_ && colorDrag_->levels));   // no-op for colour-map-only changes
     emit displayChanged();
 }
 

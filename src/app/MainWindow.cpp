@@ -42,11 +42,10 @@
 
 #include <QAction>
 #include <QActionGroup>
-#include <QButtonGroup>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLineEdit>
-#include <QRadioButton>
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
@@ -602,30 +601,58 @@ QWidget* MainWindow::createNavigationSelector() {
     auto* box = new QWidget(this);
     auto* layout = new QHBoxLayout(box);
     layout->setContentsMargins(0, 0, 12, 0);
-    layout->addWidget(new QLabel(tr("Navigation:"), box));
+    layout->addWidget(new QLabel(tr("Right drag:"), box));
 
+    // What the right button does; left-drag pans and the wheel zooms in every mode.
     struct Choice {
         ui::NavigationMode mode;
+        const char* key;   // saved in canvas/rightDrag
         QString label;
         QString tip;
     };
     const Choice choices[] = {
-        {ui::NavigationMode::WheelZoom, tr("Wheel zoom"),
-         tr("Left-drag pans, the wheel zooms, double-click fits")},
-        {ui::NavigationMode::RightDragZoom, tr("Right-drag zoom"),
-         tr("Left-drag pans; right-drag zooms (right/up = in, left/down = out); the wheel also zooms")},
+        {ui::NavigationMode::WheelZoom, "none", tr("Nothing"),
+         tr("The right button does nothing on the image. Left-drag pans, the wheel zooms, double-click fits.")},
+        {ui::NavigationMode::RightDragZoom, "zoom", tr("Zoom"),
+         tr("Right-drag zooms about the press point: right or up zooms in, left or down out.")},
+        {ui::NavigationMode::RightDragContrast, "contrast", tr("Contrast/bias"),
+         tr("Right-drag changes the colour map's contrast and bias, as in ds9: left/right moves the colours along "
+            "the values, up/down squeezes or widens them; the levels stay. Shift: finer. Esc puts them back; a "
+            "right double-click resets them.")},
+        {ui::NavigationMode::RightDragLevels, "levels", tr("Window/level"),
+         tr("Right-drag changes the levels with the same gesture: left/right moves them, up/down narrows or "
+            "widens them, evenly in the stretch. Shift: finer. Esc puts them back; a right double-click sets auto "
+            "levels. With per-layer levels, the layer pressed on changes (all of them, pressed outside every "
+            "layer).")},
     };
-    auto* group = new QButtonGroup(box);
+    auto* combo = new QComboBox(box);
+    combo->setToolTip(tr("What dragging the image with the right mouse button does"));
     ui::CanvasView* canvas = imageView_->canvas();
+    const QString saved = QSettings().value(QStringLiteral("canvas/rightDrag"), QStringLiteral("none")).toString();
     for (const Choice& c : choices) {
-        auto* button = new QRadioButton(c.label, box);
-        button->setToolTip(c.tip);
-        button->setChecked(c.mode == canvas->navigationMode());
-        group->addButton(button, static_cast<int>(c.mode));
-        layout->addWidget(button);
+        combo->addItem(c.label, static_cast<int>(c.mode));
+        combo->setItemData(combo->count() - 1, c.tip, Qt::ToolTipRole);
+        if (saved == QLatin1String(c.key)) canvas->setNavigationMode(c.mode);
     }
-    connect(group, &QButtonGroup::idClicked, canvas,
-            [canvas](int id) { canvas->setNavigationMode(static_cast<ui::NavigationMode>(id)); });
+    combo->setCurrentIndex(combo->findData(static_cast<int>(canvas->navigationMode())));
+    connect(combo, &QComboBox::activated, canvas, [canvas, combo](int index) {
+        canvas->setNavigationMode(static_cast<ui::NavigationMode>(combo->itemData(index).toInt()));
+    });
+    connect(canvas, &ui::CanvasView::navigationModeChanged, combo, [combo](ui::NavigationMode mode) {
+        const QSignalBlocker blocker(combo);
+        combo->setCurrentIndex(combo->findData(static_cast<int>(mode)));
+        for (const auto& [m, key] : {std::pair{ui::NavigationMode::WheelZoom, "none"},
+                                     std::pair{ui::NavigationMode::RightDragZoom, "zoom"},
+                                     std::pair{ui::NavigationMode::RightDragContrast, "contrast"},
+                                     std::pair{ui::NavigationMode::RightDragLevels, "levels"}})
+            if (m == mode) QSettings().setValue(QStringLiteral("canvas/rightDrag"), QString::fromLatin1(key));
+    });
+    layout->addWidget(combo);
+    // What a colour drag has set, while it lasts.
+    connect(imageView_, &ui::ImageView::colorDragInfo, this, [this](const QString& text) {
+        if (text.isEmpty()) statusBar()->clearMessage();
+        else statusBar()->showMessage(text);
+    });
 
     // Box zoom: a one-shot tool beside the modes, so panning stays as it was.
     boxZoomAction_ = new QAction(tr("&Box Zoom"), this);

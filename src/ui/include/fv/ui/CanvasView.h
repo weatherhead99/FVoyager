@@ -32,12 +32,19 @@ namespace fv::ui {
 class ImageLayerItem;
 class RegionOverlayItem;
 
-/// How mouse input navigates the canvas. In every mode left-drag pans, the
-/// wheel zooms about the cursor and double-click fits the image.
+/// What the right button does on the canvas. In every mode left-drag pans,
+/// the wheel zooms about the cursor and double-click fits the image.
 enum class NavigationMode {
-    WheelZoom,       ///< only the above
-    RightDragZoom,   ///< also: right-drag zooms about the press point (right/up = in)
+    WheelZoom,           ///< nothing more: the right button is free
+    RightDragZoom,       ///< right-drag zooms about the press point (right/up = in)
+    RightDragContrast,   ///< right-drag changes the colour map's contrast and bias, as ds9
+    RightDragLevels,     ///< right-drag changes the levels with the same gesture (window/level)
 };
+
+/// The modes whose right-drag changes the colours (colorDragged()).
+constexpr bool isColorDragMode(NavigationMode mode) {
+    return mode == NavigationMode::RightDragContrast || mode == NavigationMode::RightDragLevels;
+}
 
 /// One layer for the canvas: its tiles and colouring (see ImageLayerItem
 /// for conventions; clip in layer data coordinates, empty = all). The
@@ -208,6 +215,20 @@ signals:
     /// setNavigationMode() changed the mode (plugins' image views follow the
     /// main canvas through this).
     void navigationModeChanged(fv::ui::NavigationMode mode);
+    /// A right-drag in a colour mode (isColorDragMode) started at a frame
+    /// point. The canvas only reports the gesture; the owner changes the
+    /// colours (ImageView).
+    void colorDragStarted(QPointF frame);
+    /// The drag so far, relative to the press: `bias` to add (dragging the
+    /// canvas's full width rightwards adds 1) and `contrast` to multiply by
+    /// (its full height upwards multiplies by 10). Shift slows the drag to a
+    /// tenth from where it is.
+    void colorDragged(double bias, double contrast);
+    void colorDragFinished();
+    /// Escape during the drag, or the mode was changed: put the colours back.
+    void colorDragCancelled();
+    /// A right double-click in a colour mode: reset what the mode changes.
+    void colorResetRequested();
     void activeToolChanged(CanvasTool* tool);
     /// The visible area changed (pan, zoom, resize).
     void viewChanged();
@@ -282,6 +303,15 @@ private:
         double xMin = 0, xMax = 0, yMin = 0, yMax = 0;   // view at press
     };
     std::optional<DragZoom> dragZoom_;
+    // A right-drag in a colour mode: the gesture so far, built up move by
+    // move so that Shift can slow it without a jump.
+    struct ColorDrag {
+        QPointF lastPos;          // canvas pixels
+        double bias = 0.0;        // added so far
+        double logContrast = 0.0; // log10 of the factor so far
+    };
+    std::optional<ColorDrag> colorDrag_;
+    void cancelColorDrag();
     bool boxZoomTool_ = false;
     bool boxLevelsTool_ = false;
     bool boxTool() const { return boxZoomTool_ || boxLevelsTool_; }

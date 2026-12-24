@@ -17,4 +17,4 @@ is refused: the panel then says why in place of the spectrum; pick the
 puts one in the main window with the usual levels, stretch and colour-map
 tools. Their headers give the frequency axes (CRPIX/CDELT in cycles per
 pixel). The panel's images pan and zoom like the main view and follow
-its *Navigation* choice in the status bar. It follows the data, ROI or line as they change (*Auto update*).
+its *Right drag* choice in the status bar. It follows the data, ROI or line as they change (*Auto update*).

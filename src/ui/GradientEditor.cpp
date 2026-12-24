@@ -2,6 +2,7 @@
 
 #include "fv/core/ColorMapFile.h"
 #include "fv/core/ColorMapLibrary.h"
+#include "fv/core/Display.h"
 
 #include <QApplication>
 #include <QColorDialog>
@@ -95,6 +96,13 @@ void GradientEditor::clearStretchedHistogram() {
 void GradientEditor::setColorMap(const fv::ColorMap& map) {
     map_ = map;
     dragIndex_ = -1;
+    update();
+}
+
+void GradientEditor::setContrastBias(double contrast, double bias) {
+    if (contrast == contrast_ && bias == bias_) return;
+    contrast_ = contrast;
+    bias_ = bias;
     update();
 }
 
@@ -243,7 +251,8 @@ void GradientEditor::paintStretchedHistogram(QPainter& painter) {
                 if (counts[i] == 0) continue;
                 const double x = area.left() + (area.width() - 1) * scale(static_cast<double>(counts[i])) / norm;
                 const double yBottom = area.bottom() + 1 - binHeight * static_cast<double>(i);
-                const fv::Rgba c = map_.colorAt((static_cast<double>(i) + 0.5) / static_cast<double>(counts.size()));
+                const double s = (static_cast<double>(i) + 0.5) / static_cast<double>(counts.size());
+                const fv::Rgba c = map_.colorAt(fv::applyContrastBias(s, contrast_, bias_));
                 painter.setBrush(QColor(c.r, c.g, c.b, c.a));
                 painter.drawRect(QRectF(QPointF(area.left(), yBottom - binHeight), QPointF(x, yBottom)));
             }
