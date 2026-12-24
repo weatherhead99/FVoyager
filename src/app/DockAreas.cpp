@@ -22,6 +22,16 @@ bool isClick(const QPoint& pressedAt, const QMouseEvent* release) {
     return (release->globalPosition().toPoint() - pressedAt).manhattanLength() < QApplication::startDragDistance();
 }
 
+/// A folded tabbed dock's title bar: nothing, zero high. A bare QWidget has
+/// no size hint (-1 x -1), and QDockWidget takes the hint's height as the
+/// title's, so its minimum size came out negative (Qt warned on start-up).
+class EmptyTitleBar : public QWidget {
+public:
+    using QWidget::QWidget;
+    QSize sizeHint() const override { return {0, 0}; }
+    QSize minimumSizeHint() const override { return {0, 0}; }
+};
+
 } // namespace
 
 DockAreas::DockAreas(QMainWindow* window) : QObject(window), window_(window) {
@@ -50,7 +60,7 @@ DockAreas::Folded DockAreas::fold(QDockWidget* dock, Qt::DockWidgetArea area) {
     if (QWidget* content = dock->widget()) content->hide();
     if (tabbed(dock)) {
         if (!dock->titleBarWidget()) {
-            dock->setTitleBarWidget(new QWidget(dock));   // no title: the tabs say which is which
+            dock->setTitleBarWidget(new EmptyTitleBar(dock));   // no title: the tabs say which is which
             f.emptyTitle = true;
         }
     } else if (across(area) && !dock->features().testFlag(QDockWidget::DockWidgetVerticalTitleBar)) {
