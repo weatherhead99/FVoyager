@@ -2271,6 +2271,117 @@ Each viewer binds three ZeroMQ sockets:
   window's frame (simple mode for one array, mosaic for several);
   the API already carries frame and layer names so clients do not change.
 
+### Files as targets (planned)
+Asked for on 2026-12-24, as the first step towards a gain / photon
+transfer plugin (§12), which needs two flats and two biases open at once,
+and towards Image Math (§7), whose operands are other images. Today the
+window holds one file: *Add Files as Layers…* merges other files into its
+mosaic, and a file's Python name (*Set Python Name…*) is dropped when
+another file opens. Targets, though, can be many: the store holds any
+number of named frames, the targets list switches between them, and
+ROIs, plugins, Keep View and Python work on them. So a file can become a
+target: its frame goes into the store, under a name, and stays there
+while other files are opened. Several views in one window (§5) stays a
+separate, later piece: this gives several images *held*, one shown at a
+time, which is what arithmetic and the gain plugin need.
+
+**What the user does.**
+- **Add to Targets** (the file's entry in the targets list, right-click;
+  and File ▸ *Add to Targets*, Ctrl+Shift+T, beside Ctrl+T for the
+  Targets panel; not "keep", which View ▸ *Keep View* uses): the frame on
+  screen (the HDU
+  shown, or the mosaic) becomes a target, and the window shows it. The
+  file stays the open file underneath, so its HDU list still works; a
+  different HDU or the mosaic can be added as another target.
+- **Open as Targets…** (File menu): several files picked in
+  the dialog, each opened as its own target, the way the window would
+  show it (its default image or, with several image HDUs, its mosaic,
+  placed by its profile). The window shows the last one. The open file
+  doesn't change.
+- **Rename…** (a target's entry, right-click): a name for Python and
+  Image Math, e.g. `flat1`, `bias2`. Python's own targets can be renamed
+  too.
+- *Close Target* frees it. Closing or replacing the open file doesn't
+  touch targets made from it.
+- **Dropping files.** Today one dropped file replaces the open file and
+  several become one mosaic replacing it. A setting (File ▸ Settings,
+  *Dropped files*: `files/dropAction`) chooses between *Open, replacing
+  the open file* (`open`, the default: as now) and *Add to targets*
+  (`targets`: each dropped file becomes its own target, as with *Open as
+  Targets…*, and the window shows the last one; the open file stays).
+  Holding Ctrl while dropping does the other one for that drop, so
+  neither choice locks the other out; the status bar says which was
+  done (e.g. "Added 3 files to targets (Ctrl: open instead)"). Ctrl
+  only changes the drag's proposed action to copy, which the window
+  accepts either way. Several files as one mosaic stay on File ▸ *Open
+  Mosaic…* (and *Open Whole Exposure*) when dropping adds targets.
+
+**Names.** The file's name without its extensions (`.fits`, `.fz`,
+`.gz`), with the HDU's EXTNAME when one HDU of a multi-HDU file is added
+(`flat_001[AMPE]`); the first free of `name`, `name (2)`, … unless the
+same file and entry is added again, which replaces it (as
+`TargetStore::openFile` does now). A profile could name them later (a
+template in `[labels]`, e.g. `target = "{OBSTYPE}{SEQNUM}"`).
+
+**What a target made from a file carries.**
+- *The frame as shown*: layers sharing the documents' pixels (no copy;
+  the memory is held until the target is closed), placement, turns,
+  crops, profile labels (`Layer::label`) and `Target::file` /
+  `fileHdu`, so the targets list and `list_targets` say where it came
+  from (source `file:<path>`, as server files already do).
+- *Its settings*: trims, turns and world (`Target::settings`, with the
+  profile's map in `WorldSettings::profile`, which clients never set),
+  and the window's record of the entry (view, plane, levels, display
+  settings, contrast/bias) as the target's record, so it looks the
+  same. ROIs and added regions are copied into the target; the file
+  keeps its own.
+- *Header sections* come from the layers' headers as for any target
+  (`frameSectionRegions`); CCD Regions and the other plugins see it like
+  any target. Per-file plugin memory doesn't follow (as with Python's
+  targets); the plugins' targets made from the entry (`TargetMemory`)
+  stay with the file.
+- *Not* its HDU list: a target is one frame. To look at another HDU,
+  use the file, or add that HDU too.
+
+**Opening without showing first** (*Open as Targets…*, Python) loads
+the file as `showMosaic` would, profile included: the loading part of
+`showMosaic` (profile choice, `ProfileLayout`, labels, `profileWorld`,
+`loadFitsMosaic`) moves into a function both use, returning the frame,
+the profile world and notes. A profile's `[defaults]` (trims, turns,
+hidden layers) apply as for a file's first showing; the file's own
+memory, if it has any, is not read (a target starts afresh, like a
+script's).
+
+**Remembering.** Targets are not remembered between runs, as now. The
+viewer could later offer to reopen those files at start (they know their
+files), and remember a renamed target's name per file.
+
+**Remote API and Python.** No protocol change. The viewer starts
+answering `open_file` from its own disk, through the same loader, so
+`v.open_file("flat1.fits", name="flat1")` works on a viewer as it does
+on `fvoyager-server` (which keeps its `--root` folders and its plain
+loader, without profiles, until servers read profiles). A client of the
+viewer already holds the connection key and runs as the user, so any
+path the user can read is allowed (`~` expanded, relative paths from the
+viewer's working folder). Renaming from Python (`Target.rename()`) would
+need a request; left for later unless the gain plugin wants it.
+
+**Steps.**
+1. Core: `TargetStore::addFileFrame(name, frame, file, hdu, settings,
+   rois, regions)` (or `showFrame` plus setters) and `renameTarget(old, new)`
+   (an event, so the window and mirrors follow; refused if the new name
+   is taken). Tests in `test_remote`.
+2. Window: *Add to Targets*, *Rename…*, the targets list's sources,
+   records moved with a rename; the loader split out of `showMosaic`;
+   *Open as Targets…*; the *Dropped files* setting and Ctrl on a drop.
+   Manual: a section in Opening data, and the setting in Settings.
+3. Viewer `open_file` from Python through the loader; Python tests
+   against the test server stay as they are (it serves roots), plus one
+   for the viewer's path rules if the test server can mimic them.
+
+Image Math then takes target names as operands (`flat1 - flat2`), which
+settles its open choice (§7) in favour of names over slots.
+
 ### Target settings and Keep View
 *Written (steps 1–3 below); what differs from this plan is listed at
 the end of the section.* Before this, trims, layer turns and world settings lived in the window
@@ -3175,7 +3286,9 @@ layout descriptions and instrument plugins (milestone 6).
     protocol carries skewness and kurtosis as `optional` fields (NaN from
     older servers); `madStd` is derived from `mad` on the client. Python:
     `RoiStats.mad` stays unscaled, with `mad_std`, `skew`, `kurtosis`.
-  - **A gain plugin (photon transfer, roughly):** pick an area (an ROI) on
+  - **A gain plugin (photon transfer, roughly):** needs several files
+    open at once (§8, Files as targets, planned) and is simpler with
+    Image Math (§7) for the differences. Pick an area (an ROI) on
     two flats of the same level and two biases; gain K = (mean₁ + mean₂ −
     2·bias) / (var(flat₁ − flat₂) − var(bias₁ − bias₂)) e⁻/ADU, read noise
     = K·σ(bias₁ − bias₂)/√2. With one flat only, mean / variance (fixed
@@ -3418,7 +3531,8 @@ layout descriptions and instrument plugins (milestone 6).
 - Several views in one window, side by side or blinked, with linked pan,
   zoom and levels, as operands for Image Math (§5; not started).
 - Several files: remembering the added files between runs, and opening
-  several files from Python and on the server.
+  several files from Python and on the server. Files as targets (§8,
+  planned) holds several at once, one shown at a time.
 - Archon: the GUI's raw ADC captures (`*_raw.raw`, RAWSAMPLES × lines of 16-bit
   samples); camerad's [MODE_*]
   sections; files from the downstream DAQ (taps as separate HDUs, HDR
