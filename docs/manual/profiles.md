@@ -6,7 +6,7 @@ placed and given focal-plane coordinates in mm. The one that best
 matches the file's headers and name places its mosaic, and the status
 bar names it ("placed by profile …"); if it does not fit the file, the
 DETSEC or grid layout is used and the status bar says so. Image ▸
-Profile lists the profiles that match the open file and *Other
+Profile lists the profiles that match the file shown and *Other
 Profiles*, plus *Automatic* and *None*; a choice is remembered with the
 file and lays the mosaic out again. A profile shows each output's
 image area where it sits on the focal plane; untick Image ▸ Profile ▸
@@ -33,7 +33,7 @@ your profile folder from what is shown, and chooses it for the open
 file. You give it a name (the id, its file name, follows) and say which
 files it is for: the same files as the profile in use, a header keyword
 that names the instrument (`INSTRUME`, `INSTR` or `DETECTOR`, if the
-file has one), a file-name glob made from the open file's name, or none
+file has one), a file-name glob made from the shown file's name, or none
 (chosen by hand only). Then tick what it keeps:
 
 - the layout, detector types and grouping of the profile in use, copied
@@ -192,9 +192,9 @@ hidden = ["ARCHON_RAW"]
 ### `[group]`: which files belong together
 
 (File ▸ *Open Whole
-Exposure*). The open file's folder is searched for the other files of its
+Exposure*). The shown file's folder is searched for the other files of its
 exposure: files whose names match `files` (a glob; default: any FITS
-file) and whose primary headers agree with the open file's on every
+file) and whose primary headers agree with the shown file's on every
 keyword in `same`. Only the matching files' primary headers are read.
 
 ```toml

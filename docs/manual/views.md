@@ -17,9 +17,10 @@ Clicking a target in the Targets panel shows it in the current view; the
 list marks the targets other views show with `[view 2]`. Each view keeps
 its own zoom, history (Image ▸ Swap with Previous) and flips.
 
-The open file is shown in one view at a time: showing it in another view
-moves it there. To have a file in several views, make it a target first
-(Image ▸ Add to Targets); any number of views can show a target.
+Any number of views can show the same target, opened files included;
+they show the same HDU or mosaic. To see two HDUs of one file side by
+side, Image ▸ Duplicate Target (Ctrl+Shift+T) and switch the copy to the
+other HDU.
 
 Window ▸ Next View (Ctrl+Tab) and Previous View (Ctrl+Shift+Tab) step
 through the views; Rename View… names one (views are numbered `1`, `2`,

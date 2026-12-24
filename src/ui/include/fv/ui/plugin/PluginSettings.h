@@ -47,7 +47,7 @@ private:
     QString id_;
 };
 
-/// A plugin's memory of the open file: kept with how the file was shown, so
+/// A plugin's memory of a file: kept with how the file was shown, so
 /// it comes back when the file is opened again, and is pruned and
 /// forgotten with it. Values are JSON. Copy freely; it reads the host's
 /// state on each call.

@@ -54,10 +54,10 @@ To carry the current settings along instead, use
 ## Mosaics
 
 File ▸ Open Mosaic… (Ctrl+Shift+O), or Image ▸ Show All HDUs
-as Mosaic (Ctrl+M) for the open file, places all its image HDUs on one
+as Mosaic (Ctrl+M) for the file shown, places all its image HDUs on one
 canvas; select several files there to place all their HDUs together,
-or add files to the open file's mosaic with File ▸ *Add Files as
-Layers…*. File ▸ *Open Whole Exposure* adds the other files of the open
+or add files to the shown file's mosaic with File ▸ *Add Files as
+Layers…*. File ▸ *Open Whole Exposure* adds the other files of the shown
 file's exposure, found in its folder by its
 [profile's `[group]`](profiles.md#group-which-files-belong-together). Layers
 from several files are named by what tells the files apart ("5 AMPE").
@@ -84,56 +84,50 @@ returns to single-HDU view.
 
 ## Several files at once: targets
 
-The window has one open file, but it can hold any number of images as
-**targets**, listed in the **Targets** panel (Ctrl+T); click one to show
-it. Two flats and two biases, say, can sit side by side there while you
-open other files.
+Every opened file is a **target**, listed in the **Targets** panel
+(Ctrl+T) under its file name without extensions (`flat_001`); click one
+to show it. Images sent from Python and [Image Math](image-math.md)
+results are targets too, so two flats and two biases, say, can sit side
+by side there while you open other files.
 
-- **Image ▸ Add to Targets** (Ctrl+Shift+T, or right-click the file's
-  entry in the Targets panel) keeps what is on screen, the HDU shown or
-  the mosaic, as a target, with its trims, turns, world coordinates,
-  levels, view, ROIs and regions. The file stays open underneath, so you
-  can pick another HDU and add that too. The pixels are shared, not
-  copied, but stay in memory until the target is closed. With a target
-  on screen it adds a copy of what that target shows under a new name:
-  a file target switched to one HDU gives `flat_001[AMPE]` beside the
-  original, which is left as it was. The copy keeps the file, so its HDU
-  list and Ctrl+M still work.
-- **Layers panel ▸ right-click ▸ Add Layer to Targets** makes one layer
-  of a mosaic (the open file's or a target's) its own target, with no
-  need to switch to it first. A file's HDU is named `flat_001[AMPE]` and
-  linked to its file; with several layers selected, each becomes a
-  target. The layer keeps its place in the mosaic's coordinates, so its
-  ROIs still fit.
 - **File ▸ Open…** and **Open Mosaic…** have a checkbox, *Open as a new
-  target, keeping what is open*. Checked, the file (or, for Open Mosaic,
-  the files as one mosaic) becomes a new target shown in the current
-  view, and the open file and other targets stay; unchecked, it replaces
-  the open file as before. The box remembers its last state. To show it,
-  the dialog is Qt's own rather than the desktop's.
+  target, keeping what is open*. Unchecked (the default), the new file
+  replaces the file shown in the current view, which is closed unless
+  another view shows it, so memory stays as it was. Checked, the file
+  (or, for Open Mosaic, the files as one mosaic) becomes a new target
+  beside the others. The box remembers its last state. To show it, the
+  dialog is Qt's own rather than the desktop's. Opening a file that is
+  already open shows its target again.
+- **Dropping files** replaces the file shown, unless File ▸ Settings ▸
+  *Dropped files* says *Add to targets*. Hold Ctrl while dropping to do
+  the other one for that drop.
 - **File ▸ Open as Targets…** opens one or more files, each as its own
   target, the way the window would show it (its image or, with several
-  image HDUs, its mosaic, placed by its [profile](profiles.md)). The open
-  file doesn't change; the last one is shown.
-- **Dropping files** opens them, replacing the open file, unless File ▸
-  Settings ▸ *Dropped files* says *Add to targets*. Hold Ctrl while
-  dropping to do the other one for that drop.
-- A target is named after its file, without extensions (`flat_001`),
-  plus the extension name for one HDU of several (`flat_001[AMPE]`).
-  Adding the same file and HDU again replaces its target. Right-click a
-  target ▸ **Rename…** to give it a short name such as `flat1`, which is
-  how Python (`v.frame("flat1")`) knows it. The tooltip says which file
-  it came from.
-- A target made from a file still knows its file, or all its files for
-  a whole exposure. The HDU list shows the file's entries, Ctrl+M switches
-  between the mosaic and one HDU (the layer shown alone, else the first),
-  and *Open Whole Exposure* and *Add Files as Layers…* add files to the
-  target's mosaic. Each reloads the target from disk under the same name,
-  keeping its trims, turns, levels, ROIs and regions, though not the
-  zoom. The Targets panel says how many files and layers a mosaic has.
-- Closing or replacing the open file leaves its targets alone;
-  right-click ▸ *Close Target* frees one. Targets are not remembered
-  between runs.
+  image HDUs, its mosaic, placed by its [profile](profiles.md)); the last
+  one is shown.
+- A file target knows its file, or all its files for a whole exposure.
+  The HDU list shows its entries, Ctrl+M switches between the mosaic and
+  one HDU, and *Open Whole Exposure* and *Add Files as Layers…* add files
+  to its mosaic. Each entry keeps its own zoom, levels, colour map, flips,
+  trims, ROIs and regions, remembered with the file between runs, as
+  described under [HDUs](#hdus). A file with no image (only tables)
+  becomes a target with an empty canvas, its header and the Table plugin.
+- **Image ▸ Duplicate Target** (Ctrl+Shift+T) adds a copy of what the
+  current target shows under a new name, leaving the original as it was:
+  a file target switched to one HDU gives `flat_001[AMPE]`. The copy
+  keeps the file, so its HDU list and Ctrl+M still work. Use it to see
+  two HDUs of one file side by side in [several views](views.md).
+- **Layers panel ▸ right-click ▸ Add Layer to Targets** makes one layer
+  of a mosaic its own target, with no need to switch to it first. A
+  file's HDU is named `flat_001[AMPE]` and linked to its file; with
+  several layers selected, each becomes a target. The layer keeps its
+  place in the mosaic's coordinates, so its ROIs still fit.
+- Right-click a target ▸ **Rename…** to give it a short name such as
+  `flat1`, which is how Python (`v.frame("flat1")`) and Image Math know
+  it. The tooltip says which file it came from, and the Targets panel
+  how many files and layers a mosaic has. Right-click ▸ *Close Target*
+  frees one. Targets are not reopened in the next run, but a file's
+  entries remember their settings.
 
 From Python, `v.open_file("/data/flat1.fits", name="flat1")` does the
 same as *Open as Targets…* (see the [Python guide](../python/guide.md)).

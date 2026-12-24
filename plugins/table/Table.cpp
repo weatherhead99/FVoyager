@@ -505,7 +505,7 @@ std::pair<std::shared_ptr<fv::TableReader>, int> Panel::resolve(const QJsonObjec
         return {model_->reader(), entry_};
     }
     fv::io::ImageFile* file = host_.file();
-    if (!file) throw RemoteError(RemoteError::Code::NotFound, "table: no file is open");
+    if (!file) throw RemoteError(RemoteError::Code::NotFound, "table: no file is shown");
     const auto& hdus = file->hdus();
     const QJsonValue v = params["entry"];
     int entry = -1;
@@ -699,7 +699,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
             QJsonDocument(panel_->infoJson(reader, entry)).toJson(QJsonDocument::Compact).toStdString(), {}};
     });
     host.addRemoteMethod("table", "get", [this](const QJsonObject& params) { return panel_->get(params); });
-    // Python: viewer.show_table(entry) puts a table of the open file in the panel.
+    // Python: viewer.show_table(entry) puts a table of the file shown in the panel.
     host.addRemoteMethod("table", "show", [this, dock](const QJsonObject& params) {
         if (!params.contains("entry")) badRequest("'entry' is required");
         const auto [reader, entry] = panel_->resolve(params);

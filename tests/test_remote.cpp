@@ -956,26 +956,17 @@ void testRois() {
     FV_CHECK(cut[0].image.Size(0) == 2 && cut[1].image.Size(0) == 2);
     FV_CHECK(cut[0].toFrame->tx == 2.0 && cut[1].toFrame->tx == 4.0);
 
-    // The window's file has its own ROIs; events name the file ("" unless named).
-    const Frame fileFrame = TargetStore::buildFrame({"f", {layer("", ramp(6, 4))}, "", false, false});
-    TargetStore::WindowFrame window{&fileFrame, true, ""};
-    store.setWindowFrameSource([&]() -> std::optional<TargetStore::WindowFrame> { return window; });
-    store.clearDisplayed();
-    regionEvents.clear();
-    FV_CHECK(store.setRoi("", Region::pixelRect("", 0, 1, 0, 0)).name == "roi1");
-    FV_CHECK(regionEvents.size() == 1 && regionEvents[0].empty());
-    FV_CHECK(store.rois("").size() == 1 && store.rois("m").size() == 1);
-    FV_CHECK_NEAR(store.roiStats("", "roi1", 0).mean, 0.5, 1e-12);
-    window.name = "raw";
-    window.shown = false;
+    // Another target has ROIs of its own; events name it.
+    store.show({"raw", {layer("", ramp(6, 4))}, "", false, false});
     store.setDisplayed("m");
+    regionEvents.clear();
     store.setRoi("raw", Region::pixelRect("roi1", 0, 2, 0, 0));
-    FV_CHECK(regionEvents.back() == "raw");
+    FV_CHECK(regionEvents.size() == 1 && regionEvents.back() == "raw");
     FV_CHECK_NEAR(store.roiStats("raw", "roi1", 0).mean, 1.0, 1e-12);
-    store.clearFileRegions();
+    store.removeRoi("raw", "");
     FV_CHECK(store.rois("raw").empty());
 
-    // Copy an ROI to every image: other targets and the file get it at the
+    // Copy an ROI to every image: other targets get it at the
     // same frame coordinates; a same-named ROI elsewhere is replaced (and
     // reported), one already there is not.
     store.show({"t", {layer("", ramp(6, 4))}, "", false, false});   // "t" displayed
@@ -996,58 +987,6 @@ void testRois() {
     }
     FV_CHECK(store.copyRoiToAll("t", "shared", true).replaced.empty());   // all in place now
     FV_CHECK_THROWS(store.copyRoiToAll("t", "nope"), RemoteError);
-}
-
-void testWindowFrame() {
-    // A frame the window has besides targets (an opened file).
-    const Frame fileFrame = TargetStore::buildFrame({"f", {layer("", filled(5, 4, 7))}, "", false, false});
-    TargetStore store;
-    FV_CHECK_THROWS(store.data("", ""), RemoteError);   // nothing displayed, no source
-    TargetStore::WindowFrame window{&fileFrame, true, ""};
-    bool hasFile = true;
-    store.setWindowFrameSource([&]() -> std::optional<TargetStore::WindowFrame> {
-        return hasFile ? std::optional(window) : std::nullopt;
-    });
-
-    // Shown file, unnamed: reachable as the displayed data only, not listed.
-    std::vector<LayerData> d = store.data("", "");
-    FV_CHECK(d.size() == 1 && d[0].image.Size(0) == 5 && d[0].image.Size(1) == 4);
-    FV_CHECK_NEAR(d[0].image.At(0, 0).As<double>(), 7, 0);
-    FV_CHECK(store.regions("").empty());
-    FV_CHECK_THROWS(store.data("", "nope"), RemoteError);
-    FV_CHECK_THROWS(store.data("f", ""), RemoteError);
-    FV_CHECK(store.targets().empty());
-
-    // Named: reachable by name, listed with source "file".
-    window.name = "raw";
-    FV_CHECK_NEAR(store.data("raw", "")[0].image.At(0, 0).As<double>(), 7, 0);
-    FV_CHECK(store.regions("raw").empty());
-    auto list = store.targets();
-    FV_CHECK(list.size() == 1 && list[0].name == "raw" && list[0].source == "file" && list[0].displayed);
-    FV_CHECK_THROWS(store.setDisplay({"raw", 0.0, 1.0, "", "", ""}), RemoteError);   // read-only
-
-    // A displayed target takes the empty name; the file keeps its own name.
-    store.show({"t", {layer("", filled(3, 3, 1))}, "", false, false});
-    window.shown = false;
-    FV_CHECK_NEAR(store.data("", "")[0].image.At(0, 0).As<double>(), 1, 0);
-    FV_CHECK_NEAR(store.data("raw", "")[0].image.At(0, 0).As<double>(), 7, 0);
-    list = store.targets();
-    FV_CHECK(list.size() == 2 && list[1].name == "raw" && !list[1].displayed);
-
-    // A target with the file's name wins over the file.
-    store.show({"raw", {layer("", filled(3, 3, 2))}, "", false, false});
-    FV_CHECK_NEAR(store.data("raw", "")[0].image.At(0, 0).As<double>(), 2, 0);
-    FV_CHECK(store.targets().size() == 2);
-    store.closeTarget("raw");
-    FV_CHECK_NEAR(store.data("raw", "")[0].image.At(0, 0).As<double>(), 7, 0);
-
-    // Back to the file on screen; then no file at all.
-    store.clearDisplayed();
-    window.shown = true;
-    FV_CHECK_NEAR(store.data("", "")[0].image.At(0, 0).As<double>(), 7, 0);
-    hasFile = false;
-    FV_CHECK_THROWS(store.data("", ""), RemoteError);
-    FV_CHECK_THROWS(store.data("raw", ""), RemoteError);
 }
 
 // 3 x 2 x 4 cube: value = 100 * plane + pixel index.
@@ -1259,16 +1198,9 @@ void testFrameSettings() {
     FV_CHECK(store.frameSettings("ccd").settings.turns->size() == 1);
     FV_CHECK(errorCode([&] { store.frameSettings("nope"); }) == Code::NotFound);
 
-    // The window's file: Unsupported without the window's hooks.
-    Frame file = Frame::single(std::make_shared<ImageDocument>(ramp(4, 4)));
-    store.setWindowFrameSource([&] { return std::optional<TargetStore::WindowFrame>({&file, false, "file"}); });
-    FV_CHECK(errorCode([&] { store.frameSettings("file"); }) == Code::Unsupported);
+    // With the window's hooks: the displayed target goes through the window.
     c = FrameSettingsCommand{};
-    c.target = "file";
     c.settings.trims = std::vector<Trim>{};
-    FV_CHECK(errorCode([&] { store.setFrameSettings(c); }) == Code::Unsupported);
-
-    // With them: the file and the displayed target go through the window.
     std::vector<std::pair<std::string, FrameSettings>> applied;
     FrameSettingsState windowState;
     windowState.worldSource = WorldSource::Manual;
@@ -1278,21 +1210,17 @@ void testFrameSettings() {
                                  return out;
                              },
                              [&](const std::string& t, const FrameSettings& f) { applied.emplace_back(t, f); }});
-    s = store.frameSettings("file");
-    FV_CHECK(s.target == "file" && !s.shown && s.worldDescription == "window:");
-    events.clear();
-    store.setFrameSettings(c);
-    FV_CHECK(applied.size() == 1 && applied[0].first.empty() && applied[0].second.trims);
-    FV_CHECK(events.size() == 1 && events[0].first == "file" && events[0].second == TargetEvent::Settings);
-    s = store.frameSettings("");   // "plain" is displayed, so not the file
+    s = store.frameSettings("");   // "plain" is displayed
     FV_CHECK(s.target == "plain" && s.shown && s.worldDescription == "window:plain");
     c.target = "plain";
+    events.clear();
     store.setFrameSettings(c);
-    FV_CHECK(applied.size() == 2 && applied[1].first == "plain");
+    FV_CHECK(applied.size() == 1 && applied[0].first == "plain" && applied[0].second.trims);
+    FV_CHECK(events.size() == 1 && events[0].first == "plain" && events[0].second == TargetEvent::Settings);
     FV_CHECK(store.find("plain")->settings.trims && store.find("plain")->settings.trims->empty());
     c.target = "ccd";                // not on screen: stored only
     store.setFrameSettings(c);
-    FV_CHECK(applied.size() == 2);
+    FV_CHECK(applied.size() == 1);
     FV_CHECK(store.frameSettings("ccd").worldDescription.rfind("window:", 0) != 0);
 }
 
@@ -2181,7 +2109,6 @@ int main() {
     fv::test::run("connection files", testConnectionFiles);
     fv::test::run("build frame", testBuildFrame);
     fv::test::run("target store", testTargetStore);
-    fv::test::run("window frame", testWindowFrame);
     fv::test::run("rois", testRois);
     fv::test::run("planes and view", testPlanesAndView);
     fv::test::run("frame settings", testFrameSettings);

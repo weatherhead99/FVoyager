@@ -405,13 +405,12 @@ class RoiStats:
 @dataclass
 class WindowView:
     """One of the viewer window's views (Window > New View): its name, the
-    target it shows ("" for the window's open file, `file`, or nothing),
-    whether it is the current one (the panels follow it) and whether it is
-    detached into a window of its own."""
+    target it shows ("" for nothing), whether it is the current one (the
+    panels follow it) and whether it is detached into a window of its
+    own."""
 
     name: str
     target: str
-    file: bool
     current: bool
     detached: bool
 
@@ -454,7 +453,7 @@ class WindowViews:
             "plane": r.locks.plane,
         }
         return cls(
-            [WindowView(v.name, v.target, v.file, v.current, v.detached) for v in r.views],
+            [WindowView(v.name, v.target, v.current, v.detached) for v in r.views],
             r.arrangement,
             r.tiling,
             locks,
@@ -785,7 +784,7 @@ class Spectrum:
 
 @dataclass
 class TableColumn:
-    """A column of a table in the viewer's open file. `shape` is the shape
+    """A column of a table in a file the viewer shows. `shape` is the shape
     of each cell (numpy order; () for one value per row); `dtype` the type
     stored in the file (values arrive as int64, uint64, float64,
     complex128, bool or str)."""
@@ -812,7 +811,7 @@ def _table_cell(values: Sequence[Any], dtype: Any) -> np.ndarray:
 
 @dataclass
 class Table:
-    """A table of the viewer's open file (plugin "table"): a FITS ASCII or
+    """A table of the file the viewer shows (plugin "table"): a FITS ASCII or
     binary table HDU or an HDF5 compound dataset. `rows` counts the whole
     table; `data` holds the columns read (rows start..stop-1, 0-based):
     numpy arrays of shape `(rows, *column.shape)` - masked arrays where the
@@ -910,9 +909,10 @@ class PluginInfo:
 
 @dataclass
 class TargetInfo:
-    """`source` is "remote" (shown from a script), "file" (a file the viewer
-    opened) or "file:<path>" (opened on a server with Viewer.open_file());
-    for the last, `hdu` is the entry shown (None: several as one frame).
+    """`source` is "remote" (shown from a script), "file:<path>" (a file
+    opened in the viewer or with Viewer.open_file()) or "math:<expression>"
+    (computed by Image Math); for a file, `hdu` is the entry shown (None:
+    several as one frame).
     `world_source` says where its world coordinates come from: "manual",
     "profile", "header" or "" (none)."""
 
@@ -2132,7 +2132,7 @@ class Viewer:
         stop: Optional[int] = None,
         entry: Union[None, int, str] = None,
     ) -> Table:
-        """Reads a table of the viewer's open file: by default the one the
+        """Reads a table of the file the viewer shows: by default the one the
         Table panel shows, else `entry` (an HDU index, an EXTNAME or an HDF5
         dataset path such as "/catalog"). `columns` picks columns by name
         (case-insensitive if not exact) or index, default all; `start` and
@@ -2158,7 +2158,7 @@ class Viewer:
         return Table._from_reply(result, {})
 
     def show_table(self, entry: Union[int, str]) -> Table:
-        """Shows a table of the open file in the viewer's Table panel
+        """Shows a table of the file shown in the viewer's Table panel
         (entry: an HDU index, EXTNAME or HDF5 dataset path); returns its
         columns, without data."""
         result, _ = self.call_plugin("table", "show", entry=entry)

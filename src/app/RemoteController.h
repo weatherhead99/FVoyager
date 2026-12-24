@@ -56,9 +56,6 @@ public:
     /// Copies the ROI `name` of what is shown to every other image (targets
     /// and the file); see TargetStore::copyRoiToAll. Throws remote::RemoteError.
     remote::TargetStore::RoiCopy copyRoiToAll(const QString& name, bool dryRun);
-    void clearFileRegions();
-    /// Regions added to the window's file (imported, or from add_region).
-    std::vector<fv::Region> fileRegions() const;
     /// Adds regions to what the window shows (the displayed target, else
     /// the file), as add_region does; `replace` drops the earlier added
     /// ones first. Throws remote::RemoteError if nothing is shown.
@@ -113,7 +110,6 @@ public:
     /// What the window shows when it is not a target (an opened file), so
     /// clients asking for the displayed data get it; see TargetStore.
     void setViewsHandler(remote::TargetStore::ViewsHandler handler);
-    void setWindowFrameSource(remote::TargetStore::WindowFrameSource source);
     /// The canvas, for clients' view()/setView() of what is on screen.
     /// Pending updates are shown first, so a view set right after show()
     /// applies to that target.
@@ -160,8 +156,6 @@ signals:
     /// The frame of a target that is not the displayed one was replaced
     /// (for the window's other views that show it).
     void targetDataChanged(const QString& name, bool resetView, bool resetLevels);
-    /// The window file's ROIs were changed (e.g. from Python).
-    void fileRegionsChanged();
 
 private:
     class Store;

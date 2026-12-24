@@ -3,9 +3,9 @@
 **Tools ▸ Image Math** (Ctrl+Shift+M) opens a panel that computes an
 expression over images, such as `flat1 - flat2` or
 `raw - median(raw, axis=1)`, into a new target. The inputs are
-[targets](opening-data.md#several-files-at-once-targets), and the open
-file once it has a Python name (Targets panel ▸ right-click ▸ *Set Python
-Name…*). Nothing is changed in place: the result is always a new target.
+[targets](opening-data.md#several-files-at-once-targets): opened files,
+images from Python and earlier results, by the names the Targets panel
+shows. Nothing is changed in place: the result is always a new target.
 
 ## Writing an expression
 
@@ -127,7 +127,5 @@ frame is computed.
 
 ## Not yet
 
-- Changes to the open file (shown by its Python name) do not recompute
-  results computed from it; add it to targets instead.
 - `v.math()` from Python computes on the window's thread, as other
   requests do.

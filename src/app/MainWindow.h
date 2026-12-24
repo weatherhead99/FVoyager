@@ -86,11 +86,16 @@ public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 
-    /// Opens an image file (FITS, HDF5, MATLAB v7.3 or NumPy .npy) in simple mode: its default
-    /// image HDU, with the HDU list to switch between HDUs. With asMosaic, all its image HDUs
-    /// are shown as one mosaic frame instead. Errors are reported in a
-    /// message box and leave the current file shown. Returns true on success.
-    bool openFile(const QString& path, bool asMosaic = false);
+    /// Opens an image file (FITS, HDF5, MATLAB v7.3, NumPy .npy, Archon
+    /// .raw) as a target shown in the current view: its default image HDU,
+    /// with the HDU list to switch between HDUs, or with `asMosaic` all its
+    /// image HDUs as one mosaic. With `replace`, it takes the place of the
+    /// file target the current view showed (closed unless another view
+    /// shows it). Errors are reported in a message box. True on success.
+    bool openFile(const QString& path, bool asMosaic = false, bool replace = true);
+    /// The same for several files: one mosaic of them all (or, for one
+    /// file without `asMosaic`, its default image).
+    bool openFiles(const QStringList& paths, bool asMosaic, bool replace);
 
     /// Starts the remote API (Python client) unless disabled in the
     /// settings or by `disabled`. `name` picks the viewer name (empty: the
@@ -120,18 +125,11 @@ private:
     /// (remembered), whose state it gets.
     QStringList chooseImageFiles(const QString& caption, const QString& filters, bool several,
                                  bool* asTarget = nullptr);
-    /// Open Mosaic with "as a new target": the files as one mosaic target, shown.
-    void addMosaicAsTarget(const QStringList& paths);
-    /// Fills the parts of `record` nothing set with the file's profile's
-    /// [defaults]; a note if they could not be read.
-    QString applyProfileDefaults(fv::ViewRecord& record) const;
-    /// Opens the first file and shows it with the others as one mosaic.
-    bool openFilesAsMosaic(const QStringList& paths);
-    /// File ▸ Add Files as Layers…: adds files to the open file's mosaic.
+    /// File ▸ Add Files as Layers…: adds files to the shown file target's mosaic.
     void addFilesAsLayers();
-    /// Adds these files to the open file's mosaic and shows it.
+    /// Adds these files to the shown file target's mosaic and shows it.
     bool addFiles(const QStringList& paths);
-    /// File ▸ Open Whole Exposure: the files its profile's [group] puts with the open one.
+    /// File ▸ Open Whole Exposure: the files its profile's [group] puts with the shown one.
     void openWholeExposure();
     /// A file's primary header, kept for the session by path, size and time.
     std::optional<fv::Metadata> cachedPrimaryHeader(const std::filesystem::path& path);
@@ -161,23 +159,16 @@ private:
     remote::PluginResult remoteExportRegions(const QJsonObject& params);
     void applySettings();
 
-    /// Reads and displays an image HDU of the open file. Returns false (after
-    /// reporting the error) if it cannot be read.
-    bool showHdu(int hdu);
     /// Reaction to a selection in the HDU list: images are displayed, other
     /// HDUs only have their header shown.
     void selectHdu(int hdu);
-    /// A file without images (a FITS catalogue, an HDF5 file of tables):
-    /// empty canvas, HDU list, and `hdu` selected with its header.
-    void showWithoutImage(int hdu);
+    /// A file target without images (a FITS catalogue, an HDF5 file of
+    /// tables): empty canvas, HDU list, and its entry with its header.
+    void showFileWithoutImage();
     /// Displays the next (step +1) or previous (-1) image HDU, wrapping.
     void stepHdu(int step);
-    /// Regions defined by the displayed image's header (DATASEC, …).
-    void showHeaderRegions(const fv::Metadata& header);
 
-    /// Mosaic mode: all image HDUs of the open file as one frame.
-    bool showMosaic();
-    /// Switches between simple mode (displayed HDU) and mosaic mode.
+    /// Switches between one entry of a file target and its mosaic.
     void toggleMosaic(bool mosaic);
     /// Header panel shows the given mosaic layer's header.
     void showLayerHeader(std::size_t layer);
@@ -205,7 +196,7 @@ private:
     // HDU list; picking one reopens the target on the server with only that
     // entry, and Show All HDUs as Mosaic goes back to all of them.
     struct Mirror;
-    /// The mirror on screen, or null (none, or the window shows the file).
+    /// The mirror on screen, or null.
     Mirror* displayedMirror();
     const Mirror* displayedMirror() const;
     /// Asks the server (in the background) which file and entry the mirror
@@ -232,31 +223,18 @@ private:
     /// Reopens the mirror's file on its server: `hdu` only, or unset: all.
     void reopenMirror(const QString& name, std::optional<int> hdu);
 
-    // The open file stays open while remote targets are shown, listed first
-    // in the Remote Targets panel; picking it there shows it again as it was.
-    /// The window shows the open file (not a remote target).
-    bool fileShown() const { return file_ && showingFile_; }
-    /// Remembers how the file is shown, before a remote target replaces it.
-    void saveFileView();
     /// The canvas view for the remote API, and changing it (centre, zoom, plane).
     remote::ViewState currentView() const;
     void applyView(const remote::ViewCommand& command);
-    /// Shows the open file again (HDU or mosaic, levels, zoom) after a target.
-    void showFile();
-    /// Closes the open file; if it was shown, the newest remote target (if
-    /// any) takes the window.
-    void closeFile();
     /// Empties the image, header, regions and layers.
     void clearView();
-    /// Asks for the name Python reaches the open file by (fv.frame(name)).
-    void nameFileForPython();
 
     // Files as targets (docs/DESIGN.md §8).
     /// The frame on screen as it was placed, before the window's turns and
     /// trims (which a target keeps as settings instead).
     fv::Frame placedFrame() const;
-    /// File ▸ Add to Targets: the file's HDU or mosaic on screen becomes a
-    /// target, with its settings, view, ROIs and regions, and is shown.
+    /// Image ▸ Duplicate Target: what the target on screen shows becomes a
+    /// new target, with its settings, view, ROIs and regions, and is shown.
     void addShownToTargets();
     /// Each of these layers of what is shown as its own target (Layers
     /// panel ▸ Add to Targets).
@@ -278,7 +256,7 @@ private:
     void openAsTargets();
     /// Each file becomes a target, loaded as the window would show it (its
     /// default image, or its mosaic placed by its profile), without
-    /// touching the open file; shows the last one if `showLast`. Says what
+    /// touching what is open; shows the last one if `showLast`. Says what
     /// was done in the status bar; returns the targets' names.
     QStringList addFilesAsTargets(const QStringList& paths, bool showLast, const QString& note = {});
     /// A file target's frame and what it starts with, loaded as the window
@@ -292,7 +270,10 @@ private:
         QString base;              // a name for it
     };
     LoadedTarget loadForTarget(const QStringList& paths, std::optional<int> hdu, const QString& entryFile,
-                               QStringList& notes) const;
+                               QStringList& notes);
+    /// One entry of a file as a frame, with its readout when `profile`
+    /// knows it (for CCD Regions).
+    static fv::Frame entryFrame(io::ImageFile& file, int hdu, const fv::Profile* profile);
     /// The target on screen when it was made from files here (not a server's).
     const remote::Target* shownFileTarget() const;
     /// A file target's files: its mosaic's, or its one file.
@@ -301,10 +282,14 @@ private:
     /// it cannot be read).
     std::shared_ptr<const remote::HduListing> fileListing(const std::string& path);
     /// Loads a file target again from `paths` (entry `hdu` of `entryFile`,
-    /// or all as one mosaic) under the same name, keeping its settings,
-    /// levels, ROIs and regions; false (after saying why) if it fails.
+    /// or all as one mosaic) under the same name, keeping its ROIs and
+    /// regions; the entry comes back as it was last shown (Keep View
+    /// decides what carries over). Drops a remembered view if
+    /// `forgetView` (another placement). False (after saying why) if it fails.
     bool reloadFileTarget(const QString& name, const QStringList& paths, std::optional<int> hdu,
-                          const QString& entryFile = {});
+                          const QString& entryFile = {}, bool forgetView = false);
+    /// The shown file target laid out again (another profile or trimming).
+    void relayoutShown(bool forgetView);
     /// HDU list selection for a file target on screen.
     void selectFileTargetHdu(int hdu);
     /// One file as a target: entry `hdu`, or as the window would show it;
@@ -318,21 +303,19 @@ private:
     void renameTargetInteractive(const QString& name);
     /// Moves what the window keeps under a target's old name to its new one.
     void targetRenamed(const QString& from, const QString& to);
-    /// The best-matching profile for any file (not the open one's choice).
-    const fv::Profile* bestProfile(io::ImageFile& file, const QString& path) const;
+    /// A file's profile: the one chosen by hand for it, else the best
+    /// match. `note` (if given) gets what the status bar should add.
+    const fv::Profile* profileFor(io::ImageFile& file, const QString& path, QString* note);
+    /// The file whose profile Image ▸ Profile shows: the shown file
+    /// target's (a mosaic's first file); null if none. Its path to `path`.
+    io::ImageFile* profileFile(std::string* path);
     /// What profile matching looks at in `file` (headers are kept in `headers`).
     static fv::ProfileMatchInput matchInput(io::ImageFile& file, const QString& path, std::vector<fv::Metadata>& headers);
     /// The file filters of the open dialogs.
     QString imageFileFilters() const;
 
-    // Records of how each file entry and target was shown, and Keep View
-    // (docs/DESIGN.md §8, "Target settings and Keep View"). Keys:
-    // "file:entry:<name>" or "file:hdu:<n>", "file:mosaic", "target:<name>".
-    /// The open file's entry `hdu` as a record key: by its name when the
-    /// file has one entry of that name (so the record survives renumbering),
-    /// else by number.
-    QString hduKey(int hdu) const;
-    static QString mosaicKey();
+    // Records of how each target was shown, and Keep View (docs/DESIGN.md
+    // §8, "Target settings and Keep View"). Keys: "target:<name>".
     static QString targetKey(const std::string& name);
     /// What the window shows now, as a record (trims, turns, world included).
     fv::ViewRecord captureRecord() const;
@@ -349,67 +332,86 @@ private:
     fv::ViewRecord recordFor(const QString& key) const;
     /// Shows what is on screen as `record` has it; unset parts stay.
     void applyRecord(const fv::ViewRecord& record);
-    /// Forgets the records of the open file's entries (another file),
-    /// remembering them between runs first when `save`.
-    void forgetFileRecords(bool save = true);
-    // Memory between runs (docs/DESIGN.md §5, "Settings and memory between
-    // runs"): the open file's records, read when it opens and written as the
-    // window moves on, the file closes or the window goes.
-    /// Takes `path` as the open file's and reads what is remembered of it
-    /// into records_. Returns true if the file changed since (its view,
-    /// plane and levels were not kept).
-    bool loadFileMemory(const QString& path);
+    // What the window keeps of a file (docs/DESIGN.md §5, step 1, and
+    // "Settings and memory between runs"), shared by the targets made from
+    // it: how each entry was shown, plugins' memory, the profile chosen by
+    // hand. Read when a target of it is first loaded, written as the window
+    // moves on from one of its entries and when the window goes.
+    struct FileState {
+        bool loaded = false;
+        std::map<std::string, fv::ViewRecord> records;   // entry key ("hdu:2", "entry:AMPA", "mosaic")
+        std::map<std::string, QJsonObject> plugins;      // PluginMemory, by plugin id
+        std::optional<std::string> profile;              // chosen by hand ("": none)
+        bool untrimmed = false;
+        bool changed = false;                            // the file changed since it was remembered
+        std::shared_ptr<io::ImageFile> handle;           // open for plugins (tables) and profiles
+    };
+    /// A file's state by path (a mosaic's: its first file's), read from
+    /// memory the first time.
+    FileState& fileState(const std::string& path);
+    void saveFileState(const std::string& path);
+    /// Where a file target's entry is kept: its file and entry key.
+    struct MemorySlot {
+        std::string path;
+        std::string entry;
+    };
+    std::optional<MemorySlot> memorySlot(const remote::Target& t);
+    std::optional<MemorySlot> memorySlot(const std::string& file, std::optional<int> hdu,
+                                         const std::vector<std::string>& mosaicFiles);
+    /// The key of entry `hdu` in a file: by its name when the file has one
+    /// entry of that name (so it survives renumbering), else by number.
+    static std::string entryKeyIn(const remote::HduListing& listing, int hdu);
+    /// Before target `name` (just loaded as `loaded`) is stored: its entry
+    /// as last shown, its settings into `loaded` and the rest into
+    /// records_. True if the file changed since it was remembered.
+    bool takeEntryMemory(const QString& name, LoadedTarget& loaded);
+    /// A file target's entry as shown (`current`, settings included), else
+    /// as recorded, into its file's state, remembered between runs.
+    void rememberEntry(const std::string& name, const fv::ViewRecord* current = nullptr);
+    /// Every file target's entry, as the window goes.
+    void rememberAll();
+    /// The memory of what is shown (PluginMemory): a file target's entry,
+    /// or the one a plugin's target was made from (`suffixed`: with
+    /// "/<target>" added); unset if neither.
+    std::optional<MemorySlot> shownMemory(bool suffixed);
+    /// The shown file target's file, open, for plugins (PluginHost::file).
+    io::ImageFile* pluginFile();
+    /// Plugins learn (fileChanged) when the file shown is another one.
+    void checkPluginFile();
     /// Reads one's own colour maps again (ColorMapLibrary::shared()) and watches their folder.
     void reloadColorMaps();
     // Instrument profiles (docs/DESIGN.md §3, "Instrument profiles").
     /// Reads the shipped and the user's profiles again and watches the
     /// user's folder; lays the shown mosaic out again when `relayout`.
     void reloadProfiles(bool relayout);
-    /// The open file's profile: the one chosen by hand, else the best
-    /// match. `note` gets what the status bar should add, if anything.
-    const fv::Profile* profileForFile(QString& note) const;
-    /// What matching looks at for the open file; it points into `headers`.
-    fv::ProfileMatchInput profileMatchInput(std::vector<fv::Metadata>& headers) const;
-    /// View ▸ Profile, filled each time it opens.
+    /// Image ▸ Profile, filled each time it opens.
     void fillProfileMenu();
-    /// Chooses the open file's profile (nullopt: the best match; "": none),
-    /// remembers it, and lays a shown mosaic out again.
+    /// Chooses the shown file's profile (nullopt: the best match; "":
+    /// none), remembers it, and lays the target out again.
     void chooseProfile(std::optional<std::string> choice);
-    /// View ▸ Profile ▸ Save Current Settings as Profile…: writes one to the
-    /// user's profile folder and chooses it for the open file.
+    /// Image ▸ Profile ▸ Save Current Settings as Profile…: writes one to
+    /// the user's profile folder and chooses it for the shown file.
     void saveSettingsAsProfile();
-    /// One HDU of the open file as a frame, with its readout when the
-    /// file's profile knows it (for CCD Regions).
-    fv::Frame singleHduFrame(std::shared_ptr<fv::ImageDocument> document);
-    /// View ▸ Profile ▸ Trim to Image Area: remembers it and lays a shown
+    /// Image ▸ Profile ▸ Trim to Image Area: remembers it and lays a shown
     /// mosaic out again.
     void setProfileTrimmed(bool trimmed);
-    /// Lays the shown mosaic out again, dropping its remembered zoom.
-    void relayoutMosaic();
-    /// After `key` was entered: the profile's world map on a mosaic it
-    /// placed, none otherwise.
-    void applyProfileWorld(const QString& key);
-    /// Writes the open file's records (and what is on screen of it).
-    void saveFileMemory();
-    /// The file entry key ("hdu:2", "mosaic") of what is shown: the entry,
-    /// or the one a plugin's target was made from; empty if neither.
-    QString shownMemoryBase() const;
     /// Settings ▸ Forget All: empties the store and this run's file records.
     void forgetAllFileMemory();
     /// Trims, turns and world settings of what is on screen.
     remote::FrameSettings shownFrameSettings() const;
-    /// The window's settings for clients: the file (`target` "") or the
-    /// displayed target (TargetStore::WindowSettings).
+    /// The window's settings for clients: of the displayed target
+    /// (TargetStore::WindowSettings); empty for any other.
     remote::FrameSettingsState windowSettingsState(const std::string& target) const;
     void applyClientSettings(const std::string& target, const remote::FrameSettings& settings);
     /// Clients learn that the trims, turns or world settings on screen changed.
     void notifyShownSettings();
     void setKeepView(bool on);
     void setKeepParts(unsigned parts);
-    /// Shows what was shown before (View ▸ Swap with Previous).
+    /// Shows what was shown before (Image ▸ Swap with Previous): another
+    /// entry of the same file target, or another target.
     void swapWithPrevious();
 
-    // ROIs (stored in the remote store for the shown target or file).
+    // ROIs (stored in the remote store for the shown target).
     /// Regions of what is shown (header sections, remote regions, ROIs) to
     /// the Regions dock and canvas; then the ROI statistics.
     void refreshRegions();
@@ -446,10 +448,9 @@ private:
     // imageView_ is the current view's, and the window's members about what
     // is shown (shownKey_, trims_, baseRegions_, ...) are the current view's;
     // the other views' are kept in viewStates_ and swapped in when one
-    // becomes current. The open file is shown in one view at most.
+    // becomes current.
     struct ViewState {
-        bool showingFile = false;
-        std::string target;   // the target shown; empty: the file (showingFile) or nothing
+        std::string target;   // the target shown; empty: nothing
         QString windowTitle;
         QString shownKey;
         QString previousKey;
@@ -457,7 +458,6 @@ private:
         std::vector<std::pair<const void*, std::optional<fv::PixelRect>>> trimBase;
         std::vector<fv::Region> baseRegions;
         std::vector<io::UnreadableSection> baseUnreadable;
-        std::optional<fv::ProfileWorld> shownProfileWorld;
         std::vector<std::pair<std::string, fv::RoiStats>> roiStatsShown;
         std::map<QString, std::vector<fv::Region>> pluginRegions;
         std::vector<std::string> trimNotes;
@@ -483,11 +483,8 @@ private:
     void showInNewView(const QString& name);
     /// Window ▸ Close View: the image stays (in the Targets panel).
     void closeView(ViewPane* pane);
-    /// The file is now shown in the current view: other views that showed
-    /// it are emptied (one view at a time shows the open file).
-    void releaseFileFromOtherViews();
     /// The names of the views other than the current one that show target
-    /// `name` (empty: the open file).
+    /// `name`.
     QStringList otherViewsShowing(const std::string& name) const;
     /// Views (not current) showing a target that no longer exists are emptied.
     void dropClosedTargetsFromViews();
@@ -579,7 +576,7 @@ private:
     QAction* mosaicAction_ = nullptr;
     QAction* addFilesAction_ = nullptr;
     QAction* exposureAction_ = nullptr;
-    QAction* addToTargetsAction_ = nullptr;   // File ▸ Add to Targets
+    QAction* addToTargetsAction_ = nullptr;   // Image ▸ Duplicate Target
     /// Said in the status bar instead of the usual message when the next
     /// target shown arrives (after Add to Targets, which shows it later).
     QString nextTargetNote_;
@@ -627,22 +624,18 @@ private:
     bool remoteExporting_ = false;  // viewer.export_image() is drawing
     bool remoteConfigured_ = false; // startRemote() was called
 
-    std::unique_ptr<io::ImageFile> file_;   // kept open, also behind remote targets
-    int displayedHdu_ = -1;       // simple mode
-    int selectedHdu_ = -1;        // last picked in the HDU list (for plugins), -1: none
-    bool mosaicMode_ = false;
-    bool showingFile_ = false;    // else a remote target (or nothing) is shown
-    struct FileView {
-        bool valid = false;
-        bool hduListVisible = false;
-        fv::Frame frame;          // what was shown, for Python while hidden
+    int selectedHdu_ = -1;        // the shown file's entry last picked in the HDU list (for plugins), -1: none
+    std::map<std::string, FileState> fileStates_;   // by path (fileState)
+    std::string pluginFilePath_;  // the file plugins were last told of (checkPluginFile)
+    /// An entry of a file target: Swap with Previous goes back to it.
+    struct EntryRef {
+        std::string target;
+        std::optional<int> hdu;   // unset: its mosaic
+        std::string file;
     };
-    FileView fileView_;           // saved by saveFileView()
-    // How the file looked to clients when it was last on screen (its
-    // settings are kept in records_ while it is hidden).
-    remote::FrameSettingsState fileSettingsState_;
+    std::optional<EntryRef> previousEntry_;
 
-    std::map<QString, fv::ViewRecord> records_;   // by key (see hduKey)
+    std::map<QString, fv::ViewRecord> records_;   // by key (see targetKey)
     std::optional<fv::ViewMemory> viewMemory_;    // set up in the constructor
     QFileSystemWatcher* colorMapWatcher_ = nullptr;   // one's own colour maps' folder and files
     QTimer* colorMapReload_ = nullptr;                // gathers the watcher's signals
@@ -650,26 +643,16 @@ private:
     QFileSystemWatcher* profileWatcher_ = nullptr;    // the user's profile folders and files
     QTimer* profileReload_ = nullptr;
     QMenu* profileMenu_ = nullptr;                    // Image ▸ Profile
-    bool fileUntrimmed_ = false;
-    // Files added to the open file's mosaic (Add Files as Layers, Open Whole
-    // Exposure, several files in Open Mosaic); dropped when another file opens.
-    std::vector<std::unique_ptr<io::ImageFile>> extraFiles_;
     struct CachedHeader {
         std::uintmax_t size = 0;
         std::filesystem::file_time_type time;
         std::optional<fv::Metadata> header;
     };
-    std::map<std::filesystem::path, CachedHeader> primaryHeaders_;                      // FileMemory::untrimmed
-    std::optional<std::string> fileProfile_;          // chosen by hand for the open file (FileMemory::profile)
-    std::optional<fv::ProfileWorld> shownProfileWorld_;   // of the mosaic shown, when its profile placed it
-    QString filePath_;                            // the open file's, for viewMemory_
-    std::map<std::string, QJsonObject> filePluginMemory_;   // plugins' values for the open file (PluginMemory)
-    bool fileMemoryChanged_ = false;              // the open file changed since its memory was written
-    std::map<std::string, QString> targetMemory_;   // plugin target → the file entry it was made from (TargetMemory)
+    std::map<std::filesystem::path, CachedHeader> primaryHeaders_;
+    std::map<std::string, MemorySlot> targetMemory_;   // plugin target → the file entry it was made from (TargetMemory)
     QString shownKey_;            // what the window shows; empty: nothing to record
     QString leftKey_;             // what leaveShown() last left, until enterShown()
     QString previousKey_;         // shown before the current one (Swap with Previous)
-    QString fileKey_;             // the file's entry last shown
     struct Leaving {
         fv::ViewRecord record;
         fv::KeepFrame frame;
@@ -680,7 +663,6 @@ private:
     QAction* keepViewAction_ = nullptr;
     std::vector<std::pair<fv::KeepPart, QAction*>> keepPartActions_;
     std::vector<std::string> trimNotes_;   // steps the last applyTrims could not apply
-    QString filePythonName_;      // name Python reaches the open file by; may be empty
     QString lastDirectory_;
     AppSettings settings_;
 };

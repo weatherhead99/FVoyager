@@ -134,12 +134,12 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
 
     // Files dropped on the window (docs/DESIGN.md §8, "Files as targets").
     dropAction_ = new QComboBox(this);
-    dropAction_->addItem(tr("Open, replacing the open file"));
+    dropAction_->addItem(tr("Open, replacing the file shown"));
     dropAction_->addItem(tr("Add to targets"));
     dropAction_->setCurrentIndex(settings_.dropAddsTargets ? 1 : 0);
-    auto* dropHelp = new QLabel(tr("Added to targets, each dropped file becomes its own image in the Targets "
-                                   "panel and the open file stays. Hold Ctrl while dropping to do the other "
-                                   "one."),
+    auto* dropHelp = new QLabel(tr("Opened, the dropped file (several: one mosaic of them) replaces the file "
+                                   "the current view shows. Added to targets, each dropped file becomes its own "
+                                   "target and what is open stays. Hold Ctrl while dropping to do the other one."),
                                 this);
     dropHelp->setWordWrap(true);
     dropHelp->setForegroundRole(QPalette::PlaceholderText);

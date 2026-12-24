@@ -30,7 +30,6 @@ public:
         bool resetView = false;
         bool resetLevels = false;
         bool listChanged = false;
-        bool fileRegions = false;          // the window file's ROIs changed
     };
     Pending pending;
     std::function<void()> changed;   // schedules the flush
@@ -59,30 +58,26 @@ public:
     }
 
     void addRegions(remote::RegionsCommand command) override {
-        const bool file = windowFrame(command.target) != nullptr;
-        const std::string name = file ? std::string() : resolve(command.target).name;
+        const std::string name = resolve(command.target).name;
         TargetStore::addRegions(std::move(command));
-        markRegions(file, name);
+        markRegions(name);
     }
 
     fv::Region setRoi(const std::string& target, fv::Region roi) override {
-        const bool file = windowFrame(target) != nullptr;
-        const std::string name = file ? std::string() : resolve(target).name;
+        const std::string name = resolve(target).name;
         fv::Region stored = TargetStore::setRoi(target, std::move(roi));
-        markRegions(file, name);
+        markRegions(name);
         return stored;
     }
 
     void removeRoi(const std::string& target, const std::string& roi) override {
-        const bool file = windowFrame(target) != nullptr;
-        const std::string name = file ? std::string() : resolve(target).name;
+        const std::string name = resolve(target).name;
         TargetStore::removeRoi(target, roi);
-        markRegions(file, name);
+        markRegions(name);
     }
 
-    void markRegions(bool file, const std::string& target) {
-        if (file) pending.fileRegions = true;
-        else pending.regions.insert(target);
+    void markRegions(const std::string& target) {
+        pending.regions.insert(target);
         changed();
     }
 
@@ -287,16 +282,8 @@ remote::TargetStore::RoiCopy RemoteController::copyRoiToAll(const QString& name,
     return store_->copyRoiToAll("", name.toStdString(), dryRun);
 }
 
-std::vector<fv::Region> RemoteController::fileRegions() const {
-    return store_->fileRegions();
-}
-
 void RemoteController::addRegions(std::vector<fv::Region> regions, bool replace) {
     store_->addRegions({"", std::move(regions), replace});
-}
-
-void RemoteController::clearFileRegions() {
-    store_->clearFileRegions();
 }
 
 void RemoteController::windowShowsFile() {
@@ -338,10 +325,6 @@ void RemoteController::adoptDisplayed(const QString& name) {
 
 void RemoteController::setViewsHandler(remote::TargetStore::ViewsHandler handler) {
     store_->setViewsHandler(std::move(handler));
-}
-
-void RemoteController::setWindowFrameSource(remote::TargetStore::WindowFrameSource source) {
-    store_->setWindowFrameSource(std::move(source));
 }
 
 void RemoteController::setWindowView(std::function<remote::ViewState()> get,
@@ -477,7 +460,6 @@ void RemoteController::flush() {
         if (name != shownTarget_ && store_->find(name))
             emit targetDataChanged(QString::fromStdString(name), p.resetView, p.resetLevels);
     if (p.listChanged || !p.data.empty()) emit targetsChanged();
-    if (p.fileRegions) emit fileRegionsChanged();
 }
 
 } // namespace fv::app
