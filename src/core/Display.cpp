@@ -199,6 +199,36 @@ double applyStretch(Stretch stretch, double t) {
     return t;
 }
 
+double inverseStretch(Stretch stretch, double s) {
+    switch (stretch) {
+    case Stretch::Linear: return s;
+    case Stretch::Sqrt: return s >= 0.0 ? s * s : -s * s;
+    case Stretch::Log: return (std::pow(10.0, s * std::log10(kLogExponent + 1.0)) - 1.0) / kLogExponent;
+    case Stretch::Asinh: return std::sinh(s * std::asinh(kAsinhSoftening)) / kAsinhSoftening;
+    }
+    return s;
+}
+
+double applyContrastBias(double s, double contrast, double bias) {
+    if (!(contrast > 0.0) || !std::isfinite(contrast)) contrast = kDefaultColorContrast;
+    if (!std::isfinite(bias)) bias = kDefaultColorBias;
+    return std::clamp((s - bias) * contrast + 0.5, 0.0, 1.0);
+}
+
+Levels contrastBiasLevels(Levels start, Stretch stretch, double contrast, double bias) {
+    const double span = start.high - start.low;
+    if (!(span > 0.0) || !(contrast > 0.0) || !std::isfinite(contrast) || !std::isfinite(bias)) return start;
+    if (contrast == kDefaultColorContrast && bias == kDefaultColorBias) return start;
+    // The stretched values that land on the colour map's ends, back through
+    // the stretch to fractions of the start levels.
+    const double half = 0.5 / contrast;
+    const double t0 = inverseStretch(stretch, bias - half);
+    const double t1 = inverseStretch(stretch, bias + half);
+    const Levels out{start.low + t0 * span, start.low + t1 * span};
+    if (!std::isfinite(out.low) || !std::isfinite(out.high) || !(out.low < out.high)) return start;
+    return out;
+}
+
 PlaneStats planeStats(const std::vector<PlaneView>& views) {
     PlaneStats total;
     bool any = false;

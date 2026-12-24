@@ -1275,7 +1275,7 @@ As written (step 4):
 - Python: `Viewer.colormaps(own=False)` (presets, then one's own; `own=True`:
   only one's own); `set_display`'s docstring names them.
 
-### Right-drag contrast/bias and window/level (planned)
+### Right-drag contrast/bias and window/level (planned; step 1 written)
 Asked for on 2026-12-24: ds9's "right-drag to change the colours" gesture.
 It comes as two more right-button navigation modes, beside *Right-drag
 zoom*. Both use the same gesture: horizontal moves the colours along the
@@ -1309,6 +1309,11 @@ How the two compare:
   410 entries cover the screen, so a colour step is `(high − low)/410`
   and fine structure in 16- or 32-bit detector data can band.
   Window/level narrows in data units and keeps the whole table.
+- Values beyond the start levels: contrast/bias clips them at the
+  levels first, so with contrast below 1 they keep the colour of the
+  levels' ends. Window/level widens the levels, so they get colours of
+  their own. Inside the start levels, a linear stretch gives the same
+  picture either way.
 - Window/level is ordinary levels: the histogram markers follow the
   drag, Python reads and sets them, and auto levels or Box Levels
   replace them. Contrast/bias stays on top of whatever the levels are,
@@ -1396,6 +1401,30 @@ Steps:
 3. Saving per file and Keep View; remote API, Python and their tests.
 4. Docs: the manual's canvas page (navigation) and levels page
    (contrast/bias versus levels, the banding note), the Python guide.
+
+As written (step 1, 2026-12-24):
+- `Display.h`: `inverseStretch(Stretch, s)` (unclamped, extended as
+  above), `applyContrastBias(s, contrast, bias)` with
+  `kDefaultColorContrast` = 1 and `kDefaultColorBias` = 0.5 (a contrast
+  of zero or less, or not finite, counts as 1), and
+  `contrastBiasLevels(start, stretch, contrast, bias)`, which returns
+  `start` for the defaults, flat levels, a bad contrast or a result that
+  isn't finite and ordered.
+- `DisplaySettings` (`Render.h`) has `colorContrast` and `colorBias`;
+  `renderPlane` folds them into its table, and `displayColorAt(settings,
+  s)` gives the same colour for drawing elsewhere. The canvas colour bar
+  (and so exported ones) and the "colour map's low end" canvas
+  background use it. Nothing sets the fields yet, so nothing looks
+  different.
+- Left for step 2: the histogram panel's coloured stretched histogram
+  (`GradientEditor` colours bins with the bare map, and needs the
+  contrast and bias passed in); the gradient editor itself keeps showing
+  the bare map, since its stops are edited in map positions.
+- Tests in `core.display`: "contrast and bias" (the transform, inverse
+  stretches round-tripping and increasing past [0, 1], levels from known
+  drags, the ends matching for every stretch, extreme drags finite) and
+  "contrast/bias rendering" (a ramp rendered both ways agrees within 2
+  per channel inside the start levels, for grey and viridis).
 
 ### Keep View
 View ▸ Keep View carries the window's view, plane, levels, stretch and
@@ -2996,8 +3025,8 @@ layout descriptions and instrument plugins (milestone 6).
 ## 12. Open items
 
 - **Right-drag contrast/bias and window/level** (asked for 2026-12-24):
-  designed (§5, "Right-drag contrast/bias and window/level"), not
-  written.
+  designed (§5, "Right-drag contrast/bias and window/level"); step 1
+  (the core maths and rendering) written.
 - Nice to have (asked for 2026-12-23, not designed yet):
   - **Start with the panels out of the way:** done. Settings ▸ *Start
     with the panels folded* (on by default, `window/foldPanels`):

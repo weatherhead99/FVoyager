@@ -21,12 +21,37 @@ FV_CORE_EXPORT std::optional<Stretch> stretchFromName(std::string_view name);
 /// Maps t in [0, 1] (clamped) to [0, 1]; monotonic, f(0) = 0, f(1) = 1.
 FV_CORE_EXPORT double applyStretch(Stretch stretch, double t);
 
+/// The inverse of applyStretch: the t that the stretch maps to s. Unlike
+/// applyStretch it doesn't clamp: it extends the stretch past [0, 1] so a
+/// window/level drag can widen the levels (docs/DESIGN.md §5, "Right-drag
+/// contrast/bias and window/level"). Linear, log and asinh use the same
+/// formula outside [0, 1]; sqrt gives −s² below 0. Increasing in s; for
+/// log it tends to −1/1000 as s falls.
+FV_CORE_EXPORT double inverseStretch(Stretch stretch, double s);
+
+/// ds9's colour-map contrast and bias, applied after the stretch: a
+/// stretched value s picks the colour at (s − bias) · contrast + 0.5,
+/// clipped to [0, 1]. Contrast 1 and bias 0.5 leave the colours as they
+/// are; a contrast of zero or less, or not finite, is treated as 1.
+inline constexpr double kDefaultColorContrast = 1.0;
+inline constexpr double kDefaultColorBias = 0.5;
+FV_CORE_EXPORT double applyContrastBias(double s, double contrast, double bias);
+
 /// Data values mapped to the bottom and top of the colour map.
 struct Levels {
     double low = 0.0;
     double high = 1.0;
     friend bool operator==(const Levels&, const Levels&) = default;
 };
+
+/// Window/level from a contrast/bias drag: the levels at which, with
+/// `stretch`, the colour map's ends fall on the same values as they would
+/// with `contrast` and `bias` applied on top of `start`. Exact for a linear
+/// stretch; for the others the ends match and the colours between are
+/// spread a little differently. Contrast 1 and bias 0.5 give `start` back,
+/// as does a contrast of zero or less, flat levels (high ≤ low) or a
+/// result that isn't finite.
+FV_CORE_EXPORT Levels contrastBiasLevels(Levels start, Stretch stretch, double contrast, double bias);
 
 /// How auto levels are worked out from a plane's pixels.
 enum class AutoLevelMode {

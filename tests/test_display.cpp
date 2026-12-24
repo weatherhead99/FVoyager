@@ -10,10 +10,12 @@
 #include "fv/core/Metadata.h"
 #include "fv/core/Render.h"
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 using namespace fv;
@@ -177,6 +179,116 @@ void testRender() {
     s.stretch = Stretch::Linear;
     renderPlane(view, s, out.data(), 2, false);
     FV_CHECK(out[0] == grey(0) && out[1] == grey(255));
+}
+
+void testContrastBias() {
+    // The transform itself: the defaults change nothing, contrast squeezes
+    // the map about the bias, bad contrasts are ignored.
+    for (double v : {0.0, 0.3, 0.5, 1.0})
+        FV_CHECK_NEAR(applyContrastBias(v, kDefaultColorContrast, kDefaultColorBias), v, 1e-15);
+    FV_CHECK_NEAR(applyContrastBias(0.25, 2.0, 0.5), 0.0, 1e-15);
+    FV_CHECK_NEAR(applyContrastBias(0.75, 2.0, 0.5), 1.0, 1e-15);
+    FV_CHECK_NEAR(applyContrastBias(0.6, 2.0, 0.5), 0.7, 1e-12);
+    FV_CHECK(applyContrastBias(0.1, 2.0, 0.5) == 0.0);   // clipped
+    FV_CHECK_NEAR(applyContrastBias(0.5, 1.0, 0.7), 0.3, 1e-12);   // bias up: colours move to higher values
+    FV_CHECK_NEAR(applyContrastBias(0.3, 0.0, 0.5), 0.3, 1e-15);
+    FV_CHECK_NEAR(applyContrastBias(0.3, -1.0, 0.5), 0.3, 1e-15);
+
+    // Inverse stretches: round trips in [0, 1], increasing beyond it.
+    for (Stretch st : allStretches()) {
+        for (int i = 0; i <= 100; ++i) {
+            const double t = i / 100.0;
+            FV_CHECK_NEAR(inverseStretch(st, applyStretch(st, t)), t, 1e-12);
+        }
+        double prev = inverseStretch(st, -2.0);
+        for (int i = -19; i <= 40; ++i) {
+            const double v = inverseStretch(st, i / 10.0);
+            FV_CHECK(std::isfinite(v) && v > prev);
+            prev = v;
+        }
+    }
+    FV_CHECK(inverseStretch(Stretch::Sqrt, -0.5) == -0.25);
+    FV_CHECK(inverseStretch(Stretch::Log, -50.0) >= -1.0 / 1000.0);   // its limit, reached in doubles
+
+    // Window/level from contrast/bias.
+    const Levels start{0.0, 100.0};
+    for (Stretch st : allStretches())
+        FV_CHECK(contrastBiasLevels(start, st, kDefaultColorContrast, kDefaultColorBias) == start);
+    Levels l = contrastBiasLevels(start, Stretch::Linear, 2.0, 0.5);
+    FV_CHECK_NEAR(l.low, 25.0, 1e-9);
+    FV_CHECK_NEAR(l.high, 75.0, 1e-9);
+    l = contrastBiasLevels(start, Stretch::Linear, 1.0, 0.6);   // bias up: levels up
+    FV_CHECK_NEAR(l.low, 10.0, 1e-9);
+    FV_CHECK_NEAR(l.high, 110.0, 1e-9);
+    l = contrastBiasLevels(start, Stretch::Linear, 0.5, 0.5);   // contrast below 1 widens them
+    FV_CHECK_NEAR(l.low, -50.0, 1e-9);
+    FV_CHECK_NEAR(l.high, 150.0, 1e-9);
+    FV_CHECK(contrastBiasLevels(start, Stretch::Linear, 0.0, 0.5) == start);
+    FV_CHECK(contrastBiasLevels({5.0, 5.0}, Stretch::Linear, 2.0, 0.5) == (Levels{5.0, 5.0}));
+    for (Stretch st : allStretches()) {
+        // The values that reach the map's ends match the contrast/bias ones:
+        // with contrast 2 and bias 0.5 they are where the stretch gives 0.25
+        // and 0.75 at the start levels.
+        l = contrastBiasLevels(start, st, 2.0, 0.5);
+        FV_CHECK(l.low < l.high);
+        FV_CHECK_NEAR(applyStretch(st, (l.low - start.low) / 100.0), 0.25, 1e-9);
+        FV_CHECK_NEAR(applyStretch(st, (l.high - start.low) / 100.0), 0.75, 1e-9);
+        // Extreme drags stay finite and ordered.
+        for (double c : {0.05, 50.0})
+            for (double b : {-1.0, 0.5, 2.0}) {
+                l = contrastBiasLevels(start, st, c, b);
+                FV_CHECK(std::isfinite(l.low) && std::isfinite(l.high) && l.low < l.high);
+            }
+    }
+
+    // displayColorAt follows the map, with the transform.
+    DisplaySettings d;
+    d.colorMap = ColorMap::preset("viridis");
+    FV_CHECK(toArgb32(displayColorAt(d, 0.3)) == toArgb32(d.colorMap.colorAt(0.3)));
+    d.colorContrast = 2.0;
+    FV_CHECK(toArgb32(displayColorAt(d, 0.2)) == toArgb32(d.colorMap.colorAt(0.0)));
+    FV_CHECK(toArgb32(displayColorAt(d, 0.6)) == toArgb32(d.colorMap.colorAt(0.7)));
+}
+
+void testContrastBiasRender() {
+    // A ramp rendered with contrast/bias, and with the levels the
+    // window/level drag gives for the same contrast/bias: with a linear
+    // stretch the two pictures agree, up to the table's rounding, for the
+    // values inside the start levels. Outside them they differ: contrast/
+    // bias clips at the start levels first, window/level doesn't.
+    std::vector<float> ramp(200);
+    for (std::size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<float>(i) * 0.5f - 10.0f;
+    ImageDocument doc = makeDoc<float>({200}, dip::DT_SFLOAT, ramp);
+    const PlaneView view = planeView(doc);
+    for (const char* map : {"grey", "viridis"}) {
+        for (const auto& [contrast, bias] : {std::pair{1.7, 0.45}, std::pair{0.6, 0.3}, std::pair{4.0, 0.8}}) {
+            DisplaySettings a;
+            a.colorMap = ColorMap::preset(map);
+            a.levels = {0.0, 80.0};
+            a.colorContrast = contrast;
+            a.colorBias = bias;
+            DisplaySettings b;
+            b.colorMap = a.colorMap;
+            b.levels = contrastBiasLevels(a.levels, Stretch::Linear, contrast, bias);
+            std::vector<std::uint32_t> pa(ramp.size()), pb(ramp.size());
+            renderPlane(view, a, pa.data(), ramp.size(), false);
+            renderPlane(view, b, pb.data(), ramp.size(), false);
+            int worst = 0;
+            for (std::size_t i = 20; i <= 180; ++i)   // values 0 to 80
+                for (int shift : {0, 8, 16}) {
+                    const int ca = static_cast<int>((pa[i] >> shift) & 0xFFu);
+                    const int cb = static_cast<int>((pb[i] >> shift) & 0xFFu);
+                    worst = std::max(worst, std::abs(ca - cb));
+                }
+            FV_CHECK(worst <= 2);
+        }
+    }
+    // The defaults render exactly as before.
+    DisplaySettings d;
+    d.levels = {0.0, 80.0};
+    std::vector<std::uint32_t> p(ramp.size());
+    renderPlane(view, d, p.data(), ramp.size(), false);
+    FV_CHECK(p[20] == grey(0) && p[180] == grey(255));
 }
 
 void testStretchedHistogram() {
@@ -352,6 +464,8 @@ int main() {
     test::run("colour maps", testColorMaps);
     test::run("stretches", testStretches);
     test::run("render", testRender);
+    test::run("contrast and bias", testContrastBias);
+    test::run("contrast/bias rendering", testContrastBiasRender);
     test::run("levels and histogram", testLevelsAndHistogram);
     test::run("stretched histogram", testStretchedHistogram);
     test::run("auto level methods", testAutoLevelMethods);

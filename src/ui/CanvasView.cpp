@@ -606,11 +606,12 @@ void drawColorBar(QPainter& painter, const QRectF& strip, const DisplaySettings&
     const double inset = l.margin + l.textHeight / 2.0;
     const QRectF bar(strip.left() + l.margin, strip.top() + inset, l.bar, strip.height() - 2.0 * inset);
     if (bar.height() >= 2.0) {
-        // The colour map from bottom (0) to top (1): the stretch is in the tick positions.
+        // The colour map from bottom (0) to top (1), with its contrast and
+        // bias: the stretch is in the tick positions.
         const int rows = std::clamp(static_cast<int>(bar.height()), 2, 1024);
         QImage ramp(1, rows, QImage::Format_ARGB32);
         for (int y = 0; y < rows; ++y) {
-            const Rgba c = display.colorMap.colorAt(1.0 - double(y) / (rows - 1));
+            const Rgba c = displayColorAt(display, 1.0 - double(y) / (rows - 1));
             ramp.setPixel(0, y, qRgba(c.r, c.g, c.b, c.a));
         }
         painter.drawImage(bar, ramp);

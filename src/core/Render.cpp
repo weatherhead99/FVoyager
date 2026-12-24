@@ -13,6 +13,10 @@ namespace {
 constexpr std::size_t kTableSize = 4096;
 } // namespace
 
+Rgba displayColorAt(const DisplaySettings& settings, double s) {
+    return settings.colorMap.colorAt(applyContrastBias(s, settings.colorContrast, settings.colorBias));
+}
+
 void renderPlane(const PlaneView& view, const DisplaySettings& settings, std::uint32_t* out,
                  std::size_t outStride, bool flipY) {
     if (!view.valid() || out == nullptr) return;
@@ -24,7 +28,8 @@ void renderPlane(const PlaneView& view, const DisplaySettings& settings, std::ui
     constexpr double top = static_cast<double>(kTableSize - 1);
     for (std::size_t i = 0; i < kTableSize; ++i) {
         const double stretched = applyStretch(settings.stretch, static_cast<double>(i) / top);
-        table[i] = colours[static_cast<std::size_t>(std::lround(stretched * top))];
+        const double index = applyContrastBias(stretched, settings.colorContrast, settings.colorBias);
+        table[i] = colours[static_cast<std::size_t>(std::lround(index * top))];
     }
 
     const double low = settings.levels.low;

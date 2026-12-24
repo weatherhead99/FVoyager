@@ -101,7 +101,7 @@ void ImageView::applyBackground() {
     const CanvasBackground& b = currentBackground();
     QColor colour = b.color;
     if (b.mode == CanvasBackground::Mode::ColorMapLow) {
-        const fv::Rgba c = settings_.colorMap.colorAt(0.0);
+        const fv::Rgba c = fv::displayColorAt(settings_, 0.0);   // the lowest values' colour
         colour = QColor(c.r, c.g, c.b);
     }
     if (canvas_->canvasBackground().color() == colour) return;
