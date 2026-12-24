@@ -1,0 +1,243 @@
+# Flatpak manifest for FVoyager (docs/BUILDING.md, "Flatpak").
+#
+# Build and install it for the current user from the repository root:
+#
+#   flatpak install --user flathub org.kde.Sdk//6.10 org.kde.Platform//6.10
+#   flatpak-builder --user --install --force-clean build/flatpak \
+#       packaging/flatpak/io.github.weatherhead99.FVoyager.yml
+#   flatpak run io.github.weatherhead99.FVoyager
+#
+# The KDE runtime brings Qt 6 (and Python 3 with its headers in the SDK);
+# every other library is built here as a module, pinned to a release tag
+# and its commit, since flatpak-builder allows no downloads during the
+# build. FVoyager itself is built from this checkout (type: dir); a
+# Flathub submission would point at a release tag instead.
+
+id: io.github.weatherhead99.FVoyager
+runtime: org.kde.Platform
+runtime-version: '6.10'
+sdk: org.kde.Sdk
+command: fvoyager
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The Python/Jupyter API (ZeroMQ on localhost), SSH connections to
+  # fvoyager-server and remote files.
+  - --share=network
+  # Opening a file also reads its neighbours (whole exposures, groups of
+  # files in a folder, saved mosaics), which the file-chooser portal does
+  # not grant: data folders anywhere need host access.
+  - --filesystem=host
+  # SSH connections use the user's ssh-agent and ~/.ssh.
+  - --socket=ssh-auth
+
+# Older CMake lists (cmake_minimum_required < 3.5) are refused by CMake 4
+# unless told the policy version to assume.
+build-options:
+  env:
+    CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /share/cmake
+  - /share/doc
+  - /share/man
+  - /features      # Qwt's qmake features
+  - /doc           # Qwt's documentation
+  - '*.a'
+  - '*.la'
+
+modules:
+  # --- Header-only and build-only ------------------------------------------
+
+  - name: eigen
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_TESTING=OFF
+      - -DEIGEN_BUILD_DOC=OFF
+    cleanup: ['*']
+    sources:
+      - type: git
+        url: https://gitlab.com/libeigen/eigen.git
+        tag: 3.4.0
+        commit: 3147391d946bb4b6c68edd901f2add6ac1f31f8c
+
+  - name: tomlplusplus
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_TESTING=OFF
+    cleanup: ['*']
+    sources:
+      - type: git
+        url: https://github.com/marzer/tomlplusplus.git
+        tag: v3.4.0
+        commit: 30172438cee64926dc41fdd9c11fb3ba5b2ba9de
+
+  - name: pybind11
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DPYBIND11_TEST=OFF
+    cleanup: ['*']
+    sources:
+      - type: git
+        url: https://github.com/pybind/pybind11.git
+        tag: v2.13.6
+        commit: a2e59f0e7065404b44dfe92a28aca47ba1378dc4
+
+  # --- Libraries ---------------------------------------------------------------
+
+  - name: qwt
+    # qmake: qwtconfig.pri fixes the install prefix and the parts built, so
+    # it is edited rather than overridden on the command line.
+    buildsystem: simple
+    build-commands:
+      - sed -i -e 's|^\s*QWT_INSTALL_PREFIX\s*=.*|    QWT_INSTALL_PREFIX = /app|'
+               -e 's|^QWT_CONFIG\s*+=\s*QwtDesigner|#&|'
+               -e 's|^QWT_CONFIG\s*+=\s*QwtExamples|#&|'
+               -e 's|^QWT_CONFIG\s*+=\s*QwtPlayground|#&|'
+               -e 's|^QWT_CONFIG\s*+=\s*QwtTests|#&|' qwtconfig.pri
+      - $(command -v qmake6 || command -v qmake) qwt.pro
+      - make -j${FLATPAK_BUILDER_N_JOBS}
+      - make install
+    sources:
+      - type: archive
+        url: https://downloads.sourceforge.net/project/qwt/qwt/6.3.0/qwt-6.3.0.tar.bz2
+        sha256: dcb085896c28aaec5518cbc08c0ee2b4e60ada7ac929d82639f6189851a6129a
+
+  - name: cfitsio
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DTESTS=OFF
+      - -DUTILS=OFF
+    sources:
+      - type: git
+        url: https://github.com/HEASARC/cfitsio.git
+        tag: cfitsio-4.6.3
+        commit: 386e719ccc5e30ca497ec2df57c4ef1de5adbc3f
+
+  - name: hdf5
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_TESTING=OFF
+      - -DHDF5_BUILD_CPP_LIB=ON
+      - -DHDF5_BUILD_TOOLS=OFF
+      - -DHDF5_BUILD_UTILS=OFF
+      - -DHDF5_BUILD_EXAMPLES=OFF
+      - -DHDF5_BUILD_HL_LIB=OFF
+      - -DHDF5_BUILD_FORTRAN=OFF
+      - -DHDF5_BUILD_JAVA=OFF
+      - -DHDF5_ENABLE_Z_LIB_SUPPORT=ON   # gzip-compressed datasets
+    sources:
+      - type: git
+        url: https://github.com/HDFGroup/hdf5.git
+        tag: hdf5_1.14.5
+        commit: 0fe0459fc24d71be13d5f266513c2832b525671b
+
+  - name: libzmq
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_TESTS=OFF
+      - -DBUILD_STATIC=OFF
+      - -DWITH_DOCS=OFF
+      - -DWITH_LIBSODIUM=OFF
+    sources:
+      - type: git
+        url: https://github.com/zeromq/libzmq.git
+        tag: v4.3.5
+        commit: 622fc6dde99ee172ebaa9c8628d85a7a1995a21d
+
+  - name: cppzmq
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCPPZMQ_BUILD_TESTS=OFF
+    cleanup: ['*']
+    sources:
+      - type: git
+        url: https://github.com/zeromq/cppzmq.git
+        tag: v4.10.0
+        commit: c94c20743ed7d4aa37835a5c46567ab0790d4acc
+
+  - name: abseil-cpp
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_TESTING=OFF
+      - -DABSL_PROPAGATE_CXX_STD=ON
+      - -DCMAKE_CXX_STANDARD=17
+    sources:
+      - type: git
+        url: https://github.com/abseil/abseil-cpp.git
+        tag: '20240722.1'
+        commit: dd4c89bd657f1e247ce5111a5c89ffe6ccfd0c92
+
+  - name: protobuf
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_SHARED_LIBS=ON
+      - -Dprotobuf_BUILD_TESTS=OFF
+      - -Dprotobuf_ABSL_PROVIDER=package
+      - -DCMAKE_CXX_STANDARD=17
+    cleanup:
+      - /bin   # protoc: only needed to build FVoyager
+    sources:
+      - type: git
+        url: https://github.com/protocolbuffers/protobuf.git
+        tag: v29.3
+        commit: b407e8416e3893036aee5af9a12bd9b6a0e2b2e6
+        disable-submodules: true
+
+  - name: ceres-solver
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_TESTING=OFF
+      - -DBUILD_EXAMPLES=OFF
+      - -DBUILD_BENCHMARKS=OFF
+      - -DMINIGLOG=ON
+      - -DGFLAGS=OFF
+      - -DSUITESPARSE=OFF
+      - -DUSE_CUDA=OFF
+      - -DPROVIDE_UNINSTALL_TARGET=OFF
+    sources:
+      - type: git
+        url: https://github.com/ceres-solver/ceres-solver.git
+        tag: 2.2.0
+        commit: 85331393dc0dff09f6fb9903ab0c4bfa3e134b01
+
+  - name: diplib
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DDIP_SHARED_LIBRARY=ON
+      - -DDIP_BUILD_PYDIP=OFF
+      - -DDIP_BUILD_DIPVIEWER=OFF
+      - -DDIP_BUILD_JAVAIO=OFF
+      - -DDIP_BUILD_DIPIMAGE=OFF
+      - -DDIP_ENABLE_DOCTEST=OFF
+    sources:
+      - type: git
+        url: https://github.com/DIPlib/diplib.git
+        tag: 3.6.1
+        commit: dcc15445f780dfb5c1fe13c1f3dfac194c7bcb81
+
+  # --- FVoyager ----------------------------------------------------------------
+
+  - name: fvoyager
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DFV_BUILD_TESTS=OFF
+      - -DFV_DIPLIB_PROVIDER=SYSTEM
+      - -DFV_PYBIND11_PROVIDER=SYSTEM
+      - -DFV_WCSLIB=OFF   # not built yet (see DESIGN.md, Packaging)
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - build
+          - .venv
+          - .flatpak-builder

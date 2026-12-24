@@ -1,0 +1,42 @@
+name: Packages
+
+# Builds the packages (packaging/). Slower than CI, so not on every push:
+# on release tags, by hand (Actions ▸ Packages ▸ Run workflow), and on
+# pushes and pull requests that change the packaging.
+on:
+  push:
+    # Branch pushes need a change under paths; tag pushes ignore paths.
+    branches: ['**']
+    tags: ['v*']
+    paths: ['packaging/**', '.github/workflows/packages.yml']
+  pull_request:
+    paths: ['packaging/**', '.github/workflows/packages.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  flatpak:
+    name: Flatpak (KDE runtime)
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags, for the version (cmake/FVGitVersion.cmake)
+
+      # The checkout belongs to another user than the container's root.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          manifest-path: packaging/flatpak/io.github.weatherhead99.FVoyager.yml
+          bundle: FVoyager.flatpak
+          # The dependency modules are cached between runs; bump the suffix
+          # to rebuild them from scratch.
+          cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/*.yml') }}-1

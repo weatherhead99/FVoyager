@@ -2418,8 +2418,27 @@ Everything packaging-specific lives in `packaging/`.
   a source package); `packaging/icons/fvoyager.ico` and `.icns`, packed from
   the PNGs by `make_platform_icons.py`, not used yet. Settings stay under the
   organisation name "FVoyager".
-- **Next:** Flatpak (manifest on the KDE runtime, the other libraries as
-  modules, a CI build); AppImage (Conan on manylinux, the libraries
+- **Flatpak (as written, 2026-12-24, not yet built):**
+  `packaging/flatpak/io.github.weatherhead99.FVoyager.yml` on
+  `org.kde.Platform` 6.10 (Qt; Python 3.13 with headers in the SDK). Built
+  as modules, each a git source pinned to its release tag and commit:
+  Eigen 3.4.0, toml++ 3.4.0, pybind11 2.13.6, cfitsio 4.6.3, HDF5 1.14.5
+  (C and C++, zlib), libzmq 4.3.5, cppzmq 4.10.0, Abseil 20240722.1 and
+  Protobuf 29.3, Ceres 2.2.0 (miniglog), DIPlib 3.6.1; Qwt 6.3.0 from its
+  SourceForge tarball (qmake; `qwtconfig.pri` edited for the prefix and to
+  skip the designer plugin). FVoyager is built from the checkout with
+  `FV_DIPLIB_PROVIDER=SYSTEM`, `FV_PYBIND11_PROVIDER=SYSTEM`, no tests and,
+  for now, no wcslib. `CMAKE_POLICY_VERSION_MINIMUM=3.5` in the environment
+  lets CMake 4 configure the older CMake lists. Permissions: Wayland with
+  X11 fallback, DRI, IPC, network, host files (neighbouring files are read
+  without a portal grant), the SSH agent. CI: the *Packages* workflow
+  (`.github/workflows/packages.yml`; release tags, by hand, and changes
+  under `packaging/`) builds it in Flathub's KDE 6.10 container and keeps
+  the bundle. Open: whether the runtime has an `ssh` client for server
+  connections (otherwise one must be built in, or `flatpak-spawn --host`
+  used); wcslib; screenshots in the AppStream file for Flathub; a raise to
+  a newer KDE runtime.
+- **Next:** AppImage (Conan on manylinux, the libraries
   bundled, CPack's AppImage generator, CMake ≥ 4.2 for packaging); the
   Windows installer (NSIS with the icon and the non-Qt DLLs bundled, the
   executable's icon); the macOS app bundle (plugins and profiles inside it,

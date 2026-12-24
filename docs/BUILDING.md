@@ -278,6 +278,32 @@ self-contained (the Qt and other libraries inside them), and the Flatpak,
 AppImage, macOS app bundle and conda package, are being added one at a time
 (`docs/DESIGN.md` §10, "Packaging").
 
+### Flatpak
+
+`packaging/flatpak/io.github.weatherhead99.FVoyager.yml` builds FVoyager
+from this checkout on the KDE runtime, which brings Qt; the other libraries
+are built as modules from pinned release tags. With `flatpak-builder`
+installed, from the repository root:
+
+```bash
+flatpak install --user flathub org.kde.Sdk//6.10 org.kde.Platform//6.10
+```
+
+```bash
+flatpak-builder --user --install --force-clean build/flatpak packaging/flatpak/io.github.weatherhead99.FVoyager.yml
+```
+
+```bash
+flatpak run io.github.weatherhead99.FVoyager
+```
+
+The first build takes a while (HDF5, Protobuf, Ceres and DIPlib among
+others); later ones reuse the modules from `.flatpak-builder/`. The app gets
+host file access (opening a file also reads its neighbours), the network
+(the Python API and server connections) and the SSH agent. The *Packages*
+workflow builds it in CI and keeps the `.flatpak` bundle as an artifact:
+`flatpak install --user FVoyager.flatpak` installs it.
+
 ## Versions
 
 Versions come from git tags: tag a release `vX.Y.Z` (`git tag -a v0.2.0
