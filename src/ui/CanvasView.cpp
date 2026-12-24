@@ -298,7 +298,24 @@ CanvasView::RoiHit CanvasView::roiHitTest(QPointF pos) const {
     for (const fv::Region* r : order) {
         if (!r->visible || r->source != fv::kRoiSource) continue;
         if (r->shape == fv::RegionShape::Circle || r->shape == fv::RegionShape::Ellipse) {
-            // Handles first, then (a circle) anywhere on its rim, then the inside.
+            // Well inside: a move (selected ROIs only). The rim and handles
+            // take a band of kRoiGrabPixels outside the outline but at most a
+            // third of the smaller radius inside it, so even a circle small on
+            // screen has an inside to grab.
+            const QPointF f = toFrame(pos);
+            const double t = (r->shape == fv::RegionShape::Ellipse ? r->angle : 0.0) * 3.14159265358979323846 / 180.0;
+            const double a = r->rx, b = r->shape == fv::RegionShape::Circle ? r->rx : r->ry;
+            const double u = std::cos(t) * (f.x() - r->cx) + std::sin(t) * (f.y() - r->cy);
+            const double v = -std::sin(t) * (f.x() - r->cx) + std::cos(t) * (f.y() - r->cy);
+            const double q = (a > 0.0 && b > 0.0) ? std::hypot(u / a, v / b) : 1.0;   // 1 on the outline
+            const double perPixel = std::abs(transform(QwtAxis::XBottom, r->cx + 1.0) - transform(QwtAxis::XBottom, r->cx));
+            const double smaller = std::min(a, b) * perPixel;   // screen pixels
+            const double inside = std::min(g, smaller / 3.0);
+            if (smaller > 0.0 && q < 1.0 - inside / smaller) {
+                if (r->name == selected) return {RoiHandle::Move, *r};
+                continue;
+            }
+            // Handles first, then (a circle) anywhere on its rim.
             const auto handles = RegionOverlayItem::roiHandles(*r);
             for (std::size_t i = 0; i < handles.size(); ++i) {
                 const QPointF h(transform(QwtAxis::XBottom, handles[i].first),
@@ -311,12 +328,9 @@ CanvasView::RoiHit CanvasView::roiHitTest(QPointF pos) const {
             const QPointF c(transform(QwtAxis::XBottom, r->cx), transform(QwtAxis::YLeft, r->cy));
             if (r->shape == fv::RegionShape::Circle) {
                 const double rim = std::abs(transform(QwtAxis::XBottom, r->cx + r->rx) - c.x());
-                if (std::abs(std::hypot(pos.x() - c.x(), pos.y() - c.y()) - rim) <= g) return {RoiHandle::Radius, *r};
+                if (std::hypot(pos.x() - c.x(), pos.y() - c.y()) <= rim + g) return {RoiHandle::Radius, *r};
             }
-            if (r->name == selected) {
-                const QPointF f = toFrame(pos);
-                if (r->contains(f.x(), f.y())) return {RoiHandle::Move, *r};
-            }
+            if (r->name == selected && r->contains(f.x(), f.y())) return {RoiHandle::Move, *r};
             continue;
         }
         const double left = transform(QwtAxis::XBottom, r->xMin);
