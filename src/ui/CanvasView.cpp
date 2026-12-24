@@ -681,10 +681,10 @@ bool CanvasView::renderExport(QPainter& painter, const QRectF& image, const Expo
     const int total = static_cast<int>(pieces.size());
     for (int n = 0; n < total && !cancelled; ++n) {
         const QRect& piece = pieces[static_cast<std::size_t>(n)];
-        QImage image(piece.size(), QImage::Format_ARGB32_Premultiplied);
+        QImage tile(piece.size(), QImage::Format_ARGB32_Premultiplied);
         for (;;) {
-            image.fill(Qt::transparent);
-            QPainter p(&image);
+            tile.fill(Qt::transparent);
+            QPainter p(&tile);
             p.translate(-piece.topLeft());
             bool complete = true;
             for (const ImageLayerItem* item : layers_) {
@@ -699,7 +699,7 @@ bool CanvasView::renderExport(QPainter& painter, const QRectF& image, const Expo
                 break;
             }
         }
-        if (!cancelled) painter.drawImage(piece.topLeft(), image);
+        if (!cancelled) painter.drawImage(piece.topLeft(), tile);
     }
     shown->setUpdatesEnabled(true);
     shown->update();   // the screen asks for its own tiles again
