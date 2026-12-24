@@ -304,6 +304,7 @@ void Panel::refreshRegions() {
         region_->addItem(tr("%1 (%2)").arg(name, QString::fromStdString(r.source)), "region:" + name);
     }
     for (const fv::Region& roi : sourceRois_) {
+        if (!roi.isAxisRectangle()) continue;   // the overscan is a rectangle of columns or rows
         const QString name = QString::fromStdString(roi.name);
         region_->addItem(tr("ROI %1").arg(name), "roi:" + name);
     }
@@ -384,6 +385,8 @@ void Panel::recompute() {
             for (const fv::Region& region : sourceRois_)
                 if (QString::fromStdString(region.name) == roi) roiRegion = region;
             if (!roiRegion) throw std::invalid_argument(tr("no ROI named \"%1\"").arg(roi).toStdString());
+            if (!roiRegion->isAxisRectangle())
+                throw std::invalid_argument(tr("ROI \"%1\" is not a rectangle: the overscan needs one").arg(roi).toStdString());
         }
         for (std::size_t i = 0; i < source_.layers().size(); ++i) {
             const fv::Layer& layer = source_.layers()[i];

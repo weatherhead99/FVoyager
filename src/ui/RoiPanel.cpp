@@ -96,16 +96,33 @@ void RoiPanel::selectRoi(const QString& name) {
     else table_->clearSelection();
 }
 
+/// A rectangle's "w × h" in pixels, a circle's diameter "⌀ d", an
+/// ellipse's full axes and angle "a × b, θ°".
+static QString roiSizeText(const fv::Region& roi) {
+    const auto n = [](double v) { return QString::number(v, 'g', 4); };
+    if (roi.shape == fv::RegionShape::Circle) return QStringLiteral("⌀ %1").arg(n(2.0 * roi.rx));
+    if (roi.shape == fv::RegionShape::Ellipse) {
+        QString text = QStringLiteral("%1 × %2").arg(n(2.0 * roi.rx), n(2.0 * roi.ry));
+        if (roi.angle != 0.0) text += QStringLiteral(", %1°").arg(n(roi.angle));
+        return text;
+    }
+    return QStringLiteral("%1 × %2").arg(std::llround(roi.width())).arg(std::llround(roi.height()));
+}
+
 void RoiPanel::fillRow(int row, const fv::Region& roi, const fv::RoiStats& stats) {
     styles_[QString::fromStdString(roi.name)] = roi.style;
-    // Whole pixels covered (ROI edges are at half integers).
-    const long long x0 = std::llround(roi.xMin + 0.5), x1 = std::llround(roi.xMax - 0.5);
-    const long long y0 = std::llround(roi.yMin + 0.5), y1 = std::llround(roi.yMax - 0.5);
+    // Whole pixels covered: a rectangle's edges are at half integers; a
+    // circle's or ellipse's pixel centres lie within its bounding box.
+    const bool rectangle = roi.isAxisRectangle();
+    const long long x0 = rectangle ? std::llround(roi.xMin + 0.5) : static_cast<long long>(std::ceil(roi.xMin));
+    const long long x1 = rectangle ? std::llround(roi.xMax - 0.5) : static_cast<long long>(std::floor(roi.xMax));
+    const long long y0 = rectangle ? std::llround(roi.yMin + 0.5) : static_cast<long long>(std::ceil(roi.yMin));
+    const long long y1 = rectangle ? std::llround(roi.yMax - 0.5) : static_cast<long long>(std::floor(roi.yMax));
     const QString cells[ColumnCount] = {
         QString::fromStdString(roi.name),
         QStringLiteral("%1–%2").arg(x0).arg(x1),
         QStringLiteral("%1–%2").arg(y0).arg(y1),
-        QStringLiteral("%1 × %2").arg(x1 - x0 + 1).arg(y1 - y0 + 1),
+        roiSizeText(roi),
         stats.count == stats.pixels ? QString::number(stats.count)
                                     : QStringLiteral("%1 / %2").arg(stats.count).arg(stats.pixels),
         number(stats.mean),

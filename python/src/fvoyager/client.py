@@ -106,10 +106,11 @@ class Region:
     `shape` is one of ds9's: "rectangle" (x_min..y_max, turned by `angle`
     degrees about its centre), "circle", "ellipse", "polygon", "point",
     "line", "text" or "vector"; make them with the class methods (box,
-    circle, ellipse, polygon, point, line, text, vector). Only an unrotated
-    rectangle can be an ROI; the other shapes are drawn and listed, not
-    measured. For them x_min..y_max are the bounding box, as the viewer
-    reports it. `cx`, `cy` are a centre, anchor or start; `rx`, `ry` a radius,
+    circle, ellipse, polygon, point, line, text, vector). An unrotated
+    rectangle, a circle or an ellipse can be an ROI; the other shapes are
+    drawn and listed, not measured. A pixel is inside a region when its
+    centre is (see `contains`). For shapes other than a rectangle
+    x_min..y_max are the bounding box, as the viewer reports it. `cx`, `cy` are a centre, anchor or start; `rx`, `ry` a radius,
     semi-axes or length; `points` a polygon's vertices or a line's ends;
     `marker` and `marker_size` a point's look (screen pixels) or a text's
     font size (points, 0 = default); a text region writes its `name`.
@@ -224,7 +225,8 @@ class Region:
 
     @property
     def size(self) -> Tuple[float, float]:
-        """Whole pixels (width, height); an ROI's edges are snapped to pixels."""
+        """(width, height): a rectangle ROI's in whole pixels (its edges are
+        snapped to pixels); other shapes' bounding box."""
         return (self.x_max - self.x_min, self.y_max - self.y_min)
 
     @property
@@ -233,13 +235,62 @@ class Region:
 
     @property
     def pixels(self) -> Tuple[int, int, int, int]:
-        """Whole pixels covered: (x0, x1, y0, y1), inclusive."""
-        return (
+        """Whole pixels covered: (x0, x1, y0, y1), inclusive. For a circle,
+        ellipse or polygon, the range of the pixels whose centres are inside
+        (the bounding box's, if none are)."""
+        box = (
             int(np.ceil(self.x_min + 0.5 - 1e-9)),
             int(np.floor(self.x_max - 0.5 + 1e-9)),
             int(np.ceil(self.y_min + 0.5 - 1e-9)),
             int(np.floor(self.y_max - 0.5 + 1e-9)),
         )
+        if self.shape not in ("circle", "ellipse", "polygon") or box[0] > box[1] or box[2] > box[3]:
+            return box
+        y, x = np.mgrid[box[2]:box[3] + 1, box[0]:box[1] + 1]
+        inside = self.contains(x, y)
+        if not inside.any():
+            return box
+        xs, ys = x[inside], y[inside]
+        return (int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max()))
+
+    def contains(self, x: Any, y: Any) -> Any:
+        """Whether frame points (x, y) are inside: a bool, or a bool array
+        for arrays. Rectangles (turned by `angle`), circles, ellipses and
+        polygons (even-odd) have an inside; points, lines, texts and
+        vectors have none. Edges count as inside."""
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=float)
+        eps = 1e-9
+        if self.shape == "rectangle":
+            cx, cy = 0.5 * (self.x_min + self.x_max), 0.5 * (self.y_min + self.y_max)
+            hw, hh = 0.5 * (self.x_max - self.x_min), 0.5 * (self.y_max - self.y_min)
+            t = math.radians(self.angle)
+            dx, dy = x - cx, y - cy
+            u = math.cos(t) * dx + math.sin(t) * dy
+            v = -math.sin(t) * dx + math.cos(t) * dy
+            out = (np.abs(u) <= hw + eps) & (np.abs(v) <= hh + eps)
+        elif self.shape in ("circle", "ellipse"):
+            rx = self.rx
+            ry = self.rx if self.shape == "circle" else self.ry
+            t = math.radians(self.angle if self.shape == "ellipse" else 0.0)
+            dx, dy = x - self.cx, y - self.cy
+            u = math.cos(t) * dx + math.sin(t) * dy
+            v = -math.sin(t) * dx + math.cos(t) * dy
+            if rx > 0 and ry > 0:
+                out = (u / rx) ** 2 + (v / ry) ** 2 <= 1.0 + eps
+            else:
+                out = np.zeros(np.broadcast(x, y).shape, dtype=bool)
+        elif self.shape == "polygon" and len(self.points) >= 3:
+            out = np.zeros(np.broadcast(x, y).shape, dtype=bool)
+            pts = self.points
+            for (xa, ya), (xb, yb) in zip(pts, pts[1:] + pts[:1]):
+                crosses = (ya > y) != (yb > y)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    xi = xa + (y - ya) * (xb - xa) / (yb - ya)
+                out ^= crosses & (x < xi)
+        else:
+            out = np.zeros(np.broadcast(x, y).shape, dtype=bool)
+        return bool(out) if out.ndim == 0 else out
 
     @classmethod
     def from_pixels(cls, name: str, x0: int, x1: int, y0: int, y1: int, **kwargs: Any) -> "Region":
@@ -2327,7 +2378,8 @@ class Target:
     # --- ROIs -------------------------------------------------------------------
 
     def rois(self) -> List[Region]:
-        """The ROIs: rectangles drawn in the viewer or set from Python."""
+        """The ROIs: rectangles, circles and ellipses drawn in the viewer or
+        set from Python."""
         return [r for r in self.regions() if r.source == "roi"]
 
     def roi(self, name: str) -> "Roi":
@@ -2336,8 +2388,10 @@ class Target:
 
     def set_roi(self, region: Region) -> "Roi":
         """Creates an ROI, or moves/resizes the one with `region.name`; an
-        empty name gets the next free "roiN". Edges are snapped to whole
-        pixels. A region's default (green) colour means the ROI colour."""
+        empty name gets the next free "roiN". The region must be an
+        unrotated rectangle (edges are snapped to whole pixels), a circle or
+        an ellipse (centre and radii snapped to half pixels). A region's
+        default (green) colour means the ROI colour."""
         request = pb.Request()
         request.set_roi.target = self.name
         region._to_pb(request.set_roi.roi)
@@ -2400,7 +2454,11 @@ class Roi:
         r.region().pixels          # (x0, x1, y0, y1), inclusive
         r.region().size            # (width, height) in pixels
         r.data()                   # numpy cut-out (dict for several layers)
+        r.mask()                   # True where a pixel is inside
         r.stats()                  # RoiStats on plane 0
+
+    A circle's or ellipse's cut-out is its bounding box; `mask()` says
+    which of its pixels are inside, which are those `stats()` counts.
     """
 
     def __init__(self, target: Target, name: str):
@@ -2454,11 +2512,30 @@ class Roi:
 
     def data(self, origin: str = "lower", plane: Optional[int] = None) -> Union[np.ndarray, Dict[str, np.ndarray]]:
         """The ROI's pixels: an array, or {layer name: array} if it spans
-        layers; all planes, or only `plane`."""
+        layers; all planes, or only `plane`. For a circle or ellipse, the
+        bounding box: see `mask()`."""
         ls = self.layers(origin, plane)
         if len(ls) == 1:
             return ls[0].data
         return {l.name: l.data for l in ls}
+
+    def mask(self, origin: str = "lower") -> Union[np.ndarray, Dict[str, np.ndarray]]:
+        """Which pixels of `data()` are inside the ROI (their centres are):
+        a 2-D bool array the shape of a plane of the cut-out, or {layer name:
+        array}, like `data()`. All True for a rectangle. Use it as
+        `data()[..., mask]`, or `np.where(mask, data(), np.nan)`."""
+        region = self.region()
+        masks = {}
+        for l in self.layers(origin, plane=0):
+            h, w = l.data.shape[-2:]
+            row, col = np.mgrid[0:h, 0:w].astype(float)
+            if origin == "upper":
+                row = (h - 1) - row
+            a, b, c, d, tx, ty = l.transform if l.transform is not None else (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+            masks[l.name] = region.contains(a * col + b * row + tx, c * col + d * row + ty)
+        if len(masks) == 1:
+            return next(iter(masks.values()))
+        return masks
 
     def stats(self, plane: int = 0) -> RoiStats:
         request = pb.Request()
@@ -2469,7 +2546,10 @@ class Roi:
         return RoiStats._from_pb(reply.roi_stats)
 
     def move_to(self, x0: int, x1: int, y0: int, y1: int) -> "Roi":
-        """New pixel range [x0, x1] x [y0, y1], keeping name, colour and style."""
+        """New pixel range [x0, x1] x [y0, y1], keeping name, colour and
+        style. A rectangle only: move a circle or ellipse with `set_roi`."""
+        if self.region().shape != "rectangle":
+            raise ValueError(f"ROI {self.name!r} is not a rectangle: move it with set_roi()")
         return self.target.add_roi(x0, x1, y0, y1, name=self.name)
 
     def set_style(

@@ -311,15 +311,25 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(canvas, &ui::CanvasView::roiEdited, this, &MainWindow::storeRoi);
     connect(canvas, &ui::CanvasView::roiEditing, this, [this](const fv::Region& roi) {
         const long long w = std::llround(roi.width()), h = std::llround(roi.height());
-        statusBar()->showMessage(tr("ROI %1  x %2–%3, y %4–%5  (%6 × %7)")
-                                     .arg(QString::fromStdString(roi.name.empty() ? std::string("(new)") : roi.name))
-                                     .arg(std::llround(roi.xMin + 0.5))
-                                     .arg(std::llround(roi.xMax - 0.5))
-                                     .arg(std::llround(roi.yMin + 0.5))
-                                     .arg(std::llround(roi.yMax - 0.5))
-                                     .arg(w)
-                                     .arg(h),
-                                 3000);
+        const QString name = QString::fromStdString(roi.name.empty() ? std::string("(new)") : roi.name);
+        const auto n = [](double v) { return QString::number(v, 'f', 1); };
+        if (roi.shape == fv::RegionShape::Circle)
+            statusBar()->showMessage(tr("ROI %1  centre %2, %3  radius %4").arg(name, n(roi.cx), n(roi.cy), n(roi.rx)),
+                                     3000);
+        else if (roi.shape == fv::RegionShape::Ellipse)
+            statusBar()->showMessage(tr("ROI %1  centre %2, %3  semi-axes %4 × %5  angle %6°")
+                                         .arg(name, n(roi.cx), n(roi.cy), n(roi.rx), n(roi.ry), n(roi.angle)),
+                                     3000);
+        else
+            statusBar()->showMessage(tr("ROI %1  x %2–%3, y %4–%5  (%6 × %7)")
+                                         .arg(name)
+                                         .arg(std::llround(roi.xMin + 0.5))
+                                         .arg(std::llround(roi.xMax - 0.5))
+                                         .arg(std::llround(roi.yMin + 0.5))
+                                         .arg(std::llround(roi.yMax - 0.5))
+                                         .arg(w)
+                                         .arg(h),
+                                     3000);
         // Live statistics while they are cheap: not from a server (a round
         // trip per mouse move); those update when the drag ends.
         if (!roi.name.empty() && w * h <= 4'000'000 && !fv::frameServer(imageView_->frame()))
@@ -688,16 +698,47 @@ void MainWindow::createMenus() {
     roiToolAction_ = tools->addAction(tr("Draw &ROI"));
     roiToolAction_->setCheckable(true);
     roiToolAction_->setShortcut(QKeySequence(Qt::Key_R));
-    roiToolAction_->setToolTip(tr("Draw a rectangular ROI: drag on the image (R; or Shift+drag at any time). "
-                                  "Drag edges or corners to resize, the selected ROI to move it, Delete to remove it."));
+    roiToolAction_->setToolTip(tr("Draw an ROI of the shape chosen in ROI Shape: drag on the image (R; or "
+                                  "Shift+drag at any time). A circle is drawn from its centre, an ellipse by its "
+                                  "bounding box. Drag edges, corners or handles to resize, the selected ROI to "
+                                  "move it, Delete to remove it."));
     connect(roiToolAction_, &QAction::toggled, imageView_->canvas(), &ui::CanvasView::setRoiTool);
     connect(imageView_->canvas(), &ui::CanvasView::roiToolChanged, this, [this](bool on) {
         const QSignalBlocker blocker(roiToolAction_);
         roiToolAction_->setChecked(on);
     });
+    // The shape new ROIs are drawn as, remembered between runs. Choosing one
+    // also turns the ROI tool on, ready to draw.
+    QMenu* roiShapeMenu = tools->addMenu(tr("ROI &Shape"));
+    auto* roiShapeGroup = new QActionGroup(roiShapeMenu);
+    const QString savedShape =
+        QSettings().value(QStringLiteral("roi/shape"), QStringLiteral("rectangle")).toString();
+    for (const fv::RegionShape shape : {fv::RegionShape::Rectangle, fv::RegionShape::Circle, fv::RegionShape::Ellipse}) {
+        const QString key = QString::fromLatin1(fv::regionShapeName(shape));
+        const QString label = shape == fv::RegionShape::Rectangle ? tr("&Rectangle")
+                              : shape == fv::RegionShape::Circle  ? tr("&Circle")
+                                                                  : tr("&Ellipse");
+        QAction* action = roiShapeMenu->addAction(label);
+        action->setCheckable(true);
+        roiShapeGroup->addAction(action);
+        if (key == savedShape) {
+            action->setChecked(true);
+            imageView_->canvas()->setRoiShape(shape);
+        }
+        connect(action, &QAction::triggered, this, [this, shape, key] {
+            imageView_->canvas()->setRoiShape(shape);
+            QSettings().setValue(QStringLiteral("roi/shape"), key);
+            roiToolAction_->setChecked(true);
+        });
+    }
+    if (!roiShapeGroup->checkedAction()) roiShapeGroup->actions().front()->setChecked(true);
     QToolBar* toolsBar = toolsBar_ = addToolBar(tr("Tools"));
     toolsBar->setObjectName(QStringLiteral("toolsToolBar"));
-    toolsBar->addAction(roiToolAction_);
+    auto* roiButton = new QToolButton(toolsBar);   // click: draw; arrow: the shape
+    roiButton->setDefaultAction(roiToolAction_);
+    roiButton->setMenu(roiShapeMenu);
+    roiButton->setPopupMode(QToolButton::MenuButtonPopup);
+    toolsBar->addWidget(roiButton);
 
     QMenu* view = viewMenu_ = menuBar()->addMenu(tr("&View"));
     QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);

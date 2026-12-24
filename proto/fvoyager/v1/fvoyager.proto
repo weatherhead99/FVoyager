@@ -96,8 +96,9 @@ message Region {
   uint32 fill_rgba = 14;        // 0xRRGGBBAA shading inside, alpha = opacity; 0 = none
   // ds9's shapes. "" or "rectangle" (x_min..y_max, turned by `angle` about
   // its centre), "circle", "ellipse", "polygon", "point", "line", "text",
-  // "vector". Only an unrotated rectangle can be an ROI. For other shapes
-  // x_min..y_max are their bounding box, filled in by the viewer.
+  // "vector". An unrotated rectangle, a circle or an ellipse can be an ROI.
+  // For other shapes x_min..y_max are their bounding box, filled in by the
+  // viewer.
   string shape = 15;
   double cx = 16;               // centre (circle, ellipse), anchor (point, text), start (vector)
   double cy = 17;
@@ -166,8 +167,10 @@ message CloseTargetRequest {
   string target = 1;
 }
 
-// ROIs: rectangles the user draws or a client sets (source "roi"); edges are
-// snapped to whole pixels. They are also listed by GetRegions.
+// ROIs: unrotated rectangles, circles and ellipses the user draws or a
+// client sets (source "roi"). A rectangle's edges are snapped to whole
+// pixels, a circle's or ellipse's centre and radii to half pixels; a pixel
+// is inside when its centre is. They are also listed by GetRegions.
 message SetRoiRequest {
   string target = 1;            // empty = what the window shows
   Region roi = 2;               // empty name = next free "roiN"; same name = update
@@ -179,7 +182,8 @@ message RemoveRoiRequest {
 }
 
 // Reply: DataReply, one cut-out per layer the ROI covers (all planes),
-// placed in frame coordinates by its transform.
+// placed in frame coordinates by its transform. A circle's or ellipse's
+// cut-out is its bounding box: the client works out which pixels are inside.
 message GetRoiDataRequest {
   string target = 1;
   string roi = 2;
@@ -458,7 +462,7 @@ message RasterReply {
   ArrayHeader array = 4;        // "<f8", (rows, columns), origin lower; absent if empty
 }
 
-// Reply: roi_stats. Like GetRoiStatsRequest for a rectangle not stored on
+// Reply: roi_stats. Like GetRoiStatsRequest for an ROI shape not stored on
 // the server.
 message GetAreaStatsRequest {
   FrameQuery query = 1;

@@ -263,10 +263,10 @@ std::vector<Region> TargetStore::rois(const std::string& target) {
 }
 
 Region TargetStore::setRoi(const std::string& target, Region roi) {
-    if (!roi.isAxisRectangle())
-        throw RemoteError(RemoteError::Code::Unsupported, "only unrotated rectangles can be ROIs");
-    for (double v : {roi.xMin, roi.xMax, roi.yMin, roi.yMax})
-        if (!std::isfinite(v)) throw RemoteError(RemoteError::Code::BadRequest, "ROI edges must be finite");
+    if (!roi.isRoiShape())
+        throw RemoteError(RemoteError::Code::Unsupported, "only unrotated rectangles, circles and ellipses can be ROIs");
+    for (double v : {roi.xMin, roi.xMax, roi.yMin, roi.yMax, roi.cx, roi.cy, roi.rx, roi.ry, roi.angle})
+        if (!std::isfinite(v)) throw RemoteError(RemoteError::Code::BadRequest, "an ROI's geometry must be finite");
     RoiOwner owner = roiOwner(target);
     std::vector<Region>& list = *owner.rois;
     if (roi.name.empty()) roi.name = nextRoiName(list);
@@ -315,6 +315,16 @@ void TargetStore::removeRoi(const std::string& target, const std::string& name) 
     emitRegions(owner.eventName);
 }
 
+namespace {
+
+/// Same shape in the same place (an ROI's other fields are its style).
+bool sameRoiGeometry(const Region& a, const Region& b) {
+    return a.shape == b.shape && a.xMin == b.xMin && a.xMax == b.xMax && a.yMin == b.yMin && a.yMax == b.yMax &&
+           a.cx == b.cx && a.cy == b.cy && a.rx == b.rx && a.ry == b.ry && a.angle == b.angle;
+}
+
+} // namespace
+
 TargetStore::RoiCopy TargetStore::copyRoiToAll(const std::string& from, const std::string& name, bool dryRun) {
     const RoiOwner owner = roiOwner(from);
     const Region roi = findRoi(*owner.rois, name);
@@ -322,8 +332,7 @@ TargetStore::RoiCopy TargetStore::copyRoiToAll(const std::string& from, const st
     const auto copyTo = [&](std::vector<Region>& list, const std::string& where) {
         if (&list == owner.rois) return;
         const auto it = std::find_if(list.begin(), list.end(), [&](const Region& r) { return r.name == name; });
-        if (it != list.end() && (it->xMin != roi.xMin || it->xMax != roi.xMax || it->yMin != roi.yMin || it->yMax != roi.yMax))
-            out.replaced.push_back(where);
+        if (it != list.end() && !sameRoiGeometry(*it, roi)) out.replaced.push_back(where);
         out.copied.push_back(where);
         if (dryRun) return;
         if (it != list.end()) *it = roi;

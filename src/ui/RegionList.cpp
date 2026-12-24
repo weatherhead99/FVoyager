@@ -254,11 +254,11 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
         if (row < names_.size()) {
             rowName = QString::fromStdString(names_[row]);
             for (const fv::Region& r : regions_)
-                if (r.name == names_[row] && r.source != fv::kRoiSource && r.isAxisRectangle()) rowRegions.push_back(r);
+                if (r.name == names_[row] && r.source != fv::kRoiSource && r.isRoiShape()) rowRegions.push_back(r);
         }
     }
     if (!rowName.isEmpty()) {
-        // Only unrotated rectangles can be ROIs or trims; other shapes are annotations.
+        // Unrotated rectangles, circles and ellipses can be ROIs; only rectangles trim.
         bool rectangles = true, isRoi = false;
         for (const fv::Region& r : regions_) {
             if (r.name != names_[row]) continue;
@@ -270,7 +270,8 @@ void RegionList::contextMenuEvent(QContextMenuEvent* event) {
         QAction* convert = menu.addAction(text, this, [this, rowRegions] { emit convertToRoisRequested(rowRegions); });
         convert->setEnabled(!rowRegions.empty());
         if (rowRegions.empty())
-            convert->setToolTip(isRoi ? tr("Already an ROI") : tr("Only an unrotated rectangle can be an ROI"));
+            convert->setToolTip(isRoi ? tr("Already an ROI")
+                                      : tr("Only an unrotated rectangle, a circle or an ellipse can be an ROI"));
         menu.addAction(tr("Colour…"), this, [this, row] { chooseColor(row); });
         const std::string name = rowName.toStdString();
         const auto first =

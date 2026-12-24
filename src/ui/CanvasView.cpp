@@ -47,7 +47,8 @@ constexpr double kRoiMinDragPixels = 3.0;   // shorter draws are clicks, not ROI
 
 Qt::CursorShape roiCursor(int handle) {
     // Order of CanvasView::RoiHandle: None, Move, Left, Right, Bottom, Top,
-    // BottomLeft, BottomRight, TopLeft, TopRight, New.
+    // BottomLeft, BottomRight, TopLeft, TopRight, New, Radius, MajorAxis,
+    // MinorAxis.
     switch (handle) {
     case 1: return Qt::SizeAllCursor;
     case 2:
@@ -59,6 +60,9 @@ Qt::CursorShape roiCursor(int handle) {
     case 7:
     case 8: return Qt::SizeFDiagCursor;   // bottom-right / top-left: "\\"
     case 10: return Qt::CrossCursor;
+    case 11:
+    case 12:
+    case 13: return Qt::SizeAllCursor;
     default: return Qt::ArrowCursor;
     }
 }
@@ -208,6 +212,11 @@ void CanvasView::setRoiTool(bool on) {
     emit roiToolChanged(on);
 }
 
+void CanvasView::setRoiShape(fv::RegionShape shape) {
+    if (shape != fv::RegionShape::Circle && shape != fv::RegionShape::Ellipse) shape = fv::RegionShape::Rectangle;
+    roiShape_ = shape;
+}
+
 void CanvasView::setBoxZoomTool(bool on) {
     if (on == boxZoomTool_) return;
     if (on) {
@@ -285,13 +294,35 @@ CanvasView::RoiHit CanvasView::roiHitTest(QPointF pos) const {
     for (auto it = all.rbegin(); it != all.rend(); ++it)
         if (it->name != selected || selected.empty()) order.push_back(&*it);
 
+    const double g = kRoiGrabPixels;
     for (const fv::Region* r : order) {
         if (!r->visible || r->source != fv::kRoiSource) continue;
+        if (r->shape == fv::RegionShape::Circle || r->shape == fv::RegionShape::Ellipse) {
+            // Handles first, then (a circle) anywhere on its rim, then the inside.
+            const auto handles = RegionOverlayItem::roiHandles(*r);
+            for (std::size_t i = 0; i < handles.size(); ++i) {
+                const QPointF h(transform(QwtAxis::XBottom, handles[i].first),
+                                transform(QwtAxis::YLeft, handles[i].second));
+                if (std::abs(pos.x() - h.x()) <= g && std::abs(pos.y() - h.y()) <= g) {
+                    if (r->shape == fv::RegionShape::Circle) return {RoiHandle::Radius, *r};
+                    return {i < 2 ? RoiHandle::MajorAxis : RoiHandle::MinorAxis, *r};
+                }
+            }
+            const QPointF c(transform(QwtAxis::XBottom, r->cx), transform(QwtAxis::YLeft, r->cy));
+            if (r->shape == fv::RegionShape::Circle) {
+                const double rim = std::abs(transform(QwtAxis::XBottom, r->cx + r->rx) - c.x());
+                if (std::abs(std::hypot(pos.x() - c.x(), pos.y() - c.y()) - rim) <= g) return {RoiHandle::Radius, *r};
+            }
+            if (r->name == selected) {
+                const QPointF f = toFrame(pos);
+                if (r->contains(f.x(), f.y())) return {RoiHandle::Move, *r};
+            }
+            continue;
+        }
         const double left = transform(QwtAxis::XBottom, r->xMin);
         const double right = transform(QwtAxis::XBottom, r->xMax);
         const double top = transform(QwtAxis::YLeft, r->yMax);      // screen y grows downwards
         const double bottom = transform(QwtAxis::YLeft, r->yMin);
-        const double g = kRoiGrabPixels;
         const bool inX = pos.x() >= left - g && pos.x() <= right + g;
         const bool inY = pos.y() >= top - g && pos.y() <= bottom + g;
         if (!inX || !inY) continue;
@@ -321,6 +352,7 @@ std::string CanvasView::roiAt(QPointF frame) const {
     for (const fv::Region& r : regions_->regions()) {
         if (!r.visible || r.source != fv::kRoiSource) continue;
         if (frame.x() < r.xMin || frame.x() > r.xMax || frame.y() < r.yMin || frame.y() > r.yMax) continue;
+        if (!r.isAxisRectangle() && !r.contains(frame.x(), frame.y())) continue;
         if (r.name == selected) return r.name;
         hit = r.name;   // topmost (last) otherwise
     }
@@ -902,6 +934,9 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
                 hit.roi.source = fv::kRoiSource;
                 hit.roi.style = fv::roiStyle();
                 const QPointF p = toFrame(pos);
+                hit.roi.shape = roiShape_;
+                hit.roi.cx = p.x();
+                hit.roi.cy = p.y();
                 hit.roi.xMin = hit.roi.xMax = p.x();
                 hit.roi.yMin = hit.roi.yMax = p.y();
             } else {
@@ -947,12 +982,26 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
             const QPointF p = toFrame(pos);
             fv::Region r = roiDrag_->original;
             switch (roiDrag_->handle) {
-            case RoiHandle::New:
-                r.xMin = roiDrag_->pressFrame.x();
-                r.xMax = p.x();
-                r.yMin = roiDrag_->pressFrame.y();
-                r.yMax = p.y();
+            case RoiHandle::New: {
+                const QPointF a = roiDrag_->pressFrame;
+                if (r.shape == fv::RegionShape::Circle) {   // from the centre
+                    r.cx = a.x();
+                    r.cy = a.y();
+                    r.rx = r.ry = std::hypot(p.x() - a.x(), p.y() - a.y());
+                } else if (r.shape == fv::RegionShape::Ellipse) {   // its bounding box
+                    r.cx = 0.5 * (a.x() + p.x());
+                    r.cy = 0.5 * (a.y() + p.y());
+                    r.rx = 0.5 * std::abs(p.x() - a.x());
+                    r.ry = 0.5 * std::abs(p.y() - a.y());
+                    r.angle = 0.0;
+                } else {
+                    r.xMin = a.x();
+                    r.xMax = p.x();
+                    r.yMin = a.y();
+                    r.yMax = p.y();
+                }
                 break;
+            }
             case RoiHandle::Move: {   // whole-pixel steps
                 const double dx = std::round(p.x() - roiDrag_->pressFrame.x());
                 const double dy = std::round(p.y() - roiDrag_->pressFrame.y());
@@ -960,6 +1009,29 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
                 r.xMax += dx;
                 r.yMin += dy;
                 r.yMax += dy;
+                r.cx += dx;
+                r.cy += dy;
+                break;
+            }
+            case RoiHandle::Radius: r.rx = r.ry = std::hypot(p.x() - r.cx, p.y() - r.cy); break;
+            case RoiHandle::MajorAxis: {   // drag the axis end: length and turn
+                r.rx = std::hypot(p.x() - r.cx, p.y() - r.cy);
+                if (r.rx > 0.0) {
+                    double angle = std::atan2(p.y() - r.cy, p.x() - r.cx) * 180.0 / 3.14159265358979323846;
+                    // The handle grabbed may be either end of the axis.
+                    const auto ends = RegionOverlayItem::roiHandles(roiDrag_->original);
+                    const QPointF g0(ends[0].first, ends[0].second), g1(ends[1].first, ends[1].second);
+                    const QPointF f = roiDrag_->pressFrame;
+                    if (std::hypot(f.x() - g1.x(), f.y() - g1.y()) < std::hypot(f.x() - g0.x(), f.y() - g0.y()))
+                        angle += 180.0;
+                    r.angle = std::remainder(angle, 360.0);
+                    if (r.angle < 0.0) r.angle += 360.0;
+                }
+                break;
+            }
+            case RoiHandle::MinorAxis: {   // across the axis only: the angle stays
+                const double t = r.angle * 3.14159265358979323846 / 180.0;
+                r.ry = std::abs(-std::sin(t) * (p.x() - r.cx) + std::cos(t) * (p.y() - r.cy));
                 break;
             }
             case RoiHandle::Left: r.xMin = p.x(); break;

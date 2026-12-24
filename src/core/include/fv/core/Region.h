@@ -14,9 +14,10 @@
 
 namespace fv {
 
-/// The shapes of ds9's region files. Only an unrotated Rectangle is an ROI,
-/// a trim or an area for statistics; the others are annotations, drawn and
-/// listed but not measured.
+/// The shapes of ds9's region files. An unrotated Rectangle, a Circle and
+/// an Ellipse can be ROIs (isRoiShape); only an unrotated Rectangle is a
+/// trim or an overscan area. The others are annotations, drawn and listed
+/// but not measured.
 enum class RegionShape {
     Rectangle,   ///< xMin..yMax; rotated by `angle` about its centre (ds9 "box")
     Circle,      ///< centre (cx, cy), radius rx
@@ -110,6 +111,16 @@ struct FV_CORE_EXPORT Region {
     /// An unrotated rectangle: the only shape that can be an ROI, a trim or
     /// an area for statistics.
     bool isAxisRectangle() const { return shape == RegionShape::Rectangle && angle == 0.0; }
+    /// A shape that can be an ROI: an unrotated rectangle, a circle or an
+    /// ellipse (turned or not). Its pixels are those whose centres are
+    /// inside (contains).
+    bool isRoiShape() const {
+        return isAxisRectangle() || shape == RegionShape::Circle || shape == RegionShape::Ellipse;
+    }
+    /// Whether (x, y) is inside the shape, its outline included: rectangles
+    /// (turned or not), circles, ellipses and polygons (even-odd). Points,
+    /// lines, text and vectors have no inside.
+    bool contains(double x, double y) const;
     /// The shape's corners or outline points, for drawing and bounds: a
     /// rotated rectangle's four corners, a polygon's or line's points, an
     /// ellipse or circle as `segments` points round it, a vector's two

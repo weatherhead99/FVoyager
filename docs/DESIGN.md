@@ -909,11 +909,12 @@ Modelled on `pg.ImageView` / `pg.show()`:
   rectangle (turned by `angle` about its centre: ds9's box), circle,
   ellipse, polygon, point (a marker of ds9's kinds, in screen pixels),
   line (arrowheads at either end), text (the name, turned by `angle`) and
-  vector (start, length, angle, arrowhead). Only an unrotated rectangle
-  (`isAxisRectangle()`) is an ROI, a trim, an overscan region or an area
-  for statistics; the other shapes are annotations, drawn and listed but
-  not measured, and Convert to ROI, Show Only and Trim Off are off for
-  them. Every shape keeps xMin..yMax as its bounding box (`updateBounds`,
+  vector (start, length, angle, arrowhead). An unrotated rectangle
+  (`isAxisRectangle()`), a circle or an ellipse (`isRoiShape()`) can be
+  an ROI; only the rectangle can be a trim or an overscan region. The
+  other shapes are annotations, drawn and listed but not measured, and
+  Convert to ROI is off for them (Show Only and Trim Off for all but
+  rectangles). Every shape keeps xMin..yMax as its bounding box (`updateBounds`,
   the factories `Region::circle`, `ellipse`, ...), so code that only looks
   at extents keeps working. `transformed()` (layer turns, mosaic
   placement) maps each shape's own geometry: points, centres, and sizes
@@ -923,7 +924,8 @@ Modelled on `pg.ImageView` / `pg.show()`:
   (`fv::io::headerSectionRegions`: every parsable `*SEC` keyword; DATASEC,
   BIASSEC, TRIMSEC on by default, DETSEC/CCDSEC/AMPSEC off and dashed since
   they are in other frames), interactive ROIs (rectangular Regions with
-  source "roi", plus handles and statistics; milestone 4 notes), regions
+  source "roi", plus handles and statistics; milestone 4 notes; round
+  ones in §12), regions
   added by plugins (CCD Regions, §7) and ROIs set over the remote API.
   Region files (ds9 `.reg`): `fv/core/Ds9Regions.h` reads and writes them
   (below). Drawn by
@@ -3015,16 +3017,33 @@ layout descriptions and instrument plugins (milestone 6).
       parities and its round trips) and `test_region_files`.
     - Not yet: drawing shapes other than rectangles in the viewer; CRTF
       and astropy-regions files; the shared data-export dialog.
-  - **Circular and elliptical regions and ROIs (wanted, 2026-12-24):**
-    draw circles and ellipses on the canvas (as the ROI tool draws
-    rectangles: drag out, then handles to resize, move and, for an
-    ellipse, turn), as annotations and as ROIs. An elliptical ROI needs
-    statistics, cut-outs and the plugins that read ROIs to work on a
-    pixel mask rather than a rectangle: decide whether a pixel counts by
-    its centre (as rectangles do now) or by area, what `roi.data()`
-    returns (the bounding box with a mask, or the inside pixels flat),
-    and what the API and Python's `pixels` say for a round ROI.
-    Trimming, overscan and Show Only stay rectangles.
+  - **Circular and elliptical ROIs (as written, 2026-12-24, not yet
+    built or tried in the app):** Tools ▸ ROI Shape (also the arrow on the
+    toolbar's Draw ROI button; remembered as `roi/shape`) picks rectangle,
+    circle or ellipse for the ROI tool. A circle is dragged from its
+    centre, an ellipse by its bounding box (angle 0); handles are a
+    circle's rim (four squares, or anywhere on it), and an ellipse's
+    axis ends (`RegionOverlayItem::roiHandles`, shared with the canvas's
+    hit test): the first axis's ends set its length and turn it, the
+    second's only its length. Moves go in whole pixels. Decisions:
+    - A pixel is inside when its centre is (`Region::contains`, as for
+      rectangles and as ds9 does), not by area.
+    - `snappedToPixels` puts a round ROI's centre and radii on half
+      pixels (at least 0.5), so the pixels inside are symmetric about a
+      pixel or a pixel corner.
+    - Statistics (`roiStats`) and the histogram's values (`frameValues`)
+      walk the bounding box and skip pixels outside
+      (`forEachPixelInside` in `Roi.h`). Cut-outs (`roiData`, Python
+      `data()`) stay the bounding box; Python's `Roi.mask()` works out
+      the inside on the client from the region and each cut-out's
+      transform, so the protocol is unchanged. `Region.pixels` is the
+      range of the pixel centres inside.
+    - Levels from an ROI (`viewsInside`) and the FFT's raster use the
+      bounding box; the Overscan plugin, Show Only and Trim Off take
+      rectangles only (the overscan's ROI list skips round ones).
+    - Drawn circles and ellipses are ROIs: there is no tool for round
+      annotations; imported ones can be converted from the Regions panel.
+    - Polygon ROIs, and a mask on the wire, are not done.
   - **Radial cut lines (wanted, 2026-12-24):** a profile out from a
     centre, for PSFs, halos and vignetting, in the cut-line plugin.
     How it averages is to be decided: in full annuli (azimuthal mean,
@@ -3141,7 +3160,7 @@ layout descriptions and instrument plugins (milestone 6).
     its Zarr endpoints); xrootd as a server-side reader, with a direct
     viewer client only after partial reads.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
-  connections; non-rectangular ROIs; ship the Python client on PyPI.
+  connections; polygon ROIs; ship the Python client on PyPI.
   The SSH tunnel to a real host is in use (first tried 2026-12-17; in
   use for a server's targets and their settings since 2026-12-22).
 - Bundled Python on Linux: distro builds may prefer the system Python; decide

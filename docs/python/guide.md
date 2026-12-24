@@ -46,6 +46,8 @@ cut = roi.data()                           # numpy cut-out ({layer: array} for m
 for r in v.frame().rois():                 # ROIs drawn in the viewer too
     print(r.name, r.pixels)
 v.frame().roi("roi1").move_to(0, 9, 0, 9)  # or .remove(); v.frame().clear_rois()
+ring = v.frame().set_roi(fv.Region.circle("ring", 512, 300, 20.5))  # or Region.ellipse
+vals = ring.data()[ring.mask()]            # the pixels inside; ring.stats() counts the same
 v.frame().set_view(center=(512, 300), zoom=4)  # pan/zoom the window; fit=True
 print(v.frame().view())                    # centre, zoom, visible bounds, plane
 cube = v.frame("cube")
@@ -92,10 +94,17 @@ for frame in camera:                       # live data: newer frames replace
   pixels), `line` (`arrow_start`, `arrow_end`), `text` (the text is the
   name; `size` in points) and `vector` (from a point, a length towards an
   angle, with an arrowhead). Angles are degrees counter-clockwise from +x.
-  They are drawn, listed and exported with the image, but only an
-  unrotated rectangle can be an ROI: `set_roi` refuses the others. Read
-  back, `shape`, `cx`, `cy`, `rx`, `ry`, `angle` and `points` give the
-  geometry and `bounds` the bounding box.
+  They are drawn, listed and exported with the image. An unrotated
+  rectangle, a circle or an ellipse can be an ROI; `set_roi` refuses the
+  others. Read back, `shape`, `cx`, `cy`, `rx`, `ry`, `angle` and
+  `points` give the geometry and `bounds` the bounding box;
+  `region.contains(x, y)` tests frame points (arrays too).
+- A circle or ellipse ROI has its centre and radii snapped to half pixels.
+  A pixel is inside when its centre is. `pixels` is the range of the
+  pixels inside, `data()` the bounding box's cut-out, and `mask()` a
+  bool array of the same rows and columns, True inside (`data()[...,
+  mask]` gives the values); `stats()` counts only the pixels inside.
+  `move_to` is for rectangles: move a round ROI with `set_roi`.
 - `load_regions(path, replace=False)` and `save_regions(path=None,
   system="image")` read and write ds9 region files for what the window
   shows, as File ▸ Import Regions… and Export Regions… do (see the

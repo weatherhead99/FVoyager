@@ -5,6 +5,7 @@
 
 #include "fv/core/Geometry.h"
 #include "fv/core/Region.h"
+#include "fv/core/Roi.h"
 #include "fv/core/remote/RemoteApi.h"
 #include "fv/core/remote/TargetStore.h"
 
@@ -105,26 +106,53 @@ void testTransformed() {
     FV_CHECK_NEAR(r.xMax, 0.5, 1e-12);
 }
 
-void testRoisAreRectangles() {
+void testContains() {
+    const Region c = Region::circle(0, 0, 1);
+    FV_CHECK(c.contains(1, 0) && c.contains(0, -1) && !c.contains(1, 0.1));
+    const Region e = Region::ellipse(0, 0, 3, 1, 90);   // upright: 1 wide, 3 tall
+    FV_CHECK(e.contains(0, 2.9) && !e.contains(1.5, 0) && e.contains(0.9, 0));
+    const Region tilted = Region::box(0, 0, 4, 2, 90);   // 2 wide, 4 tall
+    FV_CHECK(tilted.contains(0, 1.9) && !tilted.contains(1.9, 0));
+    const Region tri = Region::polygon({{0, 0}, {4, 0}, {0, 4}});
+    FV_CHECK(tri.contains(1, 1) && !tri.contains(3, 3));
+    FV_CHECK(!Region::point(0, 0).contains(0, 0));
+    FV_CHECK(!Region::line(0, 0, 1, 0).contains(0.5, 0));
+}
+
+void testSnapping() {
+    Region c = snappedToPixels(Region::circle(10.2, 9.9, 2.6));
+    FV_CHECK(c.cx == 10 && c.cy == 10 && c.rx == 2.5 && c.ry == 2.5);
+    FV_CHECK(c.xMin == 7.5 && c.xMax == 12.5);
+    c = snappedToPixels(Region::circle(3, 3, 0.1));   // at least half a pixel
+    FV_CHECK(c.rx == 0.5);
+    const Region e = snappedToPixels(Region::ellipse(4.3, 4.6, 2.2, 0.9, 30));
+    FV_CHECK(e.cx == 4.5 && e.cy == 4.5 && e.rx == 2 && e.ry == 1 && e.angle == 30);
+}
+
+void testRoiShapes() {
     remote::TargetStore store;
-    dip::Image img({8, 8}, 1, dip::DT_SFLOAT);
-    img.Fill(1.0);
+    dip::Image img({20, 20}, 1, dip::DT_SFLOAT);
+    auto* v = static_cast<float*>(img.Origin());
+    for (int y = 0; y < 20; ++y)
+        for (int x = 0; x < 20; ++x) v[x * img.Stride(0) + y * img.Stride(1)] = static_cast<float>(x + 20 * y);
     store.show({"t", {remote::LayerData{"", img, {}, {}, {}}}, "", false, false});
-    bool refused = false;
-    try {
-        store.setRoi("t", Region::box(4, 4, 2, 2, 10));
-    } catch (const remote::RemoteError&) {
-        refused = true;
-    }
-    FV_CHECK(refused);
-    refused = false;
-    try {
-        store.setRoi("t", Region::circle(4, 4, 2));
-    } catch (const remote::RemoteError&) {
-        refused = true;
-    }
-    FV_CHECK(refused);
+    // A rotated rectangle and a polygon cannot be ROIs.
+    FV_CHECK_THROWS(store.setRoi("t", Region::box(4, 4, 2, 2, 10)), remote::RemoteError);
+    FV_CHECK_THROWS(store.setRoi("t", Region::polygon({{1, 1}, {9, 1}, {5, 7}})), remote::RemoteError);
     FV_CHECK(store.setRoi("t", Region::box(4, 4, 2, 2)).isAxisRectangle());
+    // A circle: the 21 pixels whose centres are within 2.5 of (10, 10),
+    // symmetric about it, so their mean is the centre's value.
+    Region c = Region::circle(10, 10, 2.5);
+    c.name = "ring";
+    const Region stored = store.setRoi("t", c);
+    FV_CHECK(stored.shape == RegionShape::Circle && stored.rx == 2.5);
+    const RoiStats st = store.roiStats("t", "ring", 0);
+    FV_CHECK(st.pixels == 21);
+    FV_CHECK_NEAR(st.mean, 10 + 20 * 10, 1e-9);
+    // The cut-out is the bounding box.
+    const std::vector<remote::LayerData> cut = store.roiData("t", "ring", 0);
+    FV_CHECK(cut.size() == 1 && cut[0].image.Size(0) == 5 && cut[0].image.Size(1) == 5);
+    FV_CHECK_THROWS(store.setRoi("t", Region::circle(std::nan(""), 1, 1)), remote::RemoteError);
 }
 
 } // namespace
@@ -133,6 +161,8 @@ int main() {
     fv::test::run("names", testNames);
     fv::test::run("bounds", testBounds);
     fv::test::run("transformed", testTransformed);
-    fv::test::run("ROIs are rectangles", testRoisAreRectangles);
+    fv::test::run("contains", testContains);
+    fv::test::run("snapping", testSnapping);
+    fv::test::run("ROI shapes", testRoiShapes);
     return fv::test::report();
 }

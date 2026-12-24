@@ -122,6 +122,46 @@ std::vector<std::pair<double, double>> Region::outline(int segments) const {
     return out;
 }
 
+bool Region::contains(double x, double y) const {
+    // (x, y) relative to the centre, turned back by `angle`: along and across.
+    const auto local = [&](double mx, double my) {
+        const double c = std::cos(angle * kDegree), s = std::sin(angle * kDegree);
+        const double dx = x - mx, dy = y - my;
+        return std::pair{dx * c + dy * s, -dx * s + dy * c};
+    };
+    constexpr double eps = 1e-9;   // a centre on the outline counts
+    switch (shape) {
+    case RegionShape::Rectangle: {
+        if (angle == 0.0) return x >= xMin - eps && x <= xMax + eps && y >= yMin - eps && y <= yMax + eps;
+        const auto [u, v] = local((xMin + xMax) / 2.0, (yMin + yMax) / 2.0);
+        return std::abs(u) <= width() / 2.0 + eps && std::abs(v) <= height() / 2.0 + eps;
+    }
+    case RegionShape::Circle: {
+        const double dx = x - cx, dy = y - cy;
+        return dx * dx + dy * dy <= rx * rx * (1.0 + eps) + eps;
+    }
+    case RegionShape::Ellipse: {
+        if (rx <= 0.0 || ry <= 0.0) return false;
+        const auto [u, v] = local(cx, cy);
+        return (u * u) / (rx * rx) + (v * v) / (ry * ry) <= 1.0 + eps;
+    }
+    case RegionShape::Polygon: {
+        bool inside = false;
+        for (std::size_t i = 0, j = points.size() - 1; i < points.size(); j = i++) {
+            const auto [xi, yi] = points[i];
+            const auto [xj, yj] = points[j];
+            if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+        }
+        return inside;
+    }
+    case RegionShape::Point:
+    case RegionShape::Line:
+    case RegionShape::Text:
+    case RegionShape::Vector: return false;
+    }
+    return false;
+}
+
 void Region::updateBounds() {
     if (shape == RegionShape::Rectangle) return;
     const auto pts = outline();

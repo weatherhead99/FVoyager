@@ -8,6 +8,7 @@
 class QFontMetrics;
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fv::ui {
@@ -16,7 +17,8 @@ namespace fv::ui {
 /// with a cosmetic pen of the region's colour, dashed if requested, and the
 /// name at the top-left corner. Invisible regions are skipped. Not part of
 /// autoscaling, so off-image regions (e.g. a DETSEC) do not change the view.
-/// The selected ROI is drawn thicker, with handles at its corners and edges.
+/// The selected ROI is drawn thicker, with handles at its corners and edges
+/// (a circle: four on its rim; an ellipse: the ends of its axes).
 class FV_UI_EXPORT RegionOverlayItem : public QwtPlotItem {
 public:
     RegionOverlayItem();
@@ -32,11 +34,16 @@ public:
     void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
               const QRectF& canvasRect) const override;
 
+    /// A circle's or ellipse's handles in frame coordinates: a circle's
+    /// rim at 0°, 90°, 180° and 270°; an ellipse's major axis ends (the
+    /// first two) and minor axis ends. Empty for other shapes.
+    static std::vector<std::pair<double, double>> roiHandles(const fv::Region& region);
+
 private:
     /// Any shape but an unrotated rectangle: outline (fills are drawn
     /// before), arrowheads, marker or text, and the name above it.
     static void drawShape(QPainter* painter, const fv::Region& region, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
-                          const QRectF& canvasRect, const QFontMetrics& metrics);
+                          const QRectF& canvasRect, const QFontMetrics& metrics, bool selected);
 
     std::vector<fv::Region> regions_;
     std::string selected_;

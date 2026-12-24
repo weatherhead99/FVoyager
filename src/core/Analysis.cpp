@@ -43,11 +43,17 @@ std::vector<double> frameValues(const Frame& frame, std::size_t plane, const std
         if (p.empty()) continue;
         const PlaneView view = planeView(*layer.document, plane);
         values.reserve(values.size() + static_cast<std::size_t>(p.width() * p.height()));
-        for (long long y = p.y0; y <= p.y1; ++y)
-            for (long long x = p.x0; x <= p.x1; ++x)
-                if (const auto v = sampleAt(view, static_cast<std::size_t>(x), static_cast<std::size_t>(y));
-                    v && std::isfinite(*v))
-                    values.push_back(*v);
+        const auto add = [&](long long x, long long y) {
+            if (const auto v = sampleAt(view, static_cast<std::size_t>(x), static_cast<std::size_t>(y));
+                v && std::isfinite(*v))
+                values.push_back(*v);
+        };
+        if (area) {
+            forEachPixelInside(layer, *area, add);   // a circle's or ellipse's centres inside
+        } else {
+            for (long long y = p.y0; y <= p.y1; ++y)
+                for (long long x = p.x0; x <= p.x1; ++x) add(x, y);
+        }
     }
     return values;
 }

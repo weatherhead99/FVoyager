@@ -147,7 +147,8 @@ void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const Q
     for (const fv::Region& region : regions_) {
         if (!region.visible) continue;
         if (!region.isAxisRectangle()) {
-            drawShape(painter, region, xMap, yMap, canvasRect, metrics);
+            const bool isSelected = !selected_.empty() && region.name == selected_ && region.source == "roi";
+            drawShape(painter, region, xMap, yMap, canvasRect, metrics, isSelected);
             continue;
         }
         const QRectF data(region.xMin, region.yMin, region.width(), region.height());
@@ -188,15 +189,41 @@ void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const Q
     painter->restore();
 }
 
+std::vector<std::pair<double, double>> RegionOverlayItem::roiHandles(const fv::Region& region) {
+    if (region.shape != fv::RegionShape::Circle && region.shape != fv::RegionShape::Ellipse) return {};
+    constexpr double degree = 3.14159265358979323846 / 180.0;
+    const double angle = region.shape == fv::RegionShape::Circle ? 0.0 : region.angle;
+    const double c = std::cos(angle * degree), s = std::sin(angle * degree);
+    const double a = region.rx, b = region.shape == fv::RegionShape::Circle ? region.rx : region.ry;
+    return {{region.cx + a * c, region.cy + a * s},
+            {region.cx - a * c, region.cy - a * s},
+            {region.cx - b * s, region.cy + b * c},
+            {region.cx + b * s, region.cy - b * c}};
+}
+
 void RegionOverlayItem::drawShape(QPainter* painter, const fv::Region& region, const QwtScaleMap& xMap,
-                                  const QwtScaleMap& yMap, const QRectF& canvasRect, const QFontMetrics& metrics) {
+                                  const QwtScaleMap& yMap, const QRectF& canvasRect, const QFontMetrics& metrics,
+                                  bool selected) {
     using fv::RegionShape;
     const QColor colour = toQColor(region.style.color);
     const QRectF visible = canvasRect.adjusted(-2, -2, 2, 2);
     const QString name = QString::fromStdString(region.name);
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
-    painter->setPen(regionPen(region.style));
+    painter->setPen(regionPen(region.style, selected ? 1.0 : 0.0));
+    if (selected) {   // handles, solid whatever the outline's style
+        constexpr double h = 3.0;
+        QPen handlePen(colour, 1.0);
+        handlePen.setCosmetic(true);
+        painter->save();
+        painter->setPen(handlePen);
+        painter->setBrush(colour);
+        for (const auto& [x, y] : roiHandles(region)) {
+            const QPointF p(xMap.transform(x), yMap.transform(y));
+            painter->drawRect(QRectF(p.x() - h, p.y() - h, 2 * h, 2 * h));
+        }
+        painter->restore();
+    }
     painter->setBrush(Qt::NoBrush);
 
     if (region.shape == RegionShape::Text) {

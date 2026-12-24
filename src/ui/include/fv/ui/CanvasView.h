@@ -141,18 +141,24 @@ public:
     void setRegions(std::vector<fv::Region> regions);
 
     // ROIs: regions with source "roi" can be drawn and edited here.
-    //  - ROI tool on (setRoiTool), or Shift held: left-drag draws a new ROI;
-    //    the tool turns itself off after one.
-    //  - Drag an ROI's edge or corner to resize it, the inside of the
+    //  - ROI tool on (setRoiTool), or Shift held: left-drag draws a new ROI
+    //    of the shape setRoiShape chose; the tool turns itself off after one.
+    //    A circle is drawn from its centre, an ellipse by its bounding box.
+    //  - Drag a rectangle's edge or corner, a circle's rim, or an ellipse's
+    //    axis handles (length and turn) to resize it; the inside of the
     //    selected ROI to move it; click an ROI to select it.
     //  - Delete/Backspace asks to delete the selected ROI; Escape cancels.
-    // Edges snap to whole pixels. The canvas only reports edits (roiEdited);
+    // Rectangle edges snap to whole pixels; circle and ellipse centres and
+    // radii to half pixels. The canvas only reports edits (roiEdited);
     // the owner stores them and sends the regions back with setRegions().
     void setRoiTool(bool on);
     /// Off: no new ROIs (Shift+drag pans like a plain drag), e.g. for views
     /// whose ROIs nobody stores (plugin panels). On by default.
     void setRoiDrawingEnabled(bool enabled) { roiDrawing_ = enabled; }
     bool roiTool() const { return roiTool_; }
+    /// The shape new ROIs are drawn as: Rectangle (default), Circle or Ellipse.
+    void setRoiShape(fv::RegionShape shape);
+    fv::RegionShape roiShape() const { return roiShape_; }
     /// Box zoom, a one-shot tool: while on, left-drag a box to zoom so it
     /// fills the canvas (a click zooms in 2x about it), and the tool turns
     /// itself off; Escape cancels. The ROI tool and box zoom exclude each other.
@@ -224,13 +230,18 @@ private:
     /// per event-loop pass (used while dragging, where moves come in bursts).
     void setView(double xMin, double xMax, double yMin, double yMax, bool deferred = false);
 
-    enum class RoiHandle { None, Move, Left, Right, Bottom, Top, BottomLeft, BottomRight, TopLeft, TopRight, New };
+    enum class RoiHandle {
+        None, Move, Left, Right, Bottom, Top, BottomLeft, BottomRight, TopLeft, TopRight, New,
+        Radius,      // a circle's rim
+        MajorAxis,   // an ellipse's x semi-axis end: its length and the angle
+        MinorAxis    // an ellipse's y semi-axis end: its length
+    };
     struct RoiHit {
         RoiHandle handle = RoiHandle::None;
         fv::Region roi;
     };
-    /// The ROI handle under a canvas position: edges/corners of any ROI,
-    /// inside only for the selected one.
+    /// The ROI handle under a canvas position: edges/corners (a circle's
+    /// rim, an ellipse's axis ends) of any ROI, inside only for the selected one.
     RoiHit roiHitTest(QPointF pos) const;
     /// Name of the ROI whose inside contains a frame point (selected first).
     std::string roiAt(QPointF frame) const;
@@ -249,6 +260,7 @@ private:
 
     bool roiTool_ = false;
     bool roiDrawing_ = true;
+    fv::RegionShape roiShape_ = fv::RegionShape::Rectangle;
     struct RoiDrag {
         RoiHandle handle = RoiHandle::None;
         fv::Region original;

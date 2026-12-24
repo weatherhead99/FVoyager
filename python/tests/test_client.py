@@ -205,16 +205,55 @@ def test_region_shapes(viewer):
     vec = r["hot column"]
     assert vec.shape == "vector" and vec.arrow_end
     assert np.allclose(vec.bounds, (30, 30, 10, 15), atol=1e-9)
-    # Only an unrotated rectangle can be an ROI.
+    # An unrotated rectangle, a circle or an ellipse can be an ROI.
     with pytest.raises(fv.FVoyagerError):
         t.set_roi(fv.Region.box("tilted roi", 10, 10, 4, 4, angle=10))
     with pytest.raises(fv.FVoyagerError):
-        t.set_roi(fv.Region.circle("round roi", 10, 10, 3))
+        t.set_roi(fv.Region.polygon("poly roi", [(1, 1), (9, 1), (5, 7)]))
     with pytest.raises(ValueError):
         fv.Region.polygon("two", [(0, 0), (1, 1)])
     with pytest.raises(ValueError):
         fv.Region.point("p", 1, 1, marker="star")
 
+
+
+def test_round_rois(viewer):
+    data = np.arange(400, dtype=float).reshape(20, 20)
+    t = viewer.show(data, "round")
+    # Centre and radius snap to half pixels.
+    c = t.set_roi(fv.Region.circle("", 10.2, 9.9, 2.6))
+    region = c.region()
+    assert region.shape == "circle" and (region.cx, region.cy, region.rx) == (10, 10, 2.5)
+    assert c.pixels == (8, 12, 8, 12)
+    inside = c.mask()
+    cut = c.data()
+    assert inside.shape == cut.shape == (5, 5)
+    # Pixel centres within 2.5 of (10, 10): 21 of the 25.
+    assert inside.sum() == 21 and not inside[0, 0] and inside[2, 2]
+    stats = c.stats()
+    assert stats.pixels == 21
+    assert np.isclose(stats.mean, cut[inside].mean())
+    with pytest.raises(ValueError):
+        c.move_to(0, 1, 0, 1)
+    # An ellipse turned upright: 1.5 wide, 3.5 tall.
+    e = t.set_roi(fv.Region.ellipse("oval", 5, 5, 3.5, 1.5, angle=90))
+    assert e.pixels == (4, 6, 2, 8)
+    assert e.mask().sum() == fv.Region.ellipse("x", 5, 5, 3.5, 1.5, angle=90).contains(
+        *np.meshgrid(np.arange(4, 7), np.arange(2, 9))).sum()
+    upper = e.mask(origin="upper")
+    assert np.array_equal(upper, e.mask()[::-1])
+    # A rectangle's mask is all True.
+    assert t.add_roi(1, 3, 1, 2).mask().all()
+
+
+def test_region_contains():
+    ring = fv.Region.circle("ring", 0, 0, 1)
+    assert ring.contains(1, 0) and not ring.contains(1, 0.1)
+    box = fv.Region.box("tilted", 0, 0, 4, 2, angle=90)   # 2 wide, 4 tall
+    assert box.contains(0, 1.9) and not box.contains(1.9, 0)
+    tri = fv.Region.polygon("tri", [(0, 0), (4, 0), (0, 4)])
+    assert np.array_equal(tri.contains([1, 3], [1, 3]), [True, False])
+    assert not fv.Region.point("p", 0, 0).contains(0, 0)
 
 def test_region_files(viewer, tmp_path):
     t = viewer.show(np.zeros((40, 60)), "region files")

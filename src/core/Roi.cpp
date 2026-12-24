@@ -16,6 +16,17 @@ RegionStyle roiStyle() {
 }
 
 Region snappedToPixels(Region region) {
+    if (region.shape == RegionShape::Circle || region.shape == RegionShape::Ellipse) {
+        // Centre and radii in half-pixel steps: a centre on a pixel or on a
+        // pixel corner, so the pixels inside are symmetric about it.
+        auto half = [](double v) { return std::round(2.0 * v) / 2.0; };
+        region.cx = half(region.cx);
+        region.cy = half(region.cy);
+        region.rx = std::max(half(std::abs(region.rx)), 0.5);
+        region.ry = region.shape == RegionShape::Circle ? region.rx : std::max(half(std::abs(region.ry)), 0.5);
+        region.updateBounds();
+        return region;
+    }
     // Nearest pixel edge: k + 0.5 for integer k.
     auto edge = [](double v) { return std::round(v - 0.5) + 0.5; };
     // Less than a pixel after snapping: the pixel holding the centre.
@@ -62,13 +73,13 @@ RoiStats roiStats(const Frame& frame, const Region& roi, std::size_t plane) {
         const PixelRect p = layerPixelsInside(layer, roi);
         if (p.empty()) continue;
         const PlaneView view = planeView(*layer.document, plane);
-        stats.pixels += static_cast<std::size_t>(p.width() * p.height());
         values.reserve(values.size() + static_cast<std::size_t>(p.width() * p.height()));
-        for (long long y = p.y0; y <= p.y1; ++y)
-            for (long long x = p.x0; x <= p.x1; ++x)
-                if (const auto v = sampleAt(view, static_cast<std::size_t>(x), static_cast<std::size_t>(y));
-                    v && std::isfinite(*v))
-                    values.push_back(*v);
+        forEachPixelInside(layer, roi, [&](long long x, long long y) {
+            ++stats.pixels;
+            if (const auto v = sampleAt(view, static_cast<std::size_t>(x), static_cast<std::size_t>(y));
+                v && std::isfinite(*v))
+                values.push_back(*v);
+        });
     }
     stats.count = values.size();
     if (values.empty()) return stats;

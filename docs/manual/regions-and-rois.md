@@ -71,10 +71,27 @@ marked in the panel. Regions in another frame (dashed) cannot be used.
 ## ROIs
 
 Press **R** (Tools ▸ Draw ROI, or the toolbar button) and drag,
-or Shift+left-drag at any time, to draw a rectangle. Edges snap to whole
-pixels; a pixel counts when its centre is inside. Click an ROI to select
-it, then drag inside to move it or drag a handle to resize it; Esc
-cancels a drag, Delete removes the selected ROI. The **ROIs** panel
+or Shift+left-drag at any time, to draw an ROI. It is a rectangle, a
+circle or an ellipse, as chosen in Tools ▸ ROI Shape (or the arrow next
+to the toolbar button; choosing a shape there also starts drawing, and
+the choice is remembered):
+
+- a **rectangle** is dragged corner to corner, and its edges snap to whole
+  pixels;
+- a **circle** is dragged from its centre outwards;
+- an **ellipse** is dragged by its bounding box.
+
+A circle's or ellipse's centre and radii snap to half pixels, so the
+centre is on a pixel or on a pixel corner. A pixel counts when its centre
+is inside. Click an ROI to select it, then drag inside to move it or drag
+a handle to resize it: a rectangle's edges and corners, a circle's rim,
+or the ends of an ellipse's axes (the first axis's handles also turn it).
+Esc cancels a drag, Delete removes the selected ROI. A circle's or
+ellipse's statistics count only the pixels inside; *Set Levels from ROI*
+and the FFT plugin use its bounding box, and the Overscan plugin, *Show
+Only* and *Trim Off* need a rectangle. A circle or ellipse read from a
+region file can be made an ROI from the Regions panel (right-click ▸
+*Convert to ROI*). The **ROIs** panel
 (View ▸ ROIs, Ctrl+Shift+R) lists each ROI's position, size and
 statistics of the visible layers on the current plane (N, mean, median,
 std, σ MAD, skew, kurtosis, min, max, sum; NaN and BLANK pixels are

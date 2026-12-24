@@ -1,7 +1,7 @@
 #pragma once
-// Regions of interest: user rectangles (fv::Region with source "roi") that
-// can be drawn and edited in the viewer or from Python, with statistics of
-// the pixels inside. No GUI dependency.
+// Regions of interest: user rectangles, circles and ellipses (fv::Region
+// with source "roi") that can be drawn and edited in the viewer or from
+// Python, with statistics of the pixels inside. No GUI dependency.
 
 #include "fv/core/Frame.h"
 #include "fv/core/Geometry.h"
@@ -23,15 +23,37 @@ FV_CORE_EXPORT RegionStyle roiStyle();
 
 /// `region` with its edges ordered and rounded to pixel edges (half
 /// integers), at least one pixel wide and high, so it covers whole pixels.
+/// A circle or ellipse is left as it is, with its radii at least half a
+/// pixel: its pixels are those whose centres are inside.
 FV_CORE_EXPORT Region snappedToPixels(Region region);
 
 /// "roi1", "roi2", …: the first such name not used in `rois`.
 FV_CORE_EXPORT std::string nextRoiName(const std::vector<Region>& rois);
 
-/// Pixels of `layer` whose centres lie in the frame-coordinate rectangle,
-/// clipped to the layer's shown pixels; empty if none (or no pixels, local
-/// or remote). Exact for axis-aligned placements, the bounding box otherwise.
+/// Pixels of `layer` whose centres lie in the frame-coordinate rectangle
+/// (for another shape, its bounding box), clipped to the layer's shown
+/// pixels; empty if none (or no pixels, local or remote). Exact for
+/// axis-aligned placements, the bounding box otherwise.
 FV_CORE_EXPORT PixelRect layerPixelsInside(const Layer& layer, const Region& rect);
+
+/// Calls fn(x, y) for each shown pixel of `layer` (layer pixel indices,
+/// row by row) whose centre is inside `roi`: the whole of
+/// layerPixelsInside for an unrotated rectangle, the centres
+/// Region::contains for a circle or ellipse.
+template <class F>
+void forEachPixelInside(const Layer& layer, const Region& roi, F&& fn) {
+    const PixelRect p = layerPixelsInside(layer, roi);
+    if (p.empty()) return;
+    const bool all = roi.isAxisRectangle();
+    for (long long y = p.y0; y <= p.y1; ++y)
+        for (long long x = p.x0; x <= p.x1; ++x) {
+            if (!all) {
+                const auto [fx, fy] = layer.toFrame.apply(static_cast<double>(x), static_cast<double>(y));
+                if (!roi.contains(fx, fy)) continue;
+            }
+            fn(x, y);
+        }
+}
 
 /// Statistics of an ROI's pixels on one plane, over the visible layers.
 struct RoiStats {
