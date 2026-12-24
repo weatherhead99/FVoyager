@@ -5,6 +5,7 @@
 // targets and the files under its roots, pulling tiles as they view them.
 //
 //   fvoyager-server [--name NAME] [--root DIR]... [--runtime-dir DIR]
+//   fvoyager-server --version | --self-test
 //
 // Prints the connection file's path once ready and serves until SIGINT or
 // SIGTERM (so it runs under nohup, tmux or systemd --user).
@@ -46,7 +47,8 @@ void usage(std::ostream& out, const char* argv0) {
         << "  --root DIR          a directory whose files viewers may open; repeat\n"
         << "                      for several\n"
         << "  --runtime-dir DIR   where to publish the connection file\n"
-        << "  --version           print the version and exit\n";
+        << "  --version           print the versions of the server and its libraries\n"
+        << "  --self-test         exercise each library once in memory, and exit\n";
 }
 
 std::filesystem::path homeDirectory() {
@@ -75,6 +77,18 @@ int main(int argc, char** argv) {
             options.runtimeDir = argv[++i];
         } else if (arg == "--version") {
             std::cout << "fvoyager-server " << fv::version() << "\n";
+            for (const auto& [name, version] : fv::coreComponentVersions())
+                std::cout << "  " << name << ": " << version << "\n";
+            return 0;
+        } else if (arg == "--self-test") {
+            // Checks that every library is wired up, e.g. a portable build
+            // dropped on another distribution; needs no files or network.
+            const std::string failures = fv::selfTest();
+            if (!failures.empty()) {
+                std::cerr << "self-test FAILED:\n" << failures;
+                return 1;
+            }
+            std::cout << "self-test passed\n";
             return 0;
         } else if (arg == "--help" || arg == "-h") {
             usage(std::cout, argv[0]);

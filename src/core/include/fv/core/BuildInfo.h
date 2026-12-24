@@ -16,7 +16,7 @@ struct ComponentVersion {
 FV_CORE_EXPORT std::string version();
 
 /// Versions of the libraries fvcore is built against (Qt, DIPlib, CFITSIO,
-/// HDF5, ZeroMQ, Protobuf, Python).
+/// HDF5, ZeroMQ, Protobuf).
 FV_CORE_EXPORT std::vector<ComponentVersion> coreComponentVersions();
 
 /// Exercises each core dependency once, entirely in memory (no files, no

@@ -38,3 +38,122 @@ jobs:
           # The dependency modules are cached between runs; bump the suffix
           # to rebuild them from scratch.
           cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/*.yml') }}-1
+
+  # One static fvoyager-server binary for Linux hosts such as clusters
+  # (docs/BUILDING.md, "Portable fvoyager-server"): built on glibc 2.28 with
+  # every library static, so it runs on Ubuntu 22.04, Debian 12, RHEL 8
+  # and newer without installing anything.
+  portable-server:
+    name: Portable fvoyager-server (manylinux_2_28, static)
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    env:
+      CONAN_HOME: /github/home/conan-home
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags, for the version (cmake/FVGitVersion.cmake)
+
+      # The checkout belongs to another user than the container's root.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # The image's own CMake and gcc-toolset compiler; Conan and Ninja in a
+      # venv of one of its Pythons.
+      - name: Install Conan and Ninja
+        run: |
+          /opt/python/cp312-cp312/bin/python -m venv /opt/conan
+          /opt/conan/bin/pip install "conan>=2.0" ninja
+          echo /opt/conan/bin >> "$GITHUB_PATH"
+          /opt/conan/bin/conan profile detect --force
+          gcc --version | head -1
+          cmake --version | head -1
+
+      # The first run builds Qt (Core only) and the rest from source.
+      - name: Restore Conan cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CONAN_HOME }}/p
+          key: conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server') }}-${{ github.run_id }}
+          restore-keys: |
+            conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server') }}-
+            conan-portable-server-
+
+      - name: Install dependencies
+        run: conan install . --build=missing -pr:a packaging/conan/linux-portable-server
+
+      - name: Save Conan cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CONAN_HOME }}/p
+          key: conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server') }}-${{ github.run_id }}
+
+      # DIPlib without OpenMP: libgomp.so is missing from many hosts, and
+      # fvcore builds tiles on its own threads anyway.
+      - name: Configure
+        run: cmake --preset conan-release -DDIP_ENABLE_MULTITHREADING=OFF
+
+      - name: Build
+        run: cmake --build --preset conan-release
+
+      - name: Test
+        run: ctest --preset conan-release --output-on-failure
+
+      # Needs nothing newer than glibc 2.28 and libstdc++ 3.4.25 (RHEL 8's),
+      # and links only the C and C++ runtimes.
+      - name: Check what the binary needs
+        run: |
+          bin=build/Release/bin/fvoyager-server
+          ldd "$bin"
+          glibc=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          glibcxx=$(objdump -T "$bin" | grep -o 'GLIBCXX_[0-9.]*' | sort -uV | tail -1)
+          echo "newest symbol versions: $glibc $glibcxx"
+          printf '%s\n' "$glibc" GLIBC_2.28 | sort -cV || { echo "::error::needs $glibc, newer than glibc 2.28"; exit 1; }
+          if [ -n "$glibcxx" ]; then
+            printf '%s\n' "$glibcxx" GLIBCXX_3.4.25 | sort -cV || { echo "::error::needs $glibcxx, newer than RHEL 8's libstdc++"; exit 1; }
+          fi
+          extra=$(ldd "$bin" | grep -v -E 'linux-vdso|ld-linux|lib(c|m|dl|rt|pthread|stdc\+\+|gcc_s)\.so' || true)
+          if [ -n "$extra" ]; then echo "::error::links more than the C and C++ runtimes:"; echo "$extra"; exit 1; fi
+
+      - name: Package
+        run: |
+          version=$(build/Release/bin/fvoyager-server --version | head -1 | cut -d' ' -f2)
+          mkdir -p dist
+          cp build/Release/bin/fvoyager-server dist/
+          strip dist/fvoyager-server
+          tar -C dist -czf "fvoyager-server-$version-linux-x86_64.tar.gz" fvoyager-server
+          ls -l fvoyager-server-*.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fvoyager-server-linux-x86_64
+          path: fvoyager-server-*.tar.gz
+
+      # The bare binary too, for the run checks (no tar in every image).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fvoyager-server-binary
+          path: dist/fvoyager-server
+
+  # The binary runs on the oldest hosts it is for, with nothing installed.
+  portable-server-run:
+    name: Portable fvoyager-server on ${{ matrix.image }}
+    needs: portable-server
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'debian:12', 'rockylinux:8']
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fvoyager-server-binary
+
+      # Artifacts lose the executable bit.
+      - name: Version and self-test
+        run: |
+          chmod +x fvoyager-server
+          ./fvoyager-server --version
+          ./fvoyager-server --self-test
