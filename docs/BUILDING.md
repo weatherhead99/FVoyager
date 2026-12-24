@@ -119,6 +119,12 @@ cmake --fresh --preset linux-release -DFV_DIPLIB_PROVIDER=SYSTEM
 DIPlib installed outside the standard prefixes is found with
 `-DCMAKE_PREFIX_PATH=<prefix>` or `-DDIPlib_DIR=<prefix>/lib64/cmake/DIPlib`.
 
+A DIPlib built from source is installed with FVoyager by `cmake --install`.
+Its own install rules put `libDIP.so` in `lib/` whatever the platform's
+library folder is, so FVoyager also installs it in its own (`lib64/` on
+openSUSE), where the installed programs look; the copy in `lib/` (and
+DIPlib's headers and CMake files) can be ignored.
+
 ### pybind11: distro package or fetched
 
 `FV_PYBIND11_PROVIDER` works like `FV_DIPLIB_PROVIDER`:

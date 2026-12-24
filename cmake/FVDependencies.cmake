@@ -392,6 +392,12 @@ else()
     PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patches/diplib_eha_cxx_only.cmake
     SYSTEM)
   FetchContent_MakeAvailable(DIPlib)
+  # DIPlib installs its library to a fixed lib/ (bin/ on Windows), not
+  # GNUInstallDirs' LIBDIR (lib64/ on some distributions), where FVoyager's
+  # libraries are and where their RPATHs look. Install it there as well.
+  if(NOT WIN32)
+    install(TARGETS DIP LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+  endif()
 endif()
 
 fv_dependency_target(diplib CANDIDATES DIPlib::DIP DIP)
