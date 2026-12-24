@@ -2438,8 +2438,9 @@ Everything packaging-specific lives in `packaging/`.
   connections (otherwise one must be built in, or `flatpak-spawn --host`
   used); wcslib; screenshots in the AppStream file for Flathub; a raise to
   a newer KDE runtime.
-- **Next:** AppImage (Conan on manylinux, the libraries
-  bundled, CPack's AppImage generator, CMake ≥ 4.2 for packaging); the
+- **Next (paused 2026-12-24):** AppImage (Conan on manylinux, the libraries
+  bundled with `qt_generate_deploy_app_script` or `file(GET_RUNTIME_DEPENDENCIES)`,
+  since CPack's AppImage generator, CMake ≥ 4.2, gathers none itself); the
   Windows installer (NSIS with the icon and the non-Qt DLLs bundled, the
   executable's icon); the macOS app bundle (plugins and profiles inside it,
   `macdeployqt`, ad-hoc signing, DragNDrop); conda (a recipe on
