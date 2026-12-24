@@ -1717,8 +1717,9 @@ so other work does not close it off.
   the crosshair across views, in frame or world coordinates (ds9's Lock
   menu). Keep View (§8) is the one-view version for paging.
 - *Remote API:* a view is named and shows a target, so Python can put
-  `"raw"` and `"dark"` side by side; Image Math (§7) can take its
-  operands from views.
+  `"raw"` and `"dark"` side by side; Image Math (§7) takes targets by
+  name, so views add nothing it needs, beyond showing operands and
+  result together.
 - *What it touches:* `MainWindow` assumes one `ImageView`, one file and
   one set of records; per-view state (file, records, Keep View, memory)
   moves into a view object first. Adding a file as layers (§3) is the
@@ -1762,6 +1763,9 @@ console, node editor, plugin panels.
   `QGraphicsScene` editor.
 - Inline thumbnails on image ports, per-node run time and status, property
   panel from the parameter schema.
+- Nodes whose ports follow a parameter: Image Math (§7) has one input
+  port per label in its expression, and its recipes are node types; its
+  expression is edited with the same `ExpressionEdit` as in the panel.
 - Graphs can be built, edited and executed from Python as well
   (`fv.graph(...)`), and from the remote API.
 
@@ -2167,9 +2171,11 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     offered yet: the fit runs in the viewer's plugin.
 - **Planned: Image Math** (not started). Quick arithmetic on images already
   open, without Python: the user types a numpy-like expression over
-  operands (other targets or layers) and gets a new target, e.g. `A**2`,
-  `A - dark`, `where(A > 6e4, nan, A)`, or `A - mean(A, axis=1)` (subtract
-  each row's mean). Decided against: the embedded interpreter (too heavy
+  targets, by name, and gets a new target, e.g. `flat1 - flat2`,
+  `archon**2`, `where(raw > 6e4, nan, raw)`, or `raw - mean(raw, axis=1)`
+  (subtract each row's mean). Revised on 2026-12-24 after Files as
+  targets (§8), layer labels and target settings: see "Since the first
+  design" at the end of this item. Decided against: the embedded interpreter (too heavy
   for arithmetic, and it points at a separate console window), translating
   the expression into whole-image DIPlib calls (a temporary image per
   operation and a full parser of our own), muparser (smaller and
@@ -2183,7 +2189,7 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     pass over the output pixels with no full-size temporaries; rows are
     split across threads, one compiled copy per thread (ExprTk objects
     are not shared between threads). ExprTk's slow compile stays inside
-    this plugin's translation unit. Its scalar language comes for free:
+    one translation unit (in fvcore: see "Where it runs"). Its scalar language comes for free:
     `sqrt`, `log`, `abs`, `clamp`, comparisons, `if`, user functions we
     register.
   - **Reductions hoisted by a pre-pass.** ExprTk works pixel by pixel, so
@@ -2208,23 +2214,173 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   - **Axes** follow numpy (`axis=1` reduces along each row, one value per
     row; `axis=0` one value per column), with `axis="x"`/`"y"` aliases,
     since DIPlib's x/y order is the reverse of numpy's.
-  - **Mosaics** run per layer, layers matched by name; a single-layer
-    operand or a number applies to every layer, so `A - mean(A, axis=1)`
-    on a split Archon frame removes each tap's own row means. Placement,
-    orientation and headers carry over, so CCD Regions, ROIs and the
-    other per-layer tools keep working on the result.
+  - **Mosaics** run per layer; a single-layer operand or a number applies
+    to every layer, so `raw - mean(raw, axis=1)` on a split Archon frame
+    removes each tap's own row means. Layers are matched by name, then by
+    label, then by position (see below).
   - **Output:** a target (default `math`), float32 by default (float64 as
     an option), computed in double; integer images are converted on read;
     NaN means no data, as elsewhere. Optionally recomputed when an operand
-    changes, so `A - dark` follows a live stream from Python.
-  - **Panel and Python:** an expression field with history, operand slots
-    and the output name; `viewer.math("A**2", A="archon")` through
-    `call_plugin`. The same expression could later become a processing
-    graph node (milestone 11), and a "Python (numpy)" mode could be added
-    if the embedded interpreter (milestone 8) arrives.
-  - **Open choices:** operand slots `A`, `B`, … versus target names used
-    directly in the expression (`archon**2 - dark`); header values such as
-    `A.EXPTIME` from the start or later.
+    changes, so `raw - dark` follows a live stream from Python.
+  - **Since the first design** (Files as targets, profiles' `[labels]`,
+    target settings, the server's `open_file`):
+    - *Operands are names, or labels bound to them* (both, so not the
+      old choice of one or the other). Files become targets (*Add to
+      Targets*, *Open as Targets…*, `open_file`) and can be renamed
+      (`flat1`, `bias2`), so a quick expression reads as the user named
+      things; a reusable one uses generic labels (below). Names resolve as
+      Python's `v.frame(name)` does (`TargetStore::pullFrame`): any
+      target, or the open file by its Python name. Names that are not
+      identifiers or clash with a function (`flat_001 (2)`,
+      `mef[AMPB]`, `b0124_ccd5 +7 files`, `max`) go in backquotes:
+      `` `mef[AMPB]` - bias1 ``; the pre-pass replaces every name with a
+      placeholder variable, as it does for reductions.
+    - *Inputs and their labels.* An expression's free identifiers are its
+      **inputs**; `ImageMath::inputs(expression)` lists them (with
+      `name.KEYWORD` references under their input). Each input is bound
+      to an image: explicitly (`A → flat1`), or implicitly when the
+      identifier is a target's name; an explicit binding wins, and an
+      unbound input is an error naming it. So `(A - B) / 2` with
+      `A → flat1, B → flat2` and `(flat1 - flat2) / 2` give the same
+      result. Labels are what make an expression reusable:
+      - *Node graph (§6):* an Image Math node has one input port per
+        input, named by its label, and the ports follow the expression as
+        it is edited (QtNodes' dynamic ports). A wire binds the port; the
+        image's metadata travels with it, so `A.EXPTIME` reads the
+        header of whatever is wired into `A`. Names typed directly are
+        source nodes of those targets, made when an expression is pasted
+        into the graph.
+      - *Recipes:* an expression with its labels, a line of description
+        per label and per recipe, and the output type, saved by name
+        (QSettings now, a `.fvmath` JSON file to share later). The panel
+        runs one by binding its labels; it becomes a node type in the
+        graph; Python runs one by name. E.g. "PTC difference" =
+        `A - B` with *A: first flat*, *B: second flat*.
+      - *Python and the request:* `v.math("(A - B) / 2", name="half",
+        A="flat1", B="flat2")`; bindings are keyword arguments, and the
+        `math` request carries them as a map.
+      - *Stored with the result:* `Target::expression` and its bindings.
+        Renaming a target rewrites a binding, or a name typed directly
+        in the expression, so recomputing still finds it.
+    - *Header values from the start*: `flat1.EXPTIME`, a number per layer,
+      looked up as `HeaderTemplate` does (the layer's header, then its
+      file's primary header); a missing or non-numeric keyword is an error
+      naming it. Photon transfer wants them (`flat1 / flat1.EXPTIME`), and
+      the pre-pass treats them like names.
+    - *Layer matching*: by name, then by `Layer::label`, then by position
+      when the counts and sizes agree. Names already agree for the usual
+      cases (a file's EXTNAMEs; several files of an exposure are named by
+      what tells them apart, "5 AMPE", the same in every exposure of a
+      consistent naming); labels from a profile (`5E`) are stable per
+      detector when names are not. Layers missing from an operand are
+      left out of the result, with a note naming them.
+    - *What the result carries*: the first operand's layers' placement (as
+      given, before turns), headers and labels; its target settings
+      (trims, turns, world with the profile's map), since orientation and
+      trimming now live there rather than in the placement; and copies of
+      its ROIs, so `roi.stats()` on `flat1 - flat2` needs no new ROI
+      (what the gain plugin does). The window's record of it (levels,
+      colour map) does not carry: the result's values differ.
+      `Target::expression` says where it came from: `list_targets` gives
+      source `math:<expression>`, the Targets panel's tooltip the same.
+    - *Recomputing* when an operand changes now includes a file target
+      reloaded in place (Ctrl+M, Open Whole Exposure), whose geometry may
+      change: the layers are matched again, and a mismatch keeps the old
+      result with a note. Renaming an operand rewrites the stored
+      expression; closing one stops recomputing, keeping the result.
+    - *Where it runs*: in fvcore (`fv::ImageMath`, with ExprTk in one
+      translation unit), behind a new remote request (`math`: expression,
+      output name, element type; a minor protocol addition) that
+      `TargetStore` answers. So the viewer and `fvoyager-server` both
+      offer it, Python calls `v.math("flat1 - flat2", name="diff")` on
+      either, and the gain plugin calls fvcore directly. The panel is the
+      viewer's own (Tools ▸ *Image Math…*), not a plugin. A server's
+      targets (mirrors) hold only tiles here, so math on them runs on
+      their server when every operand is on it; mixing a server's targets
+      with local ones is refused at first (fetching whole frames would
+      be the later answer).
+  - **Expression editor** (`fv::ui::ExpressionEdit`, in fvui, so the
+    Histogram's typed fit functions (§7, Fits) and later table row
+    filters use it too):
+    - *Widget:* `QPlainTextEdit` with a `QSyntaxHighlighter` and a
+      `QCompleter` popup: no new dependency. QScintilla was considered:
+      it has highlighting, autocompletion lists, call tips, error
+      indicators and brace matching built in, but it is GPL v3 (or
+      commercial), which would bind the BSD-3 viewer's binaries to the
+      GPL. KTextEditor (LGPL) brings much of KDE Frameworks, a burden on
+      Windows and macOS. KSyntaxHighlighting (MIT) is light but suited
+      to whole languages from XML definitions; for a one-line language
+      whose tokens fvcore already knows, an own highlighter is smaller.
+      [QCodeEditor](https://github.com/Megaxela/QCodeEditor) (MIT) is
+      the model to borrow from, not a dependency: it does what is wanted
+      here with a `QTextEdit`, a highlighter and a `QCompleter`, but it is
+      Qt 5 only and unmaintained since 2020, and its details fall short
+      (below). Its useful patterns: bracket and current-line marks as
+      `ExtraSelection`s refreshed on `cursorPositionChanged`; the
+      completer attached with `setWidget`, the editor leaving Enter, Tab
+      and Escape to the popup while it shows (`event->ignore()`), and the
+      popup refreshed only when the prefix changes; closing brackets
+      inserted with the opening one, and typing a closer over the
+      inserted one steps over it.
+    - *One lexer:* fvcore's pre-pass exposes its tokens
+      (`ImageMath::tokens(expression)`: kind and span: number, operator,
+      function, reduction, input, header reference, string, error), so
+      the highlighter, the completion context and the evaluation never
+      disagree. Inputs are coloured by state: bound to a target, bound
+      by label, unbound.
+    - *Completion,* by context at the cursor: identifiers complete to
+      target names, labels in use, functions (with their signature,
+      `mean(x, axis=…)`) and constants; after a backquote, any target
+      name; after `name.`, the header keywords of that input's layers
+      (their union, with a value from the first layer as a hint). The
+      popup shows each entry's kind and a line of help (a target's
+      layers and size). Inside a call, a tooltip shows the signature
+      with the current argument in bold.
+    - *Checking as you type:* debounced, on a worker thread: the
+      expression is parsed and its inputs resolved without computing,
+      giving either an error, underlined at its position (a wavy line,
+      `QTextCharFormat::WaveUnderline`) with the message under the
+      field, or what the result will be: "2 layers, 2048 × 4096,
+      float32".
+    - *Brackets,* better than QCodeEditor's: matched from the lexer's
+      tokens, so brackets inside a backquoted name or a string are
+      skipped (it scans raw characters and cannot match quotes). With the
+      cursor beside `(`, `)`, `[` or `]`, both ends are marked; an
+      unmatched one is marked in the error colour. Typing an opener adds
+      its closer unless the next character is part of a word; typing a
+      closer over the one added steps over it; Backspace between an empty
+      pair removes both. Backquotes and quotes pair the same way.
+    - *Completion details:* the popup opens after one character of an
+      identifier (not two: names are short, `A`), after a backquote and
+      after `name.`, and with Ctrl+Space; it filters as you type,
+      case-insensitively, and accepting replaces only the identifier
+      being typed (QCodeEditor replaces the whole word under the cursor),
+      adding `(` after a function and placing the cursor inside. Tab and
+      Enter accept, Escape closes.
+    - *Look:* colours from the application palette (light and dark), not
+      a style file; the field is one line high and grows with its text,
+      without a line-number gutter.
+    - *Keys:* Enter runs; Shift+Enter adds a line (ExprTk allows several
+      statements and `var d := A - B;` locals, for later); Up/Down at the
+      first/last line step through the history; Ctrl+Space opens
+      completion; F1 shows the function reference.
+  - **Panel** (Tools ▸ *Image Math…*, a dock like the other panels): the
+    expression editor; under it, an **inputs** table that follows the
+    expression, one row per input: its label, what it is bound to (a
+    combo of the targets, preset when the label is a target's name) and
+    the recipe's description; the output name and type; *Run*, and
+    *Recompute when inputs change*. Beside it, the history and the
+    recipes (save the current expression as one, with its labels; pick
+    one to fill the editor and the inputs table). The result is shown
+    when computed, as Add to Targets does. A "Python (numpy)" mode could
+    be added if the embedded interpreter (milestone 8) arrives.
+  - **Steps:** (1) fvcore engine: lexer and pre-pass, inputs, bindings,
+    reductions, broadcasting, per-layer matching, ExprTk evaluation;
+    tests. (2) `TargetStore` math (result settings, ROIs, `expression`),
+    the `math` request, Python `v.math`, tests against the test server.
+    (3) `ExpressionEdit` and the panel with inputs, history and
+    recipes. (4) Recomputing on change and on rename. The node (§6)
+    follows with the graph.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).
@@ -3573,8 +3729,9 @@ layout descriptions and instrument plugins (milestone 6).
   out-of-tree plugins; cut-line drawing/editing from Python. (Saving
   plugin settings between runs: designed in §5, Settings and memory
   between runs.)
-- Image Math plugin (designed in §7, not started): operand slots versus
-  target names in expressions; header values (`A.EXPTIME`) now or later.
+- Image Math (designed in §7, revised after Files as targets; not
+  started): fetching whole frames of a server's targets to mix them with
+  local ones.
 - Tables: sorting (needs a whole column and a row permutation), row
   filters (expressions), column-vs-column plots, structured NumPy `.npy`
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
