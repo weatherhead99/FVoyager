@@ -84,44 +84,46 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
             asMosaic = false;
         }
     }
-    // What it replaces: the file target in the current view.
+    // What it replaces: the file target in the current view now.
     QString replaced;
     if (replace)
         if (const remote::Target* t = shownFileTarget()) replaced = QString::fromStdString(t->name);
     const QString fileName = QFileInfo(paths.front()).fileName();
-    QStringList notes;
-    QString name;
-    bool changed = false;
-    try {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+    lastDirectory_ = QFileInfo(paths.back()).absolutePath();
+    const bool oneEntry = !asMosaic && paths.size() == 1;
+    LoadContext context = loadContext(paths);
+    auto work = [context, paths, oneEntry, picked, fileName](LoadOutcome& out) {
         std::optional<int> hdu;   // unset: the files as one mosaic
-        if (!asMosaic && paths.size() == 1) {
+        if (oneEntry) {
             // One file: its default image, else its first table (a catalogue).
             const auto file = io::FileCache::shared().open(QFile::encodeName(paths.front()).toStdString());
             int entry = picked.picked() ? remote::TargetStore::entryOf(*file, picked.hdu, picked.name).value_or(-1)
                                         : file->defaultImageHdu();
             if (entry < 0 && !picked.picked()) entry = file->firstTableHdu();
-            if (entry < 0) {
-                QApplication::restoreOverrideCursor();
-                QMessageBox::warning(this, tr("No image"), tr("%1 contains no image or table data.").arg(fileName));
-                QApplication::setOverrideCursor(Qt::WaitCursor);
-                return false;
-            }
+            if (entry < 0) throw std::runtime_error(tr("%1 contains no image or table data.").arg(fileName).toStdString());
             hdu = entry;
         }
-        LoadedTarget loaded = loadForTarget(paths, hdu, {}, notes);
+        out.loaded.push_back(loadTarget(context, paths, hdu, {}, out.notes));
+    };
+    auto done = [this, paths, replaced, fileName](LoadOutcome& out) {
+        if (!out.errors.isEmpty()) {
+            QMessageBox::critical(this, tr("Could not open %1").arg(fileName), out.errors.front());
+            return;
+        }
+        LoadedTarget& loaded = out.loaded.front();
+        QStringList& notes = out.notes;
         // Named after the file, as it stands for the file whichever entry it
         // shows; a file already open is shown anew under its name.
         QString base = QString::fromStdString(io::fileStem(loaded.from.file));
         if (paths.size() > 1) base += tr(" +%n file(s)", "", static_cast<int>(paths.size() - 1));
+        QString name;
         for (const remote::Target& t : remote_->store().all())
             if (!t.file.empty() && t.expression.empty() && mosaicPaths(t).size() == paths.size() &&
                 std::equal(paths.begin(), paths.end(), mosaicPaths(t).begin(), samePath) &&
                 (name.isEmpty() || t.name == base.toStdString()))   // its own, rather than a copy
                 name = QString::fromStdString(t.name);
         if (name.isEmpty()) name = remote_->freeName(base);
-        changed = takeEntryMemory(name, loaded);
+        const bool changed = takeEntryMemory(name, loaded);
         const fv::Bounds b = loaded.frame.bounds();
         QString what = loaded.frame.empty() ? tr("Opened %1 (no images)").arg(fileName)
                        : loaded.frame.layers().size() > 1
@@ -137,18 +139,23 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
                                  .arg(loaded.frame.planeCount());
         if (changed) notes << tr("changed since it was last shown: its view and levels were not restored");
         nextTargetNote_ = what + (notes.isEmpty() ? QString() : QStringLiteral(" — ") + notes.join(QStringLiteral("; ")));
-        remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), /*display=*/true);
-    } catch (const std::exception& e) {
-        nextTargetNote_.clear();
-        QApplication::restoreOverrideCursor();
-        QMessageBox::critical(this, tr("Could not open %1").arg(fileName), QString::fromLocal8Bit(e.what()));
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        return false;
-    }
-    // The file it replaced goes, unless another view still shows it.
-    if (!replaced.isEmpty() && replaced != name && otherViewsShowing(replaced.toStdString()).isEmpty())
-        remote_->closeTarget(replaced);
-    lastDirectory_ = QFileInfo(paths.back()).absolutePath();
+        try {
+            remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), /*display=*/true);
+        } catch (const std::exception& e) {
+            nextTargetNote_.clear();
+            QMessageBox::critical(this, tr("Could not open %1").arg(fileName), QString::fromLocal8Bit(e.what()));
+            return;
+        }
+        // The file it replaced goes, unless another view still shows it.
+        if (!replaced.isEmpty() && replaced != name && remote_->store().find(replaced.toStdString()) &&
+            otherViewsShowing(replaced.toStdString()).isEmpty())
+            remote_->closeTarget(replaced);
+    };
+    // Opened to replace: a later open supersedes this one (only the last
+    // dropped or chosen file lands). Added as a new target: each lands.
+    startLoad(replace ? QStringLiteral("open") : QString(),
+              paths.size() > 1 ? tr("%n file(s)", "", static_cast<int>(paths.size())) : fileName, std::move(work),
+              std::move(done));
     return true;
 }
 
@@ -157,31 +164,53 @@ void MainWindow::openAsTargets() {
     if (!paths.isEmpty()) addFilesAsTargets(paths, /*showLast=*/true);
 }
 
-QStringList MainWindow::addFilesAsTargets(const QStringList& paths, bool showLast, const QString& note) {
-    QStringList added, failed, notes;
-    {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
-        for (const QString& path : paths) {
+void MainWindow::addFilesAsTargets(const QStringList& paths, bool showLast, const QString& note) {
+    if (paths.isEmpty()) return;
+    lastDirectory_ = QFileInfo(paths.back()).absolutePath();
+    LoadContext context = loadContext(paths);
+    auto work = [context, paths](LoadOutcome& out) {
+        for (const QString& path : paths) {   // one after another; a failed one does not stop the rest
             try {
-                added << addFileAsTarget(path, std::nullopt, {}, /*display=*/false, notes);
+                out.loaded.push_back(loadTarget(context, {path}, std::nullopt, {}, out.notes));
+                out.errors << QString();
+            } catch (const std::exception& e) {
+                out.loaded.emplace_back();
+                out.errors << QString::fromLocal8Bit(e.what());
+            }
+        }
+    };
+    auto done = [this, paths, showLast, note](LoadOutcome& out) {
+        QStringList added, failed;
+        for (std::size_t i = 0; i < out.loaded.size(); ++i) {
+            const QString& path = paths.at(static_cast<qsizetype>(i));
+            if (!out.errors.at(static_cast<qsizetype>(i)).isEmpty()) {
+                failed << tr("%1 (%2)").arg(QFileInfo(path).fileName(), out.errors.at(static_cast<qsizetype>(i)));
+                continue;
+            }
+            LoadedTarget& loaded = out.loaded[i];
+            const QString name =
+                remote_->freeName(loaded.base, QString::fromStdString(loaded.from.file), loaded.from.hdu);
+            takeEntryMemory(name, loaded);
+            try {
+                remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), /*display=*/false);
+                added << name;
             } catch (const std::exception& e) {
                 failed << tr("%1 (%2)").arg(QFileInfo(path).fileName(), QString::fromLocal8Bit(e.what()));
             }
         }
-    }
-    if (showLast && !added.isEmpty()) remote_->displayTarget(added.back());
-    if (!added.isEmpty()) targetDock_->show();
-    QString message = added.isEmpty() ? tr("No files added to targets")
-                                      : tr("Added %n file(s) to targets: %1", "", static_cast<int>(added.size()))
-                                            .arg(added.join(QStringLiteral(", ")));
-    if (!failed.isEmpty()) message += tr(" — not added: %1").arg(failed.join(QStringLiteral("; ")));
-    if (!notes.isEmpty()) message += QStringLiteral(" — ") + notes.join(QStringLiteral("; "));
-    if (!note.isEmpty()) message += QStringLiteral(" (") + note + QStringLiteral(")");
-    if (showLast && !added.isEmpty()) nextTargetNote_ = message;   // said when it is shown
-    else statusBar()->showMessage(message, 10000);
-    if (!paths.isEmpty()) lastDirectory_ = QFileInfo(paths.back()).absolutePath();
-    return added;
+        if (showLast && !added.isEmpty()) remote_->displayTarget(added.back());
+        if (!added.isEmpty()) targetDock_->show();
+        QString message = added.isEmpty() ? tr("No files added to targets")
+                                          : tr("Added %n file(s) to targets: %1", "", static_cast<int>(added.size()))
+                                                .arg(added.join(QStringLiteral(", ")));
+        if (!failed.isEmpty()) message += tr(" — not added: %1").arg(failed.join(QStringLiteral("; ")));
+        if (!out.notes.isEmpty()) message += QStringLiteral(" — ") + out.notes.join(QStringLiteral("; "));
+        if (!note.isEmpty()) message += QStringLiteral(" (") + note + QStringLiteral(")");
+        statusBar()->showMessage(message, 10000);
+    };
+    startLoad({}, paths.size() > 1 ? tr("%n file(s)", "", static_cast<int>(paths.size()))
+                                   : QFileInfo(paths.front()).fileName(),
+              std::move(work), std::move(done));
 }
 
 QString MainWindow::addFileAsTarget(const QString& path, std::optional<int> hdu, const QString& wanted,
@@ -193,6 +222,62 @@ QString MainWindow::addFileAsTarget(const QString& path, std::optional<int> hdu,
     takeEntryMemory(name, loaded);
     remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), display);
     return name;
+}
+
+// --- loading in the background ----------------------------------------------------
+
+void MainWindow::startLoad(const QString& key, const QString& what, std::function<void(LoadOutcome&)> work,
+                           std::function<void(LoadOutcome&)> done) {
+    if (!loadPool_) {
+        loadPool_ = new QThreadPool(this);   // waits for its loads when the window goes
+        loadPool_->setMaxThreadCount(2);
+    }
+    const std::uint64_t id = ++loadSerial_;
+    if (!key.isEmpty()) latestLoad_[key] = id;
+    runningLoads_[id] = what;
+    updateLoadingStatus();
+    const QPointer<MainWindow> self(this);
+    loadPool_->start([self, id, key, work = std::move(work), done = std::move(done)]() mutable {
+        auto out = std::make_shared<LoadOutcome>();
+        try {
+            work(*out);
+        } catch (const std::exception& e) {
+            out->errors << QString::fromLocal8Bit(e.what());
+        } catch (...) {
+            out->errors << tr("unknown error");
+        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, id, key, out, done = std::move(done)]() {
+                if (!self) return;
+                self->runningLoads_.erase(id);
+                self->updateLoadingStatus();
+                if (!key.isEmpty()) {
+                    const auto it = self->latestLoad_.find(key);
+                    if (it == self->latestLoad_.end() || it->second != id) return;   // superseded
+                    self->latestLoad_.erase(it);
+                }
+                done(*out);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::updateLoadingStatus() {
+    static bool busy = false;
+    const bool now = !runningLoads_.empty();
+    if (now != busy) {
+        if (now) QApplication::setOverrideCursor(Qt::BusyCursor);   // busy, but the window still answers
+        else QApplication::restoreOverrideCursor();
+        busy = now;
+    }
+    if (now) {
+        QStringList names;
+        for (const auto& [id, what] : runningLoads_) names << what;
+        statusBar()->showMessage(tr("Loading %1…").arg(names.join(QStringLiteral(", "))));
+    } else if (statusBar()->currentMessage().startsWith(tr("Loading"))) {
+        statusBar()->clearMessage();
+    }
 }
 
 std::string MainWindow::openFileForClient(const remote::OpenFileCommand& given) {
@@ -236,7 +321,7 @@ std::string MainWindow::openFileForClient(const remote::OpenFileCommand& given) 
 // --- loading ---------------------------------------------------------------------
 
 MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile,
-                                                bool untrimmed) const {
+                                                bool untrimmed) {
     LoadedMosaic out;
     QStringList notes;
     // The profile, if any, places the layers first; the DETSEC and grid
@@ -313,15 +398,34 @@ fv::Frame MainWindow::entryFrame(io::ImageFile& file, int hdu, const fv::Profile
     return frame;
 }
 
+MainWindow::LoadContext MainWindow::loadContext(const QStringList& paths, const QString& entryFile) {
+    LoadContext c;
+    c.profiles = profiles_;
+    QStringList all = paths;
+    if (!entryFile.isEmpty()) all << entryFile;
+    for (const QString& p : all) {
+        const std::string narrow = QFile::encodeName(p).toStdString();
+        const FileState& s = fileState(narrow);
+        c.chosenProfile[narrow] = s.profile;
+        c.untrimmed[narrow] = s.untrimmed;
+    }
+    return c;
+}
+
 MainWindow::LoadedTarget MainWindow::loadForTarget(const QStringList& paths, std::optional<int> hdu,
                                                   const QString& entryFile, QStringList& notes) {
+    return loadTarget(loadContext(paths, entryFile), paths, hdu, entryFile, notes);
+}
+
+MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, const QStringList& paths,
+                                                std::optional<int> hdu, const QString& entryFile, QStringList& notes) {
     LoadedTarget out;
     std::vector<io::FileCache::Lease> files;   // open files stay open for the next load (FileCache)
     for (const QString& p : paths) files.push_back(io::FileCache::shared().open(QFile::encodeName(p).toStdString()));
     io::ImageFile& main = *files.front();
     const QString fileName = QFileInfo(paths.front()).fileName();
     QString profileNote;
-    const fv::Profile* profile = profileFor(main, paths.front(), &profileNote);
+    const fv::Profile* profile = profileFor(context, main, paths.front(), &profileNote);
     if (!profileNote.isEmpty()) notes << profileNote;
     const std::vector<int> mosaic = io::mosaicHdus(main);
     std::optional<fv::ProfileWorld> world;
@@ -343,7 +447,8 @@ MainWindow::LoadedTarget MainWindow::loadForTarget(const QStringList& paths, std
             throw remote::RemoteError(remote::RemoteError::Code::BadRequest,
                                       "no entry " + std::to_string(*hdu) + " (" + std::to_string(n) + " entries)");
         const io::ImageFileEntry& entry = file->hdus()[static_cast<std::size_t>(*hdu)];
-        const fv::Profile* entryProfile = file == &main ? profile : profileFor(*file, decoded(file->path()), nullptr);
+        const fv::Profile* entryProfile =
+            file == &main ? profile : profileFor(context, *file, decoded(file->path()), nullptr);
         if (entry.hasImageData()) {
             out.frame = entryFrame(*file, *hdu, entryProfile);
         } else if (file->defaultImageHdu() < 0) {
@@ -362,7 +467,8 @@ MainWindow::LoadedTarget MainWindow::loadForTarget(const QStringList& paths, std
     } else if (files.size() > 1 || mosaic.size() > 1) {   // as Ctrl+M would show it
         std::vector<io::ImageFile*> pointers;
         for (const auto& f : files) pointers.push_back(f.get());
-        LoadedMosaic m = loadMosaic(pointers, profile, fileState(main.path()).untrimmed);
+        const auto untrimmed = context.untrimmed.find(main.path());
+        LoadedMosaic m = loadMosaic(pointers, profile, untrimmed != context.untrimmed.end() && untrimmed->second);
         out.frame = std::move(m.frame);
         world = m.world;
         profile = m.profile;
@@ -604,33 +710,48 @@ QString MainWindow::hduTargetName(const std::string& path, int hdu) {
     return base + QStringLiteral("[%1]").arg(ext.empty() ? QString::number(hdu) : QString::fromStdString(ext));
 }
 
-bool MainWindow::reloadFileTarget(const QString& name, const QStringList& paths, std::optional<int> hdu,
-                                  const QString& entryFile, bool forgetView) {
+void MainWindow::reloadFileTarget(const QString& name, const QStringList& paths, std::optional<int> hdu,
+                                  const QString& entryFile, bool forgetView, std::function<void()> loaded) {
     const std::string n = name.toStdString();
-    const remote::Target* before = remote_->store().find(n);
-    if (!before || paths.isEmpty()) return false;
-    const EntryRef left{n, before->fileHdu, before->file};
-    const fv::Bounds oldBounds = before->frame.bounds();
+    if (!remote_->store().find(n) || paths.isEmpty()) return;
     for (const QString& p : paths) {
         const std::string narrow = QFile::encodeName(p).toStdString();
         fileListings_.erase(narrow);
         if (const auto it = fileStates_.find(narrow); it != fileStates_.end() && it->second.handle) {
-            it->second.handle.reset();   // read afresh; plugins are told below
+            it->second.handle.reset();   // read afresh; plugins are told when it is in place
             pluginFilePath_.clear();
         }
     }
-    QStringList notes;
-    LoadedTarget loaded;
-    try {
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-        const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
-        loaded = loadForTarget(paths, hdu, entryFile, notes);
-    } catch (const std::exception& e) {
-        QMessageBox::warning(this, tr("Could not reload %1").arg(name), QString::fromLocal8Bit(e.what()));
+    LoadContext context = loadContext(paths, entryFile);
+    pendingEntry_[name] = hdu;
+    auto work = [context, paths, hdu, entryFile](LoadOutcome& out) {
+        out.loaded.push_back(loadTarget(context, paths, hdu, entryFile, out.notes));
+    };
+    auto done = [this, name, paths, hdu, forgetView, loaded = std::move(loaded)](LoadOutcome& out) {
+        finishReload(name, paths, hdu, forgetView, out, loaded);
+    };
+    // Stepping through HDUs quickly: only the last one asked for lands.
+    const QString what = hdu ? tr("HDU %1 of %2").arg(*hdu).arg(QFileInfo(entryFile.isEmpty() ? paths.front() : entryFile).fileName())
+                             : tr("%1 (mosaic)").arg(QFileInfo(paths.front()).fileName());
+    startLoad(QStringLiteral("target:") + name, what, std::move(work), std::move(done));
+}
+
+void MainWindow::finishReload(const QString& name, const QStringList& paths, std::optional<int> hdu, bool forgetView,
+                              LoadOutcome& outcome, const std::function<void()>& whenLoaded) {
+    pendingEntry_.erase(name);
+    const std::string n = name.toStdString();
+    const remote::Target* before = remote_->store().find(n);
+    if (!before) return;   // closed meanwhile
+    if (!outcome.errors.isEmpty()) {
+        QMessageBox::warning(this, tr("Could not reload %1").arg(name), outcome.errors.front());
         updateModeActions();
         checkPluginFile();
-        return false;
+        return;
     }
+    LoadedTarget& loaded = outcome.loaded.front();
+    QStringList& notes = outcome.notes;
+    const EntryRef left{n, before->fileHdu, before->file};
+    const fv::Bounds oldBounds = before->frame.bounds();
     const QString key = targetKey(n);
     const bool shown = shownKey_ == key;
     // The entry left is remembered as it is now (for the file, between
@@ -664,17 +785,19 @@ bool MainWindow::reloadFileTarget(const QString& name, const QStringList& paths,
         : paths.size() > 1 ? tr("the mosaic of %n file(s)", "", static_cast<int>(paths.size()))
                            : tr("its mosaic");
     if (changed) notes << tr("changed since it was last shown: its view and levels were not restored");
-    remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), /*display=*/shown);
     if (shown)
         nextTargetNote_ = tr("%1 now shows %2").arg(name, what) +
                           (notes.isEmpty() ? QString() : QStringLiteral(" — ") + notes.join(QStringLiteral("; ")));
-    return true;
+    remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), /*display=*/shown);
+    if (whenLoaded) whenLoaded();
 }
 
 void MainWindow::selectFileTargetHdu(int hdu) {
     const remote::Target* t = shownFileTarget();
     if (!t) return;
-    if (t->fileHdu == hdu) {   // back from a header-only entry: the image's header again
+    // Back from a header-only entry: the image's header again (unless another
+    // entry is still loading, which this one then supersedes).
+    if (t->fileHdu == hdu && !pendingEntry_.count(QString::fromStdString(t->name))) {
         if (imageView_->document()) header_->setMetadata(imageView_->document()->metadata());
         selectedHdu_ = hdu;
         if (pluginHost_) pluginHost_->notifyEntrySelected(hdu);
@@ -704,8 +827,9 @@ void MainWindow::selectFileTargetHdu(int hdu) {
         if (pluginHost_) pluginHost_->notifyEntrySelected(hdu);
         return;
     }
-    if (reloadFileTarget(QString::fromStdString(t->name), mosaicPaths(*t), hdu, decoded(t->file)) && pluginHost_)
-        pluginHost_->notifyEntrySelected(hdu);
+    reloadFileTarget(QString::fromStdString(t->name), mosaicPaths(*t), hdu, decoded(t->file), false, [this, hdu] {
+        if (pluginHost_) pluginHost_->notifyEntrySelected(hdu);
+    });
 }
 
 void MainWindow::showHduInNewView(int hdu) {
@@ -774,7 +898,8 @@ bool MainWindow::addFiles(const QStringList& paths) {
     QStringList all = mosaicPaths(*t);
     for (const QString& path : paths)
         if (std::none_of(all.begin(), all.end(), [&](const QString& p) { return samePath(p, path); })) all << path;
-    return reloadFileTarget(QString::fromStdString(t->name), all, std::nullopt);
+    reloadFileTarget(QString::fromStdString(t->name), all, std::nullopt);
+    return true;
 }
 
 void MainWindow::addFilesAsLayers() {
@@ -851,18 +976,24 @@ void MainWindow::openWholeExposure() {
 // --- instrument profiles --------------------------------------------------------
 
 const fv::Profile* MainWindow::profileFor(io::ImageFile& file, const QString& path, QString* note) {
+    return profileFor(loadContext({decoded(file.path())}), file, path, note);
+}
+
+const fv::Profile* MainWindow::profileFor(const LoadContext& context, io::ImageFile& file, const QString& path,
+                                          QString* note) {
     if (note) note->clear();
-    if (!profiles_) return nullptr;
-    FileState& s = fileState(file.path());
-    if (s.profile) {
-        if (s.profile->empty()) return nullptr;   // none, by hand
-        if (const fv::Profile* chosen = profiles_->find(*s.profile)) return chosen;
+    if (!context.profiles) return nullptr;
+    const auto it = context.chosenProfile.find(file.path());
+    if (it != context.chosenProfile.end() && it->second) {
+        const std::string& chosenName = *it->second;
+        if (chosenName.empty()) return nullptr;   // none, by hand
+        if (const fv::Profile* chosen = context.profiles->find(chosenName)) return chosen;
         if (note)
             *note = tr("the profile chosen for %1 (%2) is gone; using the best match")
-                        .arg(QFileInfo(path).fileName(), QString::fromStdString(*s.profile));
+                        .arg(QFileInfo(path).fileName(), QString::fromStdString(chosenName));
     }
     std::vector<fv::Metadata> headers;
-    const fv::ProfileLibrary::Choice choice = profiles_->best(matchInput(file, path, headers));
+    const fv::ProfileLibrary::Choice choice = context.profiles->best(matchInput(file, path, headers));
     if (note && note->isEmpty() && choice.profile && choice.tie)
         *note = tr("other profiles match as well (Image ▸ Profile to choose)");
     return choice.profile;

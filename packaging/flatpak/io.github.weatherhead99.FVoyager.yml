@@ -133,6 +133,7 @@ modules:
     config-opts:
       - -DTESTS=OFF
       - -DUTILS=OFF
+      - -DUSE_PTHREADS=ON   # files are read on worker threads
     sources:
       - type: git
         url: https://github.com/HEASARC/cfitsio.git

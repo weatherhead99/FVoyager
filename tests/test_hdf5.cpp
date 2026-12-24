@@ -11,12 +11,14 @@
 
 #include <hdf5.h>
 
+#include <atomic>
 #include <complex>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -364,12 +366,41 @@ void testOldMatFileAndOthers() {
     FV_CHECK_THROWS(Hdf5File::open(text.string()), Hdf5Error);
 }
 
+// Files are read on worker threads while the window reads others: two
+// threads each opening and reading their own copy at once, many times,
+// must neither crash nor mix up their pixels (the library is not
+// thread-safe as distributions build it; Hdf5File serialises it).
+void testThreads() {
+    const fs::path a = writePlainFile(true);
+    const fs::path b = tempDir() / "plain-copy.h5";
+    fs::copy_file(a, b, fs::copy_options::overwrite_existing);
+    std::atomic<int> failures{0};
+    auto reader = [&](const fs::path& path) {
+        for (int i = 0; i < 200; ++i) {
+            try {
+                auto file = io::openImageFile(path.string());
+                const auto image = file->readImage(2);   // /entry/image: a[r, c] = 3 r + c
+                if (at(image->image(), 2, 1) != 5) ++failures;
+                (void)file->readHeader(0);
+            } catch (const std::exception&) {
+                ++failures;
+            }
+        }
+    };
+    std::thread t1(reader, a), t2(reader, b), t3(reader, a);
+    t1.join();
+    t2.join();
+    t3.join();
+    FV_CHECK(failures == 0);
+}
+
 } // namespace
 
 int main() {
     test::run("plain HDF5 file", testPlainFile);
     test::run("MATLAB v7.3 MAT-file", testMatlabFile);
     test::run("old MAT-file and non-HDF5 files", testOldMatFileAndOthers);
+    test::run("threads", testThreads);
     std::error_code ec;
     fs::remove_all(tempDir(), ec);
     return test::report();

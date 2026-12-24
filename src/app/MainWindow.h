@@ -22,10 +22,12 @@
 #include <QPointer>
 #include <QRectF>
 #include <QSet>
+#include <QThreadPool>
 #include <QString>
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -91,7 +93,8 @@ public:
     /// with the HDU list to switch between HDUs, or with `asMosaic` all its
     /// image HDUs as one mosaic. With `replace`, it takes the place of the
     /// file target the current view showed (closed unless another view
-    /// shows it). Errors are reported in a message box. True on success.
+    /// shows it). Loads in the background; errors are reported in a message
+    /// box. True if the load started.
     bool openFile(const QString& path, bool asMosaic = false, bool replace = true);
     /// The same for several files: one mosaic of them all (or, for one
     /// file without `asMosaic`, its default image).
@@ -127,7 +130,8 @@ private:
                                  bool* asTarget = nullptr);
     /// File ▸ Add Files as Layers…: adds files to the shown file target's mosaic.
     void addFilesAsLayers();
-    /// Adds these files to the shown file target's mosaic and shows it.
+    /// Adds these files to the shown file target's mosaic and shows it (in
+    /// the background); false if no file target is shown.
     bool addFiles(const QStringList& paths);
     /// File ▸ Open Whole Exposure: the files its profile's [group] puts with the shown one.
     void openWholeExposure();
@@ -256,9 +260,9 @@ private:
     void openAsTargets();
     /// Each file becomes a target, loaded as the window would show it (its
     /// default image, or its mosaic placed by its profile), without
-    /// touching what is open; shows the last one if `showLast`. Says what
-    /// was done in the status bar; returns the targets' names.
-    QStringList addFilesAsTargets(const QStringList& paths, bool showLast, const QString& note = {});
+    /// touching what is open; shows the last one if `showLast`. Loads in
+    /// the background; says what was done in the status bar.
+    void addFilesAsTargets(const QStringList& paths, bool showLast, const QString& note = {});
     /// A file target's frame and what it starts with, loaded as the window
     /// would show it: entry `hdu` of `entryFile` (default: the first path),
     /// or else all the paths as one mosaic (one path: its mosaic, or its
@@ -269,8 +273,39 @@ private:
         fv::ViewRecord record;     // the profile's hidden layers
         QString base;              // a name for it
     };
+    /// What loading needs from the window, taken on its thread so the
+    /// load itself can run on another: the profiles, and each file's
+    /// profile chosen by hand and Show Outputs Whole.
+    struct LoadContext {
+        std::shared_ptr<const fv::ProfileLibrary> profiles;
+        std::map<std::string, std::optional<std::string>> chosenProfile;   // by narrow path
+        std::map<std::string, bool> untrimmed;
+    };
+    LoadContext loadContext(const QStringList& paths, const QString& entryFile = {});
+    /// loadTarget() here and now (blocking).
     LoadedTarget loadForTarget(const QStringList& paths, std::optional<int> hdu, const QString& entryFile,
                                QStringList& notes);
+    /// The load itself: touches nothing of the window, so it runs on a
+    /// worker thread (files through io::FileCache).
+    static LoadedTarget loadTarget(const LoadContext& context, const QStringList& paths, std::optional<int> hdu,
+                                   const QString& entryFile, QStringList& notes);
+    /// A file's profile from `context`: chosen by hand, else the best match.
+    static const fv::Profile* profileFor(const LoadContext& context, io::ImageFile& file, const QString& path,
+                                         QString* note);
+
+    // Loading in the background (docs/DESIGN.md, milestone 7, step 2).
+    struct LoadOutcome {
+        std::vector<LoadedTarget> loaded;   // one per file asked for, or one mosaic
+        QStringList errors;                 // one per file that failed ("" for those that loaded)
+        QStringList notes;
+    };
+    /// Runs `work` on the loading threads and `done` back on the window's
+    /// thread. A later load with the same non-empty `key` supersedes this
+    /// one: its result is dropped. `what` is shown in the status bar
+    /// meanwhile, with the busy cursor.
+    void startLoad(const QString& key, const QString& what, std::function<void(LoadOutcome&)> work,
+                   std::function<void(LoadOutcome&)> done);
+    void updateLoadingStatus();
     /// One entry of a file as a frame, with its readout when `profile`
     /// knows it (for CCD Regions).
     static fv::Frame entryFrame(io::ImageFile& file, int hdu, const fv::Profile* profile);
@@ -286,8 +321,14 @@ private:
     /// regions; the entry comes back as it was last shown (Keep View
     /// decides what carries over). Drops a remembered view if
     /// `forgetView` (another placement). False (after saying why) if it fails.
-    bool reloadFileTarget(const QString& name, const QStringList& paths, std::optional<int> hdu,
-                          const QString& entryFile = {}, bool forgetView = false);
+    /// Loads in the background; `loaded` runs once it is in place. A
+    /// later reload of the same target supersedes this one.
+    void reloadFileTarget(const QString& name, const QStringList& paths, std::optional<int> hdu,
+                          const QString& entryFile = {}, bool forgetView = false,
+                          std::function<void()> loaded = {});
+    /// The second half of reloadFileTarget(), back on the window's thread.
+    void finishReload(const QString& name, const QStringList& paths, std::optional<int> hdu, bool forgetView,
+                      LoadOutcome& outcome, const std::function<void()>& loaded);
     /// The shown file target laid out again (another profile or trimming).
     void relayoutShown(bool forgetView);
     /// HDU list selection for a file target on screen.
@@ -569,7 +610,8 @@ private:
         bool profilePlaced = false;
         QString note;                            ///< what the status bar should say about the profile
     };
-    LoadedMosaic loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile, bool untrimmed) const;
+    static LoadedMosaic loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile,
+                                   bool untrimmed);
     /// Replaces the layer outlines in the Regions panel after the frame's
     /// crops changed (trimming), keeping the other regions.
     void updateLayerOutlines();
@@ -583,6 +625,14 @@ private:
     /// Said in the status bar instead of the usual message when the next
     /// target shown arrives (after Add to Targets, which shows it later).
     QString nextTargetNote_;
+    // Loads running in the background (startLoad).
+    QThreadPool* loadPool_ = nullptr;
+    std::uint64_t loadSerial_ = 0;
+    std::map<QString, std::uint64_t> latestLoad_;   // by key: the load that counts
+    std::map<std::uint64_t, QString> runningLoads_;   // what each is loading, for the status bar
+    /// The entry a file target is being reloaded to (unset: its mosaic),
+    /// so stepping through HDUs goes on from there before it lands.
+    std::map<QString, std::optional<int>> pendingEntry_;
     /// The next showing of the target on screen enters it afresh (after
     /// reloadFileTarget, which left it first).
     bool reenterTarget_ = false;

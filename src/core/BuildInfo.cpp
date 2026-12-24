@@ -142,7 +142,8 @@ std::vector<ComponentVersion> coreComponentVersions() {
     return {
         {"Qt", std::string(qVersion()) + " (built with " QT_VERSION_STR ")"},
         {"DIPlib", dip::libraryInformation.version},
-        {"CFITSIO", cfitsioVersion()},
+        // Not thread-safe: reads on worker threads take turns (io::FitsCommon.h).
+        {"CFITSIO", cfitsioVersion() + (fits_is_reentrant() ? " (thread-safe)" : " (not thread-safe)")},
         {"HDF5", hdf5Version()},
         {"ZeroMQ", zmqVersion()},
         {"Protobuf", protobufVersion()},

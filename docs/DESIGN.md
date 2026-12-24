@@ -3792,7 +3792,7 @@ Steps:
    cfitsio and HDF5 handles are not thread-safe; the same thread may
    lease a file twice); files in use are never closed under a reader.
    Limits: File ▸ Settings ▸ Files, *Keep open* and *Memory for open
-   files* (QSettings `files/openFiles`, `files/openFilesMemoryMB`), and
+   files* (`files.open`, `files.memory_mb` in `fvoyager.toml`), and
    `fvoyager-server --open-files N --open-files-memory MB`.
    Used by the window's loading (`openFiles`, `loadForTarget`,
    `fileListing`, profiles' primary headers, Open Whole Exposure), the
@@ -3802,14 +3802,42 @@ Steps:
    separate open. Result on the gzipped file: the first HDU 1.0 s, every
    later one, or the whole mosaic, 0.06–0.16 s. Tested in
    `core.file_cache` (reuse, changed files, limits, six threads).
-2. **Loading off the GUI thread** (next): File ▸ Open, HDU switches,
-   Ctrl+M, Open Whole Exposure and drops read on a worker; the window
-   stays responsive, the status bar says what is loading, and a newer
-   request supersedes an older one (`ui::LatestTask`). The loading is
-   split into what needs the window (choosing the target and profile,
-   before; names, memory and showing it, after) and what does not (the
-   reading). HDF5 needs a process-wide lock around its calls unless
-   the library is built thread-safe.
+2. **Loading off the GUI thread** (written): File ▸ Open, Open as
+   Targets, drops, files on the command line, HDU switches (the HDU
+   list, Ctrl+PgUp/PgDn, Swap), Ctrl+M, double-clicking a layer, Open
+   Whole Exposure, Add Files as Layers and changing the profile all read
+   on a worker; the window stays responsive, the status bar says
+   "Loading …" with the busy cursor. As written: `MainWindow::loadTarget`
+   is static and touches nothing of the window; what it needs (the
+   profile library, each file's profile chosen by hand and Show Outputs
+   Whole) is copied into a `LoadContext` first, on the GUI thread.
+   `startLoad(key, what, work, done)` runs `work` on the window's own
+   `QThreadPool` (two threads; destroyed with the window, which waits
+   for running loads) and posts `done` back to the GUI thread, where
+   names, memory, Keep View and showing happen as before
+   (`finishReload` for reloads). A load with the same key supersedes an
+   earlier one, whose result is dropped: `target:<name>` for reloads, so
+   pressing Ctrl+PgDn five times quickly lands on the fifth HDU only
+   (`pendingEntry_` lets stepping go on from the entry still loading),
+   and `open` for opening in place of the current file, so only the last
+   of several quick drops lands. Opening as new targets is never
+   superseded. Results are checked again on arrival (a target closed
+   meanwhile is skipped; the file it replaces is only closed if it is
+   still there). Python's `open_file` stays synchronous (its reply needs
+   the target), as does Show in New View; Open Whole Exposure still
+   finds the exposure's other files (their primary headers, cached) on
+   the GUI thread before loading them in the background. Thread safety: HDF5 as
+   distributions build it is not thread-safe, so every call into it
+   holds one process-wide recursive lock (taken by `QuietErrors`, which
+   starts each entry point, and by `Id` when closing); cfitsio is locked
+   the same way only when `fits_is_reentrant()` is 0 (`LibraryGuard`;
+   openSUSE's is reentrant, the Flatpak builds it with
+   `-DUSE_PTHREADS=ON`, and `conanfile.py` sets `cfitsio/*:threadsafe`,
+   with pthreads4w on Windows; `fvoyager --version` says which). Measured on the gzipped
+   256 MB file opened at start-up: 93 Python requests answered during the
+   2 s load, the slowest in 28 ms. Tested: `core.hdf5` "threads" (three
+   threads reading two files 200 times each); the window's side by hand
+   in a virtual display.
 3. **Mosaics that appear progressively:** layers are placed from their
    headers first and drawn as their pixels arrive.
 4. **Partial reads:** level-0 tiles of images too large for memory read

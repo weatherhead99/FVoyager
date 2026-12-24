@@ -11,6 +11,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <sstream>
 #include <string_view>
@@ -27,6 +28,15 @@ constexpr hssize_t kMaxAttributeValues = 4096;
 constexpr std::size_t kShownAttributeValues = 16;
 
 // --- HDF5 plumbing ------------------------------------------------------------
+
+/// The HDF5 library as distributions build it is not thread-safe (not even
+/// for different files), and files are now read on worker threads: every
+/// call into it holds this lock (taken by QuietErrors, which starts each
+/// entry point, and by Id when closing).
+std::recursive_mutex& hdf5Mutex() {
+    static std::recursive_mutex m;
+    return m;
+}
 
 /// Owns an HDF5 identifier and closes it on scope exit.
 class Id {
@@ -50,7 +60,10 @@ public:
     hid_t get() const { return id_; }
     bool valid() const { return id_ >= 0; }
     void reset() {
-        if (id_ >= 0 && close_) close_(id_);
+        if (id_ >= 0 && close_) {
+            const std::lock_guard<std::recursive_mutex> lock(hdf5Mutex());
+            close_(id_);
+        }
         id_ = kInvalid;
     }
 
@@ -63,7 +76,7 @@ private:
 /// errors become exception messages instead), restoring the previous handler.
 class QuietErrors {
 public:
-    QuietErrors() {
+    QuietErrors() : lock_(hdf5Mutex()) {
         H5Eget_auto2(H5E_DEFAULT, &func_, &data_);
         H5Eset_auto2(H5E_DEFAULT, nullptr, nullptr);
     }
@@ -72,6 +85,7 @@ public:
     QuietErrors& operator=(const QuietErrors&) = delete;
 
 private:
+    std::lock_guard<std::recursive_mutex> lock_;   // first: held until the handler is restored
     H5E_auto2_t func_ = nullptr;
     void* data_ = nullptr;
 };
