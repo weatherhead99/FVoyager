@@ -116,7 +116,12 @@ private:
     void showOpenDialog(bool asMosaic);
     /// The desktop's open dialog, with symlinks kept as chosen: a path the
     /// dialog resolved is mapped back to the link in the folder browsed.
-    QStringList chooseImageFiles(const QString& caption, const QString& filters, bool several);
+    /// With `asTarget`, the dialog has a checkbox "Open as a new target"
+    /// (remembered), whose state it gets.
+    QStringList chooseImageFiles(const QString& caption, const QString& filters, bool several,
+                                 bool* asTarget = nullptr);
+    /// Open Mosaic with "as a new target": the files as one mosaic target, shown.
+    void addMosaicAsTarget(const QStringList& paths);
     /// Fills the parts of `record` nothing set with the file's profile's
     /// [defaults]; a note if they could not be read.
     QString applyProfileDefaults(fv::ViewRecord& record) const;

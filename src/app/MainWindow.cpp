@@ -45,7 +45,9 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -1038,12 +1040,31 @@ QString linkInFolder(const QString& chosen, const QString& folder) {
 }
 } // namespace
 
-QStringList MainWindow::chooseImageFiles(const QString& caption, const QString& filters, bool several) {
+QStringList MainWindow::chooseImageFiles(const QString& caption, const QString& filters, bool several,
+                                         bool* asTarget) {
     QFileDialog dialog(this, caption, lastDirectory_, filters);
     dialog.setAcceptMode(QFileDialog::AcceptOpen);
     dialog.setFileMode(several ? QFileDialog::ExistingFiles : QFileDialog::ExistingFile);
     dialog.setOption(QFileDialog::DontResolveSymlinks);
+    QCheckBox* targetBox = nullptr;
+    if (asTarget) {
+        // A choice in the dialog: the desktop's own dialogs take no extra
+        // widgets, so this is Qt's.
+        dialog.setOption(QFileDialog::DontUseNativeDialog);
+        targetBox = new QCheckBox(tr("Open as a new target, keeping what is open"), &dialog);
+        targetBox->setToolTip(tr("Checked: the file joins the Targets panel and is shown in the current view; "
+                                 "the open file and other targets stay.\nUnchecked: it replaces the open file."));
+        targetBox->setChecked(QSettings().value(QStringLiteral("open/asTarget"), false).toBool());
+        if (auto* grid = qobject_cast<QGridLayout*>(dialog.layout()))
+            grid->addWidget(targetBox, grid->rowCount(), 0, 1, grid->columnCount());
+        else if (dialog.layout())
+            dialog.layout()->addWidget(targetBox);
+    }
     if (dialog.exec() != QDialog::Accepted) return {};
+    if (targetBox) {
+        *asTarget = targetBox->isChecked();
+        QSettings().setValue(QStringLiteral("open/asTarget"), *asTarget);
+    }
     const QString folder = dialog.directory().absolutePath();
     QStringList paths;
     for (const QString& chosen : dialog.selectedFiles()) paths << linkInFolder(chosen, folder);
@@ -1061,14 +1082,42 @@ QString MainWindow::imageFileFilters() const {
 
 void MainWindow::showOpenDialog(bool asMosaic) {
     const QString filters = imageFileFilters();
+    bool asTarget = false;
     if (asMosaic) {
-        const QStringList paths = chooseImageFiles(tr("Open files as one mosaic"), filters, /*several=*/true);
-        if (paths.size() == 1) openFile(paths.front(), true);
-        else if (paths.size() > 1) openFilesAsMosaic(paths);
+        const QStringList paths =
+            chooseImageFiles(tr("Open files as one mosaic"), filters, /*several=*/true, &asTarget);
+        if (paths.isEmpty()) return;
+        if (asTarget) addMosaicAsTarget(paths);
+        else if (paths.size() == 1) openFile(paths.front(), true);
+        else openFilesAsMosaic(paths);
         return;
     }
-    const QStringList paths = chooseImageFiles(tr("Open file"), filters, /*several=*/false);
-    if (!paths.isEmpty()) openFile(paths.front(), false);
+    const QStringList paths = chooseImageFiles(tr("Open file"), filters, /*several=*/false, &asTarget);
+    if (paths.isEmpty()) return;
+    if (asTarget) addFilesAsTargets(paths, /*showLast=*/true);
+    else openFile(paths.front(), false);
+}
+
+void MainWindow::addMosaicAsTarget(const QStringList& paths) {
+    QStringList notes;
+    try {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const auto restoreCursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+        LoadedTarget loaded = loadForTarget(paths, std::nullopt, {}, notes);
+        const QString name =
+            remote_->freeName(loaded.base, QString::fromStdString(loaded.from.file), loaded.from.hdu);
+        records_.erase(targetKey(name.toStdString()));
+        if (loaded.record.visible) records_[targetKey(name.toStdString())] = loaded.record;
+        nextTargetNote_ = tr("Opened %n file(s) as target %1", "", static_cast<int>(paths.size())).arg(name) +
+                          (notes.isEmpty() ? QString() : QStringLiteral(" — ") + notes.join(QStringLiteral("; ")));
+        remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), /*display=*/true);
+        targetDock_->show();
+        lastDirectory_ = QFileInfo(paths.back()).absolutePath();
+    } catch (const std::exception& e) {
+        nextTargetNote_.clear();
+        QMessageBox::warning(this, tr("Open Mosaic"),
+                             tr("Could not open them as a target:\n%1").arg(QString::fromLocal8Bit(e.what())));
+    }
 }
 
 bool MainWindow::openFile(const QString& path, bool asMosaic) {
