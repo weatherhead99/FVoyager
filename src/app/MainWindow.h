@@ -247,6 +247,22 @@ private:
     /// File ▸ Add to Targets: the file's HDU or mosaic on screen becomes a
     /// target, with its settings, view, ROIs and regions, and is shown.
     void addShownToTargets();
+    /// Each of these layers of what is shown as its own target (Layers
+    /// panel ▸ Add to Targets).
+    void addLayersToTargets(const std::vector<std::size_t>& layers);
+    /// What the window shows, as a new target starts with it.
+    struct ShownLook {
+        remote::FrameSettings settings;
+        std::vector<fv::Region> rois;
+        fv::ViewRecord record;   // levels, colour map, view; settings left out
+    };
+    ShownLook captureShownLook();
+    /// Stores `frame` as target `name` with `look` (regions in `from`),
+    /// shown if `display`.
+    bool storeAsTarget(const QString& name, fv::Frame frame, remote::FileTarget from, const ShownLook& look,
+                       bool display);
+    /// The HDU's name for a target: "stem[EXTNAME]" (or "stem[3]").
+    QString hduTargetName(const std::string& path, int hdu);
     /// File ▸ Open as Targets…
     void openAsTargets();
     /// Each file becomes a target, loaded as the window would show it (its

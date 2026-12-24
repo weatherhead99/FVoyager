@@ -14,6 +14,13 @@ The syntax is numpy's, with a few differences listed below.
 - **Inputs:** a target's name (`flat1`), any name in backquotes
   (`` `flat_001[AMPE]` ``), or a label such as `A` bound to an image in
   the inputs table.
+- **One layer of a mosaic:** `flat1['AMPE']` picks a layer by its name,
+  or by its [profile](profiles.md) label (`flat1['5E']`). It acts as a
+  one-layer image: `flat1['AMPF'] - flat1['AMPE']` gives one layer, and
+  `exp - exp['AMPE']` subtracts that amplifier from every layer. Typing
+  `[` after a name adds the quotes and lists its layers; a name that
+  matches no layer is an error listing them. Header values work on it
+  too: `flat1['AMPE'].GAIN`.
 - **Header values:** `flat1.EXPTIME` reads a keyword from the layer's
   header, falling back to its file's primary header, so
   `flat1 / flat1.EXPTIME` gives counts per second.

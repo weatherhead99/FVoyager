@@ -58,6 +58,11 @@ LayerPanel::LayerPanel(QWidget* parent) : QWidget(parent) {
         connect(menu.addAction(layers.size() == 1 ? tr("Show Only This Layer") : tr("Show Only Selected Layers")),
                 &QAction::triggered, this, [this, layers] { emit showOnlyRequested(layers); });
         connect(menu.addAction(tr("Show All Layers")), &QAction::triggered, this, [this] { emit showAllRequested(); });
+        QAction* toTargets = menu.addAction(layers.size() == 1 ? tr("Add Layer to Targets") : tr("Add Layers to Targets"));
+        toTargets->setToolTip(tr("Each layer as its own target (a file's HDU as \"file[EXTNAME]\"), to use alone, in Image "
+                           "Math say"));
+        connect(toTargets, &QAction::triggered, this, [this, layers] { emit addToTargetsRequested(layers); });
+        menu.setToolTipsVisible(true);
         menu.addSeparator();
         const auto add = [&](const QString& text, fv::Orientation step) {
             connect(menu.addAction(text), &QAction::triggered, this, [this, layers, step] { emit orientRequested(layers, step); });

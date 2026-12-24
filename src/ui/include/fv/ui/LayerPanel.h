@@ -51,6 +51,8 @@ signals:
     /// Show these layers and hide the rest (right-click menu).
     void showOnlyRequested(const std::vector<std::size_t>& layers);
     void showAllRequested();
+    /// Make each of these layers its own target (right-click menu).
+    void addToTargetsRequested(const std::vector<std::size_t>& layers);
 
 private:
     QLabel* layout_ = nullptr;

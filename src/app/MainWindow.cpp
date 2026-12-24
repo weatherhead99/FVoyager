@@ -195,6 +195,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         refreshRegions();
     });
     connect(layerPanel_, &ui::LayerPanel::showOnlyRequested, this, &MainWindow::showOnlyLayers);
+    connect(layerPanel_, &ui::LayerPanel::addToTargetsRequested, this, &MainWindow::addLayersToTargets);
     connect(layerPanel_, &ui::LayerPanel::showAllRequested, this, &MainWindow::showAllLayers);
     connect(layerPanel_, &ui::LayerPanel::perLayerLevelsToggled, imageView_, &ui::ImageView::setPerLayerLevels);
     connect(imageView_, &ui::ImageView::perLayerLevelsChanged, layerPanel_, &ui::LayerPanel::setPerLayerLevels);
@@ -773,7 +774,8 @@ void MainWindow::createMenus() {
     addToTargetsAction_ = file->addAction(tr("Add to &Targets"), this, &MainWindow::addShownToTargets);
     addToTargetsAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
     addToTargetsAction_->setToolTip(tr("Keep the image on screen (this HDU or the mosaic) as a target, so it "
-                                       "stays at hand in the Targets panel while other files are opened"));
+                                       "stays at hand in the Targets panel while other files are opened; on a "
+                                       "target, a copy of what it shows (one HDU of a file target, say)"));
     QAction* openTargets = file->addAction(tr("Open as Ta&rgets…"), this, &MainWindow::openAsTargets);
     openTargets->setToolTip(tr("Open one or more files, each as its own target, leaving the open file as it is"));
     QAction* connectServer = file->addAction(tr("Connect to &Server…"), this, [this] {
@@ -1492,7 +1494,7 @@ void MainWindow::updateModeActions() {
         previousHduAction_->setEnabled(step);
         addFilesAction_->setEnabled(true);
         exposureAction_->setEnabled(true);
-        addToTargetsAction_->setEnabled(false);
+        addToTargetsAction_->setEnabled(!imageView_->frame().empty());   // a copy of what it shows
         return;
     }
     if (!fileShown()) {
@@ -1505,7 +1507,7 @@ void MainWindow::updateModeActions() {
         previousHduAction_->setEnabled(step);
         addFilesAction_->setEnabled(false);
         exposureAction_->setEnabled(false);
-        addToTargetsAction_->setEnabled(false);
+        addToTargetsAction_->setEnabled(!m && remote_->displayedTarget() && !imageView_->frame().empty());
         return;
     }
     const bool canMosaic = fileShown() && (io::mosaicHdus(*file_).size() >= 2 || !extraFiles_.empty());
@@ -2134,18 +2136,71 @@ fv::Frame MainWindow::placedFrame() const {
     return frame;
 }
 
+QString MainWindow::hduTargetName(const std::string& path, int hdu) {
+    QString base = QString::fromStdString(io::fileStem(path));
+    std::string ext;
+    try {
+        if (const auto listing = fileListing(path); listing && hdu >= 0 && hdu < static_cast<int>(listing->hdus.size()))
+            ext = listing->hdus[static_cast<std::size_t>(hdu)].extName;
+    } catch (const std::exception&) {
+        // unreadable now: the number will do
+    }
+    return base + QStringLiteral("[%1]").arg(ext.empty() ? QString::number(hdu) : QString::fromStdString(ext));
+}
+
+MainWindow::ShownLook MainWindow::captureShownLook() {
+    ShownLook look;
+    look.settings = shownFrameSettings();
+    look.rois = remote_->currentRois();
+    look.record = captureRecord();
+    look.record.settings = {};   // the store keeps those for a target
+    return look;
+}
+
+bool MainWindow::storeAsTarget(const QString& name, fv::Frame frame, remote::FileTarget from, const ShownLook& look,
+                               bool display) {
+    from.settings = look.settings;
+    from.rois = look.rois;
+    records_[targetKey(name.toStdString())] = look.record;   // it looks as what was shown
+    try {
+        remote_->addFileFrame(name, std::move(frame), std::move(from), display);
+    } catch (const remote::RemoteError& e) {
+        records_.erase(targetKey(name.toStdString()));
+        QMessageBox::warning(this, tr("Add to Targets"), QString::fromLocal8Bit(e.what()));
+        return false;
+    }
+    targetDock_->show();
+    return true;
+}
+
 void MainWindow::addShownToTargets() {
-    if (!fileShown() || imageView_->frame().empty()) return;
+    if (imageView_->frame().empty()) return;
+    if (!fileShown()) {
+        // A target on screen: a copy of what it shows, under a new name, so
+        // one HDU of a file target can sit beside its mosaic. A copy of a
+        // file target keeps its file (HDU list, Ctrl+M).
+        const remote::Target* t = displayedMirror() ? nullptr : remote_->displayedTarget();
+        if (!t) return;
+        remote::FileTarget from;
+        from.file = t->file;
+        from.hdu = t->fileHdu;
+        from.mosaicFiles = t->mosaicFiles;
+        from.regions = t->remoteRegions;
+        const QString base = !t->file.empty() && t->fileHdu ? hduTargetName(t->file, *t->fileHdu)
+                                                             : QString::fromStdString(t->name);
+        const QString name = remote_->freeName(base);   // never replaces a target
+        const QString original = QString::fromStdString(t->name);   // t moves as targets are added
+        if (storeAsTarget(name, placedFrame(), std::move(from), captureShownLook(), /*display=*/true))
+            nextTargetNote_ = tr("Added %1 to targets; %2 is unchanged").arg(name, original);
+        return;
+    }
     const std::string path = file_->path();
     QString base = QString::fromStdString(io::fileStem(path));
     std::optional<int> hdu;
     if (!mosaicMode_) {
         hdu = displayedHdu_;
         // One HDU of several: say which.
-        if (io::mosaicHdus(*file_).size() > 1 && displayedHdu_ >= 0) {
-            const std::string& ext = file_->hdus()[static_cast<std::size_t>(displayedHdu_)].extName;
-            base += QStringLiteral("[%1]").arg(ext.empty() ? QString::number(displayedHdu_) : QString::fromStdString(ext));
-        }
+        if (io::mosaicHdus(*file_).size() > 1 && displayedHdu_ >= 0) base = hduTargetName(path, displayedHdu_);
     } else if (!extraFiles_.empty()) {
         base += tr(" +%n file(s)", "", static_cast<int>(extraFiles_.size()));
     }
@@ -2158,23 +2213,46 @@ void MainWindow::addShownToTargets() {
         from.mosaicFiles.push_back(path);
         for (const auto& f : extraFiles_) from.mosaicFiles.push_back(f->path());
     }
-    from.settings = shownFrameSettings();
-    from.rois = remote_->currentRois();
     from.regions = remote_->fileRegions();
-    // It looks as the file did: the window's record of it, settings aside
-    // (the store keeps those for a target).
-    fv::ViewRecord record = captureRecord();
-    record.settings = {};
-    records_[targetKey(name.toStdString())] = record;
-    try {
-        remote_->addFileFrame(name, placedFrame(), std::move(from), /*display=*/true);
-    } catch (const remote::RemoteError& e) {
-        records_.erase(targetKey(name.toStdString()));
-        QMessageBox::warning(this, tr("Add to Targets"), QString::fromLocal8Bit(e.what()));
-        return;
+    if (storeAsTarget(name, placedFrame(), std::move(from), captureShownLook(), /*display=*/true))
+        nextTargetNote_ = tr("Added %1 to targets; the file is still open (Targets panel)").arg(name);
+}
+
+void MainWindow::addLayersToTargets(const std::vector<std::size_t>& layers) {
+    const fv::Frame placed = placedFrame();
+    const remote::Target* shownTarget = fileShown() || displayedMirror() ? nullptr : remote_->displayedTarget();
+    if (!fileShown() && !shownTarget) return;
+    const QString owner = shownTarget ? QString::fromStdString(shownTarget->name)
+                                      : QString::fromStdString(io::fileStem(file_->path()));
+    const bool ownerIsTarget = shownTarget != nullptr;   // the pointer moves as targets are added
+    const ShownLook look = captureShownLook();
+    std::vector<std::size_t> todo;
+    for (const std::size_t i : layers)
+        if (i < placed.layers().size() && placed.layers()[i].document) todo.push_back(i);
+    QStringList added;
+    for (const std::size_t i : todo) {
+        fv::Layer layer = placed.layers()[i];
+        layer.visible = true;
+        fv::Frame frame;
+        frame.layers() = {layer};   // placed where it was, so its ROIs still fit
+        remote::FileTarget from;
+        QString name;
+        if (!layer.source.path.empty() && layer.source.hdu >= 0) {
+            // A file's HDU: linked to it, as Add to Targets on that HDU would be.
+            from.file = layer.source.path;
+            from.hdu = layer.source.hdu;
+            name = remote_->freeName(hduTargetName(layer.source.path, layer.source.hdu),
+                                     QString::fromStdString(layer.source.path), layer.source.hdu);
+        } else {
+            name = remote_->freeName(QStringLiteral("%1[%2]").arg(owner, QString::fromStdString(layer.name)));
+        }
+        if (ownerIsTarget && name == owner) name = remote_->freeName(name + QStringLiteral(" (layer)"));
+        const bool last = i == todo.back();
+        if (!storeAsTarget(name, std::move(frame), std::move(from), look, /*display=*/last)) break;
+        added << name;
     }
-    targetDock_->show();
-    nextTargetNote_ = tr("Added %1 to targets; the file is still open (Targets panel)").arg(name);
+    if (!added.isEmpty())
+        nextTargetNote_ = tr("Added %1 to targets").arg(added.join(QStringLiteral(", ")));
 }
 
 void MainWindow::openAsTargets() {

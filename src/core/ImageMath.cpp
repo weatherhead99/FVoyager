@@ -156,6 +156,7 @@ std::vector<Token> tokenize(std::string_view s) {
         out.push_back({kind, b, e, text.empty() && kind != TokenKind::String ? std::string(s.substr(b, e - b)) : text});
     };
     std::vector<std::size_t> open;   // indices of '(' not yet closed
+    std::vector<std::size_t> openSelect;   // and of '['
     std::size_t i = 0;
     while (i < s.size()) {
         const char c = s[i];
@@ -187,7 +188,8 @@ std::vector<Token> tokenize(std::string_view s) {
                 add(TokenKind::Number, b, i);
             }
         } else if (c == '.' && !out.empty() &&
-                   (out.back().kind == TokenKind::Input || out.back().kind == TokenKind::QuotedInput) &&
+                   (out.back().kind == TokenKind::Input || out.back().kind == TokenKind::QuotedInput ||
+                    out.back().kind == TokenKind::SelectClose) &&
                    out.back().end == i) {
             ++i;
             while (i < s.size() && identChar(s[i])) ++i;
@@ -246,6 +248,18 @@ std::vector<Token> tokenize(std::string_view s) {
                 out[open.back()].partner = out.size() - 1;
                 open.pop_back();
             }
+        } else if (c == '[') {
+            ++i;
+            openSelect.push_back(out.size());
+            add(TokenKind::SelectOpen, b, i);
+        } else if (c == ']') {
+            ++i;
+            add(TokenKind::SelectClose, b, i);
+            if (!openSelect.empty()) {
+                out.back().partner = openSelect.back();
+                out[openSelect.back()].partner = out.size() - 1;
+                openSelect.pop_back();
+            }
         } else if (c == ',') {
             ++i;
             add(TokenKind::Comma, b, i);
@@ -303,6 +317,8 @@ struct Node {
     double value = 0;
     std::string op;            // operator, constant or keyword
     std::size_t input = 0;     // Input, Header: index into the inputs
+    std::string layer;         // Input, Header: the layer picked (flat1['AMPE']); empty: all
+    std::size_t operand = 0;   // Input, Header: index into Bound::operands (set by bind)
     const FunctionDef* fn = nullptr;
     bool reduction = false;    // a Call that reduces
     std::vector<int> args;     // children
@@ -443,7 +459,7 @@ private:
     std::size_t inputIndex(const std::string& label, const Token& t) {
         for (std::size_t i = 0; i < out_.inputs.size(); ++i)
             if (out_.inputs[i].label == label) return i;
-        out_.inputs.push_back({label, t.begin, t.end, {}});
+        out_.inputs.push_back({label, t.begin, t.end, {}, {}});
         return out_.inputs.size() - 1;
     }
 
@@ -477,6 +493,22 @@ private:
             n.input = inputIndex(t->text, *t);
             n.begin = t->begin;
             n.end = t->end;
+            if (const Token* open = peek(); open && open->kind == TokenKind::SelectOpen) {
+                ++pos_;
+                const Token* name = peek();
+                if (!name || name->kind != TokenKind::String || name->text.empty())
+                    throw MathError("a layer's name or label in quotes, e.g. " + t->text + "['AMPE']", open->begin,
+                                    name ? name->end : open->end);
+                ++pos_;
+                const Token* close = peek();
+                if (!close || close->kind != TokenKind::SelectClose)
+                    throw MathError("this '[' is not closed", open->begin, open->end);
+                ++pos_;
+                n.layer = name->text;
+                n.end = close->end;
+                auto& layers = out_.inputs[n.input].layers;
+                if (std::find(layers.begin(), layers.end(), n.layer) == layers.end()) layers.push_back(n.layer);
+            }
             if (const Token* h = peek(); h && h->kind == TokenKind::Header) {
                 ++pos_;
                 n.kind = Node::Header;
@@ -506,6 +538,11 @@ private:
             throw MathError("a header keyword belongs after an input, e.g. flat1.EXPTIME", t->begin, t->end);
         case TokenKind::String:
             throw MathError("a string is only an argument's value, e.g. axis='x'", t->begin, t->end);
+        case TokenKind::SelectOpen:
+            throw MathError("'[' picks a layer of an image, e.g. flat1['AMPE']", t->begin, t->end);
+        case TokenKind::SelectClose:
+            throw MathError(t->partner == Token::npos ? "a ']' without its '['" : "a layer's name is missing",
+                            t->begin, t->end);
         default:
             throw MathError("a value is missing before '" + t->text + "'", t->begin, t->end);
         }
@@ -693,7 +730,11 @@ Shape layerShape(const Layer& l) {
 struct Bound {
     Parsed parsed;
     std::vector<std::string> names;     // per input
-    std::vector<Operand> operands;      // per input
+    /// Per input, then one per layer picked (flat1['AMPE']): that layer alone.
+    std::vector<Operand> operands;
+    std::vector<std::string> operandNames;   // for messages: "flat1", "flat1['AMPE']"
+    std::vector<bool> used;                  // an input used only with a layer picked is not
+    std::vector<std::size_t> inputOf;        // per operand: its input
     std::size_t reference = 0;          // input whose layers the result follows
     std::vector<LayerJob> jobs;
     std::vector<std::string> notes;
@@ -721,7 +762,7 @@ Shape inferShape(const Parsed& p, int index, LayerJob& job) {
     case Node::Header:
         break;
     case Node::Input:
-        s = layerShape(*job.sources[n.input].layer);
+        s = layerShape(*job.sources[n.operand].layer);
         break;
     case Node::Unary:
         s = inferShape(p, n.args[0], job);
@@ -792,11 +833,59 @@ Bound bind(const Request& request, const Resolver& resolve) {
         }
         if (op->frame.empty()) throw MathError(name + " has no layers", in.begin, in.end);
         b.names.push_back(name);
+        b.operandNames.push_back(name);
         b.operands.push_back(std::move(*op));
+        b.used.push_back(false);
+        b.inputOf.push_back(b.inputOf.size());
     }
-    // The result follows the first input with several layers, else the first.
+    // Layers picked: each its own one-layer operand, by name, else label.
+    std::map<std::pair<std::size_t, std::string>, std::size_t> picked;
+    for (Node& n : b.parsed.nodes) {
+        if (n.kind != Node::Input && n.kind != Node::Header) continue;
+        n.operand = n.input;
+        if (n.layer.empty()) {
+            b.used[n.input] = true;
+            continue;
+        }
+        const auto key = std::make_pair(n.input, n.layer);
+        if (const auto it = picked.find(key); it != picked.end()) {
+            n.operand = it->second;
+            continue;
+        }
+        const Operand& base = b.operands[n.input];
+        const Layer* match = nullptr;
+        for (const Layer& l : base.frame.layers())
+            if (l.name == n.layer) match = &l;
+        if (!match)
+            for (const Layer& l : base.frame.layers())
+                if (!l.label.empty() && l.label == n.layer) match = &l;
+        if (!match) {
+            std::string list;
+            for (const Layer& l : base.frame.layers()) {
+                if (!list.empty()) list += ", ";
+                list += l.name.empty() ? std::string("(unnamed)") : l.name;
+                if (!l.label.empty() && l.label != l.name) list += " (" + l.label + ")";
+            }
+            throw MathError(b.names[n.input] + " has no layer '" + n.layer + "' (its layers: " + list + ")", n.begin,
+                            n.end);
+        }
+        Operand one;
+        one.frame.setLayoutName(base.frame.layoutName());
+        one.frame.layers() = {*match};
+        one.frame.layers().front().visible = true;
+        one.primary = base.primary;
+        n.operand = b.operands.size();
+        picked[key] = n.operand;
+        b.operands.push_back(std::move(one));
+        b.operandNames.push_back(b.names[n.input] + "['" + n.layer + "']");
+        b.used.push_back(true);
+        b.inputOf.push_back(n.input);
+    }
+    // The result follows the first input used with several layers, else the
+    // first used.
+    b.reference = static_cast<std::size_t>(std::find(b.used.begin(), b.used.end(), true) - b.used.begin());
     for (std::size_t i = 0; i < b.operands.size(); ++i)
-        if (b.operands[i].frame.layers().size() > 1) {
+        if (b.used[i] && b.operands[i].frame.layers().size() > 1) {
             b.reference = i;
             break;
         }
@@ -811,7 +900,7 @@ Bound bind(const Request& request, const Resolver& resolve) {
             const auto& layers = b.operands[k].frame.layers();
             const Layer* match = nullptr;
             if (k == b.reference) match = &ref;
-            else if (layers.size() == 1) match = &layers.front();   // one layer: every result layer
+            else if (!b.used[k] || layers.size() == 1) match = &layers.front();   // one layer: every result layer
             else {
                 for (const Layer& l : layers)
                     if (!ref.name.empty() && l.name == ref.name) match = &l;
@@ -822,7 +911,7 @@ Bound bind(const Request& request, const Resolver& resolve) {
             }
             if (!match) {
                 complete = false;
-                missing[b.names[k]].push_back(ref.name.empty() ? "#" + std::to_string(li) : ref.name);
+                missing[b.operandNames[k]].push_back(ref.name.empty() ? "#" + std::to_string(li) : ref.name);
                 break;
             }
             job.sources.push_back({match, std::nullopt, false});
@@ -836,14 +925,14 @@ Bound bind(const Request& request, const Resolver& resolve) {
         for (std::size_t i = 0; i < layers.size(); ++i) list += (i ? ", " : "") + layers[i];
         b.notes.push_back("left out (not in " + name + "): " + list);
     }
-    if (b.jobs.empty()) throw MathError("no layers of " + b.names[b.reference] + " are in all the images");
+    if (b.jobs.empty()) throw MathError("no layers of " + b.operandNames[b.reference] + " are in all the images");
     return b;
 }
 
 Plan makePlan(const Bound& b, ResultType type) {
     Plan plan;
     plan.names = b.names;
-    plan.reference = b.names[b.reference];
+    plan.reference = b.names[b.inputOf[b.reference]];
     plan.notes = b.notes;
     plan.type = type;
     const auto& refLayers = b.operands[b.reference].frame.layers();
@@ -881,8 +970,8 @@ public:
         case Node::Input: {
             Variable v;
             v.kind = Variable::Image;
-            v.layer = job_.sources[n.input].layer;
-            return var(v, "i" + std::to_string(n.input));
+            v.layer = job_.sources[n.operand].layer;
+            return var(v, "i" + std::to_string(n.operand));
         }
         case Node::Header: {
             Variable v;
@@ -933,11 +1022,11 @@ private:
     }
 
     double headerValue(const Node& n) {
-        Source& s = job_.sources[n.input];
-        const std::string& input = p_.inputs[n.input].label;
+        Source& s = job_.sources[n.operand];
+        const std::string input = p_.inputs[n.input].label + (n.layer.empty() ? std::string() : "['" + n.layer + "']");
         if (std::optional<double> v = s.layer->metadata().number(n.op)) return *v;
         if (!s.primaryRead) {
-            const Operand& op = bound_.operands[n.input];
+            const Operand& op = bound_.operands[n.operand];
             s.primary = op.primary ? op.primary(*s.layer) : readPrimary(*s.layer);
             s.primaryRead = true;
         }

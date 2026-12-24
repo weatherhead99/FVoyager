@@ -132,6 +132,21 @@ ImageMathPanel::ImageMathPanel(Host host, QWidget* parent) : QWidget(parent), ho
         return out;
     });
 
+    edit_->setLayerSource([this](const QString& label) {
+        std::vector<std::pair<QString, QString>> out;
+        const auto it = bindings_.find(label);
+        const std::string name = (it != bindings_.end() && !it->second.isEmpty() ? it->second : label).toStdString();
+        const std::optional<math::Operand> op = host_.resolver()(name);
+        if (!op) return out;
+        for (const Layer& l : op->frame.layers()) {
+            if (l.name.empty()) continue;
+            QString detail = QStringLiteral("%1 × %2").arg(l.width()).arg(l.height());
+            if (!l.label.empty() && l.label != l.name) detail = QString::fromStdString(l.label) + QStringLiteral("  ") + detail;
+            out.emplace_back(QString::fromStdString(l.name), detail);
+        }
+        return out;
+    });
+
     history_ = QSettings().value(QLatin1String(kHistoryKey)).toStringList();
     imagesChanged();
     runButton_->setEnabled(false);
@@ -460,7 +475,8 @@ void ImageMathPanel::showReference() {
     auto* browser = new QTextBrowser(dialog);
     QString html = tr("<h3>Inputs</h3><p>Image names (<code>flat1</code>), <code>`any name`</code> in backquotes, "
                       "or labels bound in the panel (<code>A</code>). <code>flat1.EXPTIME</code> is a header value: "
-                      "the layer's header, then its file's primary header. Mosaics are computed layer by layer, "
+                      "the layer's header, then its file's primary header. <code>flat1['AMPE']</code> is one layer of "
+                      "a mosaic, by its name or profile label. Mosaics are computed layer by layer, "
                       "matched by name, then label, then position; a one-layer input applies to every layer.</p>"
                       "<h3>Operators</h3><p><code>+ - * / // % **</code> (also <code>^</code>), comparisons "
                       "<code>== != &lt; &lt;= &gt; &gt;=</code> giving 1 or 0, and <code>&amp; | ~</code> "

@@ -2506,14 +2506,28 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     Python) does not trigger recomputing, and `math` requests still
     compute on the host thread (a request needs its reply). Tests: "math
     recompute" in `test_remote.cpp`, `test_math_recompute` in Python.
-  - **Queued next** (asked 2026-12-24):
-    - *A layer selector:* `flat1['AMPE']` picks one layer of a target by
-      its name or profile label (`flat1['5E']`), a one-layer operand
-      then; completion lists the target's layer names after `[`, and no
-      match is an error naming its layers.
-    - *Layers panel ▸ Add to Targets:* one layer of the open file or of a
-      mosaic target as its own target (`flat_001[AMPE]`), with its trims,
-      turns and ROIs.
+  - **One layer at a time** (2026-12-24, asked after step 4; as written):
+    - *A layer selector:* `flat1['AMPE']` (or `"…"`) picks one layer by
+      its name, else its profile label. Tokens `SelectOpen`/`SelectClose`
+      (partnered like brackets; a header may follow `]`); `Node::layer`,
+      and `Input::layers` lists the layers picked. `bind` makes one
+      one-layer operand per (input, layer) after the inputs
+      (`Node::operand`), placed as the layer was, with the input's
+      primary header; an input used only through selectors takes no part
+      in choosing the reference or matching layers. `Plan::names` stays
+      one per input, so recomputing and renames see `flat1`. No match is
+      an error at the selector listing the layers (with labels). The
+      editor pairs `[` after a name as `['']`, opens the layers
+      (`setLayerSource`), steps over `]`, and matches `[ ]` as brackets.
+    - *File ▸ Add to Targets on a target:* a copy of what it shows under a
+      new name (`TargetStore::freeName` without a file, so nothing is
+      replaced), keeping its file, entry and files (`flat_001[AMPE]`
+      for a file target showing one HDU).
+    - *Layers panel ▸ Add Layer(s) to Targets:* each layer of what is
+      shown as a target, placed where it was (so ROIs copied from the
+      mosaic fit), linked to its file and HDU when the layer has one
+      (`SourceRef`); the window's look is captured once
+      (`captureShownLook`) and only the last one is shown.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).

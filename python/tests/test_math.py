@@ -97,3 +97,12 @@ def test_math_recompute(viewer):
     # A loop is refused.
     with pytest.raises(fv.FVoyagerError):
         viewer.math("clean + 1", "live", recompute=True)
+
+
+def test_math_layer_selector(viewer):
+    viewer.show({"AMPE": np.full((3, 4), 10.0), "AMPF": np.full((3, 4), 20.0)}, "exp", layout="grid")
+    t = viewer.math("exp['AMPF'] - exp['AMPE']", "diff")
+    assert t.layers() and len(t.layers()) == 1
+    assert float(t.data()[0, 0]) == 10.0
+    with pytest.raises(fv.FVoyagerError, match="its layers: AMPE, AMPF"):
+        viewer.math("exp['AMPX'] * 2", "bad")

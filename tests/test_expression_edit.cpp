@@ -99,6 +99,31 @@ int main(int argc, char** argv) {
         FV_CHECK(edit.expression() == "`mef[AMPB]`");
     });
 
+    run("completes a layer inside [ ]", [] {
+        ExpressionEdit edit;
+        edit.setNames({{"exp1", "target"}});
+        edit.setLayerSource([](const QString& label) {
+            std::vector<std::pair<QString, QString>> out;
+            if (label == "exp1") out = {{"AMPE", "5E"}, {"AMPF", "5F"}};
+            return out;
+        });
+        edit.show();
+        edit.setExpression("exp1");
+        QTextCursor c = edit.textCursor();
+        c.movePosition(QTextCursor::End);
+        edit.setTextCursor(c);
+        key(&edit, Qt::Key_BracketLeft, Qt::NoModifier, QStringLiteral("["));
+        FV_CHECK(edit.expression() == "exp1['']");
+        QAbstractItemView* popup = edit.findChild<QCompleter*>()->popup();
+        FV_CHECK(popup->isVisible());
+        type(&edit, "amp");   // either; the second is wanted
+        FV_CHECK(popup->isVisible());
+        key(target(edit), Qt::Key_Down);
+        key(target(edit), Qt::Key_Tab);
+        FV_CHECK(edit.expression() == "exp1['AMPF']");
+        FV_CHECK(edit.textCursor().position() == edit.expression().size());
+    });
+
     run("Enter runs, Shift+Enter adds a line, Up steps history", [] {
         ExpressionEdit edit;
         edit.show();

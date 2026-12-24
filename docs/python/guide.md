@@ -104,7 +104,8 @@ for frame in camera:                       # live data: newer frames replace
   B="flat2")`, `v.math("raw - mean(raw, axis=1)")` (each row's mean
   removed: reductions keep the reduced axis, as numpy's `keepdims=True`),
   `v.math("flat1 / flat1.EXPTIME")` (a header value: the layer's header,
-  then its file's primary header). Inputs are target names (the open file
+  then its file's primary header), `v.math("exp['AMPF'] - exp['AMPE']")`
+  (one layer of a mosaic, by name or profile label). Inputs are target names (the open file
   by its Python name too), `` `backquoted names` `` for any others, or
   labels bound by keyword (`bindings={...}` for labels that clash with
   the method's own parameters). The functions are numpy's (`where`,

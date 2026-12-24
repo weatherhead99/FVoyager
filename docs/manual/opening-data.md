@@ -87,7 +87,17 @@ open other files.
   the mosaic, as a target, with its trims, turns, world coordinates,
   levels, view, ROIs and regions. The file stays open underneath, so you
   can pick another HDU and add that too. The pixels are shared, not
-  copied, but stay in memory until the target is closed.
+  copied, but stay in memory until the target is closed. With a target
+  on screen it adds a copy of what that target shows under a new name:
+  a file target switched to one HDU gives `flat_001[AMPE]` beside the
+  original, which is left as it was. The copy keeps the file, so its HDU
+  list and Ctrl+M still work.
+- **Layers panel ▸ right-click ▸ Add Layer to Targets** makes one layer
+  of a mosaic (the open file's or a target's) its own target, with no
+  need to switch to it first. A file's HDU is named `flat_001[AMPE]` and
+  linked to its file; with several layers selected, each becomes a
+  target. The layer keeps its place in the mosaic's coordinates, so its
+  ROIs still fit.
 - **File ▸ Open as Targets…** opens one or more files, each as its own
   target, the way the window would show it (its image or, with several
   image HDUs, its mosaic, placed by its [profile](profiles.md)). The open

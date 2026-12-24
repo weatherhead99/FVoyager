@@ -49,6 +49,9 @@ public:
     /// The header keywords of an input (key, a value as a hint), offered
     /// after "label.".
     void setKeywordSource(std::function<std::vector<std::pair<QString, QString>>(const QString& label)> source);
+    /// What to complete inside `label['…']`: the layers of the input
+    /// `label`, each with a detail (its profile label, size).
+    void setLayerSource(std::function<std::vector<std::pair<QString, QString>>(const QString& label)> source);
     /// How each input is coloured; inputs not listed are Unbound.
     void setInputStates(std::map<QString, InputState> states);
 
@@ -91,11 +94,12 @@ private:
     QStandardItemModel* model_ = nullptr;
     std::vector<Name> names_;
     std::function<std::vector<std::pair<QString, QString>>(const QString&)> keywords_;
+    std::function<std::vector<std::pair<QString, QString>>(const QString&)> layers_;
     int errorBegin_ = 0;
     int errorEnd_ = 0;
     QString errorMessage_;
     // What the completer is completing: [start, cursor) is replaced.
-    enum class Context { None, Name, Quoted, Keyword };
+    enum class Context { None, Name, Quoted, Keyword, Layer };
     Context context_ = Context::None;
     int contextStart_ = 0;
 };

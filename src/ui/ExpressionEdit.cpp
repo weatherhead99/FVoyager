@@ -26,6 +26,10 @@ using math::TokenKind;
 bool identStart(QChar c) {
     return c.isLetter() || c == u'_';
 }
+bool isBracket(TokenKind k) {
+    return k == TokenKind::Open || k == TokenKind::Close || k == TokenKind::SelectOpen || k == TokenKind::SelectClose;
+}
+
 bool identChar(QChar c) {
     return c.isLetterOrNumber() || c == u'_';
 }
@@ -209,6 +213,10 @@ void ExpressionEdit::setNames(std::vector<Name> names) {
     names_ = std::move(names);
 }
 
+void ExpressionEdit::setLayerSource(std::function<std::vector<std::pair<QString, QString>>(const QString&)> source) {
+    layers_ = std::move(source);
+}
+
 void ExpressionEdit::setKeywordSource(std::function<std::vector<std::pair<QString, QString>>(const QString&)> source) {
     keywords_ = std::move(source);
 }
@@ -265,10 +273,10 @@ void ExpressionEdit::updateMarks() {
     const std::vector<CharToken> tokens = charTokens(text);
     const CharToken* at = nullptr;
     for (const CharToken& t : tokens)
-        if ((t.kind == TokenKind::Open || t.kind == TokenKind::Close) && t.begin == pos) at = &t;
+        if (isBracket(t.kind) && t.begin == pos) at = &t;
     if (!at)
         for (const CharToken& t : tokens)
-            if ((t.kind == TokenKind::Open || t.kind == TokenKind::Close) && t.end == pos) at = &t;
+            if (isBracket(t.kind) && t.end == pos) at = &t;
     if (at) {
         auto mark = [&](const CharToken& t, bool matched) {
             QTextEdit::ExtraSelection s;
@@ -307,7 +315,30 @@ void ExpressionEdit::updateCompletion(bool forced) {
     QString label;
     const qsizetype backquotes = before.count(u'`');
     const qsizetype singles = before.count(u'\''), doubles = before.count(u'"');
-    if (backquotes % 2 == 1) {   // inside a backquoted name
+    // Inside label['…']: that input's layers.
+    const auto layerLabel = [&]() -> std::optional<std::pair<QString, int>> {
+        if (singles % 2 == 0 && doubles % 2 == 0) return std::nullopt;
+        const QChar quote = singles % 2 == 1 ? u'\'' : u'"';
+        const int q = static_cast<int>(before.lastIndexOf(quote));
+        if (q < 2 || text[q - 1] != u'[') return std::nullopt;
+        int end = q - 1, b = end;
+        QString name;
+        if (text[end - 1] == u'`') {
+            b = static_cast<int>(text.lastIndexOf(u'`', end - 2));
+            if (b < 0) return std::nullopt;
+            name = text.mid(b + 1, end - 2 - b);
+        } else {
+            while (b > 0 && identChar(text[b - 1])) --b;
+            name = text.mid(b, end - b);
+            if (name.isEmpty() || name[0].isDigit()) return std::nullopt;
+        }
+        return std::make_pair(name, q + 1);
+    };
+    if (const auto layer = backquotes % 2 == 0 ? layerLabel() : std::nullopt) {
+        context = Context::Layer;
+        label = layer->first;
+        start = layer->second;
+    } else if (backquotes % 2 == 1) {   // inside a backquoted name
         context = Context::Quoted;
         start = static_cast<int>(before.lastIndexOf(u'`')) + 1;
     } else if (singles % 2 == 0 && doubles % 2 == 0) {
@@ -343,7 +374,10 @@ void ExpressionEdit::updateCompletion(bool forced) {
         d->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
         model_->appendRow({n, d});
     };
-    if (context == Context::Keyword) {
+    if (context == Context::Layer) {
+        if (layers_)
+            for (const auto& [name, detail] : layers_(label)) add(name, detail, QStringLiteral("layer"));
+    } else if (context == Context::Keyword) {
         if (keywords_)
             for (const auto& [key, value] : keywords_(label)) add(key, value, QStringLiteral("keyword"));
     } else {
@@ -381,6 +415,21 @@ void ExpressionEdit::insertCompletion(const QString& name, const QString& kind) 
     const QString text = toPlainText();
     // Replace what was typed, and the rest of a word the cursor is inside.
     int end = c.position();
+    if (context_ == Context::Layer) {
+        // Up to the closing quote, and past it and the ']'.
+        const QChar quote = contextStart_ > 0 ? text[contextStart_ - 1] : u'\'';
+        while (end < text.size() && text[end] != quote && text[end] != u']') ++end;
+        c.setPosition(contextStart_);
+        c.setPosition(end, QTextCursor::KeepAnchor);
+        c.insertText(name);
+        int after = c.position();
+        if (after < text.size() + name.size() && toPlainText().mid(after, 1) == QString(quote)) ++after;
+        if (toPlainText().mid(after, 1) == QStringLiteral("]")) ++after;
+        c.setPosition(after);
+        setTextCursor(c);
+        context_ = Context::None;
+        return;
+    }
     if (context_ != Context::Quoted)
         while (end < text.size() && identChar(text[end])) ++end;
     c.setPosition(contextStart_);
@@ -518,6 +567,18 @@ void ExpressionEdit::keyPressEvent(QKeyEvent* event) {
                 return;
             }
         }
+        if (t == u']' && next == u']') {   // over the one put there
+            moveCursor(QTextCursor::Right);
+            return;
+        }
+        if (t == u'[' && (identChar(prev) || prev == u'`') && !identChar(next)) {
+            // A layer selector: the quotes too, and its layers to pick from.
+            c.insertText(QStringLiteral("['']"));
+            c.movePosition(QTextCursor::Left, QTextCursor::MoveAnchor, 2);
+            setTextCursor(c);
+            updateCompletion(true);
+            return;
+        }
         if (t == u'(' && !identChar(next)) {
             c.insertText(QStringLiteral("()"));
             c.movePosition(QTextCursor::Left);
@@ -528,7 +589,8 @@ void ExpressionEdit::keyPressEvent(QKeyEvent* event) {
     }
     if (key == Qt::Key_Backspace && !c.hasSelection() && !prev.isNull() && !next.isNull()) {
         const QString pair = QString(prev) + next;
-        if (pair == QLatin1String("()") || pair == QLatin1String("``") || pair == QLatin1String("''") ||
+        if (pair == QLatin1String("()") || pair == QLatin1String("[]") || pair == QLatin1String("``") ||
+            pair == QLatin1String("''") ||
             pair == QLatin1String("\"\"")) {
             c.movePosition(QTextCursor::Left);
             c.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, 2);

@@ -51,6 +51,8 @@ enum class TokenKind {
     Keyword,      ///< a named argument before '=' (axis, ddof)
     Assign,       ///< the '=' of a named argument
     String,       ///< 'x' or "x" (text: without the quotes)
+    SelectOpen,   ///< the '[' of a layer selector, flat1['AMPE']
+    SelectClose,  ///< its ']'
     Error,        ///< not understood (text: why)
 };
 
@@ -60,7 +62,7 @@ struct Token {
     std::size_t begin = 0;   ///< characters [begin, end) of the expression
     std::size_t end = 0;
     std::string text;        ///< the name, keyword or number as typed; for Error, the message
-    std::size_t partner = npos;   ///< Open/Close: index of the matching bracket, npos if none
+    std::size_t partner = npos;   ///< Open/Close, SelectOpen/SelectClose: the matching bracket's index, npos if none
 };
 
 /// The expression's tokens, spaces included; never throws (what is not
@@ -87,6 +89,7 @@ struct Input {
     std::size_t begin = 0;   ///< its first use
     std::size_t end = 0;
     std::vector<std::string> keywords;
+    std::vector<std::string> layers;   ///< layers picked from it (`flat1['AMPE']`)
 };
 
 /// The expression's inputs in order of first use. Throws MathError if the

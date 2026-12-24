@@ -90,7 +90,7 @@ void testTokens() {
     const std::vector<Token> bad = tokenize("foo(a) + b[1] + `open");
     int errors = 0;
     for (const Token& k : bad) errors += k.kind == TokenKind::Error;
-    FV_CHECK(errors == 4);   // unknown function, '[', ']', unclosed backquote
+    FV_CHECK(errors == 2);   // unknown function, unclosed backquote ('[' and ']' pick a layer)
     // An unmatched bracket has no partner.
     const std::vector<Token> open = tokenize("(a + (b)");
     FV_CHECK(open[0].partner == Token::npos);
@@ -256,6 +256,47 @@ void testMosaics() {
     FV_CHECK(p.layers.size() == 2 && p.summary() == "2 layers, 3 × 2, float64");
 }
 
+void testLayerSelector() {
+    Images im;
+    auto value = [](double v) { return [v](double, double) { return v; }; };
+    Metadata eh;
+    eh.append({"GAIN", "2.5", ""});
+    Layer e = layer("AMPE", image(3, 2, value(10), eh), "5E");
+    Layer f = layer("AMPF", image(3, 2, value(20)), "5F");
+    f.toFrame = Affine2D::translation(3, 0);
+    im.frames["exp1"] = frameOf({e, f});
+    im.frames["exp2"] = frameOf({layer("AMPE", image(3, 2, value(1))), layer("AMPF", image(3, 2, value(2)))});
+    // One layer by name: a one-layer result, placed as that layer.
+    Result r = evaluate({"exp1['AMPF'] * 2", {}, ResultType::Float32}, im.resolver());
+    FV_CHECK(r.frame.layers().size() == 1 && at(r.frame, 0, 0, 0) == 40.0);
+    FV_CHECK(r.frame.layers()[0].name == "AMPF" && r.frame.layers()[0].toFrame.tx == 3.0);
+    FV_CHECK(r.plan.reference == "exp1" && (r.plan.names == std::vector<std::string>{"exp1"}));
+    // By profile label, and two layers of one image.
+    r = evaluate({"exp1[\"5F\"] - exp1['AMPE']", {}, ResultType::Float32}, im.resolver());
+    FV_CHECK(r.frame.layers().size() == 1 && at(r.frame, 0, 0, 0) == 10.0);
+    // A picked layer applies to every layer of a mosaic used whole.
+    r = evaluate({"exp2 + exp1['AMPE']", {}, ResultType::Float32}, im.resolver());
+    FV_CHECK(r.frame.layers().size() == 2 && at(r.frame, 0, 0, 0) == 11.0 && at(r.frame, 1, 0, 0) == 12.0);
+    // Its header, and through a label.
+    r = evaluate({"A['AMPE'] / A['AMPE'].GAIN", {{"A", "exp1"}}, ResultType::Float32}, im.resolver());
+    FV_CHECK(at(r.frame, 0, 0, 0) == 4.0);
+    // No such layer: an error naming the image's layers, at the selector.
+    try {
+        (void)plan({"exp1 + exp1['AMPX']", {}, ResultType::Float32}, im.resolver());
+        FV_CHECK(false);
+    } catch (const MathError& err) {
+        const std::string what = err.what();
+        FV_CHECK(what.find("AMPE (5E)") != std::string::npos && what.find("AMPF (5F)") != std::string::npos);
+        FV_CHECK(err.begin() == 7 && err.end() == 19);
+    }
+    FV_CHECK_THROWS((void)plan({"exp1[AMPE]", {}, ResultType::Float32}, im.resolver()), MathError);
+    FV_CHECK_THROWS((void)plan({"exp1['AMPE'", {}, ResultType::Float32}, im.resolver()), MathError);
+    // Tokens: brackets partnered, for the editor.
+    const std::vector<Token> t = tokenize("a['x']");
+    FV_CHECK(t.size() == 4 && t[1].kind == TokenKind::SelectOpen && t[1].partner == 3 && t[3].partner == 1);
+    FV_CHECK((inputs("a['x'] + a['y']").at(0).layers == std::vector<std::string>{"x", "y"}));
+}
+
 void testThreads() {
     // Large enough to run on several threads; every row computed once.
     Images im;
@@ -277,6 +318,7 @@ int main() {
     fv::test::run("broadcasting and reductions", testBroadcastingAndReductions);
     fv::test::run("headers and bindings", testHeadersAndBindings);
     fv::test::run("mosaics", testMosaics);
+    fv::test::run("layer selector", testLayerSelector);
     fv::test::run("threads", testThreads);
     return fv::test::report();
 }
