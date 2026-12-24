@@ -2454,6 +2454,29 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     a `Target` as a binding's value too; notes as `MathWarning`),
     `Viewer.check_math` → `MathCheck`. Tests: `python/tests/test_math.py`
     against the test server.
+  - **As written, step 3** (2026-12-24): `fv::ui::ExpressionEdit`
+    (fvui, `QPlainTextEdit`): a `QSyntaxHighlighter` over `math::tokenize`
+    (palette-aware colours, inputs by `InputState`), bracket partners and
+    the error as `ExtraSelection`s, a `QCompleter` with a two-column popup
+    (name, detail) whose list depends on the context (names, functions and
+    constants; any name after a backquote; header keywords after
+    `name.` through `setKeywordSource`), functions inserted with their
+    brackets and the cursor inside, a signature tooltip, auto-pairing
+    with step-over and pair-deleting Backspace, a height of one to six
+    lines; Enter, Shift+Enter, Up/Down, Ctrl+Space and F1 as planned.
+    `src/app/ImageMathPanel`: checks 200 ms after a change (`inputs`,
+    then `plan`, on the GUI thread: no pixels are computed), an inputs
+    table (label, a combo of images, description), the result's name
+    (placeholder `math (first)`; Run takes `freeName` of it when empty)
+    and type, a Recipes menu (recipes as JSON and the last 50 expressions
+    in `QSettings` `imageMath/recipes` and `imageMath/history`, Save,
+    Delete, History, Function Reference as a non-modal dialog built from
+    `math::functions()`). Its `Host` gives the resolver, the images, a
+    free name and the run (`RemoteController::math`), so it is tested
+    without a window. The dock sits in the bottom area with ROIs, Tools ▸
+    *Image Math* and View, Ctrl+Shift+M. Tests: `ui.expression_edit` and
+    `ui.image_math_panel`, offscreen with synthetic keys. Manual page:
+    `docs/manual/image-math.md`.
 - On Windows plugins must be built with the same compiler, Qt and DIPlib as
   the application. The SDK is not yet exported as a CMake package for
   out-of-tree plugins (see §12).

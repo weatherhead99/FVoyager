@@ -7,6 +7,7 @@
 #include "fv/core/Display.h"
 #include "fv/core/Frame.h"
 #include "fv/core/export.h"
+#include "fv/core/ImageMath.h"
 #include "fv/core/remote/RemoteApi.h"
 
 #include <cstdint>
@@ -255,6 +256,9 @@ public:
     /// its name for clients); the result copies the reference target's
     /// settings and ROIs. Computes on the calling thread.
     MathOutcome math(const MathCommand& command) override;
+    /// How math() finds its inputs, for checking an expression elsewhere
+    /// (the viewer's panel) exactly as it will run. Valid while the store is.
+    math::Resolver mathResolver();
 
 protected:
     /// The target a request names: `name`, or the displayed one if empty.

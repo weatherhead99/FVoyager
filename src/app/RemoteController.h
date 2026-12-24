@@ -87,6 +87,11 @@ public:
     /// (throws RemoteError); unset, open_file is Unsupported. list_hdus
     /// then reads any file too (`~` expanded, relative to the working folder).
     void setFileOpener(std::function<std::string(const remote::OpenFileCommand&)> opener);
+    /// Image Math from the window's panel, as a client's math request runs
+    /// (throws RemoteError); the result is shown at the next flush.
+    remote::MathOutcome math(const remote::MathCommand& command);
+    /// How math finds its inputs, for checking an expression as it is typed.
+    math::Resolver mathResolver();
     /// What the window shows when it is not a target (an opened file), so
     /// clients asking for the displayed data get it; see TargetStore.
     void setWindowFrameSource(remote::TargetStore::WindowFrameSource source);

@@ -1,0 +1,95 @@
+# Image Math
+
+**Tools ▸ Image Math** (Ctrl+Shift+M) opens a panel that computes an
+expression over images, such as `flat1 - flat2` or
+`raw - median(raw, axis=1)`, into a new target. The inputs are
+[targets](opening-data.md#several-files-at-once-targets), and the open
+file once it has a Python name (Targets panel ▸ right-click ▸ *Set Python
+Name…*). Nothing is changed in place: the result is always a new target.
+
+## Writing an expression
+
+The syntax is numpy's, with a few differences listed below.
+
+- **Inputs:** a target's name (`flat1`), any name in backquotes
+  (`` `flat_001[AMPE]` ``), or a label such as `A` bound to an image in
+  the inputs table.
+- **Header values:** `flat1.EXPTIME` reads a keyword from the layer's
+  header, falling back to its file's primary header, so
+  `flat1 / flat1.EXPTIME` gives counts per second.
+- **Operators:** `+ - * / // % **` (`^` also means power); comparisons
+  `== != < <= > >=` give 1 or 0; `&`, `|` and `~` (or `and`, `or`,
+  `not`) are logical. Unlike numpy, `&` and `|` bind more loosely than
+  comparisons, so `A > 1 & B < 2` needs no brackets.
+- **Functions:** `sqrt`, `log`, `exp`, `abs`, `where(cond, a, b)`,
+  `clip(x, lo, hi)`, `minimum`, `maximum`, `isnan` and more; F1 lists
+  them all with what they do.
+- **Reductions:** `mean`, `median`, `sum`, `min`, `max`, `std`, `var`,
+  `percentile` and their `nan` forms. Without `axis` they give one value
+  for the image; `axis=1` (or `'x'`) gives one per row, `axis=0` (or
+  `'y'`) one per column, and `axis='plane'` one per pixel across a cube.
+  The reduced axis is kept with size 1, so `raw - mean(raw, axis=1)`
+  subtracts each row's own mean.
+- **Constants:** `nan`, `inf`, `pi`.
+
+Images of different shapes combine the numpy way: a row or column
+profile, or a single value, applies across the whole image.
+
+**Mosaics** are computed layer by layer. Layers are matched by name,
+then by their [profile](profiles.md) label, then by position. A layer
+missing from one input is left out, and the panel says which. A
+single-layer input applies to every layer.
+
+## The editor
+
+- Names, brackets and quotes are coloured as you type. An input that
+  matches an image is shown differently from a label bound in the table
+  and from a name that matches nothing.
+- Typing `(`, a backquote or a quote adds the closing one; typing the
+  closer steps over it, and Backspace in an empty pair removes both. The
+  bracket matching the one at the cursor is highlighted, and an
+  unmatched one is shown as an error.
+- A list of matching names and functions drops down as you type (Ctrl+Space
+  opens it anywhere); Tab or Enter takes the highlighted entry, Escape
+  closes the list. After a backquote it lists every image; after
+  `flat1.` it lists that image's header keywords with their values.
+  Inside a function's brackets, a tooltip shows what it takes.
+- **Enter** runs the expression, **Shift+Enter** starts a new line,
+  **Up** and **Down** step through earlier expressions, **F1** opens the
+  function reference.
+
+The expression is checked as you type. Below it the panel shows the
+result it would make ("→ math (flat1): 2 layers, 2048 × 4096, float32")
+and any notes, or the error, underlined in the expression.
+
+## Inputs, result and recipes
+
+The **inputs table** lists the expression's inputs. Choose an image for
+a label such as `A` there; an image's own name is bound to that image
+unless you choose another. So `(A - B) / 2` works for any pair of
+images, and can be saved as a recipe.
+
+The **Result** field names the new target. Left empty, the result is
+called `math (first input)`, or `math (flat1) (2)` and so on if that
+name is taken, so an earlier result is not replaced. A name you type
+replaces a target of that name, but never one of the expression's
+inputs. The result keeps the first mosaic input's placement, trims,
+turns, world coordinates and ROIs, so ROI statistics on
+`flat1 - flat2` work straight away; its levels and colour map start
+fresh. The pixel type is float32 unless you choose float64; the
+arithmetic is done in double precision either way.
+
+The **Recipes** button holds saved expressions: *Save as Recipe…*
+keeps the expression with a name, a description and what each label is
+for (from the inputs table), and choosing a recipe puts it back. It also
+lists the history of expressions run, and the function reference.
+Recipes and history are remembered between runs.
+
+From Python, `v.math("flat1 - flat2")` does the same (see the
+[Python guide](../python/guide.md)).
+
+## Not yet
+
+- A result is not recomputed when its inputs change.
+- The computation runs in the window, which pauses briefly for a whole
+  exposure.

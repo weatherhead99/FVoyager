@@ -882,15 +882,19 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
     throw RemoteError(RemoteError::Code::Internal, "the opened target vanished");
 }
 
-MathOutcome TargetStore::math(const MathCommand& command) {
-    math::Request request{command.expression, command.bindings,
-                          command.float64 ? math::ResultType::Float64 : math::ResultType::Float32};
-    const math::Resolver resolver = [this](const std::string& name) -> std::optional<math::Operand> {
+math::Resolver TargetStore::mathResolver() {
+    return [this](const std::string& name) -> std::optional<math::Operand> {
         if (name.empty() || (!windowFrame(name) && !find(name))) return std::nullopt;
         math::Operand op;
         op.frame = pullFrame(name);   // shares the layers' pixels
         return op;
     };
+}
+
+MathOutcome TargetStore::math(const MathCommand& command) {
+    math::Request request{command.expression, command.bindings,
+                          command.float64 ? math::ResultType::Float64 : math::ResultType::Float32};
+    const math::Resolver resolver = mathResolver();
     // The error, with a caret under where it is.
     auto badExpression = [&](const math::MathError& e) {
         std::string message = e.what();

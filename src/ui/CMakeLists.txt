@@ -5,6 +5,7 @@ set(FV_UI_GENERATED_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/include")
 add_library(fvui SHARED
   include/fv/ui/BuildInfo.h
   include/fv/ui/CanvasView.h
+  include/fv/ui/ExpressionEdit.h
   include/fv/ui/GradientEditor.h
   include/fv/ui/HduList.h
   include/fv/ui/HistogramLUTWidget.h
@@ -25,6 +26,7 @@ add_library(fvui SHARED
   include/fv/ui/plugin/PluginSettings.h
   BuildInfo.cpp
   CanvasView.cpp
+  ExpressionEdit.cpp
   GradientEditor.cpp
   HduList.cpp
   HistogramLUTWidget.cpp

@@ -342,6 +342,14 @@ void RemoteController::addFileFrame(const QString& name, fv::Frame frame, remote
     store_->addFileFrame(name.toStdString(), std::move(frame), std::move(from), display);
 }
 
+remote::MathOutcome RemoteController::math(const remote::MathCommand& command) {
+    return store_->math(command);
+}
+
+math::Resolver RemoteController::mathResolver() {
+    return store_->mathResolver();
+}
+
 void RemoteController::setFileOpener(std::function<std::string(const remote::OpenFileCommand&)> opener) {
     store_->fileOpener = std::move(opener);
 }

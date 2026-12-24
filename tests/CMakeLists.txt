@@ -133,6 +133,21 @@ add_executable(test_latest_task test_latest_task.cpp testing.h)
 target_link_libraries(test_latest_task PRIVATE fv::ui fv::warnings)
 add_test(NAME ui.latest_task COMMAND test_latest_task)
 
+# fv::ui::ExpressionEdit (the Image Math panel's editor), offscreen.
+add_executable(test_expression_edit test_expression_edit.cpp testing.h)
+target_link_libraries(test_expression_edit PRIVATE fv::ui fv::warnings)
+add_test(NAME ui.expression_edit COMMAND test_expression_edit)
+set_tests_properties(ui.expression_edit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The Image Math panel, built from the app's source, offscreen.
+add_executable(test_image_math_panel test_image_math_panel.cpp testing.h
+               ${PROJECT_SOURCE_DIR}/src/app/ImageMathPanel.h ${PROJECT_SOURCE_DIR}/src/app/ImageMathPanel.cpp)
+set_target_properties(test_image_math_panel PROPERTIES AUTOMOC ON)
+target_include_directories(test_image_math_panel PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(test_image_math_panel PRIVATE fv::ui fv::core fv::warnings)
+add_test(NAME ui.image_math_panel COMMAND test_image_math_panel)
+set_tests_properties(ui.image_math_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Headless server the Python client tests run against.
 add_executable(fvoyager-test-server remote_test_server.cpp)
 target_link_libraries(fvoyager-test-server PRIVATE fv::core fv::warnings)

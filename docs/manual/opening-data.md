@@ -114,6 +114,8 @@ open other files.
 
 From Python, `v.open_file("/data/flat1.fits", name="flat1")` does the
 same as *Open as Targets…* (see the [Python guide](../python/guide.md)).
+Targets can be combined with [Image Math](image-math.md), as in
+`flat1 - flat2`.
 
 ## Servers
 

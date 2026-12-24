@@ -427,6 +427,8 @@ private:
     ui::LatestTask* roiStatsTask_ = nullptr;
     std::vector<std::pair<std::string, fv::RoiStats>> roiStatsShown_;   ///< by ROI name
     QDockWidget* roiDock_ = nullptr;
+    class ImageMathPanel* imageMathPanel_ = nullptr;
+    QDockWidget* imageMathDock_ = nullptr;
     QAction* roiToolAction_ = nullptr;
     QAction* boxLevelsAction_ = nullptr;   // the canvas's one-shot levels from a box (View menu)
     QAction* boxZoomAction_ = nullptr;   // the canvas's one-shot box zoom (status bar, View menu)

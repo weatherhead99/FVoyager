@@ -1,5 +1,7 @@
 #include "MainWindow.h"
 
+#include "ImageMathPanel.h"
+
 #include "DockAreas.h"
 #include "RemoteController.h"
 #include "ServerConnection.h"
@@ -322,6 +324,36 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     roiDock_->setWidget(roiPanel_);
     addDockWidget(Qt::BottomDockWidgetArea, roiDock_);
     roiDock_->hide();
+
+    // Image Math: expressions over targets and the file, run into new targets.
+    ImageMathPanel::Host mathHost;
+    mathHost.resolver = [this] { return remote_->mathResolver(); };
+    mathHost.images = [this] {
+        std::vector<ui::ExpressionEdit::Name> names;
+        if (file_ && !filePythonName_.isEmpty()) names.push_back({filePythonName_, tr("the open file")});
+        for (const remote::Target& t : remote_->store().all()) {
+            const auto& layers = t.frame.layers();
+            QString detail = tr("target");
+            if (!layers.empty()) {
+                const Layer& l = layers.front();
+                detail = layers.size() > 1 ? tr("target, %1 layers").arg(layers.size())
+                                           : tr("target, %1 × %2").arg(l.width()).arg(l.height());
+            }
+            names.push_back({QString::fromStdString(t.name), detail});
+        }
+        return names;
+    };
+    mathHost.freeName = [this](const QString& base) { return remote_->freeName(base); };
+    mathHost.run = [this](const remote::MathCommand& cmd) { return remote_->math(cmd); };
+    imageMathPanel_ = new ImageMathPanel(std::move(mathHost), this);
+    imageMathDock_ = new QDockWidget(tr("Image Math"), this);
+    imageMathDock_->setObjectName(QStringLiteral("imageMathDock"));
+    imageMathDock_->setWidget(imageMathPanel_);
+    addDockWidget(Qt::BottomDockWidgetArea, imageMathDock_);
+    imageMathDock_->hide();
+    connect(imageMathDock_, &QDockWidget::visibilityChanged, this, [this](bool visible) {
+        if (visible) imageMathPanel_->focusExpression();
+    });
     ui::CanvasView* canvas = imageView_->canvas();
     connect(canvas, &ui::CanvasView::roiEdited, this, &MainWindow::storeRoi);
     connect(canvas, &ui::CanvasView::roiEditing, this, [this](const fv::Region& roi) {
@@ -447,8 +479,10 @@ void MainWindow::setupDocks() {
     setTabPosition(Qt::RightDockWidgetArea, QTabWidget::East);
     for (QDockWidget* d : {layerDock_, regionDock_, targetDock_, serverDock_}) tabifyDockWidget(hduDock_, d);
     tabifyDockWidget(headerDock_, roiDock_);
+    tabifyDockWidget(roiDock_, imageMathDock_);
     dockAreas_ = new DockAreas(this);
-    for (QDockWidget* d : {headerDock_, hduDock_, regionDock_, layerDock_, targetDock_, serverDock_, roiDock_})
+    for (QDockWidget* d :
+         {headerDock_, hduDock_, regionDock_, layerDock_, targetDock_, serverDock_, roiDock_, imageMathDock_})
         dockAreas_->watch(d);
 }
 
@@ -782,6 +816,12 @@ void MainWindow::createMenus() {
         });
     }
     if (!roiShapeGroup->checkedAction()) roiShapeGroup->actions().front()->setChecked(true);
+    tools->addSeparator();
+    QAction* showMath = imageMathDock_->toggleViewAction();
+    showMath->setText(tr("Image &Math"));
+    showMath->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+    showMath->setToolTip(tr("Compute an expression over targets into a new target (Ctrl+Shift+M)"));
+    tools->addAction(showMath);
     QToolBar* toolsBar = toolsBar_ = addToolBar(tr("Tools"));
     toolsBar->setObjectName(QStringLiteral("toolsToolBar"));
     auto* roiButton = new QToolButton(toolsBar);   // click: draw; arrow: the shape
@@ -917,6 +957,7 @@ void MainWindow::createMenus() {
     showRois->setText(tr("R&OIs"));
     showRois->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
     view->addAction(showRois);
+    view->addAction(imageMathDock_->toggleViewAction());
     QAction* showServers = serverDock_->toggleViewAction();
     showServers->setText(tr("&Servers"));
     view->addAction(showServers);
@@ -3195,6 +3236,7 @@ void MainWindow::updateTargetList() {
         }
     }
     if (!hadTargets && !remote_->store().all().empty()) targetDock_->show();   // first target arrived
+    if (imageMathPanel_) imageMathPanel_->imagesChanged();
 }
 
 // --- servers ------------------------------------------------------------------

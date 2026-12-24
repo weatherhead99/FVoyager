@@ -18,6 +18,7 @@ manual/colour-maps
 manual/orientation-and-world
 manual/keep-view-and-memory
 manual/regions-and-rois
+manual/image-math
 manual/plugins/index
 manual/profiles
 manual/settings
