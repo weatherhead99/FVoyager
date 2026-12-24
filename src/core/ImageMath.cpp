@@ -7,6 +7,7 @@
 #include "fv/core/ImageDocument.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/io/FileCache.h"
+#include "fv/core/io/FilePixels.h"
 #include "fv/core/io/ImageFile.h"
 
 #include <algorithm>
@@ -828,7 +829,7 @@ Bound bind(const Request& request, const Resolver& resolve) {
                             in.begin, in.end);
         }
         for (const Layer& l : op->frame.layers()) {
-            if (!l.document)
+            if (!l.document && !io::filePixels(l))   // read in parts: read whole when evaluated
                 throw MathError(name + " has no pixels here (a server's image: run the math on that server)", in.begin,
                                 in.end);
         }
@@ -1300,6 +1301,16 @@ Plan plan(const Request& request, const Resolver& resolve) {
 
 Result evaluate(const Request& request, const Resolver& resolve) {
     Bound b = bind(request, resolve);
+    for (Operand& op : b.operands)   // images read in parts: whole now, within the limit
+        for (Layer& l : op.frame.layers())
+            if (const auto p = io::filePixels(l)) {
+                try {
+                    l.document = p->readWhole();
+                } catch (const std::runtime_error& e) {
+                    throw MathError(e.what());
+                }
+                l.remote.reset();
+            }
     Result result;
     result.plan = makePlan(b, request.type);
     const Frame& refFrame = b.operands[b.reference].frame;

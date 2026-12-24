@@ -13,6 +13,7 @@
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/core/io/FileCache.h"
+#include "fv/core/io/FilePixels.h"
 #include "fv/core/io/ImageFile.h"
 #include "fv/ui/HduList.h"
 #include "fv/ui/ImageView.h"
@@ -470,8 +471,29 @@ MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*
             profile = nullptr;
         }
     }
+    bool inParts = false;   // a layer too large to hold
+    for (io::ImageFile* f : files)
+        for (int hdu : io::mosaicHdus(*f)) inParts = inParts || io::readsInParts(*f, hdu);
     std::optional<fv::Frame> planned;
-    if (plan && worthPlanning(files)) planned = io::planFitsMosaic(files, providers);
+    if ((plan && worthPlanning(files)) || inParts) planned = io::planFitsMosaic(files, providers);
+    if (planned && inParts) {
+        for (fv::Layer& layer : planned->layers())
+            for (io::ImageFile* f : files)
+                if (f->path() == layer.source.path && io::readsInParts(*f, layer.source.hdu))
+                    layer.remote = io::FilePixels::open(*f, layer.source.hdu);
+        if (!plan) {   // read the rest here and now
+            std::vector<std::pair<std::size_t, std::shared_ptr<fv::ImageDocument>>> read;
+            std::mutex m;
+            io::readPlannedLayers(*planned, files, [&](std::size_t i, std::shared_ptr<fv::ImageDocument> d) {
+                const std::lock_guard<std::mutex> lock(m);
+                read.emplace_back(i, std::move(d));
+            });
+            for (auto& [i, d] : read) {
+                planned->layers()[i].document = std::move(d);
+                planned->layers()[i].remote.reset();
+            }
+        }
+    }
     out.frame = planned ? std::move(*planned) : io::loadFitsMosaic(files, providers);
     out.profilePlaced = profile && !profileLayout.empty() && out.frame.layoutName() == profileLayout;
     if (profile && !profileLayout.empty() && !out.profilePlaced) {
@@ -509,16 +531,26 @@ MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*
 }
 
 fv::Frame MainWindow::entryFrame(io::ImageFile& file, int hdu, const fv::Profile* profile) {
-    std::shared_ptr<fv::ImageDocument> document = file.readImage(hdu);
-    fv::Frame frame = fv::Frame::single(document);
+    fv::Frame frame;
+    if (io::readsInParts(file, hdu)) {   // too large to hold: its tiles are read as they are shown
+        fv::Layer layer;
+        const io::ImageFileEntry& e = file.hdus()[static_cast<std::size_t>(hdu)];
+        layer.name = e.extName.empty() ? "HDU " + std::to_string(hdu) : e.extName;
+        layer.source = fv::SourceRef{file.path(), hdu};
+        layer.remote = io::FilePixels::open(file, hdu);
+        frame.layers().push_back(std::move(layer));
+    } else {
+        frame = fv::Frame::single(file.readImage(hdu));
+    }
     if (!profile || frame.layers().size() != 1 || !fv::ProfileLayout::hasLayout(*profile)) return frame;
     // Its readout when the profile knows it (for CCD Regions).
     try {
         std::optional<fv::Metadata> primary;
         if (!file.hdus().empty()) primary = file.readHeader(file.hdus().front().index);
         const fv::ProfileLayout layout(*profile);
-        frame.layers().front().readout = layout.readout(
-            {&document->metadata(), document->width(), document->height(), primary ? &*primary : nullptr});
+        const fv::Layer& l = frame.layers().front();
+        frame.layers().front().readout =
+            layout.readout({&l.metadata(), l.width(), l.height(), primary ? &*primary : nullptr});
     } catch (const std::exception&) {
         // A malformed profile, or an unreadable primary header: no readout.
     }
@@ -623,6 +655,18 @@ MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, cons
         } catch (const std::exception& e) {
             notes << tr("%1: the profile's defaults were not used: %2").arg(fileName, QString::fromUtf8(e.what()));
         }
+    }
+    {   // too large to hold: say so, as some tools then work on parts
+        std::size_t n = 0, bytes = 0;
+        for (const fv::Layer& l : out.frame.layers())
+            if (const auto p = io::filePixels(l)) {
+                ++n;
+                bytes += p->bytes();
+            }
+        if (n)
+            notes << tr("%1 (%2) read in parts from disk, as shown")
+                         .arg(n == 1 ? fileName : tr("%n layer(s)", "", static_cast<int>(n)),
+                              QString::fromStdString(io::formatBytes(bytes)));
     }
     if (world && world->map) {
         fv::WorldSettings w;

@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstring>
+#include <limits>
+#include <optional>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -963,6 +966,7 @@ struct Hdf5File::Impl {
     std::shared_ptr<Id> file;   ///< shared with table readers, which may outlive this
     std::vector<ImageFileEntry> entries;
     std::vector<EntryInfo> info;
+    std::map<int, std::optional<float>> fillValues;   ///< readRegion's, by entry (under the HDF5 lock)
 
     const EntryInfo& entry(int hdu) const {
         if (hdu < 0 || hdu >= static_cast<int>(info.size()))
@@ -1104,6 +1108,57 @@ std::shared_ptr<ImageDocument> Hdf5File::readImage(int hdu) {
                                                     Provenance{impl_->path, hdu, entry.extName});
     if (fill) document->setBlankValue(*fill);
     return document;
+}
+
+bool Hdf5File::canReadRegion(int hdu) const {
+    if (isMatlab() || hdu < 0 || hdu >= static_cast<int>(impl_->entries.size())) return false;
+    const ImageFileEntry& entry = impl_->entries[static_cast<std::size_t>(hdu)];
+    const EntryInfo& info = impl_->info[static_cast<std::size_t>(hdu)];
+    if (!entry.hasImageData() || info.dims.size() < 2) return false;
+    const dip::DataType t = info.pixel.type;
+    return !t.IsComplex() && !t.IsBinary();
+}
+
+void Hdf5File::readRegion(int hdu, std::size_t plane, std::size_t x0, std::size_t y0, std::size_t w, std::size_t h,
+                          std::size_t step, float* out) {
+    if (!canReadRegion(hdu)) ImageFile::readRegion(hdu, plane, x0, y0, w, h, step, out);   // throws
+    const QuietErrors quiet;
+    const EntryInfo& info = impl_->entry(hdu);
+    const std::string& name = impl_->entries[static_cast<std::size_t>(hdu)].extName;
+    const std::size_t rank = info.dims.size();   // slowest first: x is the last
+    if (step == 0 || w == 0 || h == 0 || x0 + w > info.dims[rank - 1] || y0 + h > info.dims[rank - 2])
+        throw Hdf5Error(impl_->path + ": region outside " + name);
+    std::vector<hsize_t> start(rank), stride(rank, 1), count(rank, 1);
+    start[rank - 1] = x0;
+    start[rank - 2] = y0;
+    stride[rank - 1] = stride[rank - 2] = step;
+    count[rank - 1] = (w + step - 1) / step;
+    count[rank - 2] = (h + step - 1) / step;
+    std::size_t rest = plane;   // the higher axes, the fastest (last of them) first
+    for (std::size_t a = rank - 2; a-- > 0;) {
+        start[a] = rest % info.dims[a];
+        rest /= info.dims[a];
+    }
+    if (rest != 0) throw Hdf5Error(impl_->path + ": no plane " + std::to_string(plane) + " in " + name);
+    Id dataset = checked(H5Dopen2(impl_->file->get(), info.objectPath.c_str(), H5P_DEFAULT), H5Dclose,
+                         "opening " + name);
+    Id space = checked(H5Dget_space(dataset.get()), H5Sclose, "reading the shape of " + name);
+    checked(H5Sselect_hyperslab(space.get(), H5S_SELECT_SET, start.data(), stride.data(), count.data(), nullptr),
+            "selecting part of " + name);
+    const hsize_t n = count[rank - 1] * count[rank - 2];
+    Id memory = checked(H5Screate_simple(1, &n, nullptr), H5Sclose, "reading part of " + name);
+    checked(H5Dread(dataset.get(), H5T_NATIVE_FLOAT, memory.get(), space.get(), H5P_DEFAULT, out),
+            "reading part of " + name + " from " + impl_->path);
+    // A numeric _FillValue marks no data, as readImage() takes it.
+    auto known = impl_->fillValues.find(hdu);
+    if (known == impl_->fillValues.end()) {
+        std::optional<float> f;
+        if (const std::optional<double> v = readHeader(hdu).number("_FillValue")) f = static_cast<float>(*v);
+        known = impl_->fillValues.emplace(hdu, f).first;
+    }
+    const std::optional<float> fill = known->second;
+    for (hsize_t i = 0; i < n; ++i)
+        if (!std::isfinite(out[i]) || (fill && out[i] == *fill)) out[i] = std::numeric_limits<float>::quiet_NaN();
 }
 
 std::unique_ptr<TableReader> Hdf5File::openTable(int hdu) const {

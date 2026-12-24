@@ -68,6 +68,20 @@ public:
     /// format has no tables. Throws std::runtime_error (or a subclass).
     virtual std::unique_ptr<TableReader> openTable(int hdu) const;
 
+    /// Whether readRegion() reads this image entry in parts, from disk
+    /// (docs/DESIGN.md, milestone 7, step 4). False by default, and for
+    /// files a library unpacks whole (gzip).
+    virtual bool canReadRegion(int hdu) const;
+    /// Reads pixels (x0 + i·step, y0 + j·step) of `plane` (0 for 2-D
+    /// images; the higher axes flattened, x fastest), for x0 ≤ x < x0 + w
+    /// and y0 ≤ y < y0 + h, into `out` as float: ceil(w/step) ×
+    /// ceil(h/step) values, row-major. Blank and non-finite pixels are
+    /// NaN; scaling (BSCALE/BZERO) is applied. The rect must lie inside
+    /// the image. Throws std::runtime_error (or a subclass); the default
+    /// throws as canReadRegion() is false.
+    virtual void readRegion(int hdu, std::size_t plane, std::size_t x0, std::size_t y0, std::size_t w, std::size_t h,
+                            std::size_t step, float* out);
+
     /// The entry to show by default: the first image with at least two
     /// non-empty axes, else the first with any image data. -1 if none.
     int defaultImageHdu() const;

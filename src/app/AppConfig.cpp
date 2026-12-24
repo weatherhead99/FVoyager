@@ -36,6 +36,13 @@ fv::config::Schema viewerSchema() {
             {"open", "targets"}, {}, {}},
         number("files.open", 16, "files kept open for the next read", 1, 1000),
         number("files.memory_mb", 1024, "what open files may hold decompressed (gzipped FITS), in MB", 0, 1 << 20),
+        Key{"files.read_in_parts", Type::Double, Value(20.0),
+            "read an image in parts from disk, as shown, when larger than this share of memory (percent; 0: never)",
+            {}, 0.0, 100.0},
+        Key{"files.whole_read_limit", Type::Double, Value(50.0),
+            "refuse to read an image read in parts whole (Python data, Image Math) above this share of memory "
+            "(percent)",
+            {}, 0.1, 100.0},
         flag("files.remember_views", true, "remember how each file was shown, between runs"),
         flag("pyramid.enabled", true, "draw zoomed-out images and histograms from the resolution pyramid"),
         number("pyramid.memory_mb", 512, "memory for the pyramid's zoomed-out tiles, in MB", 16, 1 << 20),

@@ -20,6 +20,12 @@ read, so that switching HDUs or opening a file again does not read it
 again: this matters for gzipped FITS files, which are decompressed whole
 when opened and held in memory while open (other files hold almost
 nothing). Beyond either limit the least recently used file is closed.
+*Read in parts above* (20 % of memory) is the size from which an image
+is read in parts from disk as it is looked at instead of whole, and
+*Read whole at most* (50 %) the largest image that is ever read whole,
+for Python's `data()`, Image Math and plugins that need every pixel
+(see [Opening data](opening-data.md)); the line below them gives both
+in bytes for this computer.
 Settings are saved between runs, in a file you can also edit by hand
 (below). A setting greyed out in the dialog is set for this run by an
 environment variable, `--config` or the command line; its tooltip says
@@ -75,6 +81,8 @@ name = "lab"
 | `files.dropped` | `"open"` | Dropped files: `"open"` or `"targets"` |
 | `files.open` | `16` | Keep open (files) |
 | `files.memory_mb` | `1024` | Memory for open files |
+| `files.read_in_parts` | `20` | Read in parts above (% of memory) |
+| `files.whole_read_limit` | `50` | Read whole at most (% of memory) |
 | `files.remember_views` | `true` | Remember how files were shown |
 | `pyramid.enabled` | `true` | Use the resolution pyramid |
 | `pyramid.memory_mb` | `512` | Pyramid memory |

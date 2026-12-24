@@ -223,3 +223,8 @@ add_test(NAME core.file_cache COMMAND test_file_cache)
 add_executable(test_config test_config.cpp testing.h)
 target_link_libraries(test_config PRIVATE fv::core fv::tomlplusplus fv::warnings)
 add_test(NAME core.config COMMAND test_config)
+
+# Images read in parts from disk (FITS and HDF5 regions, FilePixels).
+add_executable(test_file_pixels test_file_pixels.cpp testing.h)
+target_link_libraries(test_file_pixels PRIVATE fv::core fv::cfitsio fv::hdf5 fv::warnings)
+add_test(NAME core.file_pixels COMMAND test_file_pixels)

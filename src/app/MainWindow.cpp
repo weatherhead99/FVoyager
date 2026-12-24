@@ -17,6 +17,7 @@
 #include "fv/core/Ds9Regions.h"
 #include "fv/core/ImageDocument.h"
 #include "fv/core/io/FileCache.h"
+#include "fv/core/io/FilePixels.h"
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/ImageFile.h"
 #include "fv/core/io/FitsMosaic.h"
@@ -1291,6 +1292,7 @@ void MainWindow::applySettings() {
     ui::ImageView::setPyramidEnabled(settings_.pyramid);
     fv::Pyramid::setCacheBudget(static_cast<std::size_t>(settings_.pyramidMemoryMB) << 20);
     ui::ImageLayerItem::setTileCacheBudget(static_cast<std::size_t>(settings_.colouredTilesMB) << 20);
+    io::ReadLimits::set({settings_.readInPartsPercent, settings_.wholeReadPercent});
     io::FileCache::shared().setLimits(static_cast<std::size_t>(settings_.openFiles),
                                       static_cast<std::size_t>(settings_.openFilesMemoryMB) << 20);
     applyRemoteEnabled();

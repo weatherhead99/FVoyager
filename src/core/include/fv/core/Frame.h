@@ -53,7 +53,7 @@ public:
 /// Pixels still being read (docs/DESIGN.md, milestone 7, step 3): a layer
 /// placed from its header before its pixels arrive. Its tiles never come;
 /// the layer is drawn empty until a document replaces it
-/// (TargetStore::fillLayers).
+/// (TargetStore::fillPending).
 class FV_CORE_EXPORT PendingPixels final : public RemotePixels {
 public:
     PendingPixels(std::size_t width, std::size_t height, std::size_t planes, Metadata metadata,

@@ -3638,8 +3638,8 @@ layout descriptions and instrument plugins (milestone 6).
 8. Embedded Python console + PyDIP.
 9. HDF5 loader and dataset browser. *(Mostly written: the loader, with
    MATLAB v7.3 MAT-files; the HDU list shows the file as a tree, groups
-   with their attributes, and tables open in the Table plugin. Left:
-   partial reads of large datasets.)*
+   with their attributes, and tables open in the Table plugin. Large
+   datasets are read in parts in the viewer, milestone 7 step 4.)*
 10. Plugin SDK; histogram and cut-line plugins. *(Started early, after
    milestone 4: SDK, loader, cut lines and histogram written, then the
    FFT, Table, Overscan, SpaceNavigator, CCD Regions and Archon plugins; see §7. Instrument,
@@ -3883,9 +3883,57 @@ Steps:
    reads would take turns under the HDF5 lock unless a thread-safe HDF5
    is used. HDF5 files mostly hold one large dataset, so step 4 matters
    more for them.
-4. **Partial reads:** level-0 tiles of images too large for memory read
-   from disk on demand (cfitsio subsets, HDF5 hyperslabs), through the
-   pyramid's `TileSource`.
+4. **Partial reads (viewer done; the server next).** Images too large
+   to hold comfortably are read in parts from disk as they are looked
+   at. Decided with the user: read in parts above 20 % of physical
+   memory, read whole at most 50 % (both settings, `files.read_in_parts`
+   and `files.whole_read_limit`, in % of memory); operations that need
+   every pixel read whole up to that limit and are refused beyond it;
+   the overview is a quick strided sample first, exact averages after;
+   the viewer first, `fvoyager-server` as the next step. As written:
+   - `ImageFile::canReadRegion` / `readRegion(hdu, plane, x0, y0, w, h,
+     step, float*)`: a rectangle of one plane as float, every `step`-th
+     pixel, blanks and non-finite values as NaN. FITS through
+     `fits_read_subset` (not for files cfitsio unpacks whole: gzip,
+     compress, bzip2, found from their magic bytes), HDF5 through a
+     strided hyperslab (`_FillValue` as NaN; not MATLAB, complex or
+     compound). Other formats read whole as before.
+   - `fv::io::FilePixels` (`fv/core/io/FilePixels.h`), a `RemotePixels`
+     of the image's size, type and header. Its tile source reads level-0
+     tiles on demand; coarse levels come first from strided reads
+     (sampled) and are replaced by averages of the finer level as those
+     are read, down to level 4 (`kExactLevels`); coarser levels stay
+     sampled. Tiles go through the pyramid's shared tile cache and
+     workers, now in the internal `src/core/TileCache.h` shared by
+     `Pyramid` and `FilePixels`.
+   - Its frame server answers from the file: cut-outs, ROI statistics,
+     profiles (the line's bounding box) and histograms; a histogram over
+     more than 64 MB of floats streams through the file in strips (a
+     first pass for the range, a second for the counts). `readWhole`
+     reads it whole within the limit, else throws with the image's size.
+   - `ReadLimits` (current percentages; `partsAbove`, `wholeLimit` in
+     bytes from `physicalMemory()`), set from the settings;
+     `readsInParts(file, hdu)` decides per image.
+   - The window makes `FilePixels` layers when an entry reads in parts,
+     also within mosaics (planned like step 3, the in-parts layers
+     swapped in, the rest read). `TargetStore` serves `geometry()` from
+     the header, ROI data and statistics from the file, and `data()`
+     through `readWhole` (refused as a bad request beyond the limit);
+     Image Math reads such operands whole the same way.
+   Limits: profiles read the line's bounding box, so a long diagonal may
+   hit the limit; plugins that need a layer's document (Overscan, FFT)
+   read it whole or skip it; while a mosaic's remaining layers are read
+   (step 3) the file is leased to that read, so tiles of the same file
+   wait for it. Measured on an 8192² float32 image (256 MB) with the
+   limits set low: opens at once, the first picture is the sample;
+   `data()` 0.28 s; the whole-image histogram streamed in 0.99 s and
+   matched numpy exactly. Tested: `core.file_pixels` (region reads from
+   FITS and HDF5 with stride, plane, blanks; tiles at levels 0 and 2,
+   cut-outs, ROI statistics, histogram totals, whole reads and the
+   refusal); by hand in a virtual display and from Python (FITS, HDF5,
+   a 16-HDU mosaic read in parts, the refusals).
+   Next: the same for `fvoyager-server`, whose pyramid and tile path are
+   shared, so most of this carries over.
 
 ### Milestone 5 implementation notes (so far: the pyramid, remote tiles, the viewer side)
 - `fv::Pyramid` (`fv/core/Pyramid.h`): built from a `PlaneView` plus an
