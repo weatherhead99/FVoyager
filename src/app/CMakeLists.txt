@@ -4,6 +4,7 @@ add_executable(fvoyager
   DockAreas.cpp
   MainWindow.h
   MainWindow.cpp
+  MainWindowViews.cpp
   RemoteController.h
   RemoteController.cpp
   ServerConnection.h
@@ -19,7 +20,9 @@ add_executable(fvoyager
   WorldDialog.h
   WorldDialog.cpp
   ImageMathPanel.h
-  ImageMathPanel.cpp)
+  ImageMathPanel.cpp
+  ViewArea.h
+  ViewArea.cpp)
 
 # Console subsystem on Windows for now so --version / --self-test print and
 # debug output is visible. Switch to WIN32_EXECUTABLE when packaging.

@@ -70,6 +70,10 @@ HduListing RemoteApi::listHdus(const std::string&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
 }
 
+ViewsState RemoteApi::views(const ViewsCommand&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server has no window, so no views");
+}
+
 Metadata RemoteApi::readHeader(const HeaderCommand&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server serves no files (fvoyager-server --root does)");
 }
@@ -692,6 +696,45 @@ void RemoteServer::Impl::handleCommand() {
                     m->set_value(rec.value);
                     m->set_comment(rec.comment);
                 }
+            });
+            break;
+        }
+        case fvpb::Request::kViews: {
+            const fvpb::ViewsRequest& v = req.views();
+            ViewsCommand cmd;
+            cmd.action = static_cast<ViewsCommand::Action>(v.action());
+            cmd.view = v.view();
+            cmd.target = v.target();
+            cmd.arrangement = v.arrangement();
+            cmd.tiling = v.tiling();
+            cmd.on = v.on();
+            cmd.name = v.name();
+            cmd.locks.pan = v.locks().pan();
+            cmd.locks.crosshair = v.locks().crosshair();
+            cmd.locks.levels = v.locks().levels();
+            cmd.locks.colors = v.locks().colors();
+            cmd.locks.plane = v.locks().plane();
+            cmd.interval = v.interval();
+            hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>&) {
+                const ViewsState state = a->views(cmd);
+                fvpb::ViewsReply* out = r.mutable_views();
+                for (const ViewInfo& view : state.views) {
+                    fvpb::ViewInfo* vi = out->add_views();
+                    vi->set_name(view.name);
+                    vi->set_target(view.target);
+                    vi->set_file(view.file);
+                    vi->set_current(view.current);
+                    vi->set_detached(view.detached);
+                }
+                out->set_arrangement(state.arrangement);
+                out->set_tiling(state.tiling);
+                out->mutable_locks()->set_pan(state.locks.pan);
+                out->mutable_locks()->set_crosshair(state.locks.crosshair);
+                out->mutable_locks()->set_levels(state.locks.levels);
+                out->mutable_locks()->set_colors(state.locks.colors);
+                out->mutable_locks()->set_plane(state.locks.plane);
+                out->set_blinking(state.blinking);
+                out->set_blink_interval(state.blinkInterval);
             });
             break;
         }

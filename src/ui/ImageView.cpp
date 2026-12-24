@@ -112,6 +112,15 @@ void ImageView::applyBackground() {
 ImageView::~ImageView() {
     *alive_ = false;
     instances().removeAll(this);
+    if (lutTaken_) delete lut_.data();   // placed elsewhere, still ours
+}
+
+QWidget* ImageView::takeLevelsPanel() {
+    if (lutTaken_ || !lut_) return nullptr;
+    layout()->removeWidget(lut_);
+    lut_->setParent(nullptr);
+    lutTaken_ = true;
+    return lut_;
 }
 
 ImageView::ImageView(QWidget* parent) : QWidget(parent) {

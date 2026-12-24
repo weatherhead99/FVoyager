@@ -130,6 +130,15 @@ public:
     };
     void setWindowView(WindowView view) { windowView_ = std::move(view); }
 
+    /// The window's views (docs/DESIGN.md §5): answers views(); without it
+    /// (headless) views() is Unsupported.
+    using ViewsHandler = std::function<ViewsState(const ViewsCommand&)>;
+    void setViewsHandler(ViewsHandler handler) { viewsHandler_ = std::move(handler); }
+    ViewsState views(const ViewsCommand& command) override {
+        if (!viewsHandler_) return RemoteApi::views(command);
+        return viewsHandler_(command);
+    }
+
     /// The window's own record of settings (docs/DESIGN.md §8, "Target
     /// settings and Keep View"), for the window's file (`target` "") and the
     /// displayed target (its name): `get` gives the state as the window
@@ -329,6 +338,7 @@ private:
     RegionsListener regionsListener_;
     WindowFrameSource windowFrameSource_;
     WindowView windowView_;
+    ViewsHandler viewsHandler_;
     WindowSettings windowSettings_;
     bool keepView_ = false;
     std::vector<std::string> keepParts_;

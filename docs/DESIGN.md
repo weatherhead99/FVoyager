@@ -1729,9 +1729,7 @@ view in a window, each showing its own image, e.g. `flat1`, `flat2` and
 views are arranged, and switchable at any time; a view can also be detached into a window of
 its own.
 
-**Arrangements** (Window ▸ Arrange; per window, remembered between runs):
-- *Single:* one view fills the area, as today. The other views are kept
-  and reached with Next/Previous View; this is the default.
+**Arrangements** (Window ▸ Arrange; per window, remembered between runs; with one view either shows just it):
 - *Tiled:* all views in a grid, the grid chosen from the count and the
   area's shape, or forced to one row or one column. Splitters between
   them can be dragged; *Even Out* resets them.
@@ -1822,7 +1820,7 @@ to the image it was drawn on.
 **Python and the remote API.**
 - `v.views()` lists views: name, image shown, whether current.
   `v.new_view(target=None)`, `v.close_view(name)`, `v.show_in(view,
-  target)`, `v.current_view`; `v.arrange("tiled" | "tabs" | "single")`,
+  target)`, `v.current_view`; `v.arrange("tiled" | "tabs")`,
   `v.detach(view, on=True)`, `v.lock(pan="world", levels=True, …)`, `v.blink(on, interval)`.
 - `v.show(..., view="2")` shows the target there as well as storing it;
   without `view`, as today (the current view).
@@ -1850,6 +1848,38 @@ to the image it was drawn on.
 4. **Linking and blink.**
 5. **Python and the remote API.**
 
+*As written (steps 2–5, on the `views` branch; step 1 not done):*
+- **Order changed:** step 1 (every opened file a target) is left for a
+  decision on how opened files accumulate (memory). Meanwhile the open
+  file is shown in one view at a time: showing it in a view empties
+  any other that showed it (`releaseFileFromOtherViews`), and New View
+  from the file's view starts empty with a note to add it to targets.
+- **Arrangements:** Tiled and Tabs only (no Single, decided 2026-12-24:
+  with several views, one at a time is what Tabs is); both are greyed
+  out with fewer than two views in the main window, where either shows
+  just the one view (no captions, no tab bar). Detached views as planned.
+- **Code:** `ViewArea`/`ViewPane` (`src/app/ViewArea.*`, tested in
+  `ui.view_area`) arrange `ImageView`s and hold one levels panel stack
+  (`ImageView::takeLevelsPanel`). `MainWindow` keeps its members about
+  what is shown (shownKey_, trims_, baseRegions_, …) for the current
+  view and swaps them with the others' `ViewState` on a switch
+  (`MainWindowViews.cpp`: `exchangeViewState`, `viewSwitched`,
+  `refreshShownPanels`); signals from views act only for the current one
+  (`connectView`). The store's displayed target follows the current view
+  (`RemoteController::adoptDisplayed`); other views showing a target get
+  its new frames (`targetDataChanged`). `PluginHost::setImageView` moves
+  plugins' canvas tools to the current canvas and emits
+  `currentViewChanged`; a click is `PluginHost::canvasClicked`.
+- **Not yet:** two views of one target keep their own levels (the record
+  is the last one left), not shared live; `show(..., view=)` and a `view`
+  field on events; per-view cut lines (a plugin's tools draw on the
+  current view only); restoring views between runs.
+- **Remote API:** `ViewsRequest` (Request 39) with one action per message,
+  `ViewsReply` (Reply 30); `TargetStore::setViewsHandler`, Unsupported on
+  the server. Python: `views()`, `new_view()`, `close_view()`,
+  `show_in()`, `set_current_view()`, `arrange()`, `detach()`,
+  `rename_view()`, `lock()`, `blink()` (`WindowView`, `WindowViews`).
+
 **Menus.** The View menu has grown to 25 entries plus plugin panels, and
 the File menu mixes files, targets, export and regions. Reorganised
 before views add a menu of their own (as step 0, a small change on its
@@ -1862,7 +1892,7 @@ own; the manual's menu paths change with it):
 | **Region** (new) | Draw ROI, *ROI Shape* ▸; Import Regions…, Export Regions…, Remove Added Regions |
 | **Tools** | canvas tools and plugins' tools (Box Zoom, Levels from Box, Draw Cut Line, …), Image Math |
 | **View** | Zoom to Fit; *Axes* ▸; Keep View, *Keep View Parts* ▸; *Panels* ▸ (every panel's entry, grouped: image (HDU List, Layers, Header), regions (Regions, ROIs, Cut Lines, CCD Regions), data (Targets, Servers, Image Math, Table), plugins; then the collapse entries and Reset Panel Layout); *Diagnostics* ▸ Show Pyramid Tiles |
-| **Window** (new, with step 3) | New View, Close View, Next / Previous View; Detach / Attach View; *Arrange* ▸ Single, Tiled, Tabs (Rows, Columns, Even Out); *Blink* ▸; *Lock* ▸ |
+| **Window** (new, with step 3) | New View, Close View, Next / Previous View; Detach / Attach View; *Arrange* ▸ Tiled, Tabs (Grid, One Row, One Column, Even Out); *Blink* ▸; *Lock* ▸ |
 | **Help** | Plugins…, About |
 
 Every shortcut stays as it is, so moving entries into submenus costs

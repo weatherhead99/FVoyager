@@ -9,6 +9,7 @@
 #include "SaveProfileDialog.h"
 #include "ServerPanel.h"
 #include "WorldDialog.h"
+#include "ViewArea.h"
 
 #include "fv/core/BuildInfo.h"
 #include "fv/core/ColorMap.h"
@@ -148,8 +149,12 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QStringLiteral("FVoyager"));
     setAcceptDrops(true);
 
-    imageView_ = new ui::ImageView(this);
-    setCentralWidget(imageView_);
+    // The views in the centre (docs/DESIGN.md §5, "Several views in one
+    // window"); imageView_ is the current one's, and the panels follow it.
+    viewArea_ = new ViewArea(this);
+    setCentralWidget(viewArea_);
+    imageView_ = new ui::ImageView;
+    viewArea_->addView(imageView_, viewArea_->freeName());
 
     header_ = new ui::MetadataTable(this);
     headerDock_ = new QDockWidget(tr("Header"), this);
@@ -172,7 +177,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     regionDock_->setWidget(regionList_);
     addDockWidget(Qt::LeftDockWidgetArea, regionDock_);
     regionDock_->hide();
-    connect(regionList_, &ui::RegionList::regionsChanged, imageView_->canvas(), &ui::CanvasView::setRegions);
+    connect(regionList_, &ui::RegionList::regionsChanged, this,
+            [this](const std::vector<fv::Region>& regions) { imageView_->canvas()->setRegions(regions); });
     connect(regionList_, &ui::RegionList::convertToRoisRequested, this, &MainWindow::convertToRois);
     connect(regionList_, &ui::RegionList::trimRequested, this, &MainWindow::toggleTrim);
     connect(regionList_, &ui::RegionList::trimsResetRequested, this, [this] {
@@ -197,14 +203,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(layerPanel_, &ui::LayerPanel::showOnlyRequested, this, &MainWindow::showOnlyLayers);
     connect(layerPanel_, &ui::LayerPanel::addToTargetsRequested, this, &MainWindow::addLayersToTargets);
     connect(layerPanel_, &ui::LayerPanel::showAllRequested, this, &MainWindow::showAllLayers);
-    connect(layerPanel_, &ui::LayerPanel::perLayerLevelsToggled, imageView_, &ui::ImageView::setPerLayerLevels);
-    connect(imageView_, &ui::ImageView::perLayerLevelsChanged, layerPanel_, &ui::LayerPanel::setPerLayerLevels);
+    connect(layerPanel_, &ui::LayerPanel::perLayerLevelsToggled, this,
+            [this](bool on) { imageView_->setPerLayerLevels(on); });
     connect(layerPanel_, &ui::LayerPanel::layerSelected, this, &MainWindow::showLayerHeader);
-    connect(imageView_, &ui::ImageView::layerClicked, this, [this](std::size_t layer) {
-        if (!multiLayer()) return;
-        layerPanel_->selectLayer(layer);
-        showLayerHeader(layer);
-    });
     connect(layerPanel_, &ui::LayerPanel::orientRequested, this, &MainWindow::orientLayers);
     connect(layerPanel_, &ui::LayerPanel::resetOrientationRequested, this,
             [this](const std::vector<std::size_t>& layers) {
@@ -247,6 +248,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     remote_->setWindowView([this] { return currentView(); },
                            [this](const remote::ViewCommand& command) { applyView(command); });
     remote_->setFileOpener([this](const remote::OpenFileCommand& command) { return openFileForClient(command); });
+    remote_->setViewsHandler([this](const remote::ViewsCommand& command) { return viewsRequest(command); });
     remote_->setWindowSettings([this](const std::string& target) { return windowSettingsState(target); },
                                [this](const std::string& target, const remote::FrameSettings& settings) {
                                    applyClientSettings(target, settings);
@@ -318,6 +320,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
                 });
                 menu.addSeparator();
             }
+            menu.addAction(tr("Show in New View"), this, [this, name] { showInNewView(name); });
             menu.addAction(tr("Rename…"), this, [this, name] { renameTargetInteractive(name); });
             menu.addAction(tr("Close Target"), this, [this, name] { remote_->closeTarget(name); });
         }
@@ -331,6 +334,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(remote_, &RemoteController::displayedTargetClosed, this, &MainWindow::closeRemoteTarget);
     connect(remote_, &RemoteController::targetsChanged, this, &MainWindow::updateTargetList);
     connect(remote_, &RemoteController::targetRenamed, this, &MainWindow::targetRenamed);
+    connect(remote_, &RemoteController::targetDataChanged, this, &MainWindow::updateOtherViews);
     connect(remote_, &RemoteController::fileRegionsChanged, this, [this] {
         if (fileShown()) refreshRegions();
     });
@@ -388,37 +392,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(imageMathDock_, &QDockWidget::visibilityChanged, this, [this](bool visible) {
         if (visible) imageMathPanel_->focusExpression();
     });
-    ui::CanvasView* canvas = imageView_->canvas();
-    connect(canvas, &ui::CanvasView::roiEdited, this, &MainWindow::storeRoi);
-    connect(canvas, &ui::CanvasView::roiEditing, this, [this](const fv::Region& roi) {
-        const long long w = std::llround(roi.width()), h = std::llround(roi.height());
-        const QString name = QString::fromStdString(roi.name.empty() ? std::string("(new)") : roi.name);
-        const auto n = [](double v) { return QString::number(v, 'f', 1); };
-        if (roi.shape == fv::RegionShape::Circle)
-            statusBar()->showMessage(tr("ROI %1  centre %2, %3  radius %4").arg(name, n(roi.cx), n(roi.cy), n(roi.rx)),
-                                     3000);
-        else if (roi.shape == fv::RegionShape::Ellipse)
-            statusBar()->showMessage(tr("ROI %1  centre %2, %3  semi-axes %4 × %5  angle %6°")
-                                         .arg(name, n(roi.cx), n(roi.cy), n(roi.rx), n(roi.ry), n(roi.angle)),
-                                     3000);
-        else
-            statusBar()->showMessage(tr("ROI %1  x %2–%3, y %4–%5  (%6 × %7)")
-                                         .arg(name)
-                                         .arg(std::llround(roi.xMin + 0.5))
-                                         .arg(std::llround(roi.xMax - 0.5))
-                                         .arg(std::llround(roi.yMin + 0.5))
-                                         .arg(std::llround(roi.yMax - 0.5))
-                                         .arg(w)
-                                         .arg(h),
-                                     3000);
-        // Live statistics while they are cheap: not from a server (a round
-        // trip per mouse move); those update when the drag ends.
-        if (!roi.name.empty() && w * h <= 4'000'000 && !fv::frameServer(imageView_->frame()))
-            roiPanel_->updateRoi(roi, fv::roiStats(imageView_->frame(), roi, imageView_->plane()));
-    });
-    connect(canvas, &ui::CanvasView::roiSelected, roiPanel_, &ui::RoiPanel::selectRoi);
-    connect(canvas, &ui::CanvasView::roiDeleteRequested, this, &MainWindow::removeRois);
-    connect(roiPanel_, &ui::RoiPanel::roiSelected, canvas, &ui::CanvasView::selectRoi);
+    connect(roiPanel_, &ui::RoiPanel::roiSelected, this,
+            [this](const QString& name) { imageView_->canvas()->selectRoi(name); });
     connect(roiPanel_, &ui::RoiPanel::deleteRequested, this, &MainWindow::removeRois);
     connect(roiPanel_, &ui::RoiPanel::deleteAllRequested, this, [this] { removeRois(QString()); });
     connect(roiPanel_, &ui::RoiPanel::copyToAllRequested, this, &MainWindow::copyRoisToAll);
@@ -427,15 +402,36 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             [this](const QString& name) { setLevelsFromRoi(name, ui::HistogramLUTWidget::autoMethod()); });
     connect(roiPanel_, &ui::RoiPanel::colorRequested, this, &MainWindow::setRoiColor);
     connect(roiPanel_, &ui::RoiPanel::styleRequested, this, &MainWindow::setRoiStyle);
-    connect(imageView_, &ui::ImageView::dataChanged, this, &MainWindow::updateRoiStats);
 
     statusBar()->addPermanentWidget(createNavigationSelector());
     remoteStatus_ = new QLabel(this);
     statusBar()->addPermanentWidget(remoteStatus_);
     pixelInfo_ = new QLabel(this);
     statusBar()->addPermanentWidget(pixelInfo_);
-    connect(imageView_, &ui::ImageView::pixelInfoChanged, pixelInfo_, &QLabel::setText);
-    connect(imageView_, &ui::ImageView::worldChanged, this, &MainWindow::showWorldStatus);
+    connectView(imageView_);
+    connect(viewArea_, &ViewArea::currentChanged, this, &MainWindow::viewSwitched);
+    connect(viewArea_, &ViewArea::closeRequested, this, &MainWindow::closeView);
+    connect(viewArea_, &ViewArea::viewsChanged, this, [this] {
+        if (remote_) updateTargetList();   // view names in the list
+    });
+    // The current view's caption says what it shows, as the title does.
+    connect(this, &QWidget::windowTitleChanged, this, [this](const QString& title) {
+        static const QString suffix = QStringLiteral(" — FVoyager");
+        if (ViewPane* pane = viewArea_->current())
+            pane->setTitle(title.endsWith(suffix) ? title.chopped(suffix.size()) : QString());
+    });
+    viewArea_->setWindowActions([this] {
+        QList<QAction*> all;
+        const std::function<void(QMenu*)> collect = [&](QMenu* menu) {
+            for (QAction* a : menu->actions()) {
+                if (a->menu()) collect(a->menu());
+                else if (!a->isSeparator()) all.append(a);
+            }
+        };
+        for (QAction* a : menuBar()->actions())
+            if (a->menu()) collect(a->menu());
+        return all;
+    });
 
     settings_ = AppSettings::load();
     viewMemory_.emplace(fv::ViewMemory::defaultDirectory());
@@ -723,34 +719,21 @@ QWidget* MainWindow::createNavigationSelector() {
             "levels. With per-layer levels, the layer pressed on changes (all of them, pressed outside every "
             "layer).")},
     };
-    auto* combo = new QComboBox(box);
+    // One mode for every view: the combo sets them all, and a view whose
+    // mode changes (a plugin, a key) sets the others (connectView).
+    auto* combo = navigationCombo_ = new QComboBox(box);
     combo->setToolTip(tr("What dragging the image with the right mouse button does"));
-    ui::CanvasView* canvas = imageView_->canvas();
     const QString saved = QSettings().value(QStringLiteral("canvas/rightDrag"), QStringLiteral("none")).toString();
     for (const Choice& c : choices) {
         combo->addItem(c.label, static_cast<int>(c.mode));
         combo->setItemData(combo->count() - 1, c.tip, Qt::ToolTipRole);
-        if (saved == QLatin1String(c.key)) canvas->setNavigationMode(c.mode);
+        if (saved == QLatin1String(c.key)) combo->setCurrentIndex(combo->count() - 1);
     }
-    combo->setCurrentIndex(combo->findData(static_cast<int>(canvas->navigationMode())));
-    connect(combo, &QComboBox::activated, canvas, [canvas, combo](int index) {
-        canvas->setNavigationMode(static_cast<ui::NavigationMode>(combo->itemData(index).toInt()));
-    });
-    connect(canvas, &ui::CanvasView::navigationModeChanged, combo, [combo](ui::NavigationMode mode) {
-        const QSignalBlocker blocker(combo);
-        combo->setCurrentIndex(combo->findData(static_cast<int>(mode)));
-        for (const auto& [m, key] : {std::pair{ui::NavigationMode::WheelZoom, "none"},
-                                     std::pair{ui::NavigationMode::RightDragZoom, "zoom"},
-                                     std::pair{ui::NavigationMode::RightDragContrast, "contrast"},
-                                     std::pair{ui::NavigationMode::RightDragLevels, "levels"}})
-            if (m == mode) QSettings().setValue(QStringLiteral("canvas/rightDrag"), QString::fromLatin1(key));
+    connect(combo, &QComboBox::activated, this, [this, combo](int index) {
+        const auto mode = static_cast<ui::NavigationMode>(combo->itemData(index).toInt());
+        for (ViewPane* pane : viewArea_->views()) pane->imageView()->canvas()->setNavigationMode(mode);
     });
     layout->addWidget(combo);
-    // What a colour drag has set, while it lasts.
-    connect(imageView_, &ui::ImageView::colorDragInfo, this, [this](const QString& text) {
-        if (text.isEmpty()) statusBar()->clearMessage();
-        else statusBar()->showMessage(text);
-    });
 
     // Box zoom: a one-shot tool beside the modes, so panning stays as it was.
     boxZoomAction_ = new QAction(tr("&Box Zoom"), this);
@@ -758,11 +741,7 @@ QWidget* MainWindow::createNavigationSelector() {
     boxZoomAction_->setShortcut(QKeySequence(Qt::Key_Z));
     boxZoomAction_->setToolTip(tr("Box zoom (Z): drag a box on the image to zoom into it, or click to zoom in "
                                   "2×; then dragging pans again. Esc cancels."));
-    connect(boxZoomAction_, &QAction::toggled, canvas, &ui::CanvasView::setBoxZoomTool);
-    connect(canvas, &ui::CanvasView::boxZoomToolChanged, this, [this](bool on) {
-        const QSignalBlocker blocker(boxZoomAction_);
-        boxZoomAction_->setChecked(on);
-    });
+    connect(boxZoomAction_, &QAction::toggled, this, [this](bool on) { imageView_->canvas()->setBoxZoomTool(on); });
     auto* boxButton = new QToolButton(box);
     boxButton->setDefaultAction(boxZoomAction_);
     boxButton->setText(tr("Box zoom"));
@@ -770,6 +749,17 @@ QWidget* MainWindow::createNavigationSelector() {
     layout->addSpacing(8);
     layout->addWidget(boxButton);
     return box;
+}
+
+void MainWindow::reportBoxLevels(bool applied, bool coarse) {
+    const QString method = ui::HistogramLUTWidget::describe(ui::HistogramLUTWidget::autoMethod());
+    if (!applied)
+        statusBar()->showMessage(tr("The box covers no valid pixels."), 4000);
+    else if (coarse)
+        statusBar()->showMessage(tr("Levels from the box (%1), from the overview: zoom in and set them again "
+                                    "for full resolution.").arg(method), 6000);
+    else
+        statusBar()->showMessage(tr("Levels from the box (%1).").arg(method), 6000);
 }
 
 void MainWindow::createMenus() {
@@ -822,7 +812,7 @@ void MainWindow::createMenus() {
 
     QMenu* view = viewMenu_ = menuBar()->addMenu(tr("&View"));
     view->setToolTipsVisible(true);
-    QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
+    QAction* fit = view->addAction(tr("Zoom to &Fit"), this, [this] { imageView_->canvas()->zoomToFit(); });
     fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
     view->addSeparator();
     QMenu* axes = view->addMenu(tr("&Axes"));
@@ -838,9 +828,9 @@ void MainWindow::createMenus() {
     }
     const bool world = QSettings().value(QStringLiteral("view/worldAxes"), true).toBool();
     (world ? worldAxes : pixelAxes)->setChecked(true);
-    imageView_->setWorldAxes(world);
+    imageView_->setWorldAxes(world);   // new views read the setting (initView)
     connect(worldAxes, &QAction::toggled, this, [this](bool on) {
-        imageView_->setWorldAxes(on);
+        for (ViewPane* pane : viewArea_->views()) pane->imageView()->setWorldAxes(on);
         QSettings().setValue(QStringLiteral("view/worldAxes"), on);
     });
     view->addSeparator();
@@ -905,7 +895,7 @@ void MainWindow::createMenus() {
     showTiles->setToolTip(tr("Outline the tiles drawn, labelled with their pyramid level (L0 = full resolution)"));
     connect(showTiles, &QAction::toggled, this, [this](bool on) {
         ui::ImageLayerItem::setShowTiles(on);
-        imageView_->canvas()->replot();
+        for (ViewPane* pane : viewArea_->views()) pane->imageView()->canvas()->replot();
     });
 
     QMenu* image = menuBar()->addMenu(tr("&Image"));
@@ -960,11 +950,7 @@ void MainWindow::createMenus() {
                                   "Shift+drag at any time). A circle is drawn from its centre, an ellipse by its "
                                   "bounding box. Drag edges, corners or handles to resize, the selected ROI to "
                                   "move it, Delete to remove it."));
-    connect(roiToolAction_, &QAction::toggled, imageView_->canvas(), &ui::CanvasView::setRoiTool);
-    connect(imageView_->canvas(), &ui::CanvasView::roiToolChanged, this, [this](bool on) {
-        const QSignalBlocker blocker(roiToolAction_);
-        roiToolAction_->setChecked(on);
-    });
+    connect(roiToolAction_, &QAction::toggled, this, [this](bool on) { imageView_->canvas()->setRoiTool(on); });
     // The shape new ROIs are drawn as, remembered between runs. Choosing one
     // also turns the ROI tool on, ready to draw.
     QMenu* roiShapeMenu = region->addMenu(tr("ROI &Shape"));
@@ -981,10 +967,10 @@ void MainWindow::createMenus() {
         roiShapeGroup->addAction(action);
         if (key == savedShape) {
             action->setChecked(true);
-            imageView_->canvas()->setRoiShape(shape);
+            imageView_->canvas()->setRoiShape(shape);   // new views read the setting (initView)
         }
         connect(action, &QAction::triggered, this, [this, shape, key] {
-            imageView_->canvas()->setRoiShape(shape);
+            for (ViewPane* pane : viewArea_->views()) pane->imageView()->canvas()->setRoiShape(shape);
             QSettings().setValue(QStringLiteral("roi/shape"), key);
             roiToolAction_->setChecked(true);
         });
@@ -1007,21 +993,7 @@ void MainWindow::createMenus() {
     boxLevelsAction_->setShortcut(QKeySequence(Qt::Key_B));
     boxLevelsAction_->setToolTip(tr("Levels from a box (B): drag a box on the image to set the levels from the "
                                     "pixels inside it, with the Auto method. Esc cancels."));
-    connect(boxLevelsAction_, &QAction::toggled, imageView_->canvas(), &ui::CanvasView::setBoxLevelsTool);
-    connect(imageView_->canvas(), &ui::CanvasView::boxLevelsToolChanged, this, [this](bool on) {
-        const QSignalBlocker blocker(boxLevelsAction_);
-        boxLevelsAction_->setChecked(on);
-    });
-    connect(imageView_, &ui::ImageView::boxLevelsApplied, this, [this](bool applied, bool coarse) {
-        const QString method = ui::HistogramLUTWidget::describe(ui::HistogramLUTWidget::autoMethod());
-        if (!applied)
-            statusBar()->showMessage(tr("The box covers no valid pixels."), 4000);
-        else if (coarse)
-            statusBar()->showMessage(tr("Levels from the box (%1), from the overview: zoom in and set them again "
-                                        "for full resolution.").arg(method), 6000);
-        else
-            statusBar()->showMessage(tr("Levels from the box (%1).").arg(method), 6000);
-    });
+    connect(boxLevelsAction_, &QAction::toggled, this, [this](bool on) { imageView_->canvas()->setBoxLevelsTool(on); });
     QAction* showMath = imageMathDock_->toggleViewAction();
     showMath->setText(tr("Image &Math"));
     showMath->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
@@ -1038,6 +1010,7 @@ void MainWindow::createMenus() {
     toolsBar->addAction(keepViewAction_);
 
 
+    createWindowMenu();
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&Plugins…"), this, &MainWindow::showPlugins);
     help->addAction(tr("&About FVoyager"), this, &MainWindow::showAbout);
@@ -1917,7 +1890,10 @@ QString MainWindow::enterShown(const QString& key, bool allowKeep) {
     if (!leftKey_.isEmpty() && leftKey_ != key) previousKey_ = leftKey_;
     leftKey_.clear();
     shownKey_ = key;
-    if (key.startsWith(QLatin1String("file:"))) fileKey_ = key;
+    if (key.startsWith(QLatin1String("file:"))) {
+        fileKey_ = key;
+        releaseFileFromOtherViews();   // one view at a time shows the open file
+    }
 
     fv::ViewRecord record = recordFor(key);
     QString note;
@@ -2598,6 +2574,14 @@ void MainWindow::targetRenamed(const QString& from, const QString& to) {
     }
     for (QString* key : {&shownKey_, &leftKey_, &previousKey_})
         if (*key == a) *key = b;
+    for (auto& [pane, state] : viewStates_) {   // the other views
+        if (state.target == from.toStdString()) {
+            state.target = to.toStdString();
+            pane->setTitle(to);
+        }
+        for (QString* key : {&state.shownKey, &state.previousKey})
+            if (*key == a) *key = b;
+    }
     if (auto node = targetMemory_.extract(from.toStdString())) {
         node.key() = to.toStdString();
         targetMemory_.insert(std::move(node));
@@ -3375,6 +3359,8 @@ void MainWindow::updateTargetList() {
                                                                    : tr("%1  (file: %2)").arg(shown, filePythonName_),
                                          targetList_);
         item->setData(kIsFileRole, true);
+        if (const QStringList views = otherViewsShowing({}); !views.isEmpty())
+            item->setText(tr("%1  [view %2]").arg(item->text(), views.join(QStringLiteral(", "))));
         item->setToolTip(filePythonName_.isEmpty()
                              ? tr("%1\nRight-click ▸ Set Python Name… to reach it from Python by name").arg(path)
                              : tr("%1\nPython: frame(\"%2\")").arg(path, filePythonName_));
@@ -3411,6 +3397,8 @@ void MainWindow::updateTargetList() {
             if (t.recompute) item->setText(tr("%1  ⟳").arg(item->text()));
             if (!t.mathNote.empty()) item->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
         }
+        if (const QStringList views = otherViewsShowing(t.name); !views.isEmpty())
+            item->setText(tr("%1  [view %2]").arg(item->text(), views.join(QStringLiteral(", "))));
         if (shown && shown->name == t.name) {
             QFont font = item->font();
             font.setBold(true);
@@ -3419,6 +3407,7 @@ void MainWindow::updateTargetList() {
     }
     if (!hadTargets && !remote_->store().all().empty()) targetDock_->show();   // first target arrived
     if (imageMathPanel_) imageMathPanel_->imagesChanged();
+    dropClosedTargetsFromViews();
 }
 
 // --- servers ------------------------------------------------------------------

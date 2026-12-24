@@ -11,6 +11,7 @@
 
 #include <QColor>
 #include <QPointF>
+#include <QPointer>
 #include <QRectF>
 #include <QString>
 #include <QWidget>
@@ -135,6 +136,11 @@ public:
 
     const fv::DisplaySettings& displaySettings() const { return settings_; }
     CanvasView* canvas() const { return canvas_; }
+    /// Moves the histogram and levels panel beside the canvas out of the
+    /// view, e.g. to show one panel for several views (the current one's).
+    /// The caller places it; the view keeps driving it and deletes it with
+    /// itself. Null once taken.
+    QWidget* takeLevelsPanel();
 
     /// The frame's world coordinates (docs/DESIGN.md §3), resolved from the
     /// world settings and the layers as shown (turns included) whenever the
@@ -216,7 +222,8 @@ private:
     void applyWorldAxes();
 
     CanvasView* canvas_ = nullptr;
-    HistogramLUTWidget* lut_ = nullptr;
+    QPointer<HistogramLUTWidget> lut_;   // may live elsewhere (takeLevelsPanel)
+    bool lutTaken_ = false;
     QWidget* planeBar_ = nullptr;
     QSlider* planeSlider_ = nullptr;
     QLabel* planeLabel_ = nullptr;

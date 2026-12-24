@@ -35,6 +35,7 @@
 
 class QAction;
 class QColor;
+class QComboBox;
 class QDockWidget;
 class QFileSystemWatcher;
 class QLabel;
@@ -73,6 +74,8 @@ namespace fv::app {
 
 class DockAreas;
 class RemoteController;
+class ViewArea;
+class ViewPane;
 class ServerConnection;
 class ServerPanel;
 
@@ -433,6 +436,85 @@ private:
     void setRoiColor(const QString& name, const QColor& color);
     void setRoiStyle(const QString& name, const fv::RegionStyle& style);
     bool multiLayer() const;
+
+    // Several views (docs/DESIGN.md §5, "Several views in one window").
+    // imageView_ is the current view's, and the window's members about what
+    // is shown (shownKey_, trims_, baseRegions_, ...) are the current view's;
+    // the other views' are kept in viewStates_ and swapped in when one
+    // becomes current. The open file is shown in one view at most.
+    struct ViewState {
+        bool showingFile = false;
+        std::string target;   // the target shown; empty: the file (showingFile) or nothing
+        QString windowTitle;
+        QString shownKey;
+        QString previousKey;
+        std::vector<fv::Trim> trims;
+        std::vector<std::pair<const void*, std::optional<fv::PixelRect>>> trimBase;
+        std::vector<fv::Region> baseRegions;
+        std::vector<io::UnreadableSection> baseUnreadable;
+        std::optional<fv::ProfileWorld> shownProfileWorld;
+        std::vector<std::pair<std::string, fv::RoiStats>> roiStatsShown;
+        std::map<QString, std::vector<fv::Region>> pluginRegions;
+        std::vector<std::string> trimNotes;
+    };
+    /// Swaps the window's members about what is shown with `state`.
+    void exchangeViewState(ViewState& state);
+    /// Connects a view's signals; those about what is shown act only while
+    /// it is the current view. Applies the settings every view shares.
+    void connectView(ui::ImageView* view);
+    /// The area's current view changed: the old view's state is put away,
+    /// the new one's taken out, and the panels show what it shows.
+    void viewSwitched(ViewPane* previous, ViewPane* current);
+    /// The panels (layers, header, HDU list, regions, ROIs, actions) for
+    /// what the current view shows, without showing it again.
+    void refreshShownPanels();
+    /// Records what is shown under shownKey_ (as leaveShown does), keeping
+    /// it shown.
+    void recordShown();
+    /// Window ▸ New View: an empty view, made current; with `copy`, showing
+    /// what the current view shows (a target), at the same zoom.
+    ViewPane* newView(bool copy);
+    /// Shows target `name` in a new view.
+    void showInNewView(const QString& name);
+    /// Window ▸ Close View: the image stays (in the Targets panel).
+    void closeView(ViewPane* pane);
+    /// The file is now shown in the current view: other views that showed
+    /// it are emptied (one view at a time shows the open file).
+    void releaseFileFromOtherViews();
+    /// The names of the views other than the current one that show target
+    /// `name` (empty: the open file).
+    QStringList otherViewsShowing(const std::string& name) const;
+    /// Views (not current) showing a target that no longer exists are emptied.
+    void dropClosedTargetsFromViews();
+    /// A target shown in a view other than the current one got a new frame.
+    void updateOtherViews(const QString& name, bool resetView, bool resetLevels);
+    /// Empties a view that is not current.
+    void clearOtherView(ViewPane* pane);
+    /// The Window menu.
+    void createWindowMenu();
+    /// Levels from a box: the status bar says how it went.
+    void reportBoxLevels(bool applied, bool coarse);
+    // Locks (Window ▸ Lock): the current view leads, the others follow.
+    void syncPan();
+    void syncDisplay();
+    void syncPlane();
+    void syncLocks();   ///< all that are on
+    void setLocks(const remote::ViewLocks& locks);
+    /// Window ▸ Blink: steps through the attached views on a timer.
+    void setBlinking(bool on);
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    /// Python: viewer.views() and the rest (remote::ViewsCommand).
+    remote::ViewsState viewsRequest(const remote::ViewsCommand& command);
+    remote::ViewsState viewsState() const;
+    ViewPane* viewNamed(const std::string& name) const;   ///< empty: the current one; throws NotFound
+    remote::ViewLocks locks_;
+    QTimer* blinkTimer_ = nullptr;
+    bool blinkTiled_ = false;   // blinking switched Tiled to Tabs, to put back
+    QAction* blinkAction_ = nullptr;
+    ViewArea* viewArea_ = nullptr;
+    std::map<ViewPane*, ViewState> viewStates_;   // of the views not current
+    QComboBox* navigationCombo_ = nullptr;        // the right-drag mode, for every view
+    QMenu* windowMenu_ = nullptr;
 
     ui::ImageView* imageView_ = nullptr;
     ui::MetadataTable* header_ = nullptr;

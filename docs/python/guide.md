@@ -139,6 +139,20 @@ for frame in camera:                       # live data: newer frames replace
   stops following when an input is closed, and a result that would
   recompute in a loop is refused. `v.check_math(...)` checks an expression without
   computing it (`MathCheck`: inputs, reference, notes, summary).
+- The viewer's window can show several views (Window ▸ New View; see
+  [Several views](../manual/views.md)). `v.views()` lists them
+  (`WindowViews`: `views` of `WindowView` with `name`, `target`, `file`,
+  `current`, `detached`; `arrangement`, `tiling`, `locks`, `blinking`).
+  `v.new_view("dark")` adds a view showing a target (or nothing) and
+  makes it current; `v.show_in("2", "flat")` shows a target in view `"2"`;
+  `v.set_current_view("1")`, `v.close_view("2")` (its target stays),
+  `v.rename_view("2", "dark")`; `v.arrange("tiled", tiling="row")` or
+  `v.arrange("tabs")`; `v.detach("2")` / `v.detach("2", on=False)`;
+  `v.lock(pan="world", levels=True)` (also `crosshair`, `colors`,
+  `plane`; `pan` is `""`, `"pixels"` or `"world"`); `v.blink(True,
+  interval=0.5)`. `show()` and `display()` act on the current view. A
+  headless `fvoyager-server` has no window: these raise
+  `FVoyagerError("unsupported")`.
 - ROIs use the same 0-based, bottom-up pixel indices; `pixels` is
   inclusive. `Region.bounds` are pixel edges (`x0 - 0.5` … `x1 + 0.5`). Adding
   an ROI with an existing name moves it. Drawing, moving or deleting an ROI

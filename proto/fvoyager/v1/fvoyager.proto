@@ -520,6 +520,60 @@ message ReadHeaderRequest {
   string hdu_name = 3;
 }
 
+// The views of the viewer's window (docs/DESIGN.md §5, "Several views in one
+// window"): list, make, close, show a target in one, make one current,
+// arrange, detach, rename, lock and blink. Every action replies with the
+// state after it. fvoyager-server, which has no window, answers UNSUPPORTED.
+message ViewsRequest {
+  enum Action {
+    LIST = 0;
+    NEW = 1;        // a view showing `target` ("" : empty), made current
+    CLOSE = 2;      // `view`; its target stays
+    SHOW = 3;       // `target` in `view`
+    CURRENT = 4;    // makes `view` current
+    ARRANGE = 5;    // `arrangement` and/or `tiling`
+    DETACH = 6;     // `view` into a window of its own (`on`), or back
+    RENAME = 7;     // `view` to `name`
+    LOCK = 8;       // sets `locks` (all of them)
+    BLINK = 9;      // starts (`on`) or stops stepping through the attached views
+  }
+  Action action = 1;
+  string view = 2;          // "" = the current view
+  string target = 3;
+  string arrangement = 4;   // "tiled" or "tabs"; "" = unchanged
+  string tiling = 5;        // "grid", "row", "column"; "" = unchanged
+  bool on = 6;
+  string name = 7;
+  ViewLocks locks = 8;
+  double interval = 9;      // BLINK: seconds between views; 0 = unchanged
+}
+
+// What the views keep in step (Window > Lock).
+message ViewLocks {
+  string pan = 1;           // pan and zoom: "" (off), "pixels" or "world"
+  bool crosshair = 2;       // the cursor marked in every view
+  bool levels = 3;
+  bool colors = 4;          // colour map, stretch, contrast/bias
+  bool plane = 5;           // the cube plane
+}
+
+message ViewInfo {
+  string name = 1;
+  string target = 2;        // the target shown; "" for the open file or nothing
+  bool file = 3;            // shows the window's open file
+  bool current = 4;
+  bool detached = 5;
+}
+
+message ViewsReply {
+  repeated ViewInfo views = 1;
+  string arrangement = 2;
+  string tiling = 3;
+  ViewLocks locks = 4;
+  bool blinking = 5;
+  double blink_interval = 6;
+}
+
 message HeaderReply {
   repeated MetadataRecord records = 1;
 }
@@ -620,6 +674,7 @@ message Request {
     ListColorMapsRequest list_color_maps = 36;          // reply: color_maps
     MathRequest math = 37;                              // reply: math
     ReadHeaderRequest read_header = 38;                 // reply: header
+    ViewsRequest views = 39;                            // reply: views
   }
 }
 
@@ -715,6 +770,7 @@ message Reply {
     ColorMapList color_maps = 27;
     MathReply math = 28;
     HeaderReply header = 29;
+    ViewsReply views = 30;
   }
 }
 
