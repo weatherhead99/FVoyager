@@ -90,6 +90,7 @@ class FVoyagerRecipe(ConanFile):
         self.requires("zeromq/4.3.5")
         self.requires("cppzmq/4.10.0")
         self.requires("tomlplusplus/3.4.0")
+        self.requires("cli11/2.4.2")
         self.requires("ceres-solver/2.2.0")
         self.requires("protobuf/5.27.0")
 

@@ -8,6 +8,7 @@
 #include "fv/core/Pyramid.h"
 #include "fv/core/Trim.h"
 #include "fv/core/World.h"
+#include "fv/core/io/FileCache.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/ImageFile.h"
 
@@ -789,7 +790,7 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& given) {
     Frame frame;
     std::optional<int> shown;   // the entry shown; unset for several as one frame
     try {
-        std::unique_ptr<io::ImageFile> f = io::openImageFile(file.string());
+        io::FileCache::Lease f = io::FileCache::shared().open(file.string());
         const std::vector<int> mosaic = io::mosaicHdus(*f);
         if (const std::optional<int> entry = entryOf(*f, command.hdu, command.hduName)) {
             const io::ImageFileEntry& e = f->hdus()[static_cast<std::size_t>(*entry)];
@@ -1093,9 +1094,9 @@ std::optional<int> TargetStore::entryOf(const io::ImageFile& file, const std::op
 Metadata TargetStore::readHeader(const HeaderCommand& command) {
     const std::filesystem::path file = resolveInRoots(command.path);
     if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + command.path);
-    std::unique_ptr<io::ImageFile> f;
+    io::FileCache::Lease f;
     try {
-        f = io::openImageFile(file.string());
+        f = io::FileCache::shared().open(file.string());
     } catch (const std::exception& e) {
         throw badRequest("cannot open " + command.path + ": " + e.what());
     }
@@ -1114,7 +1115,7 @@ HduListing TargetStore::listHdus(const std::string& path) {
     HduListing out;
     out.path = file.string();
     try {
-        std::unique_ptr<io::ImageFile> f = io::openImageFile(file.string());
+        io::FileCache::Lease f = io::FileCache::shared().open(file.string());
         out.hdus = f->hdus();
         out.mosaic = io::mosaicHdus(*f);
     } catch (const std::exception& e) {

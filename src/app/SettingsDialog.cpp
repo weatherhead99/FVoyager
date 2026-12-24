@@ -1,6 +1,12 @@
 #include "SettingsDialog.h"
 
+#include "AppConfig.h"
+
 #include <algorithm>
+#include <cstdint>
+#include <iterator>
+#include <map>
+#include <string>
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -17,52 +23,57 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QFormLayout>
-#include <QSettings>
 #include <QSpinBox>
 #include <QVBoxLayout>
 
 namespace fv::app {
 
 namespace {
-const QString kLivePanning = QStringLiteral("canvas/livePanning");
-const QString kRemoteApi = QStringLiteral("remote/enabled");
-const QString kPyramid = QStringLiteral("pyramid/enabled");
-const QString kPyramidMemory = QStringLiteral("pyramid/memoryMB");
-const QString kColouredTiles = QStringLiteral("pyramid/colouredTilesMB");
-const QString kRememberFiles = QStringLiteral("memory/rememberFiles");
-const QString kColoredHistogram = QStringLiteral("canvas/coloredHistogram");
-const QString kFoldPanels = QStringLiteral("window/foldPanels");
-const QString kDropAction = QStringLiteral("files/dropAction");
+std::int64_t intOf(const char* key) { return appConfig().getInt(key); }
 } // namespace
 
 AppSettings AppSettings::load() {
-    const QSettings store;
+    const fv::config::Config& c = appConfig();
     AppSettings s;
-    s.livePanning = store.value(kLivePanning, s.livePanning).toBool();
-    s.remoteApi = store.value(kRemoteApi, s.remoteApi).toBool();
-    s.pyramid = store.value(kPyramid, s.pyramid).toBool();
-    s.pyramidMemoryMB = std::max(16, store.value(kPyramidMemory, s.pyramidMemoryMB).toInt());
-    s.colouredTilesMB = std::max(16, store.value(kColouredTiles, s.colouredTilesMB).toInt());
-    s.rememberFiles = store.value(kRememberFiles, s.rememberFiles).toBool();
-    s.coloredHistogram = store.value(kColoredHistogram, s.coloredHistogram).toBool();
-    s.foldPanels = store.value(kFoldPanels, s.foldPanels).toBool();
-    s.dropAddsTargets = store.value(kDropAction, QStringLiteral("open")).toString() == QLatin1String("targets");
-    s.background = fv::ui::ImageView::canvasBackground();
+    s.livePanning = c.getBool("canvas.live_panning");
+    s.remoteApi = c.getBool("remote.enabled");
+    s.pyramid = c.getBool("pyramid.enabled");
+    s.pyramidMemoryMB = static_cast<int>(intOf("pyramid.memory_mb"));
+    s.colouredTilesMB = static_cast<int>(intOf("pyramid.colored_tiles_mb"));
+    s.rememberFiles = c.getBool("files.remember_views");
+    s.coloredHistogram = c.getBool("canvas.colored_histogram");
+    s.foldPanels = c.getBool("panels.start_folded");
+    s.dropAddsTargets = c.getString("files.dropped") == "targets";
+    s.openFiles = static_cast<int>(intOf("files.open"));
+    s.openFilesMemoryMB = static_cast<int>(intOf("files.memory_mb"));
+    if (c.getString("canvas.background") == "colormap") s.background.mode = fv::ui::CanvasBackground::Mode::ColorMapLow;
+    const QColor colour(QString::fromStdString(c.getString("canvas.background_color")));
+    if (colour.isValid()) s.background.color = colour;
     return s;
 }
 
-void AppSettings::save() const {
-    QSettings store;
-    store.setValue(kLivePanning, livePanning);
-    store.setValue(kRemoteApi, remoteApi);
-    store.setValue(kPyramid, pyramid);
-    store.setValue(kPyramidMemory, pyramidMemoryMB);
-    store.setValue(kColouredTiles, colouredTilesMB);
-    store.setValue(kRememberFiles, rememberFiles);
-    store.setValue(kColoredHistogram, coloredHistogram);
-    store.setValue(kFoldPanels, foldPanels);
-    store.setValue(kDropAction, dropAddsTargets ? QStringLiteral("targets") : QStringLiteral("open"));
-    fv::ui::ImageView::setCanvasBackground(background);   // stores it and updates every view
+QString AppSettings::save() const {
+    using fv::config::Value;
+    std::map<std::string, Value> v;
+    v["canvas.live_panning"] = Value(livePanning);
+    v["remote.enabled"] = Value(remoteApi);
+    v["pyramid.enabled"] = Value(pyramid);
+    v["pyramid.memory_mb"] = Value(std::int64_t(pyramidMemoryMB));
+    v["pyramid.colored_tiles_mb"] = Value(std::int64_t(colouredTilesMB));
+    v["files.remember_views"] = Value(rememberFiles);
+    v["canvas.colored_histogram"] = Value(coloredHistogram);
+    v["panels.start_folded"] = Value(foldPanels);
+    v["files.dropped"] = Value(std::string(dropAddsTargets ? "targets" : "open"));
+    v["files.open"] = Value(std::int64_t(openFiles));
+    v["files.memory_mb"] = Value(std::int64_t(openFilesMemoryMB));
+    v["canvas.background"] =
+        Value(std::string(background.mode == fv::ui::CanvasBackground::Mode::ColorMapLow ? "colormap" : "color"));
+    v["canvas.background_color"] = Value(background.color.name().toStdString());
+    // Keys set by a variable, --config or the command line for this run are
+    // not written: the dialog showed them, but they were not the user's to change.
+    for (auto it = v.begin(); it != v.end();)
+        it = appConfig().overridden(it->first) ? v.erase(it) : std::next(it);
+    return QString::fromStdString(appConfig().saveUser(v));
 }
 
 SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t rememberedFiles, QWidget* parent)
@@ -149,6 +160,26 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     filesForm->addRow(tr("Dropped files:"), dropAction_);
     filesLayout->addLayout(filesForm);
     filesLayout->addWidget(dropHelp);
+    // Open files kept for the next read (docs/DESIGN.md, milestone 7).
+    openFiles_ = new QSpinBox(this);
+    openFiles_->setRange(1, 1000);
+    openFiles_->setValue(settings_.openFiles);
+    openFiles_->setToolTip(tr("Files stay open after they are read, so switching HDUs or opening the file "
+                              "again does not read (or decompress) it again. Beyond this many, the least "
+                              "recently used are closed."));
+    openFilesMemory_ = new QSpinBox(this);
+    openFilesMemory_->setRange(0, 1 << 20);
+    openFilesMemory_->setSingleStep(256);
+    openFilesMemory_->setSuffix(tr(" MB"));
+    openFilesMemory_->setValue(settings_.openFilesMemoryMB);
+    openFilesMemory_->setToolTip(tr("What open files may hold in memory: a gzipped FITS file is decompressed "
+                                    "whole when opened. Other files are read from disk as needed and hold "
+                                    "almost nothing. With 0, only the file read last stays open."));
+    auto* keepForm = new QFormLayout;
+    keepForm->addRow(tr("Keep open:"), openFiles_);
+    keepForm->addRow(tr("Memory for open files:"), openFilesMemory_);
+    openFiles_->setSuffix(tr(" files"));
+    filesLayout->addLayout(keepForm);
 
     remoteApi_ = new QCheckBox(tr("Accept connections from Python"), this);
     remoteApi_->setChecked(settings_.remoteApi);
@@ -198,7 +229,8 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     pyramidLayout->addWidget(pyramid_);
     pyramidLayout->addLayout(pyramidForm);
     pyramidMemory_->setEnabled(settings_.pyramid);
-    connect(pyramid_, &QCheckBox::toggled, pyramidMemory_, &QWidget::setEnabled);
+    connect(pyramid_, &QCheckBox::toggled, this,
+            [this](bool on) { pyramidMemory_->setEnabled(on && !appConfig().overridden("pyramid.memory_mb")); });
     pyramidLayout->addWidget(pyramidHelp);
 
     // Memory between runs (docs/DESIGN.md §5).
@@ -238,6 +270,27 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     memoryLayout->addWidget(memoryHelp);
     memoryLayout->addLayout(memoryRow);
 
+    markOverridden("canvas.live_panning", {livePanning_});
+    markOverridden("canvas.background", {backgroundColor_, backgroundColorMap_});
+    markOverridden("canvas.background_color", {colorButton_});
+    markOverridden("canvas.colored_histogram", {coloredHistogram_});
+    markOverridden("panels.start_folded", {foldPanels_});
+    markOverridden("files.dropped", {dropAction_});
+    markOverridden("files.open", {openFiles_});
+    markOverridden("files.memory_mb", {openFilesMemory_});
+    markOverridden("files.remember_views", {rememberFiles_});
+    markOverridden("pyramid.enabled", {pyramid_});
+    markOverridden("pyramid.memory_mb", {pyramidMemory_});
+    markOverridden("pyramid.colored_tiles_mb", {colouredTiles_});
+    markOverridden("remote.enabled", {remoteApi_});
+
+    auto* fileNote = new QLabel(this);
+    fileNote->setWordWrap(true);
+    fileNote->setForegroundRole(QPalette::PlaceholderText);
+    fileNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    fileNote->setText(tr("Saved in %1. Keys and environment variables: fvoyager --help.")
+                          .arg(QString::fromStdString(appConfig().userFile().string())));
+
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -249,6 +302,7 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     layout->addWidget(remoteGroup);
     layout->addWidget(memoryGroup);
     layout->addStretch(1);
+    layout->addWidget(fileNote);
     layout->addWidget(buttons);
     // Wrapped help texts need their height at the dialog's width.
     constexpr int width = 460;
@@ -263,6 +317,8 @@ AppSettings SettingsDialog::settings() const {
     s.coloredHistogram = coloredHistogram_->isChecked();
     s.foldPanels = foldPanels_->isChecked();
     s.dropAddsTargets = dropAction_->currentIndex() == 1;
+    s.openFiles = openFiles_->value();
+    s.openFilesMemoryMB = openFilesMemory_->value();
     s.pyramid = pyramid_->isChecked();
     s.pyramidMemoryMB = pyramidMemory_->value();
     s.colouredTilesMB = colouredTiles_->value();
@@ -270,6 +326,28 @@ AppSettings SettingsDialog::settings() const {
                                                          : fv::ui::CanvasBackground::Mode::Color;
     s.background.color = color_;
     return s;
+}
+
+void SettingsDialog::markOverridden(const char* key, std::initializer_list<QWidget*> widgets) {
+    const fv::config::Config& c = appConfig();
+    if (!c.overridden(key)) return;
+    const fv::config::Origin& o = c.origin(key);
+    QString where;
+    switch (o.source) {
+    case fv::config::Source::Environment:
+        where = tr("the environment variable %1").arg(QString::fromStdString(o.detail));
+        break;
+    case fv::config::Source::CommandLine:
+        where = tr("the command line (%1)").arg(QString::fromStdString(o.detail));
+        break;
+    default:
+        where = tr("the --config file %1").arg(QString::fromStdString(o.file.string()));
+        break;
+    }
+    for (QWidget* w : widgets) {
+        w->setEnabled(false);
+        w->setToolTip(tr("Set by %1 for this run").arg(where));
+    }
 }
 
 void SettingsDialog::updateColorButton() {

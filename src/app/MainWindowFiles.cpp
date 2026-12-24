@@ -12,6 +12,7 @@
 #include "fv/core/ImageDocument.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
+#include "fv/core/io/FileCache.h"
 #include "fv/core/io/ImageFile.h"
 #include "fv/ui/HduList.h"
 #include "fv/ui/ImageView.h"
@@ -97,7 +98,7 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
         std::optional<int> hdu;   // unset: the files as one mosaic
         if (!asMosaic && paths.size() == 1) {
             // One file: its default image, else its first table (a catalogue).
-            const auto file = io::openImageFile(QFile::encodeName(paths.front()).toStdString());
+            const auto file = io::FileCache::shared().open(QFile::encodeName(paths.front()).toStdString());
             int entry = picked.picked() ? remote::TargetStore::entryOf(*file, picked.hdu, picked.name).value_or(-1)
                                         : file->defaultImageHdu();
             if (entry < 0 && !picked.picked()) entry = file->firstTableHdu();
@@ -214,7 +215,7 @@ std::string MainWindow::openFileForClient(const remote::OpenFileCommand& given) 
     try {
         std::optional<int> hdu = command.hdu;
         if (!command.hduName.empty()) {   // by name: which number that is
-            const auto file = io::openImageFile(QFile::encodeName(info.absoluteFilePath()).toStdString());
+            const auto file = io::FileCache::shared().open(QFile::encodeName(info.absoluteFilePath()).toStdString());
             hdu = remote::TargetStore::entryOf(*file, std::nullopt, command.hduName);
         }
         name = addFileAsTarget(info.absoluteFilePath(), hdu, QString::fromStdString(command.target),
@@ -315,8 +316,8 @@ fv::Frame MainWindow::entryFrame(io::ImageFile& file, int hdu, const fv::Profile
 MainWindow::LoadedTarget MainWindow::loadForTarget(const QStringList& paths, std::optional<int> hdu,
                                                   const QString& entryFile, QStringList& notes) {
     LoadedTarget out;
-    std::vector<std::unique_ptr<io::ImageFile>> files;
-    for (const QString& p : paths) files.push_back(io::openImageFile(QFile::encodeName(p).toStdString()));
+    std::vector<io::FileCache::Lease> files;   // open files stay open for the next load (FileCache)
+    for (const QString& p : paths) files.push_back(io::FileCache::shared().open(QFile::encodeName(p).toStdString()));
     io::ImageFile& main = *files.front();
     const QString fileName = QFileInfo(paths.front()).fileName();
     QString profileNote;
@@ -328,14 +329,14 @@ MainWindow::LoadedTarget MainWindow::loadForTarget(const QStringList& paths, std
     if (files.size() > 1) out.from.mosaicFiles.reserve(files.size());
     for (std::size_t i = 0; files.size() > 1 && i < files.size(); ++i) out.from.mosaicFiles.push_back(files[i]->path());
     if (hdu) {   // that entry alone, of `entryFile` (one of the files) or the first
-        std::unique_ptr<io::ImageFile> other;
+        io::FileCache::Lease other;
         io::ImageFile* file = &main;
         if (!entryFile.isEmpty()) {
             const auto it = std::find_if(files.begin(), files.end(), [&](const auto& f) {
                 return samePath(decoded(f->path()), entryFile);
             });
             if (it != files.end()) file = it->get();
-            else file = (other = io::openImageFile(QFile::encodeName(entryFile).toStdString())).get();
+            else file = (other = io::FileCache::shared().open(QFile::encodeName(entryFile).toStdString())).get();
         }
         const int n = static_cast<int>(file->hdus().size());
         if (*hdu < 0 || *hdu >= n)
@@ -582,7 +583,7 @@ std::shared_ptr<const remote::HduListing> MainWindow::fileListing(const std::str
     auto listing = std::make_shared<remote::HduListing>();
     listing->path = path;
     try {
-        const auto file = io::openImageFile(path);
+        const auto file = io::FileCache::shared().open(path);
         listing->hdus = file->hdus();
         listing->mosaic = io::mosaicHdus(*file);
     } catch (const std::exception&) {   // gone or unreadable: no list
@@ -688,7 +689,7 @@ void MainWindow::selectFileTargetHdu(int hdu) {
         // is, and a table goes to the plugins (the Table panel shows it).
         try {
             io::ImageFile* file = pluginFile();
-            header_->setMetadata(file ? file->readHeader(hdu) : io::openImageFile(t->file)->readHeader(hdu));
+            header_->setMetadata(file ? file->readHeader(hdu) : io::FileCache::shared().open(t->file)->readHeader(hdu));
             headerDock_->show();
             const QString what = e->extName.empty() ? tr("HDU %1").arg(hdu) : QString::fromStdString(e->extName);
             statusBar()->showMessage(e->isTable() ? tr("%1 is a table of %L2 rows; showing its header").arg(what).arg(e->tableRows)
@@ -793,7 +794,7 @@ std::optional<fv::Metadata> MainWindow::cachedPrimaryHeader(const std::filesyste
         return it->second.header;
     std::optional<fv::Metadata> header;
     try {
-        auto file = io::openImageFile(path.string());
+        auto file = io::FileCache::shared().open(path.string());
         if (!file->hdus().empty()) header = file->readHeader(file->hdus().front().index);
     } catch (const std::exception&) {
     }
@@ -807,7 +808,7 @@ void MainWindow::openWholeExposure() {
     const std::string mainPath = target->mosaicFiles.empty() ? target->file : target->mosaicFiles.front();
     const fv::Profile* profile = nullptr;
     try {
-        const auto file = io::openImageFile(mainPath);
+        const auto file = io::FileCache::shared().open(mainPath);
         profile = profileFor(*file, decoded(mainPath), nullptr);
     } catch (const std::exception& e) {
         statusBar()->showMessage(QString::fromLocal8Bit(e.what()), 10000);

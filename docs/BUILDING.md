@@ -8,7 +8,7 @@ repository.
 
 Requirements: CMake ≥ 3.25, Ninja, a C++20 compiler, and development packages
 for Qt 6 (Widgets), Qwt for Qt 6, CFITSIO, HDF5 (C and C++), ZeroMQ and
-Protobuf. DIPlib, cppzmq and ExprTk (one header) are downloaded and built
+Protobuf. DIPlib, cppzmq, ExprTk (one header) and CLI11 (headers) are downloaded and built
 automatically if they are not installed (see below for choosing where DIPlib
 comes from explicitly). Python 3 (≥ 3.10) is needed only for the Python
 client and its tests; the C++ build does not use it.

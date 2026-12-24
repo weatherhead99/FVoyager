@@ -214,3 +214,12 @@ add_executable(test_parse_number test_parse_number.cpp testing.h)
 target_include_directories(test_parse_number PRIVATE "${PROJECT_SOURCE_DIR}/src/core")
 target_link_libraries(test_parse_number PRIVATE fv::warnings)
 add_test(NAME core.parse_number COMMAND test_parse_number)
+
+# The shared cache of open files (io::FileCache).
+add_executable(test_file_cache test_file_cache.cpp testing.h)
+target_link_libraries(test_file_cache PRIVATE fv::core fv::warnings)
+add_test(NAME core.file_cache COMMAND test_file_cache)
+
+add_executable(test_config test_config.cpp testing.h)
+target_link_libraries(test_config PRIVATE fv::core fv::tomlplusplus fv::warnings)
+add_test(NAME core.config COMMAND test_config)
