@@ -65,6 +65,14 @@ set(CMAKE_INSTALL_RPATH "${FV_RPATH_ORIGIN}/${FV_BIN_TO_LIB}" "${FV_RPATH_ORIGIN
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
+option(FV_BUILD_VIEWER "Build the viewer (fvoyager, fvui, the plugins); OFF builds fvcore and fvoyager-server only, which need Qt Core and no Qwt" ON)
+# For a self-contained fvoyager-server against static dependencies (the
+# portable build: conanfile.py turns it on when Qt is static). A shared fvcore
+# would then hold a second copy of the static Qt Core the server also links.
+option(FV_CORE_STATIC "Build fvcore and a source-built DIPlib as static libraries (needs FV_BUILD_VIEWER=OFF)" OFF)
+if(FV_CORE_STATIC AND FV_BUILD_VIEWER)
+  message(FATAL_ERROR "FV_CORE_STATIC=ON needs FV_BUILD_VIEWER=OFF: the viewer's plugins link a shared fvcore.")
+endif()
 option(FV_BUILD_TESTS "Build FVoyager tests" ON)
 option(FV_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(FV_BUILD_PLUGINS "Build the bundled plugins (cut lines, histogram)" ON)
@@ -79,16 +87,18 @@ include(FVPlugins)
 
 add_subdirectory(proto)
 add_subdirectory(src/core)
-add_subdirectory(src/ui)
-add_subdirectory(src/app)
 add_subdirectory(src/server)
-add_subdirectory(data)
-if(FV_BUILD_PLUGINS)
-  add_subdirectory(plugins)
-endif()
+if(FV_BUILD_VIEWER)
+  add_subdirectory(src/ui)
+  add_subdirectory(src/app)
+  add_subdirectory(data)
+  if(FV_BUILD_PLUGINS)
+    add_subdirectory(plugins)
+  endif()
 
-# Windows: copy Qt next to fvoyager.exe (after the app and plugin targets exist).
-include(FVDeployQt)
+  # Windows: copy Qt next to fvoyager.exe (after the app and plugin targets exist).
+  include(FVDeployQt)
+endif()
 
 # Packages (CPack), after every install() rule; packaging/ holds the
 # packaging files (CPack setup, AppStream template, package recipes).

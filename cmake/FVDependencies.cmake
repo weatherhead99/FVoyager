@@ -3,7 +3,7 @@
 # a distro package (Linux), Conan (Windows) or FetchContent.
 #
 #   fv::diplib  fv::cfitsio  fv::hdf5  fv::zmq  fv::cppzmq  fv::protobuf  fv::tomlplusplus  fv::exprtk
-#   fv::pybind11  Qwt via fv::qwt  (Qt and Python are used directly as Qt6::* and Python::Python)
+#   Qwt via fv::qwt  (Qt is used directly as Qt6::*)
 
 include(FetchContent)
 find_package(PkgConfig QUIET)
@@ -128,10 +128,16 @@ endfunction()
 
 # --- Qt + Qwt ----------------------------------------------------------------
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
+# Without the viewer (FV_BUILD_VIEWER=OFF: fvcore and fvoyager-server only),
+# Qt Core is all that is needed, and Qwt is not looked for.
+if(FV_BUILD_VIEWER)
+  find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets)
 
-find_package(Qwt 6.2 REQUIRED)   # config (Conan) or cmake/FindQwt.cmake (distro)
-fv_dependency_target(qwt CANDIDATES Qwt::Qwt qwt::qwt)
+  find_package(Qwt 6.2 REQUIRED)   # config (Conan) or cmake/FindQwt.cmake (distro)
+  fv_dependency_target(qwt CANDIDATES Qwt::Qwt qwt::qwt)
+else()
+  find_package(Qt6 6.4 REQUIRED COMPONENTS Core)
+endif()
 
 # --- CFITSIO -----------------------------------------------------------------
 
@@ -297,64 +303,6 @@ if(NOT TARGET protobuf::protoc)
   message(FATAL_ERROR "FVoyager: found libprotobuf but not the protoc compiler (protobuf::protoc).")
 endif()
 
-# --- Python (embedded) + pybind11 --------------------------------------------
-# Milestone 1 only compiles against Python; the bundled interpreter arrives in
-# milestone 8.
-
-find_package(Python 3.10 REQUIRED COMPONENTS Interpreter Development.Embed)
-
-# Make pybind11 use the Python found above. Left to itself, pybind11 2.x
-# runs its own older search (FindPythonLibsNew) from `python3` on PATH,
-# which can be another version than FindPython's (it prefers the newest):
-# with python3 -> 3.13 and 3.14 installed, the build got 3.13's include
-# directory, without Python.h when only 3.14's headers are installed.
-set(PYBIND11_FINDPYTHON ON)
-
-# FV_PYBIND11_PROVIDER selects where pybind11 comes from, as for DIPlib below:
-#   AUTO   - installed pybind11 (distro package, Conan) if found, else fetch it
-#   SYSTEM - installed pybind11 only; fail if not found
-#   FETCH  - always fetch the pinned version, ignoring any install
-# An installed pybind11 is located through its pybind11Config.cmake; use
-# CMAKE_PREFIX_PATH or pybind11_DIR for non-standard prefixes.
-set(FV_PYBIND11_PROVIDER "AUTO" CACHE STRING "Where pybind11 comes from: AUTO, SYSTEM or FETCH")
-set_property(CACHE FV_PYBIND11_PROVIDER PROPERTY STRINGS AUTO SYSTEM FETCH)
-set(FV_PYBIND11_MIN_VERSION "2.13" CACHE STRING "Minimum installed pybind11 version accepted (AUTO/SYSTEM)")
-set(FV_PYBIND11_GIT_TAG "v2.13.6" CACHE STRING "pybind11 git tag fetched (AUTO fallback/FETCH)")
-
-string(TOUPPER "${FV_PYBIND11_PROVIDER}" _fv_pybind11_provider)
-if(NOT _fv_pybind11_provider MATCHES "^(AUTO|SYSTEM|FETCH)$")
-  message(FATAL_ERROR "FV_PYBIND11_PROVIDER must be AUTO, SYSTEM or FETCH (got '${FV_PYBIND11_PROVIDER}')")
-endif()
-
-if(_fv_pybind11_provider STREQUAL "SYSTEM")
-  find_package(pybind11 ${FV_PYBIND11_MIN_VERSION} CONFIG REQUIRED)
-elseif(_fv_pybind11_provider STREQUAL "AUTO")
-  find_package(pybind11 ${FV_PYBIND11_MIN_VERSION} CONFIG QUIET)
-endif()
-
-if(pybind11_FOUND)
-  message(STATUS "FVoyager: using installed pybind11 ${pybind11_VERSION} from ${pybind11_DIR}")
-else()
-  if(_fv_pybind11_provider STREQUAL "AUTO")
-    message(STATUS "FVoyager: no installed pybind11 >= ${FV_PYBIND11_MIN_VERSION} found; "
-                   "fetching pybind11 ${FV_PYBIND11_GIT_TAG}")
-  else()
-    message(STATUS "FVoyager: fetching pybind11 ${FV_PYBIND11_GIT_TAG} (FV_PYBIND11_PROVIDER=FETCH)")
-  endif()
-  # No FIND_PACKAGE_ARGS: the installed-package decision was made above.
-  FetchContent_Declare(pybind11
-    GIT_REPOSITORY https://github.com/pybind/pybind11.git
-    GIT_TAG ${FV_PYBIND11_GIT_TAG}
-    GIT_SHALLOW TRUE
-    SYSTEM)
-  FetchContent_MakeAvailable(pybind11)
-endif()
-
-# Only pybind11's headers: targets that need libpython link Python::Python
-# themselves. pybind11::embed would be the two together, but some distro
-# packages don't seem to define pybind11::embed for some reason.
-fv_dependency_target(pybind11 CANDIDATES pybind11::headers pybind11::pybind11)
-
 # --- DIPlib ------------------------------------------------------------------
 # FV_DIPLIB_PROVIDER selects where DIPlib comes from:
 #   AUTO   - installed DIPlib (e.g. distro package) if found, else build from source
@@ -390,8 +338,15 @@ else()
     message(STATUS "FVoyager: building DIPlib ${FV_DIPLIB_GIT_TAG} from source (FV_DIPLIB_PROVIDER=FETCH)")
   endif()
 
-  set(DIP_SHARED_LIBRARY  ON  CACHE BOOL "Build DIPlib as a shared library")
-  set(DIP_BUILD_PYDIP     OFF CACHE BOOL "PyDIP (enabled in milestone 8)")
+  # Shared, so fvcore and the plugins share one DIPlib; static only with
+  # FV_CORE_STATIC (the portable server), like fvcore.
+  if(FV_CORE_STATIC)
+    set(_fv_dip_shared OFF)
+  else()
+    set(_fv_dip_shared ON)
+  endif()
+  set(DIP_SHARED_LIBRARY ${_fv_dip_shared} CACHE BOOL "Build DIPlib as a shared library")
+  set(DIP_BUILD_PYDIP     OFF CACHE BOOL "PyDIP (not used: FVoyager embeds no Python)")
   set(DIP_BUILD_DIPVIEWER OFF CACHE BOOL "DIPviewer (not used)")
   set(DIP_BUILD_JAVAIO    OFF CACHE BOOL "DIPjavaio (not used)")
   set(DIP_BUILD_DIPIMAGE  OFF CACHE BOOL "DIPimage MATLAB toolbox (not used)")
@@ -414,7 +369,7 @@ else()
   # DIPlib installs its library to a fixed lib/ (bin/ on Windows), not
   # GNUInstallDirs' LIBDIR (lib64/ on some distributions), where FVoyager's
   # libraries are and where their RPATHs look. Install it there as well.
-  if(NOT WIN32)
+  if(NOT WIN32 AND DIP_SHARED_LIBRARY)
     install(TARGETS DIP LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}")
   endif()
 endif()

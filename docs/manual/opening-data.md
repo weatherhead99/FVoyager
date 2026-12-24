@@ -159,7 +159,12 @@ Targets can be combined with [Image Math](image-math.md), as in
 ## Servers
 
 For data on another computer: run `fvoyager-server` on the
-computer where the data is, e.g. in `tmux` or with `nohup`:
+computer where the data is, e.g. in `tmux` or with `nohup`. Where FVoyager
+is not installed, such as a cluster node, copy the portable
+`fvoyager-server` (one file, for Linux x86_64 from Ubuntu 22.04, Debian 12
+and RHEL 8 on; it reads no world coordinates from FITS headers) there and
+run it from wherever it is. `fvoyager-server --self-test` checks that it
+works on that computer. Then, for example,
 `fvoyager-server --name lab --root /data` (`--root` may be given more
 than once; the default is your home folder). In the viewer, File ▸
 Connect to Server… takes a *Host* as `ssh` knows it (`user@host`, or a

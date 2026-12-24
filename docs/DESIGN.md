@@ -56,7 +56,7 @@ tried there yet. Open items are listed at the end.
 | Image processing | DIPlib (`dip::Image` is the in-memory representation) |
 | File formats | FITS (CFITSIO), HDF5 (HDF5 C/C++ API) |
 | Remote API | ZeroMQ transport, Protobuf message schema — language neutral; Python client first |
-| Python | Embedded CPython console (pybind11 + PyDIP), bundled interpreter by default, user environment optional |
+| Python | Embedded CPython console (pybind11 + PyDIP), bundled interpreter by default, user environment optional — planned (§9); nothing links Python today, and the console will link it into the app, never into fvcore or the server |
 | Window model | One main window, multiple frames; each frame is a canvas holding multiple image layers (mosaics) |
 | Extensibility | C++ plugins for UI panels, canvas tools, processors, mosaic layouts |
 | Processing | Directed acyclic node graphs, editable in a node-editor GUI, also usable from Python |
@@ -79,7 +79,7 @@ tried there yet. Open items are listed at the end.
  ┌───────────── fvcore (no widget dependency; QtCore only) ─────────────────┐
  │  ImageDocument · Frame · Layer · Levels/ColorMap · Tile pyramid renderer │
  │  I/O (FITS, HDF5, layout files) · Processing graph + executor            │
- │  API server (ZeroMQ + Protobuf) · Plugin host · Python bridge (pybind11) │
+ │  API server (ZeroMQ + Protobuf) · Plugin host                            │
  └──────────────────────────────────────────────────────────────────────────┘
         ▲ plugins (shared libs, QPluginLoader)      ▲ python/fvoyager client
 ```
@@ -3213,6 +3213,8 @@ from.
   `fvoyager-test-server` (a `TargetStore` behind a `RemoteServer`): Qt Core
   only, no display needed. Started by hand (or `tmux`, `nohup`,
   `systemd --user`) with `fvoyager-server [--name N] [--root DIR]…`.
+  Where nothing can be installed, a portable static binary is copied there
+  (§10, Packaging).
 - **Ports:** the same three sockets as a viewer, bound to 127.0.0.1. A
   viewer pulling needs two of them — *command* (requests, and tiles in the
   replies) and *events* (a target was added or changed, so refetch) — while
@@ -3360,6 +3362,14 @@ package) has module-level functions over a **current viewer**:
   rules on Wayland would stop it anyway).
 
 ### Embedded interpreter
+- **Not built yet; nothing links Python (2026-12-24).** Until then fvcore
+  linked libpython and pybind11's headers for one thing only, a
+  "Python (build)" line in `--version`, which tied every binary, the
+  server's included, to the build's Python minor version. Both were
+  removed. When the console is built, Python is linked into the app (or a
+  console plugin), never into fvcore: `fvoyager-server` stays free of
+  libpython, so one build runs on many Linux distributions. Running Python
+  on the server (scripts or PyDIP next to the data) is not a goal.
 - CPython embedded via pybind11; **PyDIP** built from the same DIPlib source
   so `dip` works on the same images in the console.
 - Interpreter runs on a dedicated thread; the UI never blocks on the GIL.
@@ -3378,8 +3388,9 @@ package) has module-level functions over a **current viewer**:
 - CMake (≥ 3.25), C++20. CMake files use plain `find_package`; they never
   call Conan directly.
 - **Windows:** Conan 2 (`conanfile.py`, `CMakeDeps` + `CMakeToolchain`)
-  provides Qt 6, Qwt, cfitsio, hdf5, zeromq + cppzmq, protobuf, pybind11, and
-  the bundled CPython. Qt is built through Conan (slow first build; use a
+  provides Qt 6, Qwt, cfitsio, hdf5, zeromq + cppzmq and protobuf (pybind11
+  and the bundled CPython join them with the console, §9). Qt is built
+  through Conan (slow first build; use a
   shared Conan cache / binary remote).
 - **macOS:** Conan as on Windows, for every build (not Homebrew, even
   where it is installed: `conanfile.py` keeps its prefixes out of CMake's
@@ -3388,11 +3399,11 @@ package) has module-level functions over a **current viewer**:
   `src/core/ParseNumber.h` falls back to `strtod_l` in the C locale.
   Stage 1 (build, ctest and the Python client tests in CI, Linux layout in
   the build tree) is written and not yet run on a Mac; next are an `.app` bundle with `macdeployqt` and the libraries it
-  needs, Conan's Python inside it, an ad-hoc signature and a `.dmg`
+  needs, an ad-hoc signature and a `.dmg`
   checked in CI (`otool -L`, `--self-test`), then trackpad, Retina and
   menu checks on a real Mac, and Developer ID signing and notarization.
 - **Linux:** distro packages where possible (Qt 6, Qwt for Qt 6, cfitsio,
-  hdf5, zeromq, cppzmq, protobuf, pybind11). `cmake/FindQwt.cmake` is needed
+  hdf5, zeromq, cppzmq, protobuf). `cmake/FindQwt.cmake` is needed
   because Qwt ships no CMake config.
 - **DIPlib:** selected by `FV_DIPLIB_PROVIDER` — `AUTO` (installed package,
   e.g. openSUSE's, if ≥ `FV_DIPLIB_MIN_VERSION`, else `FetchContent`),
@@ -3400,12 +3411,11 @@ package) has module-level functions over a **current viewer**:
   `FetchContent` until a Conan recipe for DIPlib exists (planned follow-up).
   PyDIP must be built against the same DIPlib as the app: with a distro
   DIPlib that means the distro's PyDIP package, if it has one.
-- **pybind11:** selected by `FV_PYBIND11_PROVIDER`, as DIPlib: `AUTO`
-  (installed, if ≥ `FV_PYBIND11_MIN_VERSION`, else `FetchContent` of
-  `FV_PYBIND11_GIT_TAG`), `SYSTEM` or `FETCH`. Only its headers are used
-  (`fv::pybind11` → `pybind11::headers`); targets that need libpython link
-  `Python::Python` (FindPython) directly. Not `pybind11::embed`: some distro
-  packages don't seem to define `pybind11::embed` for some reason.
+- **pybind11 and CPython:** not dependencies until the embedded console is
+  built (§9). The removed setup took pybind11 through an
+  `AUTO`/`SYSTEM`/`FETCH` switch as for DIPlib, used only its headers, and
+  linked `Python::Python` directly, since some distro packages do not
+  define `pybind11::embed`; the console can start from that.
 - **QtNodes:** `FetchContent` unless packaged.
 - **toml++** (instrument profiles, §3): header-only; the distro package
   on Linux (`tomlplusplus-devel` on openSUSE), Conan's `tomlplusplus` on
@@ -3442,14 +3452,14 @@ Everything packaging-specific lives in `packaging/`.
   organisation name "FVoyager".
 - **Flatpak (as written, 2026-12-24, not yet built):**
   `packaging/flatpak/io.github.weatherhead99.FVoyager.yml` on
-  `org.kde.Platform` 6.10 (Qt; Python 3.13 with headers in the SDK). Built
+  `org.kde.Platform` 6.10 (Qt). Built
   as modules, each a git source pinned to its release tag and commit:
-  Eigen 3.4.0, toml++ 3.4.0, pybind11 2.13.6, cfitsio 4.6.3, HDF5 1.14.5
+  Eigen 3.4.0, toml++ 3.4.0, cfitsio 4.6.3, HDF5 1.14.5
   (C and C++, zlib), libzmq 4.3.5, cppzmq 4.10.0, Abseil 20240722.1 and
   Protobuf 29.3, Ceres 2.2.0 (miniglog), DIPlib 3.6.1; Qwt 6.3.0 from its
   SourceForge tarball (qmake; `qwtconfig.pri` edited for the prefix and to
   skip the designer plugin). FVoyager is built from the checkout with
-  `FV_DIPLIB_PROVIDER=SYSTEM`, `FV_PYBIND11_PROVIDER=SYSTEM`, no tests and,
+  `FV_DIPLIB_PROVIDER=SYSTEM`, no tests and,
   for now, no wcslib. `CMAKE_POLICY_VERSION_MINIMUM=3.5` in the environment
   lets CMake 4 configure the older CMake lists. Permissions: Wayland with
   X11 fallback, DRI, IPC, network, host files (neighbouring files are read
@@ -3467,8 +3477,39 @@ Everything packaging-specific lives in `packaging/`.
   executable's icon); the macOS app bundle (plugins and profiles inside it,
   `macdeployqt`, ad-hoc signing, DragNDrop); conda (a recipe on
   conda-forge's packages); a release workflow that attaches them all to a
-  GitHub release on a `v*` tag. Every package must carry libpython, which
-  fvcore links for the embedded interpreter.
+  GitHub release on a `v*` tag. (Packages no longer carry libpython:
+  nothing links it since 2026-12-24, §9.)
+- **Portable `fvoyager-server` (as written, 2026-12-24, not yet run):**
+  one static binary for Linux hosts such as cluster nodes, copied there
+  with nothing to install; Linux x86_64 only, since the Windows and macOS
+  packages of the whole app carry their own (shared) server. Oldest hosts
+  wanted: Ubuntu 22.04 (glibc 2.35) and Debian 12 (2.36). Built in
+  `quay.io/pypa/manylinux_2_28_x86_64` (glibc 2.28, gcc-toolset, whose
+  libstdc++ links its newer parts into the binary), so RHEL/Rocky 8 work
+  too. Dependencies from the usual `conanfile.py` with the profile
+  `packaging/conan/linux-portable-server`: `*:shared=False` and the
+  recipe option `with_viewer=False` (Conan's `with_` convention, default
+  `True`), which drops Qwt and the freetype pin, builds Qt without GUI or
+  Widgets, and sets CMake's `FV_BUILD_VIEWER=OFF`. That option leaves out
+  fvui, the app, the plugins and their tests and finds Qt Core only;
+  fvcore and DIPlib stay shared. Because Qt is static, the recipe also
+  sets `FV_CORE_STATIC=ON` (an error with the viewer on, whose plugins
+  link a shared fvcore), which makes fvcore (`FV_CORE_STATIC_DEFINE`) and a
+  source-built DIPlib static, so a static Qt Core is linked once and the
+  server is one file. A headless build on distro packages keeps shared
+  libraries like any other. DIPlib
+  without OpenMP (`DIP_ENABLE_MULTITHREADING=OFF`; libgomp is missing on
+  many hosts). No wcslib (no ConanCenter recipe). `fvoyager-server`
+  gained `--self-test` and lists its libraries in `--version`. CI: the
+  *Packages* workflow builds and tests it, checks the binary needs at
+  most `GLIBC_2.28` and `GLIBCXX_3.4.25` and links only the C and C++
+  runtimes, keeps a `.tar.gz`, and runs `--version` and `--self-test` on
+  bare `ubuntu:22.04`, `debian:12` and `rockylinux:8`. Rejected: building
+  on Ubuntu 22.04 (no margin, and still every library to bundle), fully
+  static musl (untested for DIPlib and HDF5, slow allocator), AppImage
+  (needs FUSE, aimed at desktops). Open: whether Conan's static Qt Core
+  builds as configured; wcslib; DIPlib's OpenMP, if server-side
+  computation ever needs it (libgomp linked statically).
 
 ### Repository layout
 ```
@@ -4057,7 +4098,7 @@ layout descriptions and instrument plugins (milestone 6).
     a message naming the system. **Later, when real use needs it:**
     ERFA (`liberfa`, BSD, the IAU SOFA routines; packaged by Debian and
     Fedora) for FK4↔FK5, FK5↔ICRS, ICRS↔galactic and ecliptic, behind an
-    `AUTO`/`SYSTEM`/`FETCH` switch like pybind11's. Sky images are not the
+    `AUTO`/`SYSTEM`/`FETCH` switch like DIPlib's. Sky images are not the
     focus yet, so this waits. Celestial regions also need wcslib, which
     the Windows and macOS (Conan) builds lack.
 
@@ -4271,8 +4312,9 @@ layout descriptions and instrument plugins (milestone 6).
   level or always `mean`; per-layer rather than per-frame choice.
 - Python node execution model in graphs (GIL contention with the console).
 - PyDIP (milestone 8) adds DIPlib's bundled copy of pybind11 via
-  `add_subdirectory`, which will clash with the pybind11 that FVoyager uses
-  (installed or fetched, `FV_PYBIND11_PROVIDER`).
+  `add_subdirectory`, which would clash with a separate pybind11 for the
+  console (installed or fetched; the old `FV_PYBIND11_PROVIDER` switch was
+  removed with the unused Python link, 2026-12-24).
   Resolve by using DIPlib's copy, or by patching/pre-defining the targets,
   before work on milestone 8 starts.
 - wcslib on Windows: ConanCenter has no recipe, so Windows builds have no

@@ -12,7 +12,8 @@ ARG BASE_IMAGE=docker.io/library/fedora:45
 # --- build -------------------------------------------------------------------
 FROM ${BASE_IMAGE} AS build
 
-# git/tar/gzip: CMake FetchContent (DIPlib, pybind11).
+# git/tar/gzip: CMake FetchContent (DIPlib).
+# python3-pip: only for the Python client tests (PYTHON_TESTS=1).
 # libcurl-devel: cfitsio links libcurl, and its CMake/pkg-config files can
 # name libcurl.so, which only the -devel package installs.
 RUN dnf -y install --setopt=install_weak_deps=False \
@@ -20,7 +21,7 @@ RUN dnf -y install --setopt=install_weak_deps=False \
       qt6-qtbase-devel qwt-qt6-devel \
       cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel ceres-solver-devel \
       zeromq-devel cppzmq-devel \
-      protobuf-devel python3-devel python3-pip \
+      protobuf-devel python3-pip \
  && dnf clean all
 
 WORKDIR /src

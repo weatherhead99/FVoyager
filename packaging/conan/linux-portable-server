@@ -1,0 +1,37 @@
+# Conan profile for the portable fvoyager-server (docs/BUILDING.md,
+# "Portable fvoyager-server"): Linux x86_64, no viewer, every library static,
+# so the server is one file to copy onto a host.
+#
+# Use it in quay.io/pypa/manylinux_2_28_x86_64 (AlmaLinux 8, glibc 2.28) with
+# its gcc-toolset compiler, so the binary runs on Ubuntu 22.04, Debian 12,
+# RHEL/Rocky 8 and anything newer. gcc-toolset links the parts of libstdc++
+# newer than the system's statically and the rest from the system's
+# libstdc++.so.6, which every distribution has.
+#
+#   conan profile detect
+#   conan install . --build=missing -pr:a packaging/conan/linux-portable-server
+#   cmake --preset conan-release
+#   cmake --build --preset conan-release
+
+# The detected compiler (gcc-toolset's gcc) and architecture.
+include(default)
+
+[settings]
+build_type=Release
+compiler.cppstd=20
+
+[options]
+# fvcore and fvoyager-server only: no Qwt, Qt without GUI or Widgets.
+&:with_viewer=False
+*:shared=False
+# Qt Core needs none of these (fvcore uses no Qt Network, so no OpenSSL).
+qt/*:with_icu=False
+qt/*:with_glib=False
+qt/*:with_dbus=False
+qt/*:openssl=False
+# Ceres needs no option: ConanCenter's recipe always builds it without
+# SuiteSparse, METIS, LAPACK or gflags, and with miniglog, unlike the distro
+# packages, whose Ceres brings SuiteSparse and METIS in.
+
+[conf]
+tools.cmake.cmaketoolchain:generator=Ninja

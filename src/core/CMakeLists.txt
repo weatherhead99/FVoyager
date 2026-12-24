@@ -3,7 +3,14 @@ include(GenerateExportHeader)
 set(FV_CORE_GENERATED_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/include")
 configure_file(version.h.in "${FV_CORE_GENERATED_INCLUDE}/fv/core/version.h" @ONLY)
 
-add_library(fvcore SHARED
+# Shared, as the viewer's plugins need; static only with FV_CORE_STATIC (the
+# portable server), so a static Qt Core is never linked twice.
+if(FV_CORE_STATIC)
+  set(_fv_core_type STATIC)
+else()
+  set(_fv_core_type SHARED)
+endif()
+add_library(fvcore ${_fv_core_type}
   include/fv/core/BuildInfo.h
   include/fv/core/ColorMap.h
   include/fv/core/ColorMapFile.h
@@ -121,9 +128,7 @@ target_link_libraries(fvcore
     fv::cppzmq
     fv::tomlplusplus
     fv::exprtk
-    fv::ceres
-    fv::pybind11
-    Python::Python)
+    fv::ceres)
 if(FV_HAVE_WCSLIB)
   target_link_libraries(fvcore PRIVATE fv::wcslib)
   target_compile_definitions(fvcore PRIVATE FV_HAVE_WCSLIB=1)
@@ -137,6 +142,12 @@ set_target_properties(fvcore PROPERTIES
   CXX_VISIBILITY_PRESET hidden
   VISIBILITY_INLINES_HIDDEN ON)
 
-install(TARGETS fvcore
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+if(NOT FV_CORE_STATIC)
+  install(TARGETS fvcore
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+else()
+  # Static: FV_CORE_EXPORT must expand to nothing, in fvcore and its users;
+  # nothing to install, the server holds it all.
+  target_compile_definitions(fvcore PUBLIC FV_CORE_STATIC_DEFINE)
+endif()

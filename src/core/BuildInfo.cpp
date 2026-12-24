@@ -3,9 +3,6 @@
 #include "fv/core/version.h"
 #include "fvoyager/v1/fvoyager.pb.h"
 
-// pybind11 first: it works around MSVC debug builds requesting pythonXY_d.lib.
-#include <pybind11/pybind11.h>
-
 #include <QtGlobal>
 #include <diplib.h>
 #include <fitsio.h>
@@ -149,7 +146,6 @@ std::vector<ComponentVersion> coreComponentVersions() {
         {"HDF5", hdf5Version()},
         {"ZeroMQ", zmqVersion()},
         {"Protobuf", protobufVersion()},
-        {"Python (build)", PY_VERSION},
     };
 }
 

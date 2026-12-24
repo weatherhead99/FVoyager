@@ -51,23 +51,28 @@ add_executable(test_ds9_regions test_ds9_regions.cpp testing.h)
 target_link_libraries(test_ds9_regions PRIVATE fv::core fv::warnings)
 add_test(NAME core.ds9_regions COMMAND test_ds9_regions)
 
-# SpaceNavigator plugin: 3Dconnexion HID reports (Windows raw input), tested everywhere.
-add_executable(test_spacenav_hid test_spacenav_hid.cpp ${PROJECT_SOURCE_DIR}/plugins/spacenav/HidReports.cpp)
-target_include_directories(test_spacenav_hid PRIVATE ${PROJECT_SOURCE_DIR}/plugins/spacenav)
-target_link_libraries(test_spacenav_hid PRIVATE fv::warnings)
-add_test(NAME plugins.spacenav_hid COMMAND test_spacenav_hid)
+# Plugin logic in plain C++, compiled from the plugins' sources. Plugins belong
+# to the viewer, so FV_BUILD_VIEWER=OFF (the headless and portable server
+# builds) leaves these out with them.
+if(FV_BUILD_VIEWER)
+  # SpaceNavigator plugin: 3Dconnexion HID reports (Windows raw input), tested everywhere.
+  add_executable(test_spacenav_hid test_spacenav_hid.cpp ${PROJECT_SOURCE_DIR}/plugins/spacenav/HidReports.cpp)
+  target_include_directories(test_spacenav_hid PRIVATE ${PROJECT_SOURCE_DIR}/plugins/spacenav)
+  target_link_libraries(test_spacenav_hid PRIVATE fv::warnings)
+  add_test(NAME plugins.spacenav_hid COMMAND test_spacenav_hid)
 
-# CCD Regions plugin: the readout layout from prescan, image size, binning and corner.
-add_executable(test_ccd_layout test_ccd_layout.cpp testing.h ${PROJECT_SOURCE_DIR}/plugins/ccdregions/CcdLayout.cpp)
-target_include_directories(test_ccd_layout PRIVATE ${PROJECT_SOURCE_DIR}/plugins/ccdregions)
-target_link_libraries(test_ccd_layout PRIVATE fv::core fv::warnings)
-add_test(NAME plugins.ccd_layout COMMAND test_ccd_layout)
+  # CCD Regions plugin: the readout layout from prescan, image size, binning and corner.
+  add_executable(test_ccd_layout test_ccd_layout.cpp testing.h ${PROJECT_SOURCE_DIR}/plugins/ccdregions/CcdLayout.cpp)
+  target_include_directories(test_ccd_layout PRIVATE ${PROJECT_SOURCE_DIR}/plugins/ccdregions)
+  target_link_libraries(test_ccd_layout PRIVATE fv::core fv::warnings)
+  add_test(NAME plugins.ccd_layout COMMAND test_ccd_layout)
 
-# Archon plugin: .acf parsing, tap lines, the frame layout and tap extraction.
-add_executable(test_archon test_archon.cpp testing.h ${PROJECT_SOURCE_DIR}/plugins/archon/ArchonConfig.cpp)
-target_include_directories(test_archon PRIVATE ${PROJECT_SOURCE_DIR}/plugins/archon)
-target_link_libraries(test_archon PRIVATE fv::warnings)
-add_test(NAME plugins.archon COMMAND test_archon)
+  # Archon plugin: .acf parsing, tap lines, the frame layout and tap extraction.
+  add_executable(test_archon test_archon.cpp testing.h ${PROJECT_SOURCE_DIR}/plugins/archon/ArchonConfig.cpp)
+  target_include_directories(test_archon PRIVATE ${PROJECT_SOURCE_DIR}/plugins/archon)
+  target_link_libraries(test_archon PRIVATE fv::warnings)
+  add_test(NAME plugins.archon COMMAND test_archon)
+endif()
 
 # FITS reading; links CFITSIO directly to write its own test files.
 add_executable(test_fits test_fits.cpp testing.h)
@@ -128,31 +133,34 @@ add_executable(test_remote test_remote.cpp testing.h)
 target_link_libraries(test_remote PRIVATE fv::core fv::cppzmq fv::hdf5 fv::warnings)
 add_test(NAME core.remote COMMAND test_remote)
 
-# fv::ui::LatestTask (analyses of a server's target off the GUI thread).
-add_executable(test_latest_task test_latest_task.cpp testing.h)
-target_link_libraries(test_latest_task PRIVATE fv::ui fv::warnings)
-add_test(NAME ui.latest_task COMMAND test_latest_task)
+# Viewer tests: fvui and the app (FV_BUILD_VIEWER=OFF leaves them out).
+if(FV_BUILD_VIEWER)
+  # fv::ui::LatestTask (analyses of a server's target off the GUI thread).
+  add_executable(test_latest_task test_latest_task.cpp testing.h)
+  target_link_libraries(test_latest_task PRIVATE fv::ui fv::warnings)
+  add_test(NAME ui.latest_task COMMAND test_latest_task)
 
-# fv::ui::ExpressionEdit (the Image Math panel's editor), offscreen.
-add_executable(test_expression_edit test_expression_edit.cpp testing.h)
-target_link_libraries(test_expression_edit PRIVATE fv::ui fv::warnings)
-add_test(NAME ui.expression_edit COMMAND test_expression_edit)
-set_tests_properties(ui.expression_edit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  # fv::ui::ExpressionEdit (the Image Math panel's editor), offscreen.
+  add_executable(test_expression_edit test_expression_edit.cpp testing.h)
+  target_link_libraries(test_expression_edit PRIVATE fv::ui fv::warnings)
+  add_test(NAME ui.expression_edit COMMAND test_expression_edit)
+  set_tests_properties(ui.expression_edit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# fv::ui::HduList: the HDU panel's tree, offscreen.
-add_executable(test_hdu_list test_hdu_list.cpp testing.h)
-target_link_libraries(test_hdu_list PRIVATE fv::ui fv::warnings)
-add_test(NAME ui.hdu_list COMMAND test_hdu_list)
-set_tests_properties(ui.hdu_list PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  # fv::ui::HduList: the HDU panel's tree, offscreen.
+  add_executable(test_hdu_list test_hdu_list.cpp testing.h)
+  target_link_libraries(test_hdu_list PRIVATE fv::ui fv::warnings)
+  add_test(NAME ui.hdu_list COMMAND test_hdu_list)
+  set_tests_properties(ui.hdu_list PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# The Image Math panel, built from the app's source, offscreen.
-add_executable(test_image_math_panel test_image_math_panel.cpp testing.h
-               ${PROJECT_SOURCE_DIR}/src/app/ImageMathPanel.h ${PROJECT_SOURCE_DIR}/src/app/ImageMathPanel.cpp)
-set_target_properties(test_image_math_panel PROPERTIES AUTOMOC ON)
-target_include_directories(test_image_math_panel PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(test_image_math_panel PRIVATE fv::ui fv::core fv::warnings)
-add_test(NAME ui.image_math_panel COMMAND test_image_math_panel)
-set_tests_properties(ui.image_math_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  # The Image Math panel, built from the app's source, offscreen.
+  add_executable(test_image_math_panel test_image_math_panel.cpp testing.h
+                 ${PROJECT_SOURCE_DIR}/src/app/ImageMathPanel.h ${PROJECT_SOURCE_DIR}/src/app/ImageMathPanel.cpp)
+  set_target_properties(test_image_math_panel PROPERTIES AUTOMOC ON)
+  target_include_directories(test_image_math_panel PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+  target_link_libraries(test_image_math_panel PRIVATE fv::ui fv::core fv::warnings)
+  add_test(NAME ui.image_math_panel COMMAND test_image_math_panel)
+  set_tests_properties(ui.image_math_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 add_executable(test_view_area test_view_area.cpp testing.h
                ${PROJECT_SOURCE_DIR}/src/app/ViewArea.h ${PROJECT_SOURCE_DIR}/src/app/ViewArea.cpp)
@@ -177,18 +185,21 @@ add_test(NAME python.proto_current
           "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/proto_current"
           -P "${PROJECT_SOURCE_DIR}/cmake/FVCheckPythonProto.cmake")
 
-# Smoke tests of the application binary; neither needs a display.
-add_test(NAME app.version COMMAND fvoyager --version)
-add_test(NAME app.selftest COMMAND fvoyager --self-test)
+# Smoke tests of the binaries; none needs a display.
 add_test(NAME server.version COMMAND fvoyager-server --version)
+add_test(NAME server.selftest COMMAND fvoyager-server --self-test)
+if(FV_BUILD_VIEWER)
+  add_test(NAME app.version COMMAND fvoyager --version)
+  add_test(NAME app.selftest COMMAND fvoyager --self-test)
 
-# The bundled plugins load and initialise (needs a Qt platform: offscreen).
-if(FV_BUILD_PLUGINS)
-  add_test(NAME app.plugins COMMAND fvoyager --list-plugins)
-  set_tests_properties(app.plugins PROPERTIES
-    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-    PASS_REGULAR_EXPRESSION "loaded cutline.*\nloaded histogram"
-    FAIL_REGULAR_EXPRESSION "FAILED")
+  # The bundled plugins load and initialise (needs a Qt platform: offscreen).
+  if(FV_BUILD_PLUGINS)
+    add_test(NAME app.plugins COMMAND fvoyager --list-plugins)
+    set_tests_properties(app.plugins PROPERTIES
+      ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+      PASS_REGULAR_EXPRESSION "loaded cutline.*\nloaded histogram"
+      FAIL_REGULAR_EXPRESSION "FAILED")
+  endif()
 endif()
 
 add_executable(test_profile test_profile.cpp testing.h)

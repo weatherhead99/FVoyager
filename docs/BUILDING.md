@@ -7,10 +7,11 @@ repository.
 ## Building on Linux (distro packages)
 
 Requirements: CMake ≥ 3.25, Ninja, a C++20 compiler, and development packages
-for Qt 6 (Widgets), Qwt for Qt 6, CFITSIO, HDF5 (C and C++), ZeroMQ, Protobuf
-and Python 3 (≥ 3.10). DIPlib, pybind11, cppzmq and ExprTk (one header) are downloaded and built
+for Qt 6 (Widgets), Qwt for Qt 6, CFITSIO, HDF5 (C and C++), ZeroMQ and
+Protobuf. DIPlib, cppzmq and ExprTk (one header) are downloaded and built
 automatically if they are not installed (see below for choosing where DIPlib
-and pybind11 come from explicitly).
+comes from explicitly). Python 3 (≥ 3.10) is needed only for the Python
+client and its tests; the C++ build does not use it.
 
 openSUSE Tumbleweed (Ceres Solver, `libceres-devel`, is in the
 `science` project's repository, so add that first):
@@ -18,14 +19,14 @@ openSUSE Tumbleweed (Ceres Solver, `libceres-devel`, is in the
 ```bash
 sudo zypper addrepo --refresh https://download.opensuse.org/repositories/science/openSUSE_Tumbleweed/science.repo
 sudo zypper --gpg-auto-import-keys refresh
-sudo zypper install cmake ninja gcc-c++ pkg-config qt6-base-devel qwt6-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel libceres-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
+sudo zypper install cmake ninja gcc-c++ pkg-config qt6-base-devel qwt6-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel libceres-devel zeromq-devel cppzmq-devel protobuf-devel
 ```
 
 Fedora (what CI and the `Containerfile` use, Fedora 45; everything is in
 the main repositories):
 
 ```bash
-sudo dnf install cmake ninja-build gcc-c++ pkgconf-pkg-config qt6-qtbase-devel qwt-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel ceres-solver-devel zeromq-devel cppzmq-devel protobuf-devel python3-devel
+sudo dnf install cmake ninja-build gcc-c++ pkgconf-pkg-config qt6-qtbase-devel qwt-qt6-devel cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel ceres-solver-devel zeromq-devel cppzmq-devel protobuf-devel
 ```
 
 Configure, build, test:
@@ -70,6 +71,13 @@ ln -sf "$PWD/build/linux-release/bin/fvoyager" ~/.local/bin/fvoyager
 ```
 
 If Qwt is installed somewhere unusual, pass `-DQWT_ROOT=/path/to/qwt`.
+
+On a headless machine, `-DFV_BUILD_VIEWER=OFF` builds only `fvcore`,
+`fvoyager-server` and their tests: Qt Core is the only Qt module needed,
+and Qwt is not looked for. `fvcore` and DIPlib stay shared libraries;
+`-DFV_CORE_STATIC=ON` (which needs the viewer off) makes them static, for
+a server built against static dependencies, as the portable build below
+does.
 
 ### Building in a container (podman)
 
@@ -132,27 +140,10 @@ library folder is, so FVoyager also installs it in its own (`lib64/` on
 openSUSE), where the installed programs look; the copy in `lib/` (and
 DIPlib's headers and CMake files) can be ignored.
 
-### pybind11: distro package or fetched
-
-`FV_PYBIND11_PROVIDER` works like `FV_DIPLIB_PROVIDER`:
-
-| Value | Behaviour |
-|---|---|
-| `AUTO` (default) | Use an installed pybind11 ≥ `FV_PYBIND11_MIN_VERSION` (2.13) if found, otherwise fetch `FV_PYBIND11_GIT_TAG` (v2.13.6) |
-| `SYSTEM` | Installed pybind11 only; configure fails if it is missing |
-| `FETCH` | Always fetch, even if pybind11 is installed |
-
-The build takes only pybind11's headers (`pybind11::headers`) and links
-`Python::Python`, from CMake's FindPython, directly where libpython is needed,
-rather than using `pybind11::embed`: some distro packages don't seem to define
-`pybind11::embed` for some reason. A pybind11 outside the standard prefixes is
-found with `-DCMAKE_PREFIX_PATH=<prefix>` or `-Dpybind11_DIR=<directory with
-pybind11Config.cmake>`.
-
 ## Building on Windows (Conan)
 
-Requirements: Visual Studio 2022, CMake ≥ 3.25, Python 3.10+ (also used as the
-embedded interpreter's headers for now), and Conan 2 (`pip install conan`).
+Requirements: Visual Studio 2022, CMake ≥ 3.25, Python 3.10+ for Conan and the
+Python client, and Conan 2 (`pip install conan`).
 All C++ dependencies, including Qt, are built by Conan. The first build of Qt
 takes a long time; set `CONAN_HOME` to a short path such as `C:\c` to avoid
 path-length failures.
@@ -210,18 +201,13 @@ conan profile detect
 ```
 
 ```bash
-conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja -c:h "cpython/*:tools.build:defines=['CONFIG_64=1']"
+conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
 ```
 
 `compiler.cppstd=20` for the same reason as on Windows (the detected profile
 says `gnu17`); `os.version` is the deployment target, the oldest macOS the
-build runs on. `CONFIG_64` lets Python's `_decimal` build against mpdecimal
-2.5.1: `conanfile.py` uses 2.5.1 on macOS because the 2.5.0 that Conan's
-`cpython` asks for can no longer be downloaded, and 2.5.1 renamed the
-macro to `MPD_CONFIG_64`, which CPython 3.12's `_decimal.c` does not know
-(on Linux, CPython's `configure` defines `CONFIG_64` itself). `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
-`/usr/local`) out of CMake's searches, so nothing of Homebrew's is linked,
-and points FindPython at Conan's `cpython` for the embedded interpreter.
+build runs on. `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
+`/usr/local`) out of CMake's searches, so nothing of Homebrew's is linked.
 
 ```bash
 cmake --preset conan-release
@@ -291,6 +277,54 @@ CPackSourceConfig.cmake` makes a source tarball. Making these packages
 self-contained (the Qt and other libraries inside them), and the Flatpak,
 AppImage, macOS app bundle and conda package, are being added one at a time
 (`docs/DESIGN.md` §10, "Packaging").
+
+### Portable fvoyager-server
+
+One static `fvoyager-server` binary to copy onto Linux hosts such as
+cluster nodes, with nothing to install there: it runs on Ubuntu 22.04,
+Debian 12, RHEL/Rocky 8 and anything newer (x86_64). The *Packages*
+workflow builds it (job `portable-server`) and runs it on bare images of
+those distributions. To build it yourself, in the same image as CI
+(podman, from the repository root):
+
+```bash
+podman run --rm -it -v "$PWD":/src:Z -w /src quay.io/pypa/manylinux_2_28_x86_64 bash
+```
+
+Then, inside it:
+
+```bash
+/opt/python/cp312-cp312/bin/python -m venv /opt/conan && /opt/conan/bin/pip install "conan>=2.0" ninja && export PATH=/opt/conan/bin:$PATH
+```
+
+```bash
+conan profile detect && conan install . --build=missing -pr:a packaging/conan/linux-portable-server
+```
+
+```bash
+cmake --preset conan-release -DDIP_ENABLE_MULTITHREADING=OFF && cmake --build --preset conan-release && ctest --preset conan-release
+```
+
+The binary is `build/Release/bin/fvoyager-server`. How it works:
+
+- The image is manylinux_2_28 (AlmaLinux 8, glibc 2.28), so the binary
+  needs no newer glibc than that. Its gcc-toolset compiler links the parts
+  of libstdc++ newer than the system's into the binary, and the rest comes
+  from the host's `libstdc++.so.6`, which every distribution has.
+- The profile `packaging/conan/linux-portable-server` builds every Conan
+  dependency static, with the recipe's `with_viewer=False`: no Qwt, and Qt
+  without GUI or Widgets. The recipe passes `FV_BUILD_VIEWER=OFF` to CMake,
+  and, since Qt is static, `FV_CORE_STATIC=ON`, which makes `fvcore` and
+  DIPlib static too (every other build keeps them shared).
+- DIPlib is built without OpenMP (`DIP_ENABLE_MULTITHREADING=OFF`), since
+  `libgomp` is missing on many hosts; `fvcore` builds its tiles on its own
+  threads.
+- There is no wcslib (ConanCenter has no recipe), so files on the server
+  give no world coordinates from their headers.
+
+The first build compiles Qt Core and the other libraries and takes a while;
+Conan keeps them in its cache (`~/.conan2`, lost with the container unless
+you mount it).
 
 ### Flatpak
 

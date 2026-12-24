@@ -7,7 +7,7 @@
 #       packaging/flatpak/io.github.weatherhead99.FVoyager.yml
 #   flatpak run io.github.weatherhead99.FVoyager
 #
-# The KDE runtime brings Qt 6 (and Python 3 with its headers in the SDK);
+# The KDE runtime brings Qt 6;
 # every other library is built here as a module, pinned to a release tag
 # and its commit, since flatpak-builder allows no downloads during the
 # build. FVoyager itself is built from this checkout (type: dir); a
@@ -89,17 +89,6 @@ modules:
         url: https://github.com/ArashPartow/exprtk.git
         tag: 0.0.3
         commit: a4b17d543f072d2e3ba564e4bc5c3a0d2b05c338
-
-  - name: pybind11
-    buildsystem: cmake-ninja
-    config-opts:
-      - -DPYBIND11_TEST=OFF
-    cleanup: ['*']
-    sources:
-      - type: git
-        url: https://github.com/pybind/pybind11.git
-        tag: v2.13.6
-        commit: a2e59f0e7065404b44dfe92a28aca47ba1378dc4
 
   # --- Libraries ---------------------------------------------------------------
 
@@ -244,7 +233,6 @@ modules:
       - -DCMAKE_BUILD_TYPE=Release
       - -DFV_BUILD_TESTS=OFF
       - -DFV_DIPLIB_PROVIDER=SYSTEM
-      - -DFV_PYBIND11_PROVIDER=SYSTEM
       - -DFV_WCSLIB=OFF   # not built yet (see DESIGN.md, Packaging)
     sources:
       - type: dir
