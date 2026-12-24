@@ -92,6 +92,8 @@ public:
     std::optional<Qt::CursorShape> hoverCursor(const fv::ui::CanvasMouseEvent& event) override;
     bool keyPress(QKeyEvent* event) override;
     void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap) const override;
+    /// The lines as they are now, for a view that stops being current.
+    fv::ui::CanvasTool* snapshot() const override;
 
     /// A click on the canvas outside any line deselects.
     void canvasClicked(QPointF frame);

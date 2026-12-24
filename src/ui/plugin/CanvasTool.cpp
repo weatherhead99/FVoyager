@@ -16,6 +16,7 @@ QPointF CanvasTool::toFrame(QPointF screen) const {
 
 void CanvasTool::update() {
     if (canvas_) canvas_->updateOverlay();
+    emit redrawn();
 }
 
 } // namespace fv::ui

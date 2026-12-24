@@ -61,6 +61,12 @@ public:
         (void)painter, (void)xMap, (void)yMap;
     }
 
+    /// A copy that draws what this tool draws now and takes no input, left
+    /// on a view's canvas when another view becomes current (several views,
+    /// docs/DESIGN.md §5), so its overlay stays in sight. nullptr (the
+    /// default): nothing to leave. The caller owns it.
+    virtual CanvasTool* snapshot() const { return nullptr; }
+
     /// Frame <-> canvas pixels (valid once added to a canvas).
     QPointF toScreen(QPointF frame) const;
     QPointF toFrame(QPointF screen) const;
@@ -71,6 +77,8 @@ public slots:
 
 signals:
     void activeChanged(bool active);
+    /// update() was called: what it draws may have changed.
+    void redrawn();
 
 private:
     friend class CanvasView;

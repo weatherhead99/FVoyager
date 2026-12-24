@@ -18,7 +18,12 @@ list marks the targets other views show with `[view 2]`. Each view keeps
 its own zoom, history (Image ▸ Swap with Previous) and flips.
 
 Any number of views can show the same target, opened files included;
-they show the same HDU or mosaic. To see two HDUs of one file side by
+they show the same HDU or mosaic, with the same levels, stretch and colour
+map (changing them in one changes them in all, unless Window ▸ Lock ▸
+*Same Target: Levels and Colours* is off; see below), each at its own
+zoom and pan. A view that is not current keeps showing the cut lines it had,
+without handles; a view of the same target as the current one follows
+them as they are drawn or moved. To see two HDUs of one file side by
 side, right-click the other HDU in the HDU list ▸ *Show in New View*: it
 becomes its own target (`mef[AMPB]`) in a new view, and the first view
 stays as it was. Image ▸ Duplicate Target (Ctrl+Shift+T) is the other
@@ -66,6 +71,11 @@ menu does:
   world coordinates when pan and zoom are locked so).
 - **Levels**, **Colours** (colour map, stretch, contrast/bias) and **Cube
   Plane**.
+- **Same Target: Levels and Colours** (on by default): views showing the
+  same target share its levels, colour map, stretch and contrast/bias.
+  Turn it off to show one image two ways side by side, say linear and
+  log, or two colour maps; each view then keeps its own, whichever is
+  current. Turning it back on gives them the current view's.
 
 The locks are remembered between runs.
 

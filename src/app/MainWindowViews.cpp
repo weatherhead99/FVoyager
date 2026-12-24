@@ -308,6 +308,7 @@ void MainWindow::clearOtherView(ViewPane* pane) {
     if (it == viewStates_.end()) return;
     it->second = ViewState{};
     pane->imageView()->setFrame(fv::Frame{});
+    if (pluginHost_) pluginHost_->clearSnapshots(pane->imageView());
     pane->setTitle({});
 }
 
@@ -508,7 +509,10 @@ void MainWindow::createWindowMenu() {
         {&remote::ViewLocks::crosshair, tr("&Crosshair"), tr("Mark the cursor's place in every other view")},
         {&remote::ViewLocks::levels, tr("&Levels"), tr("Every view gets the current one's levels")},
         {&remote::ViewLocks::colors, tr("C&olours"), tr("Every view gets the current one's colour map, stretch and contrast/bias")},
-        {&remote::ViewLocks::plane, tr("Cube P&lane"), tr("Every view shows the current one's cube plane")}};
+        {&remote::ViewLocks::plane, tr("Cube P&lane"), tr("Every view shows the current one's cube plane")},
+        {&remote::ViewLocks::sameTarget, tr("Same &Target: Levels and Colours"),
+         tr("Views showing the same target share its levels, colour map, stretch and contrast/bias; off: each "
+            "view of it keeps its own")}};
     std::vector<std::pair<bool remote::ViewLocks::*, QAction*>> flagActions;
     for (const Flag& f : flags) {
         QAction* a = lock->addAction(f.text);
@@ -531,6 +535,7 @@ void MainWindow::createWindowMenu() {
     locks_.levels = saved.value(QStringLiteral("views/lockLevels"), false).toBool();
     locks_.colors = saved.value(QStringLiteral("views/lockColors"), false).toBool();
     locks_.plane = saved.value(QStringLiteral("views/lockPlane"), false).toBool();
+    locks_.sameTarget = saved.value(QStringLiteral("views/lockSameTarget"), true).toBool();
 
     // Arranging, stepping and blinking mean something from two views on;
     // detaching needs two in the main window (it keeps one).
@@ -596,20 +601,27 @@ void MainWindow::syncPan() {
 }
 
 void MainWindow::syncDisplay() {
-    if (!locks_.levels && !locks_.colors) return;
     if (imageView_->frame().empty()) return;
+    // Views of the same target always show it alike; Lock decides for the rest.
+    const remote::Target* shown = remote_->displayedTarget();
+    const std::string same = shown && locks_.sameTarget ? shown->name : std::string();
+    if (!locks_.levels && !locks_.colors && (same.empty() || otherViewsShowing(same).isEmpty())) return;
     const fv::DisplaySettings& lead = imageView_->displaySettings();
     for (ViewPane* pane : viewArea_->views()) {
         ui::ImageView* view = pane->imageView();
         if (view == imageView_ || view->frame().empty()) continue;
+        const auto state = viewStates_.find(pane);
+        const bool sameTarget = !same.empty() && state != viewStates_.end() && state->second.target == same;
+        const bool colors = locks_.colors || sameTarget, levels = locks_.levels || sameTarget;
+        if (!colors && !levels) continue;
         const fv::DisplaySettings& d = view->displaySettings();
-        if (locks_.colors) {
+        if (colors) {
             if (!(d.colorMap == lead.colorMap)) view->setColorMap(lead.colorMap);
             if (d.stretch != lead.stretch) view->setStretch(lead.stretch);
             if (d.colorContrast != lead.colorContrast || d.colorBias != lead.colorBias)
                 view->setContrastBias(lead.colorContrast, lead.colorBias);
         }
-        if (locks_.levels && (d.levels.low != lead.levels.low || d.levels.high != lead.levels.high))
+        if (levels && (d.levels.low != lead.levels.low || d.levels.high != lead.levels.high))
             view->setLevels(lead.levels);
     }
 }
@@ -640,6 +652,7 @@ void MainWindow::setLocks(const remote::ViewLocks& locks) {
     settings.setValue(QStringLiteral("views/lockLevels"), locks_.levels);
     settings.setValue(QStringLiteral("views/lockColors"), locks_.colors);
     settings.setValue(QStringLiteral("views/lockPlane"), locks_.plane);
+    settings.setValue(QStringLiteral("views/lockSameTarget"), locks_.sameTarget);
     syncLocks();
 }
 

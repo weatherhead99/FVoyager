@@ -236,6 +236,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     addDockWidget(Qt::LeftDockWidgetArea, targetDock_);
     targetDock_->hide();
     remote_ = new RemoteController(this);
+    remote_->setCurrentViewSource([this] {
+        ViewPane* pane = viewArea_ ? viewArea_->current() : nullptr;
+        return pane ? pane->name() : QString();
+    });
     remote_->setWindowView([this] { return currentView(); },
                            [this](const remote::ViewCommand& command) { applyView(command); });
     remote_->setFileOpener([this](const remote::OpenFileCommand& command) { return openFileForClient(command); });
@@ -586,6 +590,14 @@ void MainWindow::loadPlugins() {
         toolsBar_->addAction(action);
     };
     backend.rois = [this] { return remote_->currentRois(); };
+    backend.viewsLikeCurrent = [this] {
+        std::vector<ui::ImageView*> out;
+        const remote::Target* shown = remote_->displayedTarget();
+        if (!shown) return out;
+        for (const auto& [pane, state] : viewStates_)
+            if (state.target == shown->name) out.push_back(pane->imageView());
+        return out;
+    };
     backend.setPluginRegions = [this](const QString& owner, std::vector<fv::Region> regions) {
         if (regions.empty()) pluginRegions_.erase(owner);
         else pluginRegions_[owner] = std::move(regions);

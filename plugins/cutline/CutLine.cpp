@@ -249,14 +249,17 @@ void Tool::canvasClicked(QPointF frame) {
     if (hitTest(toScreen(frame)).handle == Handle::None) model_->select(-1);
 }
 
-void Tool::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap) const {
+namespace {
+// The lines, as the tool and its snapshots draw them; `selected` gets
+// handles (-1: none).
+void drawLines(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap, const std::vector<CutLine>& lines,
+               int selectedIndex) {
     painter->setRenderHint(QPainter::Antialiasing);
     const auto map = [&](QPointF p) { return QPointF(xMap.transform(p.x()), yMap.transform(p.y())); };
-    const auto& lines = model_->lines();
     for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
         const CutLine& l = lines[static_cast<std::size_t>(i)];
         if (!l.onImage) continue;
-        const bool selected = i == model_->selected();
+        const bool selected = i == selectedIndex;
         const QPointF a = map(l.p0);
         const QPointF b = map(l.p1);
         QPen pen(l.color, selected ? 2.5 : 1.5);
@@ -286,6 +289,29 @@ void Tool::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& y
         painter->setPen(l.color);
         painter->drawText(a + QPointF(6.0, -6.0), l.name);
     }
+}
+
+// What a view that is not current shows of the lines: drawn, no input.
+class Snapshot : public fv::ui::CanvasTool {
+public:
+    explicit Snapshot(std::vector<CutLine> lines) : lines_(std::move(lines)) {}
+    void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap) const override {
+        drawLines(painter, xMap, yMap, lines_, -1);
+    }
+
+private:
+    std::vector<CutLine> lines_;
+};
+} // namespace
+
+fv::ui::CanvasTool* Tool::snapshot() const {
+    if (model_->lines().empty()) return nullptr;
+    return new Snapshot(model_->lines());
+}
+
+void Tool::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap) const {
+    drawLines(painter, xMap, yMap, model_->lines(), model_->selected());
+    const auto map = [&](QPointF p) { return QPointF(xMap.transform(p.x()), yMap.transform(p.y())); };
     if (marker_) {
         const QPointF m = map(*marker_);
         painter->setPen(QPen(Qt::black, 3.0));

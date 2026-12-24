@@ -203,6 +203,30 @@ void testErrors() {
 
 } // namespace
 
+// "file.fits[1]", as ds9 takes it (io::splitEntrySuffix / parseEntrySpec).
+void testEntrySpec() {
+    auto spec = io::splitEntrySuffix("/d/flat.fits[1]");
+    FV_CHECK(spec.path == "/d/flat.fits" && spec.hdu == 1 && spec.name.empty() && spec.picked());
+    spec = io::splitEntrySuffix("flat.fits[ AMPE ]");
+    FV_CHECK(spec.path == "flat.fits" && !spec.hdu && spec.name == "AMPE");
+    spec = io::splitEntrySuffix("flat.fits['AMPE']");
+    FV_CHECK(spec.name == "AMPE");
+    spec = io::splitEntrySuffix("run.h5[/entry/data]");
+    FV_CHECK(spec.path == "run.h5" && spec.name == "/entry/data");
+    for (const char* plain : {"flat.fits", "flat.fits[]", "[1]", "a]"}) {
+        spec = io::splitEntrySuffix(plain);
+        FV_CHECK(spec.path == plain && !spec.picked());
+    }
+    // A file really named with brackets opens as itself.
+    const fs::path odd = fs::temp_directory_path() / "fv_entry_spec.npy[2]";
+    std::ofstream(odd) << "x";
+    spec = io::parseEntrySpec(odd.string());
+    FV_CHECK(spec.path == odd.string() && !spec.picked());
+    fs::remove(odd);
+    spec = io::parseEntrySpec(odd.string());
+    FV_CHECK(spec.hdu == 2);
+}
+
 int main() {
     test::run("float64, C order", testFloat64COrder);
     test::run("int16, big-endian, Fortran order", testFortranBigEndianInt16);
@@ -211,6 +235,7 @@ int main() {
     test::run("arrays without image data", testNoImageData);
     test::run("header parsing", testHeaderParsing);
     test::run("errors", testErrors);
+    test::run("file[entry] names", testEntrySpec);
     std::error_code ec;
     fs::remove_all(tempDir(), ec);
     return test::report();

@@ -72,6 +72,9 @@ public:
         std::function<void(QDockWidget*, Qt::DockWidgetArea, PanelGroup)> addDock;
         std::function<void(QAction*)> addToolAction;                      ///< Tools menu + toolbar
         std::function<std::vector<fv::Region>()> rois;                    ///< ROIs of what is shown
+        /// The other views showing the same target as the current one: they
+        /// draw the plugin tools' overlays as they change.
+        std::function<std::vector<ImageView*>()> viewsLikeCurrent;
         /// Regions plugins add to what is shown (listed with the header's).
         std::function<void(const QString& owner, std::vector<fv::Region>)> setPluginRegions;
         std::function<std::vector<fv::Region>()> pluginRegions;
@@ -106,6 +109,11 @@ public:
     /// canvas tools move to it. currentViewChanged(), dataChanged() and
     /// roisChanged() follow.
     void setImageView(ImageView* view);
+    /// Puts snapshots of the plugin tools' overlays on `view`'s canvas
+    /// (replacing earlier ones), as left when a view stops being current.
+    void snapshotTools(ImageView* view);
+    /// Takes them off again, e.g. when the view shows something else.
+    void clearSnapshots(ImageView* view);
 
     // --- what is shown --------------------------------------------------
     ImageView* imageView() const { return view_; }

@@ -23,7 +23,8 @@ fv.show(b, "dark")                 # as "dark"; a later fv.show(c) updates "dark
 img = fv.get()                     # what the current view shows, as numpy
 dark = fv.get("dark")
 name = fv.open("/data/flat1.fits") # a file into the viewer, shown; returns its name
-fv.header()["EXPTIME"]             # header records; h.get(), "KEY" in h, h.keys()
+fv.open("/data/flat1.fits[AMPE]")  # one entry, as ds9 takes it ([2], [/entry/data])
+fv.header()["EXPTIME"]             # header records, without the pixels; h.get(), "KEY" in h
 fv.levels(0, 1000)                 # or fv.levels("zscale"), stretch=, colormap=
 fv.rois(); cut = fv.roi()          # ROI names; the pixels of the last one drawn
 fv.targets(); fv.close("dark")
@@ -81,6 +82,7 @@ v.load_regions("marks.reg")                # a ds9 region file, read here; repla
                                            # the regions added before
 v.save_regions("out.reg", system="sky")    # the regions shown, as a ds9 file ("image": pixels)
 img = v.frame("dark").data()               # numpy array back
+hdr = v.frame("dark").header()             # its header records, without the pixels
 img = v.frame().data()                     # whatever is on screen, opened files too
 raw = v.frame("raw").data()                # an opened file you named "raw" (see below)
 roi = v.frame().add_roi(100, 149, 200, 239) # pixels x 100–149, y 200–239
@@ -177,7 +179,7 @@ for frame in camera:                       # live data: newer frames replace
   computing it (`MathCheck`: inputs, reference, notes, summary).
 - The viewer's window can show several views (Window ▸ New View; see
   [Several views](../manual/views.md)). `v.views()` lists them
-  (`WindowViews`: `views` of `WindowView` with `name`, `target`, `file`,
+  (`WindowViews`: `views` of `WindowView` with `name`, `target`,
   `current`, `detached`; `arrangement`, `tiling`, `locks`, `blinking`).
   `v.new_view("dark")` adds a view showing a target (or nothing) and
   makes it current; `v.show_in("2", "flat")` shows a target in view `"2"`;
@@ -185,8 +187,11 @@ for frame in camera:                       # live data: newer frames replace
   `v.rename_view("2", "dark")`; `v.arrange("tiled", tiling="row")` or
   `v.arrange("tabs")`; `v.detach("2")` / `v.detach("2", on=False)`;
   `v.lock(pan="world", levels=True)` (also `crosshair`, `colors`,
-  `plane`; `pan` is `""`, `"pixels"` or `"world"`); `v.blink(True,
-  interval=0.5)`. `show()` and `display()` act on the current view. A
+  `plane`, and `same_target=False` to let views of one target have their
+  own levels and colours; `pan` is `""`, `"pixels"` or `"world"`); `v.blink(True,
+  interval=0.5)`. `show()` acts on the current view, or with
+  `view="2"` on that one (which becomes current). A "displayed" event's
+  `view` names the view that now shows the target. A
   headless `fvoyager-server` has no window: these raise
   `FVoyagerError("unsupported")`.
 - ROIs use the same 0-based, bottom-up pixel indices; `pixels` is

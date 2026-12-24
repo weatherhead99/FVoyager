@@ -50,7 +50,8 @@ public:
     std::filesystem::path connectionFilePath() const;
 
     /// Publish events to subscribers; callable from any thread.
-    void notifyTarget(const std::string& target, TargetEvent event);
+    /// `view`: for Displayed, the window's view that shows it now.
+    void notifyTarget(const std::string& target, TargetEvent event, const std::string& view = {});
     void notifyRegions(const std::string& target);
 
     struct Stats {

@@ -44,10 +44,11 @@ void toPb(const TargetSummary& summary, fvpb::TargetInfo* out);
 TargetSummary fromPb(const fvpb::TargetInfo& info);
 
 /// Layers -> array headers (appended to `headers`) and one zero-copy
-/// message per layer (appended to `buffers`).
+/// message per layer (appended to `buffers`). `headerOnly`: no pixels,
+/// dtype or shape, and an empty message per layer.
 void encodeLayers(const std::vector<LayerData>& layers,
                   google::protobuf::RepeatedPtrField<fvpb::ArrayHeader>* headers,
-                  std::vector<zmq::message_t>& buffers);
+                  std::vector<zmq::message_t>& buffers, bool headerOnly = false);
 
 /// Array headers + buffers frames[first..] -> layers. The images share the
 /// message memory where possible (the frames are moved from). Throws

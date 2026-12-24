@@ -86,6 +86,12 @@ public:
             painter->drawLine(QPointF(canvasRect.left(), y), QPointF(canvasRect.right(), y));
             painter->restore();
         }
+        for (const QPointer<CanvasTool>& overlay : view_->overlays_) {
+            if (!overlay) continue;
+            painter->save();
+            overlay->draw(painter, xMap, yMap);
+            painter->restore();
+        }
         for (const QPointer<CanvasTool>& tool : view_->tools_) {
             if (!tool) continue;
             painter->save();
@@ -170,6 +176,21 @@ void CanvasView::addTool(CanvasTool* tool) {
         tools_.erase(std::remove_if(tools_.begin(), tools_.end(), [](const QPointer<CanvasTool>& t) { return !t; }),
                      tools_.end());
     });
+    updateOverlay();
+}
+
+void CanvasView::addOverlay(CanvasTool* overlay) {
+    if (!overlay) return;
+    overlay->setParent(this);
+    overlay->canvas_ = this;
+    overlays_.emplace_back(overlay);
+    updateOverlay();
+}
+
+void CanvasView::clearOverlays() {
+    if (overlays_.empty()) return;
+    for (const QPointer<CanvasTool>& o : overlays_) delete o.data();
+    overlays_.clear();
     updateOverlay();
 }
 

@@ -16,6 +16,26 @@ frames (`name_WxH_N.raw`: no header, the size only in the name) open
 as uint16, or uint32 for HDR frames, oriented like the GUI's FITS files,
 so the Archon plugin splits them the same way.
 
+### From the command line
+
+```bash
+fvoyager flat.fits                 # its default image
+fvoyager 'flat.fits[2]'            # one entry, as ds9 and ginga take it: by index,
+fvoyager 'flat.fits[AMPE]'         # by EXTNAME,
+fvoyager 'run.h5[/entry/data]'     # or by HDF5 path
+fvoyager a.fits b.fits             # one target each, the last shown
+fvoyager --mosaic *.fits           # all of them as one mosaic
+```
+
+Quote names with brackets, as the shell would otherwise read them as a
+pattern. A file whose name really ends in brackets still opens as itself.
+When a viewer is already running, the files open there (each as a new
+target, shown) and the command returns at once, so double-clicking files
+in a file manager fills one window; `--new-window` starts another viewer
+instead, and `--name NAME` picks which running viewer gets them.
+`fvoyager --help` lists the options. The same `[entry]` suffix works in
+Python's `open_file()` and `fv.open()`.
+
 ## HDF5 and MATLAB
 
 An HDF5 file is listed in the **HDUs** panel as a tree: the file itself

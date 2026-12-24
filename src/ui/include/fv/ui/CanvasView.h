@@ -188,6 +188,10 @@ public:
     /// Takes a tool off this canvas (deactivating it first), e.g. to move it
     /// to another view's canvas.
     void removeTool(CanvasTool* tool);
+    /// Overlays only drawn, never given input (CanvasTool::snapshot()s of
+    /// plugin tools while another view is current). The canvas owns them.
+    void addOverlay(CanvasTool* overlay);
+    void clearOverlays();
     /// Marks a frame point with a crosshair across the canvas (another
     /// view's cursor, when views lock their crosshairs); nullopt: none.
     void setCrosshair(std::optional<QPointF> frame);
@@ -280,6 +284,7 @@ private:
 
     std::optional<QPointF> crosshair_;
     std::vector<QPointer<CanvasTool>> tools_;
+    std::vector<QPointer<CanvasTool>> overlays_;
     QPointer<CanvasTool> activeTool_;
     QPointer<CanvasTool> toolDrag_;          // tool owning the current drag
     Qt::MouseButton toolDragButton_ = Qt::NoButton;

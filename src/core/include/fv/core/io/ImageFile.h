@@ -8,6 +8,7 @@
 #include "fv/core/Table.h"
 #include "fv/core/export.h"
 
+#include <optional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -93,5 +94,23 @@ protected:
 /// which checks the size in its name against the file size. Throws the
 /// reader's error type.
 FV_CORE_EXPORT std::unique_ptr<ImageFile> openImageFile(const std::string& path);
+
+/// A file name with one entry picked in brackets, as ds9 and ginga take it:
+/// "flat.fits[0]" (by index), "flat.fits[AMPE]" (by EXTNAME, quotes
+/// allowed), "run.h5[/entry/data]" (an HDF5 path).
+struct EntrySpec {
+    std::string path;
+    std::optional<int> hdu;   ///< by index
+    std::string name;         ///< or by name; neither: no entry given
+    bool picked() const { return hdu.has_value() || !name.empty(); }
+};
+
+/// Splits a trailing "[entry]" off `text` (no check against the disk);
+/// without one, or with "[]", the path is the whole text.
+FV_CORE_EXPORT EntrySpec splitEntrySuffix(const std::string& text);
+
+/// As splitEntrySuffix, but only when `text` is not itself an existing
+/// file, so a file whose name ends in brackets still opens.
+FV_CORE_EXPORT EntrySpec parseEntrySpec(const std::string& text);
 
 } // namespace fv::io

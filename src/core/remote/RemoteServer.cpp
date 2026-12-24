@@ -309,10 +309,11 @@ const ConnectionInfo& RemoteServer::connection() const { return impl_->info; }
 
 std::filesystem::path RemoteServer::connectionFilePath() const { return impl_->file.path(); }
 
-void RemoteServer::notifyTarget(const std::string& target, TargetEvent event) {
+void RemoteServer::notifyTarget(const std::string& target, TargetEvent event, const std::string& view) {
     fvpb::Event e;
     e.mutable_target_changed()->set_target(target);
     e.mutable_target_changed()->set_kind(toPb(event));
+    e.mutable_target_changed()->set_view(view);
     Outgoing out;
     out.kind = Outgoing::Kind::Event;
     out.frames.push_back(serialize(e));
@@ -466,9 +467,11 @@ void RemoteServer::Impl::handleCommand() {
             hostCall(env, id,
                      [a, target = req.get_data().target(), layer = req.get_data().layer(),
                       plane = req.get_data().has_plane() ? std::optional<std::size_t>(req.get_data().plane())
-                                                         : std::nullopt](
+                                                         : std::nullopt,
+                      headerOnly = req.get_data().header_only()](
                          fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
-                         encodeLayers(a->data(target, layer, plane), r.mutable_data()->mutable_arrays(), buffers);
+                         encodeLayers(a->data(target, layer, plane), r.mutable_data()->mutable_arrays(), buffers,
+                                      headerOnly);
                      });
             break;
         case fvpb::Request::kSetDisplay: {
@@ -714,6 +717,7 @@ void RemoteServer::Impl::handleCommand() {
             cmd.locks.levels = v.locks().levels();
             cmd.locks.colors = v.locks().colors();
             cmd.locks.plane = v.locks().plane();
+            cmd.locks.sameTarget = !v.locks().has_same_target() || v.locks().same_target();
             cmd.interval = v.interval();
             hostCall(env, id, [a, cmd = std::move(cmd)](fvpb::Reply& r, std::vector<zmq::message_t>&) {
                 const ViewsState state = a->views(cmd);
@@ -732,6 +736,7 @@ void RemoteServer::Impl::handleCommand() {
                 out->mutable_locks()->set_levels(state.locks.levels);
                 out->mutable_locks()->set_colors(state.locks.colors);
                 out->mutable_locks()->set_plane(state.locks.plane);
+                out->mutable_locks()->set_same_target(state.locks.sameTarget);
                 out->set_blinking(state.blinking);
                 out->set_blink_interval(state.blinkInterval);
             });
