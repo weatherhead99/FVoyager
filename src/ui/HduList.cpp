@@ -1,5 +1,8 @@
 #include "fv/ui/HduList.h"
 
+#include <algorithm>
+#include <QMouseEvent>
+#include <QMenu>
 #include <QHeaderView>
 #include <QSignalBlocker>
 #include <QStringList>
@@ -49,6 +52,26 @@ HduList::HduList(QWidget* parent) : QTreeWidget(parent) {
     connect(this, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* current) {
         if (current) emit hduSelected(current->data(Index, Qt::UserRole).toInt());
     });
+    setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        QTreeWidgetItem* item = itemAt(pos);
+        if (!item) return;
+        const int hdu = item->data(Index, Qt::UserRole).toInt();
+        const auto e = std::find_if(hdus_.begin(), hdus_.end(), [hdu](const io::FitsHduInfo& x) { return x.index == hdu; });
+        if (e == hdus_.end() || !e->hasImageData()) return;
+        QMenu menu(this);
+        menu.addAction(tr("Show in New View"), this, [this, hdu] { emit showInNewViewRequested(hdu); })
+            ->setToolTip(tr("This entry as its own target, in a new view beside the others"));
+        menu.exec(viewport()->mapToGlobal(pos));
+    });
+}
+
+void HduList::mousePressEvent(QMouseEvent* event) {
+    if (event->button() == Qt::RightButton) {
+        event->accept();   // customContextMenuRequested still follows
+        return;
+    }
+    QTreeWidget::mousePressEvent(event);
 }
 
 void HduList::setHdus(const std::vector<io::FitsHduInfo>& hdus) {

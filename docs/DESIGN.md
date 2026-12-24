@@ -1901,6 +1901,11 @@ to the image it was drawn on.
   its new frames (`targetDataChanged`). `PluginHost::setImageView` moves
   plugins' canvas tools to the current canvas and emits
   `currentViewChanged`; a click is `PluginHost::canvasClicked`.
+- **Two HDUs side by side:** a target shows one image, so views of one
+  target show the same HDU (decided 2026-12-24; per-view entries would
+  make a target's image depend on the view asking). The HDU list's
+  right-click ▸ *Show in New View* makes that entry its own target in a
+  new view.
 - **Not yet:** two views of one target keep their own levels (the record
   is the last one left), not shared live; `show(..., view=)` and a `view`
   field on events; per-view cut lines (a plugin's tools draw on the
@@ -3287,6 +3292,32 @@ for r in v.frame("dark").regions():   # header sections and ROIs
 cut = v.frame("dark").roi("box1").data()   # numpy array of the ROI pixels
 v.on("regions_changed", callback)     # events, on a background thread
 ```
+
+### Quick interface (written 2026-12-24)
+The original use, getting arrays to and from a console, deserves less
+ceremony than `v = fv.connect(); v.frame("dark").data()`. As matplotlib
+has `pyplot` beside its objects, `fvoyager.quick` (re-exported from the
+package) has module-level functions over a **current viewer**:
+`show(a, name=None, start=False)`, `get(name=None)`, `open(path)`,
+`header(name=None, layer="")`, `levels(...)`, `rois()`, `roi()`,
+`targets()`, `close()`, plus `viewer()`, `use(v)`, `start()` and a
+`connect()` that makes its viewer current. Decisions:
+- The first call connects to the newest local viewer. With none running,
+  `show(..., start=True)` (or `start="/path/to/fvoyager"`) starts one:
+  `$FVOYAGER`, else `fvoyager` on PATH, detached (it outlives Python),
+  waited for by the pid in its connection file. Without `start`, the
+  error says how to start one.
+- `show()` without a name reuses the last name `show()` used ("image"
+  at first), so repeated `fv.show(a)` updates one target.
+- `get()`, `header()` and `roi()` default to what the current view
+  shows and return plain types; for a mosaic they return a
+  {layer name: …} dict, which their docstrings and annotations say.
+- `header()` returns `Header`, a list of (key, value, comment) that also
+  answers `h["KEY"]`, `get`, `keys`; it fetches the pixels too (no
+  header-only request for targets yet).
+- `fv.open` is left out of `__all__`, so `from fvoyager import *` keeps
+  the builtin. Views stay in the full interface: they are for the person
+  at the window.
 
 ### Embedded interpreter
 - CPython embedded via pybind11; **PyDIP** built from the same DIPlib source

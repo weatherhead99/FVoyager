@@ -8,5 +8,5 @@ Icon=@FV_APP_ID@
 Terminal=false
 Categories=Science;DataVisualization;Qt;
 Keywords=FITS;HDF5;detector;astronomy;image;
-MimeType=image/fits;application/fits;application/x-hdf5;application/x-hdf;
+MimeType=image/fits;application/fits;application/x-hdf5;application/x-hdf;application/x-npy;application/x-matlab-data;
 StartupWMClass=fvoyager

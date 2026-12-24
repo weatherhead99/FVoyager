@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- File types FVoyager opens that the freedesktop.org shared MIME database
+     leaves out or names only by a generic type. Installed as
+     share/mime/packages/<app id>.xml (Flatpak exports it from there); FITS
+     (application/fits, alias image/fits) and HDF5 (application/x-hdf) are
+     in the shared database already. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-npy">
+    <comment>NumPy array</comment>
+    <generic-icon name="x-office-spreadsheet"/>
+    <magic priority="60">
+      <match type="string" value="\x93NUMPY" offset="0"/>
+    </magic>
+    <glob pattern="*.npy"/>
+  </mime-type>
+
+  <!-- MATLAB MAT-files; FVoyager reads -v7.3 ones (HDF5 inside), whose
+       128-byte text header starts like the older formats'. -->
+  <mime-type type="application/x-matlab-data">
+    <comment>MATLAB data</comment>
+    <magic priority="60">
+      <match type="string" value="MATLAB" offset="0"/>
+    </magic>
+    <glob pattern="*.mat"/>
+  </mime-type>
+
+  <!-- Compressed FITS: by name, ahead of the generic gzip type the
+       compressed bytes would otherwise give. -->
+  <mime-type type="application/fits">
+    <glob pattern="*.fits.gz" weight="60"/>
+    <glob pattern="*.fit.gz" weight="60"/>
+    <glob pattern="*.fts.gz" weight="60"/>
+    <glob pattern="*.fits.fz" weight="60"/>
+    <glob pattern="*.fz" weight="60"/>
+  </mime-type>
+</mime-info>

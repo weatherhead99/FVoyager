@@ -169,6 +169,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     addDockWidget(Qt::LeftDockWidgetArea, hduDock_);
     hduDock_->hide();
     connect(hduList_, &ui::HduList::hduSelected, this, &MainWindow::selectHdu);
+    connect(hduList_, &ui::HduList::showInNewViewRequested, this, &MainWindow::showHduInNewView);
 
     regionList_ = new ui::RegionList(this);
     regionDock_ = new QDockWidget(tr("Regions"), this);

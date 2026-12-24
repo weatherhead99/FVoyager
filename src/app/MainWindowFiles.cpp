@@ -689,6 +689,32 @@ void MainWindow::selectFileTargetHdu(int hdu) {
         pluginHost_->notifyEntrySelected(hdu);
 }
 
+void MainWindow::showHduInNewView(int hdu) {
+    const remote::Target* t = shownFileTarget();
+    if (!t) {
+        statusBar()->showMessage(tr("Show in New View works on files opened in this window"), 5000);
+        return;
+    }
+    const std::string file = t->file;
+    const QString base = hduTargetName(file, hdu);
+    QString name;
+    if (const remote::Target* same = remote_->store().find(base.toStdString());
+        same && same->file == file && same->fileHdu == hdu && same->mosaicFiles.empty())
+        name = base;   // already a target: shown as it is
+    if (name.isEmpty()) {
+        QStringList notes;
+        try {
+            const QString wanted = remote_->freeName(base, QString::fromStdString(file), hdu);
+            name = addFileAsTarget(decoded(file), hdu, wanted, /*display=*/false, notes);
+        } catch (const std::exception& e) {
+            statusBar()->showMessage(QString::fromLocal8Bit(e.what()), 8000);
+            return;
+        }
+    }
+    nextTargetNote_ = tr("Showing %1 in a new view").arg(name);
+    showInNewView(name);
+}
+
 void MainWindow::showFileWithoutImage() {
     const remote::Target* t = remote_->displayedTarget();
     if (!t) return;

@@ -30,6 +30,12 @@ public:
 
 signals:
     void hduSelected(int hdu);
+    /// Right-click ▸ Show in New View on an entry with an image.
+    void showInNewViewRequested(int hdu);
+
+protected:
+    /// A right-click opens the menu without selecting (and so showing) the entry.
+    void mousePressEvent(QMouseEvent* event) override;
 
 private:
     std::vector<fv::io::FitsHduInfo> hdus_;

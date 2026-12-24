@@ -18,6 +18,12 @@ if(UNIX AND NOT APPLE)
   install(FILES "${CMAKE_CURRENT_BINARY_DIR}/${FV_APP_ID}.metainfo.xml"
     DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
 
+  # File types the shared MIME database lacks (.npy, MAT-files, compressed
+  # FITS by name); packagers run update-mime-database after installing.
+  install(FILES fvoyager-mime.xml
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages
+    RENAME ${FV_APP_ID}.xml)
+
   install(FILES icons/fvoyager.svg
     DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
     RENAME ${FV_APP_ID}.svg)
