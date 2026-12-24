@@ -49,6 +49,16 @@ std::unique_ptr<TableReader> ImageFile::openTable(int hdu) const {
     throw std::runtime_error(formatName() + " entry " + std::to_string(hdu) + " of " + path() + " is not a table");
 }
 
+bool ImageFile::canReadRegion(int /*hdu*/) const {
+    return false;
+}
+
+void ImageFile::readRegion(int hdu, std::size_t, std::size_t, std::size_t, std::size_t, std::size_t, std::size_t,
+                           float*) {
+    throw std::runtime_error(formatName() + " entry " + std::to_string(hdu) + " of " + path() +
+                             " cannot be read in parts");
+}
+
 std::unique_ptr<ImageFile> openImageFile(const std::string& path) {
     if (NpyFile::isNpy(path)) return std::make_unique<NpyFile>(NpyFile::open(path));
     if (Hdf5File::isHdf5(path)) return std::make_unique<Hdf5File>(Hdf5File::open(path));   // also MAT v7.3

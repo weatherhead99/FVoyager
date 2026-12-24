@@ -182,6 +182,7 @@ void readPlannedLayers(const Frame& planned, const std::vector<ImageFile*>& file
     std::vector<std::vector<std::size_t>> byFile(files.size());
     for (std::size_t i = 0; i < planned.layers().size(); ++i) {
         const Layer& layer = planned.layers()[i];
+        if (!layer.pending()) continue;   // has its pixels, or reads them in parts
         for (std::size_t f = 0; f < files.size(); ++f)
             if (files[f]->path() == layer.source.path) {
                 byFile[f].push_back(i);

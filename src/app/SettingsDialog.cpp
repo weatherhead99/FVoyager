@@ -2,6 +2,8 @@
 
 #include "AppConfig.h"
 
+#include "fv/core/io/FilePixels.h"
+
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -10,6 +12,7 @@
 
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QDoubleSpinBox>
 #include <QComboBox>
 #include <QColorDialog>
 #include <QHBoxLayout>
@@ -46,6 +49,8 @@ AppSettings AppSettings::load() {
     s.dropAddsTargets = c.getString("files.dropped") == "targets";
     s.openFiles = static_cast<int>(intOf("files.open"));
     s.openFilesMemoryMB = static_cast<int>(intOf("files.memory_mb"));
+    s.readInPartsPercent = c.getDouble("files.read_in_parts");
+    s.wholeReadPercent = c.getDouble("files.whole_read_limit");
     if (c.getString("canvas.background") == "colormap") s.background.mode = fv::ui::CanvasBackground::Mode::ColorMapLow;
     const QColor colour(QString::fromStdString(c.getString("canvas.background_color")));
     if (colour.isValid()) s.background.color = colour;
@@ -66,6 +71,8 @@ QString AppSettings::save() const {
     v["files.dropped"] = Value(std::string(dropAddsTargets ? "targets" : "open"));
     v["files.open"] = Value(std::int64_t(openFiles));
     v["files.memory_mb"] = Value(std::int64_t(openFilesMemoryMB));
+    v["files.read_in_parts"] = Value(readInPartsPercent);
+    v["files.whole_read_limit"] = Value(wholeReadPercent);
     v["canvas.background"] =
         Value(std::string(background.mode == fv::ui::CanvasBackground::Mode::ColorMapLow ? "colormap" : "color"));
     v["canvas.background_color"] = Value(background.color.name().toStdString());
@@ -180,6 +187,42 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     keepForm->addRow(tr("Memory for open files:"), openFilesMemory_);
     openFiles_->setSuffix(tr(" files"));
     filesLayout->addLayout(keepForm);
+    // Images too large to hold (docs/DESIGN.md, milestone 7, step 4).
+    const double memory = static_cast<double>(io::physicalMemory());
+    auto share = [memory](double percent) {
+        return memory > 0 ? tr(" (%1 here)").arg(QString::fromStdString(
+                                io::formatBytes(static_cast<std::size_t>(memory * percent / 100.0))))
+                          : QString();
+    };
+    readInParts_ = new QDoubleSpinBox(this);
+    readInParts_->setRange(0.0, 100.0);
+    readInParts_->setDecimals(1);
+    readInParts_->setSuffix(tr(" % of memory"));
+    readInParts_->setValue(settings_.readInPartsPercent);
+    readInParts_->setToolTip(tr("An image larger than this is not read into memory: its pixels are read from "
+                                "the file as they are shown (FITS, also tile-compressed, and HDF5; not gzipped "
+                                "files). 0: always read whole."));
+    wholeRead_ = new QDoubleSpinBox(this);
+    wholeRead_->setRange(0.1, 100.0);
+    wholeRead_->setDecimals(1);
+    wholeRead_->setSuffix(tr(" % of memory"));
+    wholeRead_->setValue(settings_.wholeReadPercent);
+    wholeRead_->setToolTip(tr("Python's data() and Image Math read an image read in parts whole; above this they "
+                              "are refused, with a message asking for a region instead."));
+    auto* partsLabel = new QLabel(this);
+    partsLabel->setForegroundRole(QPalette::PlaceholderText);
+    auto updateShares = [this, partsLabel, share] {
+        partsLabel->setText(tr("Read in parts above%1; read whole at most%2.")
+                                .arg(share(readInParts_->value()), share(wholeRead_->value())));
+    };
+    connect(readInParts_, &QDoubleSpinBox::valueChanged, this, updateShares);
+    connect(wholeRead_, &QDoubleSpinBox::valueChanged, this, updateShares);
+    updateShares();
+    auto* largeForm = new QFormLayout;
+    largeForm->addRow(tr("Read in parts above:"), readInParts_);
+    largeForm->addRow(tr("Read whole at most:"), wholeRead_);
+    filesLayout->addLayout(largeForm);
+    filesLayout->addWidget(partsLabel);
 
     remoteApi_ = new QCheckBox(tr("Accept connections from Python"), this);
     remoteApi_->setChecked(settings_.remoteApi);
@@ -278,6 +321,8 @@ SettingsDialog::SettingsDialog(const AppSettings& settings, std::size_t remember
     markOverridden("files.dropped", {dropAction_});
     markOverridden("files.open", {openFiles_});
     markOverridden("files.memory_mb", {openFilesMemory_});
+    markOverridden("files.read_in_parts", {readInParts_});
+    markOverridden("files.whole_read_limit", {wholeRead_});
     markOverridden("files.remember_views", {rememberFiles_});
     markOverridden("pyramid.enabled", {pyramid_});
     markOverridden("pyramid.memory_mb", {pyramidMemory_});
@@ -319,6 +364,8 @@ AppSettings SettingsDialog::settings() const {
     s.dropAddsTargets = dropAction_->currentIndex() == 1;
     s.openFiles = openFiles_->value();
     s.openFilesMemoryMB = openFilesMemory_->value();
+    s.readInPartsPercent = readInParts_->value();
+    s.wholeReadPercent = wholeRead_->value();
     s.pyramid = pyramid_->isChecked();
     s.pyramidMemoryMB = pyramidMemory_->value();
     s.colouredTilesMB = colouredTiles_->value();

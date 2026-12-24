@@ -41,7 +41,7 @@ FV_CORE_EXPORT Frame loadFitsMosaic(const std::vector<ImageFile*>& files,
 FV_CORE_EXPORT std::optional<Frame> planFitsMosaic(const std::vector<ImageFile*>& files,
                                                    const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
 
-/// Reads the pixels of a planned mosaic's layers (each layer's source, from
+/// Reads the pixels of a planned mosaic's pending layers (each layer's source, from
 /// `files`), one thread per file (up to `threads`). `onRead(i, document)`
 /// is called on those threads as layer i is read; a document of another
 /// size than planned is passed on too (the caller lays the frame out

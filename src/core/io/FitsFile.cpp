@@ -5,6 +5,8 @@
 #include <fitsio.h>
 
 #include <algorithm>
+#include <cmath>
+#include <fstream>
 #include <array>
 #include <limits>
 #include <map>
@@ -123,6 +125,7 @@ struct FitsFile::Impl {
     fitsfile* fptr = nullptr;
     std::string path;
     std::vector<FitsHduInfo> hdus;
+    bool unpackedWhole = false;   ///< gzip (or compress, bzip2): CFITSIO holds it whole in memory
 
     ~Impl() {
         if (fptr) {
@@ -155,6 +158,13 @@ FitsFile FitsFile::open(const std::string& path) {
     int status = 0;
     fits_open_file(&impl->fptr, path.c_str(), READONLY, &status);
     check(status, "opening " + path);
+    {   // gzip 1f 8b, compress 1f 9d, bzip2 "BZh"
+        std::ifstream in(path, std::ios::binary);
+        unsigned char magic[3] = {};
+        in.read(reinterpret_cast<char*>(magic), 3);
+        impl->unpackedWhole = in.gcount() == 3 && ((magic[0] == 0x1f && (magic[1] == 0x8b || magic[1] == 0x9d)) ||
+                                                   (magic[0] == 'B' && magic[1] == 'Z' && magic[2] == 'h'));
+    }
 
     int count = 0;
     fits_get_num_hdus(impl->fptr, &count, &status);
@@ -375,6 +385,45 @@ std::shared_ptr<ImageDocument> FitsFile::readImage(int hdu) {
         }
     }
     return doc;
+}
+
+bool FitsFile::canReadRegion(int hdu) const {
+    return !impl_->unpackedWhole && hdu >= 0 && hdu < static_cast<int>(impl_->hdus.size()) &&
+           impl_->hdus[static_cast<std::size_t>(hdu)].hasImageData();
+}
+
+void FitsFile::readRegion(int hdu, std::size_t plane, std::size_t x0, std::size_t y0, std::size_t w, std::size_t h,
+                          std::size_t step, float* out) {
+    const detail::LibraryGuard guard;
+    const FitsHduInfo info = impl_->hdus.at(static_cast<std::size_t>(hdu));
+    if (!info.hasImageData() || info.axes.size() < 2)
+        throw FitsError("HDU " + std::to_string(hdu) + " of " + impl_->path + " has no image data", NOT_IMAGE);
+    if (step == 0 || w == 0 || h == 0 || x0 + w > static_cast<std::size_t>(info.axes[0]) ||
+        y0 + h > static_cast<std::size_t>(info.axes[1]))
+        throw FitsError("region outside HDU " + std::to_string(hdu) + " of " + impl_->path, BAD_PIX_NUM);
+    impl_->moveTo(hdu);
+    const std::size_t naxis = info.axes.size();
+    std::vector<long> first(naxis), last(naxis), inc(naxis, 1);
+    first[0] = static_cast<long>(x0 + 1);
+    last[0] = static_cast<long>(x0 + w);
+    first[1] = static_cast<long>(y0 + 1);
+    last[1] = static_cast<long>(y0 + h);
+    inc[0] = inc[1] = static_cast<long>(step);
+    std::size_t rest = plane;   // the higher axes, the first fastest
+    for (std::size_t a = 2; a < naxis; ++a) {
+        const auto n = static_cast<std::size_t>(info.axes[a]);
+        first[a] = last[a] = static_cast<long>(rest % n + 1);
+        rest /= n;
+    }
+    if (rest != 0) throw FitsError("no plane " + std::to_string(plane) + " in HDU " + std::to_string(hdu), BAD_PIX_NUM);
+    float nan = std::numeric_limits<float>::quiet_NaN();
+    int anyNull = 0;
+    int status = 0;
+    fits_read_subset(impl_->fptr, TFLOAT, first.data(), last.data(), inc.data(), &nan, out, &anyNull, &status);
+    check(status, "reading part of HDU " + std::to_string(hdu));
+    const std::size_t n = ((w + step - 1) / step) * ((h + step - 1) / step);
+    for (std::size_t i = 0; i < n; ++i)
+        if (!std::isfinite(out[i])) out[i] = nan;
 }
 
 std::shared_ptr<ImageDocument> loadFits(const std::string& path, int hdu) {

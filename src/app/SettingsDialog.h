@@ -10,6 +10,7 @@
 class QCheckBox;
 class QComboBox;
 class QSpinBox;
+class QDoubleSpinBox;
 class QRadioButton;
 class QToolButton;
 
@@ -31,6 +32,8 @@ struct AppSettings {
     bool dropAddsTargets = false;
     int openFiles = 16;            ///< files kept open for the next read (io::FileCache::setLimits)
     int openFilesMemoryMB = 1024;  ///< what they may hold decompressed (gzipped FITS)
+    double readInPartsPercent = 20.0;   ///< images larger than this share of memory: read in parts
+    double wholeReadPercent = 50.0;     ///< whole reads of those refused above this share
     fv::ui::CanvasBackground background;   ///< applied with ImageView::setCanvasBackground
 
     static AppSettings load();
@@ -62,6 +65,8 @@ private:
     QComboBox* dropAction_ = nullptr;
     QSpinBox* openFiles_ = nullptr;
     QSpinBox* openFilesMemory_ = nullptr;
+    QDoubleSpinBox* readInParts_ = nullptr;
+    QDoubleSpinBox* wholeRead_ = nullptr;
     QCheckBox* remoteApi_ = nullptr;
     QCheckBox* rememberFiles_ = nullptr;
     QCheckBox* pyramid_ = nullptr;

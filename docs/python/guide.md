@@ -123,7 +123,12 @@ for frame in camera:                       # live data: newer frames replace
   panel (Ctrl+T) lists them all, click one to show it. Files opened in
   the window are targets too, named after the file (`flat_001`; rename
   them in the Targets panel), so `v.frame("flat_001").data()` reads one
-  and `v.targets()` lists it with `source="file:<path>"`. Right-click an
+  and `v.targets()` lists it with `source="file:<path>"`. A file image
+  too big to hold whole (see the manual's Opening data page) is read in
+  parts: ROI data and statistics, histograms and profiles read only what
+  they need, while `data()` and `v.math()` read it whole, and are
+  refused (`FVoyagerError`, saying how big it is) above the viewer's
+  *Read whole at most* limit. Right-click an
   entry to close it (closing a target also tells connected Python
   clients).
 - `v.open_file(path, name="", hdu=None)` opens a file on the viewer's

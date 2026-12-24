@@ -9,6 +9,7 @@
 #include "fv/core/Trim.h"
 #include "fv/core/World.h"
 #include "fv/core/io/FileCache.h"
+#include "fv/core/io/FilePixels.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/ImageFile.h"
 
@@ -414,7 +415,39 @@ std::vector<LayerData> TargetStore::roiData(const std::string& target, const std
     if (plane) checkFramePlane(*owner.frame, *plane);
     std::vector<LayerData> out;
     for (const Layer& layer : owner.frame->layers()) {
-        if (!layer.visible || !layer.document) continue;
+        if (!layer.visible) continue;
+        if (const auto pixels = io::filePixels(layer)) {   // read in parts: only the ROI's pixels
+            const PixelRect p = layerPixelsInside(layer, r);
+            if (p.empty() || (plane && *plane >= pixels->planeCount())) continue;
+            std::shared_ptr<ImageDocument> cut;
+            try {
+                if (plane || pixels->planeCount() <= 1) {
+                    cut = pixels->readCutout(p, plane.value_or(0));
+                } else {   // every plane, stacked
+                    const auto w = static_cast<dip::uint>(p.width()), h = static_cast<dip::uint>(p.height());
+                    const std::size_t bytes = w * h * pixels->planeCount() * sizeof(float);
+                    if (bytes > io::ReadLimits::current().wholeLimit())
+                        throw std::runtime_error(io::tooLargeMessage("The ROI's pixels in every plane", bytes));
+                    dip::Image cube({w, h, static_cast<dip::uint>(pixels->planeCount())}, 1, dip::DT_SFLOAT);
+                    for (std::size_t k = 0; k < pixels->planeCount(); ++k) {
+                        dip::RangeArray at(3);
+                        at[2] = dip::Range(static_cast<dip::sint>(k));
+                        dip::Image slot = cube.At(at);
+                        slot.Squeeze();
+                        slot.Copy(pixels->readCutout(p, k)->image());
+                    }
+                    cut = std::make_shared<ImageDocument>(std::move(cube), pixels->metadata());
+                }
+            } catch (const std::runtime_error& e) {
+                throw badRequest(e.what());
+            }
+            Affine2D toFrame = layer.toFrame;
+            toFrame.tx += toFrame.a * static_cast<double>(p.x0) + toFrame.b * static_cast<double>(p.y0);
+            toFrame.ty += toFrame.c * static_cast<double>(p.x0) + toFrame.d * static_cast<double>(p.y0);
+            out.push_back(LayerData{layer.name, cut->image(), pixels->metadata(), toFrame, std::nullopt, layer.label});
+            continue;
+        }
+        if (!layer.document) continue;
         if (plane && *plane >= std::max<std::size_t>(layer.document->planeCount(), 1)) continue;
         const PixelRect p = layerPixelsInside(layer, r);
         if (p.empty()) continue;
@@ -595,9 +628,17 @@ std::vector<LayerData> TargetStore::data(const std::string& target, const std::s
     const Frame* frame = &t.frame;
     std::vector<LayerData> out;
     for (const Layer& l : frame->layers()) {
-        if (!l.document) continue;
         if (!layer.empty() && l.name != layer) continue;
-        const ImageDocument& doc = *l.document;
+        std::shared_ptr<ImageDocument> whole;   // read in parts: read whole now, not kept
+        if (const auto p = io::filePixels(l)) {
+            try {
+                whole = p->readWhole();
+            } catch (const std::runtime_error& e) {
+                throw badRequest(e.what());
+            }
+        }
+        if (!l.document && !whole) continue;
+        const ImageDocument& doc = whole ? *whole : *l.document;
         if (!plane) {
             out.push_back(LayerData{l.name, doc.image(), doc.metadata(), l.toFrame, l.crop, l.label});
             continue;
@@ -721,6 +762,21 @@ const Frame& TargetStore::pullFrame(const std::string& target) {
 std::vector<LayerInfo> TargetStore::geometry(const std::string& target) {
     std::vector<LayerInfo> out;
     for (const Layer& l : pullFrame(target).layers()) {
+        if (const auto p = io::filePixels(l)) {   // read in parts: from its header
+            LayerInfo info;
+            info.name = l.name;
+            info.label = l.label;
+            info.width = p->width();
+            info.height = p->height();
+            info.planes = p->planeCount();
+            info.type = p->dataType();
+            info.metadata = p->metadata();
+            info.toFrame = l.toFrame;
+            info.crop = l.crop;
+            info.shown = l.shownPixels();
+            out.push_back(std::move(info));
+            continue;
+        }
         if (!l.document) continue;
         const ImageDocument& doc = *l.document;
         LayerInfo info;
@@ -876,7 +932,7 @@ math::Resolver TargetStore::mathResolver() {
     return [this](const std::string& name) -> std::optional<math::Operand> {
         if (name.empty() || !find(name)) return std::nullopt;
         math::Operand op;
-        op.frame = pullFrame(name);   // shares the layers' pixels
+        op.frame = pullFrame(name);   // shares the layers' pixels (read in parts: when evaluated)
         return op;
     };
 }
@@ -1168,7 +1224,7 @@ Frame TargetStore::queryFrame(const FrameQuery& query) {
     Frame frame;
     frame.setLayoutName(source.layoutName());
     for (const Layer& l : source.layers())
-        if (l.document) frame.layers().push_back(l);
+        if (l.document || io::filePixels(l)) frame.layers().push_back(l);   // analyses read parts of the latter
     if (!query.layers.empty()) {
         if (query.layers.size() != frame.layers().size())
             throw badRequest("the target has " + std::to_string(frame.layers().size()) + " layer(s), the query " +

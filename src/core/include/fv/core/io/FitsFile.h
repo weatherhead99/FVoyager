@@ -53,6 +53,11 @@ public:
     /// TSCALn/TZEROn are applied (unsigned conventions stay integer); TNULLn
     /// marks nulls. Throws FitsError.
     std::unique_ptr<TableReader> openTable(int hdu) const override;
+    /// Images of files not gzip-compressed (tile-compressed ones too: only
+    /// the tiles needed are unpacked).
+    bool canReadRegion(int hdu) const override;
+    void readRegion(int hdu, std::size_t plane, std::size_t x0, std::size_t y0, std::size_t w, std::size_t h,
+                    std::size_t step, float* out) override;
 
 private:
     struct Impl;

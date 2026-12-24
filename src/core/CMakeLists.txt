@@ -46,6 +46,7 @@ add_library(fvcore ${_fv_core_type}
   include/fv/core/TileSource.h
   include/fv/core/io/ArchonRawFile.h
   include/fv/core/io/FileCache.h
+  include/fv/core/io/FilePixels.h
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
@@ -94,6 +95,7 @@ add_library(fvcore ${_fv_core_type}
   io/ArchonRawFile.cpp
   io/FitsCommon.h
   io/FileCache.cpp
+  io/FilePixels.cpp
   io/FitsFile.cpp
   io/FitsTable.cpp
   io/FitsMosaic.cpp

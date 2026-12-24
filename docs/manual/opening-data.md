@@ -38,6 +38,21 @@ by one as their pixels arrive; the automatic levels follow until every
 layer is there. Asking Python for its pixels meanwhile reads the rest at
 once rather than giving only some of the layers.
 
+An image too big to hold comfortably in memory (by default above 20 %
+of the computer's memory, see [Settings](settings.md)) is not read
+whole: it is read in parts from disk as you look at it, and the status
+bar says so. Zoomed out, you first see a quick sample (every so many
+pixels), replaced by properly averaged tiles in the background; zoomed
+in, only the tiles on screen are read. Histograms, ROI statistics, ROI
+cut-outs and cut lines work by reading only what they need (the
+histogram of the whole image streams through the file). Whatever needs
+every pixel at once (Python's `data()`, Image Math, and plugins such as
+FFT and Overscan) reads the image whole, up to a second limit (50 % of
+memory by default); beyond it, it is refused with a message saying how
+big the image is. This works for plain and tile-compressed FITS and for
+HDF5 datasets; gzipped FITS, MAT-files, `.npy` and Archon frames are
+always read whole.
+
 Quote names with brackets, as the shell would otherwise read them as a
 pattern. A file whose name really ends in brackets still opens as itself.
 When a viewer is already running, the files open there (each as a new
