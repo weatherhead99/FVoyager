@@ -1,5 +1,5 @@
 #pragma once
-// Table plugin: shows tables of the open file (FITS ASCII and binary table
+// Table plugin: shows tables of the file shown (FITS ASCII and binary table
 // HDUs, HDF5 compound and string datasets) when they are picked in the HDU
 // list, paging through them a block of rows at a time. Columns can be
 // filtered by name, cells copied, the table exported as CSV, a numeric
@@ -46,11 +46,11 @@ public:
 
     void setDock(QDockWidget* dock) { dock_ = dock; }
 
-    /// Shows entry `entry` of the host's open file if it is a table; true if shown.
+    /// Shows entry `entry` of the host's file if it is a table; true if shown.
     bool showEntry(int entry);
     void clear();
 
-    /// The table shown (null if none) and its entry in the open file.
+    /// The table shown (null if none) and its entry in the file.
     std::shared_ptr<fv::TableReader> reader() const;
     int entry() const { return entry_; }
 
@@ -61,7 +61,7 @@ public:
 
     // Remote API (viewer.table(), viewer.table_info()).
     QJsonObject infoJson(const std::shared_ptr<fv::TableReader>& reader, int entry) const;
-    /// The reader for `params` ("entry": index or name in the open file;
+    /// The reader for `params` ("entry": index or name in the file;
     /// none: the table shown). Throws RemoteError.
     std::pair<std::shared_ptr<fv::TableReader>, int> resolve(const QJsonObject& params) const;
     fv::remote::PluginResult get(const QJsonObject& params) const;

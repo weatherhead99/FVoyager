@@ -25,7 +25,7 @@ struct AppSettings {
     bool rememberFiles = true;    ///< remember how each file was shown, between runs (fv::ViewMemory)
     bool coloredHistogram = true; ///< stretched histograms in the colour map's colours (GradientEditor)
     bool foldPanels = true;       ///< panels start folded to their tabs (DockAreas::foldAll)
-    /// Dropped files become targets instead of replacing the open file
+    /// Dropped files become targets instead of replacing the file shown
     /// (Ctrl on a drop does the other); stored as "targets" or "open".
     bool dropAddsTargets = false;
     /// Kept by ImageView (it applies to plugin views too); save() sets it.

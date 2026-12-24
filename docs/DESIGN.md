@@ -1848,19 +1848,43 @@ to the image it was drawn on.
 4. **Linking and blink.**
 5. **Python and the remote API.**
 
-*As written (steps 2–5, on the `views` branch; step 1 not done):*
-- **Order changed:** step 1 (every opened file a target) is left for a
-  decision on how opened files accumulate (memory). Meanwhile the open
-  file is shown in one view at a time: showing it in a view empties
-  any other that showed it (`releaseFileFromOtherViews`), and New View
-  from the file's view starts empty with a note to add it to targets.
-- **Step 1 decided (2026-12-24):** the user chooses per open. File ▸ Open
-  and Open Mosaic have a remembered checkbox (QSettings `open/asTarget`)
-  "Open as a new target, keeping what is open": checked, the file (or
-  the mosaic of files) becomes a target in the current view; unchecked,
-  it replaces the open file. The dialog is Qt's own, since native ones
-  take no extra widgets. The rest of step 1 (removing the special open
-  file) is still to do.
+*As written (steps 1–5, on the `views` branch):*
+- **Step 1, every opened file a target (2026-12-24).** There is no
+  special open file any more. File ▸ Open / Open Mosaic, a drop and a
+  start-up argument all go through `MainWindow::openFiles(paths,
+  asMosaic, replace)` (`src/app/MainWindowFiles.cpp`), which makes a file
+  target named after the file's stem ("stem +N files" for several);
+  opening a file already open shows its target again. The open dialog
+  has a remembered checkbox (QSettings `open/asTarget`), "Open as a new
+  target, keeping what is open"; unchecked (and for a drop, by the
+  *Dropped files* setting), the file target in the current view is
+  closed afterwards unless another view shows it, so memory stays flat.
+  The dialog is Qt's own, since native ones take no extra widgets.
+  - Per file path (a mosaic's first file) `FileState` holds the entry
+    records ("hdu:N", "entry:EXTNAME" when unique, "mosaic"), plugins'
+    memory, the profile chosen by hand, the untrimmed flag and a lazily
+    opened `ImageFile` for plugins and profiles. It is loaded from
+    `ViewMemory` on first use and saved as entries are left
+    (`rememberEntry`, skipping untouched records) and on quit
+    (`rememberAll`). Switching entries of a file target
+    (`reloadFileTarget`) behaves as the old open file did: each entry
+    loads its own settings unless Keep View carries them, same-sized
+    entries keep zoom and pan, and Swap with Previous returns to the
+    previous entry (`previousEntry_`).
+  - A file with no image (only tables) is a target with an empty frame;
+    `showFileWithoutImage` shows its HDU list, header and Table plugin.
+    Plugins reach the shown target's file through `pluginFile`, and
+    `checkPluginFile` sends `notifyFileChanged` when it changes.
+  - Image ▸ *Add to Targets* became *Duplicate Target* (Ctrl+Shift+T);
+    *Set Python Name…* and the "(file)" list entry are gone, since
+    Python reaches files by their target names. Any number of views can
+    show one file target (`releaseFileFromOtherViews` is gone).
+  - In fvcore the window-frame hooks went: `TargetStore`'s
+    `WindowFrameSource`, `windowFrame()`, `fileRegions()` and the file's
+    ROIs and regions, with their branches in `targets()`, `data`,
+    `viewOf`, `setView`, frame settings, regions and math. `ViewInfo`'s
+    `file` field is reserved (field 3), and Python's `WindowView` has no
+    `file`.
 - **Arrangements:** Tiled and Tabs only (no Single, decided 2026-12-24:
   with several views, one at a time is what Tabs is); both are greyed
   out with fewer than two views in the main window, where either shows
@@ -1895,7 +1919,7 @@ own; the manual's menu paths change with it):
 | Menu | Holds |
 |---|---|
 | **File** | Open…, Open Mosaic…, Open as Targets…, Add Files as Layers…, Open Whole Exposure; Connect to Server…; *Export* ▸ Image…, Copy Image; Settings…; Quit |
-| **Image** (new) | what is shown: Show All HDUs as Mosaic (Ctrl+M), Next / Previous Image HDU, Swap with Previous; *Orientation* ▸; World Coordinates…; *Profile* ▸; Add to Targets |
+| **Image** (new) | what is shown: Show All HDUs as Mosaic (Ctrl+M), Next / Previous Image HDU, Swap with Previous; *Orientation* ▸; World Coordinates…; *Profile* ▸; Duplicate Target (was Add to Targets) |
 | **Region** (new) | Draw ROI, *ROI Shape* ▸; Import Regions…, Export Regions…, Remove Added Regions |
 | **Tools** | canvas tools and plugins' tools (Box Zoom, Levels from Box, Draw Cut Line, …), Image Math |
 | **View** | Zoom to Fit; *Axes* ▸; Keep View, *Keep View Parts* ▸; *Panels* ▸ (every panel's entry, grouped: image (HDU List, Layers, Header), regions (Regions, ROIs, Cut Lines, CCD Regions), data (Targets, Servers, Image Math, Table), plugins; then the collapse entries and Reset Panel Layout); *Diagnostics* ▸ Show Pyramid Tiles |
@@ -2927,20 +2951,11 @@ settles its open choice (§7) in favour of names over slots.
   the open file's entry shows "+N files" when files were added to it.
   The GUI says *Targets* instead of *Remote Targets*.
 
-**Later, perhaps: every opened file a target.** The window still has
-one special open file (`file_`, `extraFiles_`, `showingFile_`, the
-`file:` records, the file's Python name, `PluginHost::openFile`) beside
-targets that now do most of what it does. The cleaner end state is no
-open file at all: File ▸ Open makes a target that holds its
-`ImageFile`s (HDU list, tables, header-only HDUs and the per-file memory
-then belong to the target), Open replaces the target shown (or adds one,
-by the *Dropped files* setting), and *Add to Targets* disappears. It
-touches most of `MainWindow` (records and memory keys, `showFile`,
-`showHdu`, `showMosaic`, Keep View between entries), the plugins' access
-to the file (Table, CCD Regions, Overscan, Archon read `openFile()`),
-and the Python name, so it is left until a reason comes up, such as
-Image Math or the gain plugin needing files' tables or headers that a
-target lacks.
+**Every opened file a target: done** (2026-12-24, as step 1 of the
+several-views work in §5, where the details are). File ▸ Open makes a
+file target that holds its files' entries, per-file memory and plugin
+access; *Add to Targets* became *Duplicate Target*, and the file's
+Python name went.
 
 ### Target settings and Keep View
 *Written (steps 1–3 below); what differs from this plan is listed at

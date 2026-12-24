@@ -82,18 +82,18 @@ public:
         std::function<void(const QString&)> displayTarget;   ///< show it in the window
         std::function<void(const QString&)> closeTarget;
         std::function<bool(const QString&)> hasTarget;
-        // The open file and the entry picked in its HDU list; unset: none.
+        // The file shown (a file target's) and the entry picked in its HDU list; unset: none.
         std::function<io::ImageFile*()> file;
         std::function<int()> selectedEntry;
         // Memory of what was shown (PluginMemory); unset: never available.
         /// The key of the local file's entry on screen ("hdu:2", "mosaic");
         /// empty when none is shown or memory is off.
         std::function<QString()> memoryEntry;
-        /// A plugin's memory of the open file: {"file": {...}, "entries":
+        /// A plugin's memory of the file shown: {"file": {...}, "entries":
         /// {"<entry key>": {...}}}, empty if none.
         std::function<QJsonObject(const QString& pluginId)> pluginMemory;
         std::function<void(const QString& pluginId, const QJsonObject&)> setPluginMemory;
-        /// The open file changed since its memory was written.
+        /// The file shown changed since its memory was written.
         std::function<bool()> memoryFileChanged;
         /// Before a plugin shows `target`: it is made from the entry shown
         /// (ofShown), or from nothing of the file.
@@ -121,10 +121,10 @@ public:
     /// Parent for dialogs.
     QWidget* window() const;
 
-    // --- the open file -----------------------------------------------------
-    /// The open file (FITS, HDF5, ...), also while a remote target is shown;
-    /// null if none. Valid until fileChanged(); its entries' isTable() and
-    /// openTable() give tables (readers that outlive the file).
+    // --- the file shown -----------------------------------------------------
+    /// The file (FITS, HDF5, ...) of the target shown, when it was opened
+    /// from one; null otherwise. Valid until fileChanged(); its entries'
+    /// isTable() and openTable() give tables (readers that outlive the file).
     io::ImageFile* file() const;
     /// The entry of file() last picked in the HDU list or shown, -1 if none.
     int selectedEntry() const;
@@ -133,7 +133,7 @@ public:
     /// The plugin's preferences: `host.settings(*this)` from the plugin.
     /// Throws std::logic_error for a plugin the host was not told of.
     PluginSettings settings(const Plugin& plugin) const;
-    /// The plugin's memory of the open file: `host.memory(*this)`.
+    /// The plugin's memory of the file shown: `host.memory(*this)`.
     PluginMemory memory(const Plugin& plugin);
     /// The id (from its metadata) of a loaded plugin; empty if unknown.
     QString pluginId(const Plugin& plugin) const;
@@ -161,7 +161,7 @@ public:
     // --- targets: images shown in the main window and reachable from Python ---
     /// What a plugin's target remembers with (PluginMemory while it is shown).
     enum class TargetMemory {
-        None,     ///< nothing: it is not made from the open file
+        None,     ///< nothing: it is not made from a file's entry
         OfShown,  ///< made from the file entry shown now (or from the image a
                   ///< target made so was made from): its memory goes with that
                   ///< entry's, under "<entry>/<target>" (Archon's split)

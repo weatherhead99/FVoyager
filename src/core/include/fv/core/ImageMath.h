@@ -119,8 +119,7 @@ struct Operand {
     std::function<std::optional<Metadata>(const Layer&)> primary;
 };
 
-/// Finds the image called `name` (a target, or the open file by its Python
-/// name); nullopt if there is none.
+/// Finds the image called `name` (a target); nullopt if there is none.
 using Resolver = std::function<std::optional<Operand>(const std::string& name)>;
 
 struct Request {

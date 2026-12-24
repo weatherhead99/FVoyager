@@ -46,14 +46,12 @@ namespace fv::app {
 
 void MainWindow::exchangeViewState(ViewState& state) {
     using std::swap;
-    swap(showingFile_, state.showingFile);
     swap(shownKey_, state.shownKey);
     swap(previousKey_, state.previousKey);
     swap(trims_, state.trims);
     swap(trimBase_, state.trimBase);
     swap(baseRegions_, state.baseRegions);
     swap(baseUnreadable_, state.baseUnreadable);
-    swap(shownProfileWorld_, state.shownProfileWorld);
     swap(roiStatsShown_, state.roiStatsShown);
     swap(pluginRegions_, state.pluginRegions);
     swap(trimNotes_, state.trimNotes);
@@ -195,11 +193,12 @@ void MainWindow::recordShown() {
     if (shownKey_.isEmpty() || imageView_->frame().empty()) return;
     fv::ViewRecord record = captureRecord();
     if (shownKey_.startsWith(QLatin1String("target:"))) {
-        remote_->storeTargetSettings(shownKey_.mid(7).toStdString(), record.settings);
+        const std::string name = shownKey_.mid(7).toStdString();
+        rememberEntry(name, &record);   // a file's entry: for the file, between runs too
+        remote_->storeTargetSettings(name, record.settings);
         record.settings = {};
     }
     records_[shownKey_] = std::move(record);
-    if (shownKey_.startsWith(QLatin1String("file:"))) saveFileMemory();
 }
 
 void MainWindow::viewSwitched(ViewPane* previous, ViewPane* current) {
@@ -207,7 +206,6 @@ void MainWindow::viewSwitched(ViewPane* previous, ViewPane* current) {
     // Put the old view's state away (it is still there: a view going away
     // makes its neighbour current first).
     recordShown();
-    if (fileShown()) saveFileView();
     leaving_.reset();
     leftKey_.clear();
     ui::CanvasView* oldCanvas = imageView_->canvas();
@@ -217,8 +215,7 @@ void MainWindow::viewSwitched(ViewPane* previous, ViewPane* current) {
     if (previous) {
         ViewState& old = viewStates_[previous];
         old = ViewState{};
-        if (!showingFile_)
-            if (const remote::Target* t = remote_->displayedTarget()) old.target = t->name;
+        if (const remote::Target* t = remote_->displayedTarget()) old.target = t->name;
         old.windowTitle = windowTitle();
         exchangeViewState(old);
     }
@@ -232,12 +229,8 @@ void MainWindow::viewSwitched(ViewPane* previous, ViewPane* current) {
     const std::string target = next.target;
     const QString title = next.windowTitle;
     exchangeViewState(next);
-    // A target shown there may have gone since, and the file may have moved.
+    // A target shown there may have gone since.
     if (!target.empty() && !remote_->store().find(target)) {
-        clearView();
-        remote_->adoptDisplayed({});
-    } else if (showingFile_ && !file_) {
-        showingFile_ = false;
         clearView();
         remote_->adoptDisplayed({});
     } else {
@@ -257,6 +250,10 @@ void MainWindow::viewSwitched(ViewPane* previous, ViewPane* current) {
 }
 
 void MainWindow::refreshShownPanels() {
+    if (const remote::Target* t = remote_->displayedTarget(); t && t->frame.empty() && !t->file.empty()) {
+        showFileWithoutImage();   // a file of tables only
+        return;
+    }
     const fv::Frame& frame = imageView_->frame();
     if (frame.layers().size() > 1) {
         layerPanel_->setFrame(frame);
@@ -266,16 +263,7 @@ void MainWindow::refreshShownPanels() {
         layerPanel_->clear();
     }
     header_->setMetadata(frame.empty() ? fv::Metadata{} : frame.layers().front().metadata());
-    if (fileShown()) {
-        const QSignalBlocker blocker(hduList_);
-        hduList_->setHdus(file_->hdus());
-        if (!mosaicMode_ && displayedHdu_ >= 0) {
-            hduList_->setDisplayedHdu(displayedHdu_);
-        } else {
-            hduList_->setCurrentItem(nullptr);
-            hduList_->clearSelection();
-        }
-    } else if (remote_->displayedTarget()) {
+    if (remote_->displayedTarget()) {
         showMirrorHdus();
     } else {
         hduList_->clearHdus();
@@ -284,12 +272,12 @@ void MainWindow::refreshShownPanels() {
     refreshRegions();
     updateModeActions();
     showWorldStatus();
+    checkPluginFile();
     updateTargetList();
 }
 
 ViewPane* MainWindow::newView(bool copy) {
-    const std::string target =
-        copy && !fileShown() && remote_->displayedTarget() ? remote_->displayedTarget()->name : std::string();
+    const std::string target = copy && remote_->displayedTarget() ? remote_->displayedTarget()->name : std::string();
     auto* view = new ui::ImageView;
     ViewPane* pane = viewArea_->addView(view, viewArea_->freeName());
     connectView(view);
@@ -297,10 +285,6 @@ ViewPane* MainWindow::newView(bool copy) {
     if (!target.empty()) {
         // As the old view left it: its record has its levels and zoom.
         remote_->displayTarget(QString::fromStdString(target));
-    } else if (copy && fileShown()) {
-        statusBar()->showMessage(tr("The open file is shown in one view at a time: Image ▸ Add to Targets "
-                                    "keeps it as a target, which any number of views can show."),
-                                 8000);
     }
     return pane;
 }
@@ -319,11 +303,6 @@ void MainWindow::closeView(ViewPane* pane) {
     updateTargetList();
 }
 
-void MainWindow::releaseFileFromOtherViews() {
-    for (auto& [pane, state] : viewStates_)
-        if (state.showingFile) clearOtherView(pane);
-}
-
 void MainWindow::clearOtherView(ViewPane* pane) {
     const auto it = viewStates_.find(pane);
     if (it == viewStates_.end()) return;
@@ -338,7 +317,7 @@ QStringList MainWindow::otherViewsShowing(const std::string& name) const {
         const auto it = viewStates_.find(pane);
         if (it == viewStates_.end()) continue;
         const ViewState& s = it->second;
-        if (name.empty() ? s.showingFile : s.target == name) names << pane->name();
+        if (!name.empty() && s.target == name) names << pane->name();
     }
     return names;
 }
@@ -747,11 +726,8 @@ remote::ViewsState MainWindow::viewsState() const {
         info.current = pane == viewArea_->current();
         info.detached = pane->detached();
         if (info.current) {
-            info.file = fileShown();
-            if (!info.file)
-                if (const remote::Target* t = remote_->displayedTarget()) info.target = t->name;
+            if (const remote::Target* t = remote_->displayedTarget()) info.target = t->name;
         } else if (const auto it = viewStates_.find(pane); it != viewStates_.end()) {
-            info.file = it->second.showingFile && file_;
             info.target = it->second.target;
         }
         state.views.push_back(std::move(info));

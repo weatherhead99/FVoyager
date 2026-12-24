@@ -328,8 +328,7 @@ struct ViewsCommand {
 
 struct ViewInfo {
     std::string name;
-    std::string target;   ///< empty: the open file (`file`) or nothing
-    bool file = false;
+    std::string target;   ///< empty: nothing
     bool current = false;
     bool detached = false;
 };

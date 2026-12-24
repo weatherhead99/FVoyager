@@ -262,38 +262,10 @@ std::vector<TargetSummary> TargetStore::targets() {
                 .worldSource;
         out.push_back(std::move(s));
     }
-    if (windowFrameSource_) {
-        const std::optional<WindowFrame> w = windowFrameSource_();
-        if (w && w->frame && !w->frame->empty() && !w->name.empty() && !find(w->name)) {
-            TargetSummary s;
-            s.name = w->name;
-            for (const Layer& l : w->frame->layers()) s.layers.push_back(l.name);
-            s.layout = w->frame->layoutName();
-            s.displayed = w->shown && displayed_.empty();
-            s.source = "file";
-            if (windowSettings_.get) s.worldSource = windowSettings_.get("").worldSource;
-            out.push_back(std::move(s));
-        }
-    }
     return out;
 }
 
-const Frame* TargetStore::windowFrame(const std::string& target) const {
-    if (!windowFrameSource_) return nullptr;
-    const std::optional<WindowFrame> w = windowFrameSource_();
-    if (!w || !w->frame || w->frame->empty()) return nullptr;
-    const bool named = target.empty() ? w->shown && displayed_.empty()
-                                      : !w->name.empty() && w->name == target && !find(target);
-    return named ? w->frame : nullptr;
-}
-
 std::vector<Region> TargetStore::regions(const std::string& target) {
-    if (const Frame* shown = windowFrame(target)) {
-        std::vector<Region> out = io::frameSectionRegions(*shown);
-        out.insert(out.end(), fileRegions_.begin(), fileRegions_.end());
-        out.insert(out.end(), fileRois_.begin(), fileRois_.end());
-        return out;
-    }
     const Target& t = resolve(target);
     std::vector<Region> out = io::frameSectionRegions(t.frame);
     out.insert(out.end(), t.remoteRegions.begin(), t.remoteRegions.end());
@@ -302,12 +274,6 @@ std::vector<Region> TargetStore::regions(const std::string& target) {
 }
 
 TargetStore::RoiOwner TargetStore::roiOwner(const std::string& target) {
-    if (const Frame* file = windowFrame(target)) {
-        std::string name = target;
-        if (name.empty() && windowFrameSource_)
-            if (const auto w = windowFrameSource_()) name = w->name;
-        return {&fileRois_, file, name};
-    }
     Target& t = resolve(target);
     return {&t.rois, &t.frame, t.name};
 }
@@ -400,8 +366,6 @@ TargetStore::RoiCopy TargetStore::copyRoiToAll(const std::string& from, const st
         emitRegions(where);
     };
     for (Target& t : targets_) copyTo(t.rois, t.name);
-    if (windowFrameSource_)
-        if (const auto w = windowFrameSource_(); w && w->frame && !w->frame->empty()) copyTo(fileRois_, w->name);
     return out;
 }
 
@@ -451,16 +415,6 @@ ViewState TargetStore::view(const std::string& target) {
 }
 
 ViewState TargetStore::viewOf(const std::string& target) {
-    if (windowFrame(target)) {
-        const std::optional<WindowFrame> w = windowFrameSource_();
-        if (!w->shown || !displayed_.empty()) throw badRequest("file '" + target + "' is not on screen");
-        ViewState s;
-        if (windowView_.get) s = windowView_.get();
-        s.target = w->name;
-        s.shown = true;
-        s.planes = framePlanes(*w->frame);
-        return s;
-    }
     const Target& t = resolve(target);
     const bool shown = t.name == displayed_;
     if (shown && windowView_.get) {
@@ -496,13 +450,6 @@ void TargetStore::setView(const ViewCommand& command) {
         throw badRequest("zoom must be a positive number");
     if (command.fit && command.zoom) throw badRequest("give either fit or zoom, not both");
 
-    if (const Frame* file = windowFrame(command.target)) {
-        const std::optional<WindowFrame> w = windowFrameSource_();
-        if (!w->shown || !displayed_.empty()) throw badRequest("file '" + command.target + "' is not on screen");
-        if (command.plane) checkFramePlane(*file, *command.plane);
-        if (windowView_.set) windowView_.set(command);
-        return;
-    }
     Target& t = resolve(command.target);
     if (command.plane) checkFramePlane(t.frame, *command.plane);
     if (t.name == displayed_ && windowView_.set) {
@@ -579,15 +526,6 @@ std::vector<Region> TargetStore::targetRegions(const Target& target, const Frame
 }
 
 FrameSettingsState TargetStore::frameSettings(const std::string& target) {
-    if (windowFrame(target)) {
-        const std::optional<WindowFrame> w = windowFrameSource_();
-        if (!windowSettings_.get)
-            throw RemoteError(RemoteError::Code::Unsupported, "this viewer has no settings for its file");
-        FrameSettingsState s = windowSettings_.get("");
-        s.target = w->name;
-        s.shown = w->shown && displayed_.empty();
-        return s;
-    }
     const Target& t = resolve(target);
     const bool shown = t.name == displayed_;
     FrameSettingsState s;
@@ -603,14 +541,6 @@ void TargetStore::setFrameSettings(const FrameSettingsCommand& command) {
     FrameSettings given = command.settings;
     if (given.turns) std::erase_if(*given.turns, [](const auto& entry) { return entry.second == Affine2D{}; });
 
-    if (windowFrame(command.target)) {
-        const std::optional<WindowFrame> w = windowFrameSource_();
-        if (!windowSettings_.set)
-            throw RemoteError(RemoteError::Code::Unsupported, "this viewer has no settings for its file");
-        windowSettings_.set("", given);
-        if (!w->name.empty()) notifyEvent(w->name, TargetEvent::Settings);
-        return;
-    }
     Target& t = resolve(command.target);
     if (given.trims) t.settings.trims = given.trims;
     if (given.turns) t.settings.turns = given.turns;
@@ -621,11 +551,9 @@ void TargetStore::setFrameSettings(const FrameSettingsCommand& command) {
 
 std::vector<LayerData> TargetStore::data(const std::string& target, const std::string& layer,
                                          std::optional<std::size_t> plane) {
-    const Frame* frame = windowFrame(target);
-    const std::string name = !frame            ? "target '" + resolve(target).name + "'"
-                             : target.empty() ? std::string("the window")
-                                              : "file '" + target + "'";
-    if (!frame) frame = &resolve(target).frame;
+    const Target& t = resolve(target);
+    const std::string name = "target '" + t.name + "'";
+    const Frame* frame = &t.frame;
     std::vector<LayerData> out;
     for (const Layer& l : frame->layers()) {
         if (!l.document) continue;
@@ -715,12 +643,7 @@ void TargetStore::setDisplay(const DisplayCommand& command) {
 void TargetStore::addRegions(RegionsCommand command) {
     std::vector<Region>* list = nullptr;
     std::string name;
-    if (windowFrame(command.target)) {   // the window's file
-        list = &fileRegions_;
-        name = command.target;
-        if (name.empty() && windowFrameSource_)
-            if (const auto w = windowFrameSource_()) name = w->name;
-    } else {
+    {
         Target& t = resolve(command.target);
         list = &t.remoteRegions;
         name = t.name;
@@ -753,7 +676,6 @@ void TargetStore::closeTarget(const std::string& target) {
 }
 
 const Frame& TargetStore::pullFrame(const std::string& target) {
-    if (const Frame* frame = windowFrame(target)) return *frame;
     return resolve(target).frame;
 }
 
@@ -906,7 +828,7 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
 
 math::Resolver TargetStore::mathResolver() {
     return [this](const std::string& name) -> std::optional<math::Operand> {
-        if (name.empty() || (!windowFrame(name) && !find(name))) return std::nullopt;
+        if (name.empty() || !find(name)) return std::nullopt;
         math::Operand op;
         op.frame = pullFrame(name);   // shares the layers' pixels
         return op;
@@ -961,7 +883,7 @@ void TargetStore::installResult(const std::string& name, Frame frame, const Math
                                 const math::Plan& plan, bool fresh) {
     FrameSettings settings;
     std::vector<Region> rois;
-    if (fresh && !windowFrame(plan.reference))
+    if (fresh)
         if (const Target* ref = find(plan.reference)) {
             // The reference's trims, turns, world and ROIs, so the result
             // looks and measures like it; none for the window's file.
@@ -1267,8 +1189,6 @@ void TargetStore::prunePyramids() {
             if (l.document) live.push_back(l.document.get());
     };
     for (const Target& t : targets_) collect(t.frame);
-    if (windowFrameSource_)
-        if (const std::optional<WindowFrame> w = windowFrameSource_(); w && w->frame) collect(*w->frame);
     std::erase_if(pyramids_, [&live](const KeptPyramid& k) {
         const std::shared_ptr<const ImageDocument> doc = k.document.lock();
         return !doc || doc->version() != k.version || std::find(live.begin(), live.end(), doc.get()) == live.end();

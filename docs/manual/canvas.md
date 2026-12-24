@@ -83,7 +83,7 @@ guide).
   panel, grouped: image, regions, data, analysis, devices; and folding
   the dock areas), *Diagnostics*.
 - **Image:** what is shown: the mosaic and the HDUs, Swap with Previous,
-  *Orientation*, World Coordinates, *Profile*, Add to Targets.
+  *Orientation*, World Coordinates, *Profile*, Duplicate Target.
 - **Region:** drawing ROIs and their shape; importing and exporting ds9
   region files.
 - **Tools:** Box Zoom, Levels from Box, Image Math, and the plugins'

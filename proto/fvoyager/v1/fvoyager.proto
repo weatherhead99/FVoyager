@@ -559,8 +559,8 @@ message ViewLocks {
 
 message ViewInfo {
   string name = 1;
-  string target = 2;        // the target shown; "" for the open file or nothing
-  bool file = 3;            // shows the window's open file
+  string target = 2;        // the target shown; "" for nothing
+  reserved 3;               // was: shows the window's open file
   bool current = 4;
   bool detached = 5;
 }

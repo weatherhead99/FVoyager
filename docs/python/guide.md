@@ -79,15 +79,12 @@ for frame in camera:                       # live data: newer frames replace
   images. Any integer, float32/64, complex or bool dtype, either byte order.
 - `show()` to an existing name updates it in place, keeping zoom, pan and
   levels. The window shows the most recently shown target; the **Targets**
-  panel (Ctrl+T) lists them all, click one to show it. An open
-  FITS file stays open behind them, listed first as *name.fits (file)*:
-  click it to go back to it with the HDU (or mosaic), levels and zoom you
-  had. Right-click an entry to close the file or a target (closing a target
-  also tells connected Python clients). Right-click the file ▸ *Set Python
-  Name…* to reach it from Python by that name, even while a target is
-  shown: `v.frame("raw").data()`, and `v.targets()` lists it with
-  `source="file"`. Files are read-only from Python, and a target shown
-  under the same name takes precedence.
+  panel (Ctrl+T) lists them all, click one to show it. Files opened in
+  the window are targets too, named after the file (`flat_001`; rename
+  them in the Targets panel), so `v.frame("flat_001").data()` reads one
+  and `v.targets()` lists it with `source="file:<path>"`. Right-click an
+  entry to close it (closing a target also tells connected Python
+  clients).
 - `v.open_file(path, name="", hdu=None)` opens a file on the viewer's
   own computer as a target, as File ▸ *Open as Targets…* does (its
   mosaic placed by its profile; `hdu` for one entry, by index or by name:
@@ -116,8 +113,8 @@ for frame in camera:                       # live data: newer frames replace
   removed: reductions keep the reduced axis, as numpy's `keepdims=True`),
   `v.math("flat1 / flat1.EXPTIME")` (a header value: the layer's header,
   then its file's primary header), `v.math("exp['AMPF'] - exp['AMPE']")`
-  (one layer of a mosaic, by name or profile label). Inputs are target names (the open file
-  by its Python name too), `` `backquoted names` `` for any others, or
+  (one layer of a mosaic, by name or profile label). Inputs are target names (opened files
+  included), `` `backquoted names` `` for any others, or
   labels bound by keyword (`bindings={...}` for labels that clash with
   the method's own parameters). The functions are numpy's (`where`,
   `clip`, `sqrt`, `isnan`, …) with reductions `mean`, `median`, `sum`,

@@ -95,31 +95,8 @@ public:
     /// The window shows something else now (e.g. a file); no event.
     void clearDisplayed() { displayed_.clear(); }
 
-    /// ROIs of a target or of the window's file (see WindowFrameSource);
-    /// throws RemoteError(NotFound).
+    /// ROIs of a target; throws RemoteError(NotFound).
     std::vector<Region> rois(const std::string& target);
-    /// Regions added to the window's file (addRegions while it is shown).
-    const std::vector<Region>& fileRegions() const { return fileRegions_; }
-    /// Forgets the window file's ROIs and added regions (another file was
-    /// opened).
-    void clearFileRegions() {
-        fileRois_.clear();
-        fileRegions_.clear();
-    }
-
-    /// A frame the window has besides targets: a file the user opened.
-    struct WindowFrame {
-        const Frame* frame = nullptr;
-        bool shown = false;   ///< on screen (then no target is)
-        std::string name;     ///< name the user gave it for clients; may be empty
-    };
-    /// With a source set, requests read the window's frame (read-only):
-    /// data("") and regions("") when it is shown and no target is displayed,
-    /// data(name) and regions(name) for its name unless a target has that
-    /// name, and targets() lists it (source "file") once named. Called on
-    /// the host thread for each request.
-    using WindowFrameSource = std::function<std::optional<WindowFrame>()>;
-    void setWindowFrameSource(WindowFrameSource source) { windowFrameSource_ = std::move(source); }
 
     /// The window's canvas, for view()/setView() of what is on screen
     /// (validated commands; `target` already resolved). Without it (headless),
@@ -316,8 +293,6 @@ protected:
     void emitRegions(const std::string& target);
     /// Regions of a target's frame as turned by its settings.
     static std::vector<Region> targetRegions(const Target& target, const Frame& turned);
-    /// The window's frame if `target` names it (see WindowFrameSource), else null.
-    const Frame* windowFrame(const std::string& target) const;
 
     /// Where a request's ROIs live: a target's, or the window file's.
     struct RoiOwner {
@@ -336,15 +311,12 @@ private:
     std::string displayed_;
     Listener listener_;
     RegionsListener regionsListener_;
-    WindowFrameSource windowFrameSource_;
     WindowView windowView_;
     ViewsHandler viewsHandler_;
     WindowSettings windowSettings_;
     bool keepView_ = false;
     std::vector<std::string> keepParts_;
     PluginHandler pluginHandler_;
-    std::vector<Region> fileRois_;      ///< ROIs of the window's file
-    std::vector<Region> fileRegions_;   ///< regions added to the window's file
     std::vector<std::filesystem::path> roots_;   ///< canonical
     TaskRunner taskRunner_;
     bool installing_ = false;   // inside installResult's showFrame

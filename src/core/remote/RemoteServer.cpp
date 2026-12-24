@@ -722,7 +722,6 @@ void RemoteServer::Impl::handleCommand() {
                     fvpb::ViewInfo* vi = out->add_views();
                     vi->set_name(view.name);
                     vi->set_target(view.target);
-                    vi->set_file(view.file);
                     vi->set_current(view.current);
                     vi->set_detached(view.detached);
                 }
