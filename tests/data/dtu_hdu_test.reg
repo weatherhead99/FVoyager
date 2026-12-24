@@ -1,0 +1,36 @@
+# Region file format: DS9 version 4.1
+# Test regions for one DEIMOS DTU output HDU (AMPE or AMPF: 1094 x 4124
+# pixels with the prescan and overscans). Image coordinates are that HDU's
+# own pixels, counted from 1; everything sits in the imaging area around
+# the middle of the HDU, x 150-950, y 1650-2450.
+# For trying File > Import Regions... by hand with one HDU shown: every
+# shape FVoyager reads (17 regions), and two lines it does not (warnings).
+global color=green dashlist=8 3 width=1 font="helvetica 10 normal roman" select=1 highlite=1 dash=0 fixed=0 edit=1 move=1 delete=1 include=1 source=1
+image
+# Boxes: one square, one turned 30 degrees, one turned a quarter turn
+# (read as an unrotated rectangle, so it can be made an ROI).
+box(250,2300,120,80,0) # color=red width=2 text={square box} tag={boxes}
+box(550,2300,160,60,30) # color=orange text={turned box} tag={boxes}
+box(850,2300,60,140,90) # color=yellow dash=1 text={quarter turn} tag={boxes}
+# Round shapes: a circle and two ellipses, one turned.
+circle(250,2050,50) # color=cyan width=2 text={circle}
+ellipse(550,2050,90,40,0) # color=magenta text={flat ellipse}
+ellipse(850,2050,90,40,60) # color=magenta dash=1 text={turned ellipse}
+# A polygon (a triangle) and a line with arrows at both ends.
+polygon(180,1780,330,1780,255,1900) # color=blue width=2 text={triangle}
+line(420,1800,700,1900) # color=white line=1 1 text={arrow line}
+# Vectors point at things, e.g. a hot column.
+# vector(850,1750,120,45) vector=1 color=red text={hot column?}
+# Points in several of ds9's marker styles.
+point(800,1700) # point=circle color=green text={circle point}
+point(850,1700) # point=box color=green
+point(900,1700) # point=diamond color=green
+point(800,1650) # point=cross color=yellow
+point(850,1650) # point=x color=yellow
+point(900,1650) # point=boxcircle 15 color=yellow
+# Free text.
+text(550,2450) # text={DTU test regions} font="helvetica 14 bold roman" color=white
+text(150,1700) # text={turned text} textangle=90 color=white
+# ds9 shapes FVoyager does not read: expect a warning for these lines.
+annulus(550,1750,20,40)
+panda(250,2450,0,360,4,10,30,2)
