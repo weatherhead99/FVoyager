@@ -105,6 +105,12 @@ open other files.
   linked to its file; with several layers selected, each becomes a
   target. The layer keeps its place in the mosaic's coordinates, so its
   ROIs still fit.
+- **File ▸ Open…** and **Open Mosaic…** have a checkbox, *Open as a new
+  target, keeping what is open*. Checked, the file (or, for Open Mosaic,
+  the files as one mosaic) becomes a new target shown in the current
+  view, and the open file and other targets stay; unchecked, it replaces
+  the open file as before. The box remembers its last state. To show it,
+  the dialog is Qt's own rather than the desktop's.
 - **File ▸ Open as Targets…** opens one or more files, each as its own
   target, the way the window would show it (its image or, with several
   image HDUs, its mosaic, placed by its [profile](profiles.md)). The open

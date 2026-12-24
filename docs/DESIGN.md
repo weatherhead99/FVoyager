@@ -1854,6 +1854,13 @@ to the image it was drawn on.
   file is shown in one view at a time: showing it in a view empties
   any other that showed it (`releaseFileFromOtherViews`), and New View
   from the file's view starts empty with a note to add it to targets.
+- **Step 1 decided (2026-12-24):** the user chooses per open. File ▸ Open
+  and Open Mosaic have a remembered checkbox (QSettings `open/asTarget`)
+  "Open as a new target, keeping what is open": checked, the file (or
+  the mosaic of files) becomes a target in the current view; unchecked,
+  it replaces the open file. The dialog is Qt's own, since native ones
+  take no extra widgets. The rest of step 1 (removing the special open
+  file) is still to do.
 - **Arrangements:** Tiled and Tabs only (no Single, decided 2026-12-24:
   with several views, one at a time is what Tabs is); both are greyed
   out with fewer than two views in the main window, where either shows
