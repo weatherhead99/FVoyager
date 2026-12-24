@@ -54,8 +54,8 @@ public:
     explicit ImageView(QWidget* parent = nullptr);
     ~ImageView() override;
 
-    /// The background of every image view (main window and plugin panels),
-    /// saved in QSettings ("canvas/background*"). Setting it updates all
+    /// The background of every image view (main window and plugin panels);
+    /// the application sets it from its settings. Setting it updates all
     /// views at once.
     static CanvasBackground canvasBackground();
     static void setCanvasBackground(const CanvasBackground& background);

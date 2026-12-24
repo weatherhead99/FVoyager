@@ -95,6 +95,18 @@ modules:
         tag: 0.0.3
         commit: a4b17d543f072d2e3ba564e4bc5c3a0d2b05c338
 
+  - name: cli11
+    # Headers only, for command-line parsing; installed where find_path looks.
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/include && cp -r include/CLI /app/include/
+    cleanup: ['*']
+    sources:
+      - type: git
+        url: https://github.com/CLIUtils/CLI11.git
+        tag: v2.7.2
+        commit: cbd58a3696887b34c70949aef21a71735a0c2ad5
+
   # --- Libraries ---------------------------------------------------------------
 
   - name: qwt

@@ -1,6 +1,7 @@
 #include "RemoteController.h"
 
 #include "fv/core/BuildInfo.h"
+#include "fv/core/io/FileCache.h"
 #include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/ImageFile.h"
 #include "fv/ui/plugin/LatestTask.h"
@@ -152,9 +153,9 @@ public:
     Metadata readHeader(const remote::HeaderCommand& command) override {
         if (!fileOpener) return TargetStore::readHeader(command);
         const std::string file = localFile(command.path);
-        std::unique_ptr<io::ImageFile> f;
+        io::FileCache::Lease f;
         try {
-            f = io::openImageFile(file);
+            f = io::FileCache::shared().open(file);
         } catch (const std::exception& e) {
             throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "cannot open " + command.path + ": " + e.what());
         }
@@ -173,7 +174,7 @@ public:
         remote::HduListing out;
         out.path = localFile(path);
         try {
-            std::unique_ptr<io::ImageFile> f = io::openImageFile(out.path);
+            io::FileCache::Lease f = io::FileCache::shared().open(out.path);
             out.hdus = f->hdus();
             out.mosaic = io::mosaicHdus(*f);
         } catch (const std::exception& e) {

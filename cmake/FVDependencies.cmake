@@ -2,7 +2,7 @@
 # fv::<name> target, so the rest of the build never cares whether it came from
 # a distro package (Linux), Conan (Windows) or FetchContent.
 #
-#   fv::diplib  fv::cfitsio  fv::hdf5  fv::zmq  fv::cppzmq  fv::protobuf  fv::tomlplusplus  fv::exprtk
+#   fv::diplib  fv::cfitsio  fv::hdf5  fv::zmq  fv::cppzmq  fv::protobuf  fv::tomlplusplus  fv::exprtk  fv::cli11
 #   Qwt via fv::qwt  (Qt is used directly as Qt6::*)
 
 include(FetchContent)
@@ -230,6 +230,35 @@ endif()
 add_library(fv_dep_exprtk INTERFACE)
 target_include_directories(fv_dep_exprtk SYSTEM INTERFACE "${FV_EXPRTK_INCLUDE_DIR}")
 add_library(fv::exprtk ALIAS fv_dep_exprtk)
+
+# --- CLI11 (header-only) -----------------------------------------------------
+# Command-line parsing for fvoyager and fvoyager-server (docs/DESIGN.md §10,
+# Configuration). An installed CLI11 (its CMake config: cli11-devel on
+# openSUSE, Conan's cli11 on Windows and macOS) is used if found, else the
+# headers are fetched at a pinned tag.
+set(FV_CLI11_GIT_TAG v2.7.2 CACHE STRING "CLI11 tag fetched when not installed")
+find_package(CLI11 CONFIG QUIET)
+if(TARGET CLI11::CLI11)
+  get_target_property(FV_CLI11_INCLUDE_DIR CLI11::CLI11 INTERFACE_INCLUDE_DIRECTORIES)
+else()
+  find_path(FV_CLI11_INCLUDE_DIR CLI/CLI.hpp)
+endif()
+if(NOT FV_CLI11_INCLUDE_DIR)
+  FetchContent_Declare(cli11
+    GIT_REPOSITORY https://github.com/CLIUtils/CLI11.git
+    GIT_TAG ${FV_CLI11_GIT_TAG}
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR do-not-configure)   # the headers only
+  FetchContent_MakeAvailable(cli11)
+  set(FV_CLI11_INCLUDE_DIR "${cli11_SOURCE_DIR}/include" CACHE PATH "Directory holding CLI/CLI.hpp" FORCE)
+endif()
+add_library(fv_dep_cli11 INTERFACE)
+if(TARGET CLI11::CLI11)
+  target_link_libraries(fv_dep_cli11 INTERFACE CLI11::CLI11)
+else()
+  target_include_directories(fv_dep_cli11 SYSTEM INTERFACE "${FV_CLI11_INCLUDE_DIR}")
+endif()
+add_library(fv::cli11 ALIAS fv_dep_cli11)
 
 # --- Ceres Solver ------------------------------------------------------------
 # Histogram fitting (docs/DESIGN.md §7). Upstream's CMake config (the distro

@@ -3421,6 +3421,9 @@ package) has module-level functions over a **current viewer**:
   on Linux (`tomlplusplus-devel` on openSUSE), Conan's `tomlplusplus` on
   Windows. No `FetchContent` fallback: Windows dependencies come from
   Conan wherever ConanCenter has them.
+- **CLI11** (command lines, below): header-only; an installed CLI11
+  (its CMake config: `cli11-devel` on openSUSE, Conan's `cli11` on
+  Windows and macOS), else `FetchContent` of `FV_CLI11_GIT_TAG`.
 - **Ceres Solver** (histogram fitting, §7): the distro package
   on Linux (with Eigen), Conan's `ceres-solver` on Windows.
 - **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
@@ -3431,6 +3434,52 @@ package) has module-level functions over a **current viewer**:
   parsers, so no flex is needed); shared keeps the LGPL-3.0 terms simple.
   Not tried with MSVC yet. Without it `FV_HAVE_WCSLIB` is off and FITS
   headers give no world coordinates.
+
+### Configuration
+
+`fvoyager` and `fvoyager-server` read their settings in layers, later
+winning: defaults, system-wide TOML files, the user's TOML file, a
+`--config FILE` (or `$FVOYAGER_CONFIG` / `$FVOYAGER_SERVER_CONFIG`),
+environment variables, the command line. The files are `fvoyager.toml`
+and `server.toml` in the platform's configuration folders:
+
+| | System-wide (lowest first) | User |
+|---|---|---|
+| Linux | `/etc/fvoyager`, then `$XDG_CONFIG_DIRS/fvoyager` (default `/etc/xdg`), least important first | `$XDG_CONFIG_HOME/fvoyager` (`~/.config/fvoyager`) |
+| Windows | `%PROGRAMDATA%\FVoyager` | `%APPDATA%\FVoyager` (roaming: preferences follow the user) |
+| macOS | `/Library/Application Support/FVoyager` | `~/Library/Application Support/FVoyager` |
+
+As written: `fv::config` in fvcore (`fv/core/Config.h`, on toml++) holds
+a program's keys (`Schema`: dotted TOML name, type, default, choices or
+range, one line of help), reads the layers, and records each value's
+`Origin` (`--print-config` prints them, as valid TOML). A key's variable
+is the prefix and the key in capitals, dots as underscores
+(`FVOYAGER_FILES_MEMORY_MB`, `FVOYAGER_SERVER_FILES_MEMORY_MB`); lists
+are split on the path separator or written as a TOML array. Unknown keys,
+values of the wrong type and files that do not parse are reported and
+skipped, not fatal; the same mistakes on the command line exit with code
+2. Command lines are parsed with CLI11 (`fv/core/ConfigCli.h`,
+header-only, so only the programs link it): `--config`, `--set
+KEY=VALUE` and `--print-config` for both, options with a key
+(`--name`, `--root`, `--open-files`…) mapped onto it, and `--help`
+followed by the keys, their variables and the files searched. CLI11's
+own config-file support is not used: its precedence puts files above the
+environment.
+
+The viewer's keys are the preferences of File ▸ Settings
+(`src/app/AppConfig.cpp`); state the program keeps for itself (window
+layout, last folder, locks, the open dialog's checkbox, per-file view
+memory) stays in QSettings. The dialog writes the user's file
+(`Config::saveUser`): other keys are kept, comments are not (toml++
+does not keep them), and a value equal to what the defaults and
+system files give is removed rather than written, so a later system-wide
+change reaches the user. Keys set by `--config`, a variable or the
+command line are greyed out in the dialog with the source in the
+tooltip, and not written. Preferences of earlier versions are moved from
+QSettings into `fvoyager.toml` on the first start (only if the file does
+not exist yet), then removed from QSettings. Qt's own options
+(`-platform`, `-style`…) are taken out before CLI11 parses the rest and
+given to QApplication.
 
 ### Packaging
 Released as many ways as feasible, in this order of priority: Flatpak,
@@ -3583,11 +3632,13 @@ layout descriptions and instrument plugins (milestone 6).
    so large mosaics (ZTF, DEIMOS at full resolution) stay interactive.
    *(Formerly "3c", then 6. The pyramid came with milestone 5 and
    `ImageView` already draws local layers from it; what is left here is
-   `FitsFileCache` and loading files in the background.)*
+   `FitsFileCache` and loading files in the background. Started on the
+   `loading` branch, off `views`; see "Milestone 7" below. Step 1, the
+   file cache, is written.)*
 8. Embedded Python console + PyDIP.
 9. HDF5 loader and dataset browser. *(Mostly written: the loader, with
-   MATLAB v7.3 MAT-files; datasets are listed flat in the HDU list and
-   tables open in the Table plugin. Left: the dataset tree dock and
+   MATLAB v7.3 MAT-files; the HDU list shows the file as a tree, groups
+   with their attributes, and tables open in the Table plugin. Left:
    partial reads of large datasets.)*
 10. Plugin SDK; histogram and cut-line plugins. *(Started early, after
    milestone 4: SDK, loader, cut lines and histogram written, then the
@@ -3721,6 +3772,49 @@ layout descriptions and instrument plugins (milestone 6).
 - Not done yet: CURVE for direct non-local connections (a non-loopback bind
   is refused; use `connect(ssh=...)`) and other ROI shapes (ellipse,
   polygon, line cuts).
+
+### Milestone 7: the file cache and loading in the background
+**Measured first** (2026-12-24, a 16-HDU 2048 × 4096 int16 FITS file,
+256 MB, warm page cache): opening it uncompressed takes 0.1 s, the whole
+mosaic included, so plain local FITS is not the problem. Compressed is:
+the same file gzipped took 1.3 s, and one HDU of it 2.0 s, because cfitsio
+decompresses the whole file on open and the window opened it twice (once
+to find the entry, once to load it), and again on every HDU switch. Cold
+or network disks and whole exposures of many files add to that.
+
+Steps:
+1. **`io::FileCache`** (written): a process-wide set of open
+   `ImageFile`s, keyed by path, reopened when the size or modification
+   time changes, least recently used closed beyond 16 files or about
+   1 GiB held decompressed (`estimatedBytes`: a gzipped FITS file's HDU
+   sizes; other files read from disk as asked and count 0). Readers of
+   one file take turns through a `Lease` (a recursive per-file lock, as
+   cfitsio and HDF5 handles are not thread-safe; the same thread may
+   lease a file twice); files in use are never closed under a reader.
+   Limits: File ▸ Settings ▸ Files, *Keep open* and *Memory for open
+   files* (QSettings `files/openFiles`, `files/openFilesMemoryMB`), and
+   `fvoyager-server --open-files N --open-files-memory MB`.
+   Used by the window's loading (`openFiles`, `loadForTarget`,
+   `fileListing`, profiles' primary headers, Open Whole Exposure), the
+   viewer's and the server's `open_file`, `read_header` and
+   `list_hdus`, and Image Math's header lookups. Plugins' own handle
+   (`FileState::handle`, held as long as the file is shown) is still a
+   separate open. Result on the gzipped file: the first HDU 1.0 s, every
+   later one, or the whole mosaic, 0.06–0.16 s. Tested in
+   `core.file_cache` (reuse, changed files, limits, six threads).
+2. **Loading off the GUI thread** (next): File ▸ Open, HDU switches,
+   Ctrl+M, Open Whole Exposure and drops read on a worker; the window
+   stays responsive, the status bar says what is loading, and a newer
+   request supersedes an older one (`ui::LatestTask`). The loading is
+   split into what needs the window (choosing the target and profile,
+   before; names, memory and showing it, after) and what does not (the
+   reading). HDF5 needs a process-wide lock around its calls unless
+   the library is built thread-safe.
+3. **Mosaics that appear progressively:** layers are placed from their
+   headers first and drawn as their pixels arrive.
+4. **Partial reads:** level-0 tiles of images too large for memory read
+   from disk on demand (cfitsio subsets, HDF5 hyperslabs), through the
+   pyramid's `TileSource`.
 
 ### Milestone 5 implementation notes (so far: the pyramid, remote tiles, the viewer side)
 - `fv::Pyramid` (`fv/core/Pyramid.h`): built from a `PlaneView` plus an
@@ -3879,7 +3973,9 @@ layout descriptions and instrument plugins (milestone 6).
   the plugin's status line and the status bar. Checked in the GUI against
   the test server: a 48 M pixel histogram, a 7200-sample profile across
   the image, the FFT of a mosaic, and ROI statistics across two layers.
-- `fvoyager-server [--name N] [--root DIR]… [--runtime-dir DIR]`
+- `fvoyager-server [--name N] [--root DIR]… [--runtime-dir DIR]
+  [--open-files N] [--open-files-memory MB]` (each also a key of
+  `server.toml` and a variable: §10, Configuration)
   (`src/server`, fvcore only): a `TargetStore` behind a `RemoteServer`,
   serving until SIGINT/SIGTERM; roots default to home. `list_files` and
   `open_file` (UNSUPPORTED without roots) resolve paths (links followed)

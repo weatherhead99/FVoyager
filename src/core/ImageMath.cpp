@@ -6,6 +6,7 @@
 
 #include "fv/core/ImageDocument.h"
 #include "fv/core/ImagePlane.h"
+#include "fv/core/io/FileCache.h"
 #include "fv/core/io/ImageFile.h"
 
 #include <algorithm>
@@ -804,7 +805,7 @@ Shape inferShape(const Parsed& p, int index, LayerJob& job) {
 std::optional<Metadata> readPrimary(const Layer& layer) {
     if (layer.source.path.empty()) return std::nullopt;
     try {
-        const auto file = io::openImageFile(layer.source.path);
+        const auto file = io::FileCache::shared().open(layer.source.path);
         if (file->hdus().empty()) return std::nullopt;
         return file->readHeader(file->hdus().front().index);
     } catch (const std::exception&) {

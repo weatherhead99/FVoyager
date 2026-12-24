@@ -16,6 +16,7 @@
 #include "fv/core/ColorMapLibrary.h"
 #include "fv/core/Ds9Regions.h"
 #include "fv/core/ImageDocument.h"
+#include "fv/core/io/FileCache.h"
 #include "fv/core/io/FitsFile.h"
 #include "fv/core/io/ImageFile.h"
 #include "fv/core/io/FitsMosaic.h"
@@ -1272,17 +1273,22 @@ void MainWindow::showSettings() {
     if (dialog.exec() != QDialog::Accepted) return;
     const bool remembered = settings_.rememberFiles;
     settings_ = dialog.settings();
-    settings_.save();
+    if (const QString error = settings_.save(); !error.isEmpty())
+        QMessageBox::warning(this, tr("Settings Not Saved"),
+                             tr("The settings apply to this run but were not saved: %1").arg(error));
     applySettings();
     if (pluginHost_ && settings_.rememberFiles != remembered) pluginHost_->notifyShownEntryChanged();
 }
 
 void MainWindow::applySettings() {
+    ui::ImageView::setCanvasBackground(settings_.background);
     imageView_->canvas()->setLivePanning(settings_.livePanning);
     ui::GradientEditor::setColoredHistogram(settings_.coloredHistogram);
     ui::ImageView::setPyramidEnabled(settings_.pyramid);
     fv::Pyramid::setCacheBudget(static_cast<std::size_t>(settings_.pyramidMemoryMB) << 20);
     ui::ImageLayerItem::setTileCacheBudget(static_cast<std::size_t>(settings_.colouredTilesMB) << 20);
+    io::FileCache::shared().setLimits(static_cast<std::size_t>(settings_.openFiles),
+                                      static_cast<std::size_t>(settings_.openFilesMemoryMB) << 20);
     applyRemoteEnabled();
 }
 

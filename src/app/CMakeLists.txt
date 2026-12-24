@@ -16,6 +16,8 @@ add_executable(fvoyager
   ExportImageDialog.cpp
   SaveProfileDialog.h
   SaveProfileDialog.cpp
+  AppConfig.h
+  AppConfig.cpp
   SettingsDialog.h
   SettingsDialog.cpp
   WorldDialog.h
@@ -29,7 +31,7 @@ add_executable(fvoyager
 # debug output is visible. Switch to WIN32_EXECUTABLE when packaging.
 set_target_properties(fvoyager PROPERTIES AUTOMOC ON)
 
-target_link_libraries(fvoyager PRIVATE fv::ui fv::warnings)
+target_link_libraries(fvoyager PRIVATE fv::ui fv::cli11 fv::warnings)
 
 # The window icon, built into the executable so it shows on every platform.
 qt_add_resources(fvoyager "app_icons"

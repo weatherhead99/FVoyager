@@ -5,6 +5,7 @@
 #include <QDialog>
 
 #include <cstddef>
+#include <initializer_list>
 
 class QCheckBox;
 class QComboBox;
@@ -14,8 +15,8 @@ class QToolButton;
 
 namespace fv::app {
 
-/// User preferences, stored with QSettings (per user, per platform: e.g.
-/// ~/.config/FVoyager/FVoyager.conf on Linux, the registry on Windows).
+/// User preferences: the keys of fvoyager.toml (AppConfig.h; docs/DESIGN.md
+/// §10, Configuration), read from appConfig() and saved to the user's file.
 struct AppSettings {
     bool livePanning = true;   ///< redraw while left-dragging (CanvasView::setLivePanning)
     bool remoteApi = true;     ///< accept connections from Python (remote API, local only)
@@ -28,11 +29,13 @@ struct AppSettings {
     /// Dropped files become targets instead of replacing the file shown
     /// (Ctrl on a drop does the other); stored as "targets" or "open".
     bool dropAddsTargets = false;
-    /// Kept by ImageView (it applies to plugin views too); save() sets it.
-    fv::ui::CanvasBackground background;
+    int openFiles = 16;            ///< files kept open for the next read (io::FileCache::setLimits)
+    int openFilesMemoryMB = 1024;  ///< what they may hold decompressed (gzipped FITS)
+    fv::ui::CanvasBackground background;   ///< applied with ImageView::setCanvasBackground
 
     static AppSettings load();
-    void save() const;
+    /// Writes the user's file; an error message, empty on success.
+    QString save() const;
 };
 
 /// File ▸ Settings… Edits a copy of the settings; the caller applies and
@@ -57,6 +60,8 @@ private:
     QCheckBox* coloredHistogram_ = nullptr;
     QCheckBox* foldPanels_ = nullptr;
     QComboBox* dropAction_ = nullptr;
+    QSpinBox* openFiles_ = nullptr;
+    QSpinBox* openFilesMemory_ = nullptr;
     QCheckBox* remoteApi_ = nullptr;
     QCheckBox* rememberFiles_ = nullptr;
     QCheckBox* pyramid_ = nullptr;
@@ -68,6 +73,9 @@ private:
     QColor color_;
 
     void updateColorButton();
+    /// Greys out the widgets of a key set elsewhere for this run (a
+    /// variable, --config or the command line), saying where.
+    void markOverridden(const char* key, std::initializer_list<QWidget*> widgets);
 };
 
 } // namespace fv::app

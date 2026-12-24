@@ -15,6 +15,8 @@ add_library(fvcore ${_fv_core_type}
   include/fv/core/ColorMap.h
   include/fv/core/ColorMapFile.h
   include/fv/core/ColorMapLibrary.h
+  include/fv/core/Config.h
+  include/fv/core/ConfigCli.h
   include/fv/core/Profile.h
   include/fv/core/ProfileLayout.h
   include/fv/core/Display.h
@@ -43,6 +45,7 @@ add_library(fvcore ${_fv_core_type}
   include/fv/core/Pyramid.h
   include/fv/core/TileSource.h
   include/fv/core/io/ArchonRawFile.h
+  include/fv/core/io/FileCache.h
   include/fv/core/io/FitsFile.h
   include/fv/core/io/FitsMosaic.h
   include/fv/core/io/FitsSections.h
@@ -61,6 +64,7 @@ add_library(fvcore ${_fv_core_type}
   ColorMap.cpp
   ColorMapFile.cpp
   ColorMapLibrary.cpp
+  Config.cpp
   Profile.cpp
   ProfileLayout.cpp
   Display.cpp
@@ -89,6 +93,7 @@ add_library(fvcore ${_fv_core_type}
   Pyramid.cpp
   io/ArchonRawFile.cpp
   io/FitsCommon.h
+  io/FileCache.cpp
   io/FitsFile.cpp
   io/FitsTable.cpp
   io/FitsMosaic.cpp

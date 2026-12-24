@@ -33,7 +33,9 @@ When a viewer is already running, the files open there (each as a new
 target, shown) and the command returns at once, so double-clicking files
 in a file manager fills one window; `--new-window` starts another viewer
 instead, and `--name NAME` picks which running viewer gets them.
-`fvoyager --help` lists the options. The same `[entry]` suffix works in
+`fvoyager --help` lists the options, and the
+[configuration keys](settings.md#configuration-file-variables-and-options)
+that `--set KEY=VALUE` and `FVOYAGER_*` variables change. The same `[entry]` suffix works in
 Python's `open_file()` and `fv.open()`.
 
 ## HDF5 and MATLAB
@@ -166,7 +168,26 @@ and RHEL 8 on; it reads no world coordinates from FITS headers) there and
 run it from wherever it is. `fvoyager-server --self-test` checks that it
 works on that computer. Then, for example,
 `fvoyager-server --name lab --root /data` (`--root` may be given more
-than once; the default is your home folder). In the viewer, File ▸
+than once; the default is your home folder; `--open-files N` and
+`--open-files-memory MB` set how many files it keeps open, as the
+viewer's [settings](settings.md) do). Each option is also a key of
+`server.toml`, found where the viewer's `fvoyager.toml` is (system-wide
+and your own), and an environment variable `FVOYAGER_SERVER_…`, in the
+same order of precedence as the [viewer's](settings.md#configuration-file-variables-and-options):
+
+```toml
+# ~/.config/fvoyager/server.toml (or /etc/fvoyager/server.toml for everyone)
+name = "lab"
+roots = ["/data", "/scratch/night1"]
+[files]
+open = 32
+memory_mb = 8192
+```
+
+`FVOYAGER_SERVER_ROOTS=/data:/scratch` (`;` on Windows) or
+`fvoyager-server --set files.memory_mb=8192` do the same for one run;
+`fvoyager-server --help` lists the keys, and `--print-config` shows the
+values in effect and where each came from. In the viewer, File ▸
 Connect to Server… takes a *Host* as `ssh` knows it (`user@host`, or a
 Host from `~/.ssh/config`, jump hosts included; key or agent login is
 needed), *Find Servers* lists what runs there, and *Connect* opens the

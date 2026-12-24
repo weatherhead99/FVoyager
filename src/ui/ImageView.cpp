@@ -13,7 +13,6 @@
 #include <QApplication>
 #include <QLabel>
 #include <QMetaObject>
-#include <QSettings>
 #include <QSlider>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -43,24 +42,13 @@ QRectF toQRectF(const fv::Bounds& b) {
     return b.valid ? QRectF(QPointF(b.xMin, b.yMin), QPointF(b.xMax, b.yMax)) : QRectF();
 }
 
-const QString kBackgroundModeKey = QStringLiteral("canvas/backgroundMode");
-const QString kBackgroundColorKey = QStringLiteral("canvas/backgroundColor");
-
 QList<ImageView*>& instances() {
     static QList<ImageView*> list;
     return list;
 }
 
 CanvasBackground& currentBackground() {
-    static CanvasBackground background = [] {
-        const QSettings store;
-        CanvasBackground b;
-        if (store.value(kBackgroundModeKey).toString() == QLatin1String("colormap"))
-            b.mode = CanvasBackground::Mode::ColorMapLow;
-        const QColor c(store.value(kBackgroundColorKey, b.color.name()).toString());
-        if (c.isValid()) b.color = c;
-        return b;
-    }();
+    static CanvasBackground background;   // set by the application (fvoyager.toml)
     return background;
 }
 
@@ -90,10 +78,6 @@ void ImageView::setPyramidEnabled(bool enabled) {
 void ImageView::setCanvasBackground(const CanvasBackground& background) {
     if (background == currentBackground()) return;
     currentBackground() = background;
-    QSettings store;
-    store.setValue(kBackgroundModeKey,
-                   background.mode == CanvasBackground::Mode::ColorMapLow ? "colormap" : "color");
-    store.setValue(kBackgroundColorKey, background.color.name());
     for (ImageView* v : instances()) v->applyBackground();
 }
 
