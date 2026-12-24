@@ -51,9 +51,18 @@ colours slide along the values (left/right, the bias) and squeeze or
 widen around them (up/down, the contrast) after the stretch. Contrast
 below 1 leaves the colour map's ends unused. The canvas, its colour bar
 and the coloured stretched histogram show it; the gradient bar keeps
-showing the colour map itself, for editing. While they aren't 1 and 0.5
-a *C/B* button appears under the histogram to reset them; a right
-double-click on the image does the same.
+showing the colour map itself, for editing. While contrast and bias
+aren't 1 and 0.5, the histogram panel also shows:
+
+- dashed lines on the data histogram, inside the levels, at the values
+  where the colours reach the colour map's ends: between them is where
+  the colours actually change;
+- on the stretched histogram, dashed lines at the same places and
+  hatching beyond them, where every pixel gets an end colour; its ▲/▼
+  percentages count those pixels too;
+- a button beside the stretch selector with the values, e.g.
+  `C 1.80  B 0.42`, which resets them to 1 and 0.5 when clicked (a
+  right double-click on the image does the same).
 
 Contrast and bias work on the colour table, so a high contrast uses
 only part of it: at contrast 10, about 400 steps span the screen, and

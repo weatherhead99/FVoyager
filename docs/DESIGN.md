@@ -1460,6 +1460,15 @@ As written (step 2, 2026-12-24):
   panel's views follow it as before.
 - Contrast/bias isn't yet saved per file, carried by Keep View or
   reachable from Python (step 3): it stays as set while files change.
+- Shown in the histogram panel (2026-12-24, asked for after step 2): the
+  stretched histogram draws dashed lines at `s₀`/`s₁` and hatches beyond
+  them, and its ▲/▼ count the bins whose colour index is clipped to an
+  end as well as the samples beyond the levels; the data histogram has
+  dashed markers at `contrastBiasLevels(levels, stretch, contrast,
+  bias)` where those fall inside the levels; the reset button sits
+  beside the stretch selector and reads `C 1.80  B 0.42`. Next:
+  dragging those dashed markers to set contrast and bias, the way the
+  level markers set the levels.
 - Manual: canvas.md (the Right drag choice) and levels.md ("Window/level
   drag", "Contrast and bias").
 

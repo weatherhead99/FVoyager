@@ -139,6 +139,13 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
         (*line)->setLinePen(kLevelColour, 2.0);
         (*line)->attach(plot_);
     }
+    for (QwtPlotMarker** line : {&effectiveLowLine_, &effectiveHighLine_}) {
+        *line = new QwtPlotMarker;
+        (*line)->setLineStyle(QwtPlotMarker::HLine);
+        (*line)->setLinePen(kLevelColour, 1.0, Qt::DashLine);
+        (*line)->setVisible(false);
+        (*line)->attach(plot_);
+    }
 
     plot_->canvas()->setMouseTracking(true);
     // Right button events go to the event filter: a click opens the menu, a drag zooms.
@@ -153,6 +160,7 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
                                                                                     static_cast<int>(fv::stretchName(s).size())));
     stretchBox_->setToolTip(tr("Stretch applied between the levels"));
     connect(stretchBox_, &QComboBox::currentIndexChanged, this, [this](int index) {
+        updateLevelItems();   // the contrast/bias markers move with the stretch
         if (index >= 0) emit stretchChanged(fv::allStretches()[static_cast<std::size_t>(index)]);
     });
 
@@ -209,11 +217,11 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
                                  "to print astronomical images); also in the colour bar's right-click menu"));
     connect(reverseButton, &QToolButton::clicked, gradient_, &GradientEditor::reverse);
 
-    // Shown only while the colour map has a contrast or bias of its own.
+    // Shown only while the colour map has a contrast or bias of its own,
+    // with their values.
     contrastBiasButton_ = new QToolButton(this);
-    contrastBiasButton_->setText(tr("C/B"));
-    contrastBiasButton_->setToolTip(tr("Reset the colour map's contrast and bias (set by right-dragging the image "
-                                       "in Contrast/bias mode) to 1 and 0.5"));
+    contrastBiasButton_->setToolTip(tr("The colour map's contrast and bias (set by right-dragging the image in "
+                                       "Contrast/bias mode). Click to reset them to 1 and 0.5."));
     contrastBiasButton_->hide();
     connect(contrastBiasButton_, &QToolButton::clicked, this, &HistogramLUTWidget::contrastBiasResetRequested);
 
@@ -223,14 +231,17 @@ HistogramLUTWidget::HistogramLUTWidget(QWidget* parent) : QWidget(parent) {
     buttons->addWidget(minMaxButton);
     buttons->addWidget(boxButton_);
     buttons->addStretch(1);
-    buttons->addWidget(contrastBiasButton_);
     buttons->addWidget(reverseButton);
     buttons->addWidget(logButton_);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(2, 2, 2, 2);
     layout->addLayout(top, 1);
-    layout->addWidget(stretchBox_);
+    auto* stretchRow = new QHBoxLayout;
+    stretchRow->setContentsMargins(0, 0, 0, 0);
+    stretchRow->addWidget(stretchBox_, 1);
+    stretchRow->addWidget(contrastBiasButton_);
+    layout->addLayout(stretchRow);
     layout->addWidget(stretchedBox);
     layout->addLayout(buttons);
 
@@ -376,21 +387,46 @@ void HistogramLUTWidget::setColorMap(const fv::ColorMap& map) {
 }
 
 void HistogramLUTWidget::setContrastBias(double contrast, double bias) {
+    contrast_ = contrast;
+    bias_ = bias;
     gradient_->setContrastBias(contrast, bias);
+    contrastBiasButton_->setText(tr("C %1  B %2").arg(contrast, 0, 'f', 2).arg(bias, 0, 'f', 2));
     contrastBiasButton_->setVisible(contrast != fv::kDefaultColorContrast || bias != fv::kDefaultColorBias);
+    updateLevelItems();
 }
 
 void HistogramLUTWidget::setStretch(fv::Stretch stretch) {
     const auto& all = fv::allStretches();
     const auto it = std::find(all.begin(), all.end(), stretch);
-    const QSignalBlocker blocker(stretchBox_);
-    stretchBox_->setCurrentIndex(it == all.end() ? 0 : static_cast<int>(it - all.begin()));
+    {
+        const QSignalBlocker blocker(stretchBox_);
+        stretchBox_->setCurrentIndex(it == all.end() ? 0 : static_cast<int>(it - all.begin()));
+    }
+    updateLevelItems();
+}
+
+fv::Stretch HistogramLUTWidget::currentStretch() const {
+    const int index = stretchBox_->currentIndex();
+    const auto& all = fv::allStretches();
+    return index >= 0 && static_cast<std::size_t>(index) < all.size() ? all[static_cast<std::size_t>(index)]
+                                                                      : fv::Stretch::Linear;
 }
 
 void HistogramLUTWidget::updateLevelItems() {
     zone_->setInterval(levels_.low, levels_.high);
     lowLine_->setYValue(levels_.low);
     highLine_->setYValue(levels_.high);
+    // Contrast/bias: where the colours reach the map's ends, as data values
+    // (the levels a window/level drag would give). Only inside the levels:
+    // beyond them nothing changes colour.
+    const bool contrastBias = contrast_ != fv::kDefaultColorContrast || bias_ != fv::kDefaultColorBias;
+    const fv::Levels ends = fv::contrastBiasLevels(levels_, currentStretch(), contrast_, bias_);
+    const bool showLow = contrastBias && ends.low > levels_.low && ends.low < levels_.high;
+    const bool showHigh = contrastBias && ends.high > levels_.low && ends.high < levels_.high;
+    effectiveLowLine_->setVisible(showLow);
+    effectiveHighLine_->setVisible(showHigh);
+    if (showLow) effectiveLowLine_->setYValue(ends.low);
+    if (showHigh) effectiveHighLine_->setYValue(ends.high);
     plot_->replot();
 }
 

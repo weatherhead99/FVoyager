@@ -266,13 +266,62 @@ void GradientEditor::paintStretchedHistogram(QPainter& painter) {
         painter.drawPolygon(outline);
     }
 
-    // Clipped fractions above the top and below the bottom of the strip.
+    // Contrast/bias: the stretched values where the colour map's ends fall
+    // (s0, s1). Beyond them every pixel gets an end colour, so that part is
+    // hatched and marked with a dashed line.
+    const bool contrastBias = contrast_ != fv::kDefaultColorContrast || bias_ != fv::kDefaultColorBias;
+    if (contrastBias && contrast_ > 0.0) {
+        const double half = 0.5 / contrast_;
+        const double s0 = bias_ - half;
+        const double s1 = bias_ + half;
+        const auto yAt = [&area](double s) { return area.bottom() + 1 - area.height() * s; };
+        QColor ink = palette().color(QPalette::WindowText);
+        QColor hatch = ink;
+        hatch.setAlpha(90);
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        QPen dashed(ink, 1.0, Qt::DashLine);
+        if (s0 > 0.0) {
+            const double y = yAt(std::min(s0, 1.0));
+            painter.fillRect(QRectF(QPointF(area.left(), y), QPointF(area.right() + 1, area.bottom() + 1)),
+                             QBrush(hatch, Qt::BDiagPattern));
+            if (s0 < 1.0) {
+                painter.setPen(dashed);
+                painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+            }
+        }
+        if (s1 < 1.0) {
+            const double y = yAt(std::max(s1, 0.0));
+            painter.fillRect(QRectF(QPointF(area.left(), area.top()), QPointF(area.right() + 1, y)),
+                             QBrush(hatch, Qt::BDiagPattern));
+            if (s1 > 0.0) {
+                painter.setPen(dashed);
+                painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
+            }
+        }
+    }
+
+    // Clipped fractions above the top and below the bottom of the strip:
+    // beyond the levels, and with contrast/bias the bins that get an end
+    // colour too.
     QFont small = font();
     small.setPointSizeF(std::max(6.0, small.pointSizeF() * 0.8));
     painter.setFont(small);
     painter.setPen(palette().color(QPalette::WindowText));
-    const QString above = percentText(stretched_.aboveFraction());
-    const QString below = percentText(stretched_.belowFraction());
+    std::uint64_t aboveCount = stretched_.above;
+    std::uint64_t belowCount = stretched_.below;
+    if (contrastBias) {
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            const double s = (static_cast<double>(i) + 0.5) / static_cast<double>(counts.size());
+            const double index = fv::applyContrastBias(s, contrast_, bias_);
+            if (index >= 1.0) aboveCount += counts[i];
+            else if (index <= 0.0) belowCount += counts[i];
+        }
+    }
+    const auto fraction = [this](std::uint64_t n) {
+        return stretched_.total ? static_cast<double>(n) / static_cast<double>(stretched_.total) : 0.0;
+    };
+    const QString above = percentText(fraction(aboveCount));
+    const QString below = percentText(fraction(belowCount));
     if (!above.isEmpty())
         painter.drawText(QRect(area.left(), 0, area.width() + 4, area.top()), Qt::AlignLeft | Qt::AlignVCenter,
                          QStringLiteral("▲ ") + above);

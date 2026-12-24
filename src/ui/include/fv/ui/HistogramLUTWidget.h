@@ -53,8 +53,10 @@ public:
     void setLevels(fv::Levels levels);
     fv::Levels levels() const { return levels_; }
     void setColorMap(const fv::ColorMap& map);
-    /// The colour map's contrast and bias: the coloured stretched histogram
-    /// follows them, and a reset button shows while they aren't 1 and 0.5.
+    /// The colour map's contrast and bias. While they aren't 1 and 0.5: the
+    /// stretched histogram hatches the part that gets the map's end colours,
+    /// dashed lines on the data histogram mark the values where the colours
+    /// reach those ends, and a button showing them resets them.
     void setContrastBias(double contrast, double bias);
     void setStretch(fv::Stretch stretch);
 
@@ -109,6 +111,7 @@ private:
 
     Drag hitTest(double canvasY) const;
     void updateLevelItems();
+    fv::Stretch currentStretch() const;
     void updateValueAxis();
     /// Rebuilds the data-histogram curve and count axis from histogram_.
     void updateCurve();
@@ -124,6 +127,11 @@ private:
     QwtPlotZoneItem* zone_ = nullptr;
     QwtPlotMarker* lowLine_ = nullptr;
     QwtPlotMarker* highLine_ = nullptr;
+    // Contrast/bias: the data values where the colours reach the map's ends.
+    QwtPlotMarker* effectiveLowLine_ = nullptr;
+    QwtPlotMarker* effectiveHighLine_ = nullptr;
+    double contrast_ = fv::kDefaultColorContrast;
+    double bias_ = fv::kDefaultColorBias;
     GradientEditor* gradient_ = nullptr;
     QComboBox* stretchBox_ = nullptr;
     QToolButton* logButton_ = nullptr;
