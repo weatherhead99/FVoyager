@@ -1723,27 +1723,152 @@ As written (step 4):
   places.
 
 ### Several views in one window (planned)
-Like ds9's frames: more than one image view in a window, each showing its
-own document (a file entry, a mosaic or a target), e.g. two files side by
-side for A/B viewing, or as operands for arithmetic. Not started; noted
-so other work does not close it off.
-- *Layout:* a single view (today), tiled in a grid or row/column, or
-  stacked with one shown and a key to step between them (ds9's blink).
-- *The current view:* clicking a view makes it current; the docks
-  (levels, HDU list, layers, header, ROIs, plugins) follow it, so most
-  panels stay as they are, bound to the current view rather than the one
-  `ImageView`.
-- *Linking:* lock pan and zoom, levels and stretch, colour map, plane, or
-  the crosshair across views, in frame or world coordinates (ds9's Lock
-  menu). Keep View (§8) is the one-view version for paging.
-- *Remote API:* a view is named and shows a target, so Python can put
-  `"raw"` and `"dark"` side by side; Image Math (§7) takes targets by
-  name, so views add nothing it needs, beyond showing operands and
-  result together.
-- *What it touches:* `MainWindow` assumes one `ImageView`, one file and
-  one set of records; per-view state (file, records, Keep View, memory)
-  moves into a view object first. Adding a file as layers (§3) is the
-  other way to compare files, overlaid in one view.
+*Planned 2026-12-24; not started.* Like ds9's frames: more than one image
+view in a window, each showing its own image, e.g. `flat1`, `flat2` and
+`math (flat1)` together, or two exposures blinked. Flexible in how the
+views are arranged, and switchable at any time; a view can also be detached into a window of
+its own.
+
+**Arrangements** (Window ▸ Arrange; per window, remembered between runs):
+- *Single:* one view fills the area, as today. The other views are kept
+  and reached with Next/Previous View; this is the default.
+- *Tiled:* all views in a grid, the grid chosen from the count and the
+  area's shape, or forced to one row or one column. Splitters between
+  them can be dragged; *Even Out* resets them.
+- *Tabs:* one view at a time with a tab per view along the top. *Blink*
+  (Window ▸ Blink, B is taken: Ctrl+Shift+B) steps through the views on
+  a timer (0.5 s by default, set in the Blink submenu); any key or click
+  stops it. Tabs can be dragged into a new order, which blinking follows.
+No MDI sub-windows (decided 2026-12-24): free-floating views go to
+their own top-level windows instead.
+
+**Detached views.** Window ▸ Detach View (or a view's caption button)
+moves the view into a top-level window of its own, e.g. on a second
+screen; *Attach* (its caption button, Window ▸ Attach View, or closing
+that window) puts it back into the area, in the arrangement in force.
+- A detached window holds just the view and its caption: no menus or
+  panels. Clicking it makes it the current view, and the main window's
+  panels, menus and shortcuts act on it, as for any view (shortcuts are
+  window-wide on both: the detached window forwards its key presses to
+  the main window's actions).
+- Its size, position and screen are remembered per view name for as
+  long as the view lives, and in the settings for the next detach.
+- Quitting from the main window closes detached windows; closing a
+  detached window attaches its view rather than closing it.
+- Locks, blink and the Python API treat detached views like the others;
+  Blink steps through attached views only.
+
+All arrangements hold the same view objects: switching arrangement, or
+detaching, reparents the views' widgets (plain `QWidget`s; the canvas
+has no OpenGL context to lose) into a grid of splitters, a tab bar over
+a `QStackedWidget`, or a top-level window. A view's zoom, pan and
+settings survive the move.
+
+**Views.**
+- A view shows one image: a target (§8), and so, after step 1 below,
+  any opened file. Its own state: what it shows and its history (Swap
+  with Previous, Ctrl+B, blinks within a view as now), Keep View and its
+  parts, the canvas (zoom, pan, crosshair), the active canvas tool. Per
+  image state (levels, colour map, trims, turns, world, ROIs, regions)
+  stays with the image, as target settings and records do today, so two
+  views of one image share it, and a change in one shows in both.
+- *The current view* is the one last clicked or focused, marked by a
+  thin highlight-coloured border (no border with one view). Every panel
+  follows it: histogram and levels, HDU list, Layers, Header, Regions,
+  ROIs, Targets (the shown target is marked per view: bold for the
+  current view's, a view number for the others), and plugins.
+  Shortcuts and menus act on it.
+- *Names:* views are numbered `1`, `2`, … in creation order; a view can
+  be renamed. In Tiled, and when detached, each view has a small caption (its
+  name and image, e.g. `2 · flat2`) with a close button; in Tabs the tab
+  is the caption.
+- *Making views:* Window ▸ New View (Ctrl+Shift+N; a copy of the current
+  view, same image and zoom), *Show in New View* on a target's or an
+  HDU's right-click menu, dragging a target from the Targets panel or a
+  file from the desktop onto the area's edge (onto a view: shown in
+  that view). Opening a file (File ▸ Open, a drop) shows it in the
+  current view, as today.
+- *Closing:* Window ▸ Close View (Ctrl+W, a view's caption button). The
+  last view cannot be closed. Closing a view does not close its image:
+  targets stay in the Targets panel.
+- *Between runs:* the arrangement, the lock settings and the blink
+  interval are kept. Views are not: like targets, the window starts with
+  one view (a session file that restores views and targets could come
+  later).
+
+**Linking** (Window ▸ Lock, ds9's Lock menu; each a checkable entry, all
+views or none):
+- *Pan and Zoom*, in pixels or in world coordinates (a submenu: Off /
+  Pixels / World). World needs every view to have world coordinates;
+  views without them do not follow, with a note in the status bar.
+- *Crosshair* (the cursor position marked in every view; in world
+  coordinates when Pan and Zoom is World).
+- *Levels* (the numbers), *Colours* (colour map, stretch, contrast/bias),
+  and *Plane* (cube slice).
+- Locks apply as the current view changes, and to a view when it joins.
+  Keep View (§8) is the one-view version for paging, and works per view
+  beside locks.
+
+**Panels and plugins.** `PluginHost` keeps one host for the window;
+`imageView()`, `canvas()`, `frame()` and the rest answer for the current
+view, and a new signal `currentViewChanged()` comes before the usual
+`dataChanged()` / `roisChanged()`, which the host re-emits for the current
+view only. Existing plugins then follow the current view without change;
+a plugin that wants every view (a crosshair readout of all views) can
+list them with a new `views()`. Canvas tools (cut lines, ROIs) are
+installed on every view and act where they are used; a cut line belongs
+to the image it was drawn on.
+
+**Python and the remote API.**
+- `v.views()` lists views: name, image shown, whether current.
+  `v.new_view(target=None)`, `v.close_view(name)`, `v.show_in(view,
+  target)`, `v.current_view`; `v.arrange("tiled" | "tabs" | "single")`,
+  `v.detach(view, on=True)`, `v.lock(pan="world", levels=True, …)`, `v.blink(on, interval)`.
+- `v.show(..., view="2")` shows the target there as well as storing it;
+  without `view`, as today (the current view).
+- Events gain a `view` field (cursor, clicks, ROI changes), empty for
+  events not about a view.
+- A new `views` request with one message per action; the viewer
+  answers it, `fvoyager-server` answers "unsupported" (it has no window).
+
+**Steps.**
+1. **Every opened file a target** (§8, "Later, perhaps"). With views,
+   the window's one special open file stops making sense: two views
+   could not each show a file. So it goes first: File ▸ Open makes (or
+   replaces) a target that holds its `ImageFile`s; the HDU list, tables,
+   header-only entries, Python names and per-file memory belong to the
+   target; *Add to Targets* becomes *Duplicate*. A big change to
+   `MainWindow`, but the targets-from-files work (Ctrl+M, HDU list, Open
+   Whole Exposure on targets) has done much of it.
+2. **A view object:** `ImageView` plus the per-view state now in
+   `MainWindow` (what is shown, history, Keep View, tool) moves into
+   `View`; the window holds a list with one entry and a current one.
+   No change a user sees.
+3. **The view area:** the three arrangements and detaching, New / Close / Next /
+   Previous View, captions, the current-view border, panels and the
+   plugin host following the current view, drag and drop of targets.
+4. **Linking and blink.**
+5. **Python and the remote API.**
+
+**Menus.** The View menu has grown to 25 entries plus plugin panels, and
+the File menu mixes files, targets, export and regions. Reorganised
+before views add a menu of their own (as step 0, a small change on its
+own; the manual's menu paths change with it):
+
+| Menu | Holds |
+|---|---|
+| **File** | Open…, Open Mosaic…, Open as Targets…, Add Files as Layers…, Open Whole Exposure; Connect to Server…; *Export* ▸ Image…, Copy Image; Settings…; Quit |
+| **Image** (new) | what is shown: Show All HDUs as Mosaic (Ctrl+M), Next / Previous Image HDU, Swap with Previous; *Orientation* ▸; World Coordinates…; *Profile* ▸; Add to Targets |
+| **Region** (new) | Draw ROI, *ROI Shape* ▸; Import Regions…, Export Regions…, Remove Added Regions |
+| **Tools** | canvas tools and plugins' tools (Box Zoom, Levels from Box, Draw Cut Line, …), Image Math |
+| **View** | Zoom to Fit; *Axes* ▸; Keep View, *Keep View Parts* ▸; *Panels* ▸ (every panel's entry, grouped: image (HDU List, Layers, Header), regions (Regions, ROIs, Cut Lines, CCD Regions), data (Targets, Servers, Image Math, Table), plugins; then the collapse entries and Reset Panel Layout); *Diagnostics* ▸ Show Pyramid Tiles |
+| **Window** (new, with step 3) | New View, Close View, Next / Previous View; Detach / Attach View; *Arrange* ▸ Single, Tiled, Tabs (Rows, Columns, Even Out); *Blink* ▸; *Lock* ▸ |
+| **Help** | Plugins…, About |
+
+Every shortcut stays as it is, so moving entries into submenus costs
+nothing for keyboard use. Plugins keep `addToolAction` (Tools) and
+`addDock` (View ▸ Panels, in a group the plugin names: a new optional
+`group` argument, "plugins" by default).
 
 ### Docks
 Header / attribute viewer, HDF5 dataset tree, layer list, pixel table, Python
@@ -3916,8 +4041,9 @@ layout descriptions and instrument plugins (milestone 6).
   parts, the server and Python are next), and their open questions: the
   DEIMOS DTU focus CCDs, display defaults, an
   editor, tilted detectors.
-- Several views in one window, side by side or blinked, with linked pan,
-  zoom and levels, as operands for Image Math (§5; not started).
+- Several views in one window: tiled, tabs with blink, or detached,
+  with linked pan, zoom and levels (§5, planned 2026-12-24), with the
+  menus reorganised first.
 - Several files: remembering the files added as targets between runs;
   renaming targets from Python; profiles on `fvoyager-server` for its
   `open_file`. Files as targets (§8) holds several at once, one shown at
