@@ -41,10 +41,15 @@ int PluginHost::selectedEntry() const { return backend_.selectedEntry ? backend_
 
 QDockWidget* PluginHost::addDock(QWidget* content, const QString& title, const QString& objectName,
                                  Qt::DockWidgetArea area, bool show) {
+    return addDock(content, title, objectName, PanelGroup::Analysis, area, show);
+}
+
+QDockWidget* PluginHost::addDock(QWidget* content, const QString& title, const QString& objectName,
+                                 PanelGroup group, Qt::DockWidgetArea area, bool show) {
     auto* dock = new QDockWidget(title, view_->window());
     dock->setObjectName(objectName);
     dock->setWidget(content);
-    if (backend_.addDock) backend_.addDock(dock, area);
+    if (backend_.addDock) backend_.addDock(dock, area, group);
     dock->setVisible(show);
     return dock;
 }

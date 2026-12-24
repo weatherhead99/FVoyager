@@ -517,7 +517,7 @@ QJsonObject Panel::stateJson() const {
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
     panel_ = new Panel(host, host.settings(*this), host.memory(*this));
-    QDockWidget* dock = host.addDock(panel_, tr("CCD Regions"), QStringLiteral("ccdRegionsDock"));
+    QDockWidget* dock = host.addDock(panel_, tr("CCD Regions"), QStringLiteral("ccdRegionsDock"), ui::PanelGroup::Regions);
     QAction* action = dock->toggleViewAction();
     action->setText(tr("&CCD Regions"));
     action->setToolTip(tr("Regions for the CCD readout: prescan, overscan and image area"));

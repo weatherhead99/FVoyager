@@ -13,7 +13,7 @@ between images of the same size), *Plane*, *Levels*, *Stretch and
 Colour Map* (with its contrast and bias), *Layers Shown*, *Trims*, *Orientation* and *World
 Coordinates*, or *All* / *None*. Trims, layers and flips go by region and layer name; a part
 that does not fit the next image is left out, and the status bar says
-what was kept. View ▸ Swap with Previous (Ctrl+B) jumps back to the
+what was kept. Image ▸ Swap with Previous (Ctrl+B) jumps back to the
 previous HDU or target, so pressing it again blinks between the two.
 Keep View and its parts are saved between runs.
 

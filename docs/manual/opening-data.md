@@ -37,7 +37,7 @@ are not HDF5 and are refused with a hint to re-save them with `-v7.3`.
 
 ## HDUs
 
-Files with several HDUs open the **HDUs** panel (View ▸ HDU List,
+Files with several HDUs open the **HDUs** panel (View ▸ Panels ▸ HDU List,
 Ctrl+E) listing every HDU with its EXTNAME, kind, size and pixel type.
 Click a row (or use the arrow keys) to display it; Ctrl+PgDown/Ctrl+PgUp
 step through the image HDUs. HDUs without pixels (tables, empty
@@ -53,7 +53,7 @@ To carry the current settings along instead, use
 
 ## Mosaics
 
-File ▸ Open Mosaic… (Ctrl+Shift+O), or View ▸ Show All HDUs
+File ▸ Open Mosaic… (Ctrl+Shift+O), or Image ▸ Show All HDUs
 as Mosaic (Ctrl+M) for the open file, places all its image HDUs on one
 canvas; select several files there to place all their HDUs together,
 or add files to the open file's mosaic with File ▸ *Add Files as
@@ -70,7 +70,7 @@ flipped as needed); files without them are laid out as a grid. The
 layer; select a layer, or click it on the image, to see its header, and
 double-click it to open that HDU on its own. Right-click ▸ *Show Only
 Selected Layers* hides the others (and *Show All Layers* brings them
-back); with one layer shown, View ▸ Next/Previous Image HDU
+back); with one layer shown, Image ▸ Next/Previous Image HDU
 (Ctrl+PgDn/PgUp) steps through the layers (keeping the zoom and pan
 with Keep View on, when the layers are the same size). For a mosaic that is not a
 file's, such as a split Archon frame, double-clicking a layer shows it
@@ -89,7 +89,7 @@ The window has one open file, but it can hold any number of images as
 it. Two flats and two biases, say, can sit side by side there while you
 open other files.
 
-- **File ▸ Add to Targets** (Ctrl+Shift+T, or right-click the file's
+- **Image ▸ Add to Targets** (Ctrl+Shift+T, or right-click the file's
   entry in the Targets panel) keeps what is on screen, the HDU shown or
   the mosaic, as a target, with its trims, turns, world coordinates,
   levels, view, ROIs and regions. The file stays open underneath, so you
@@ -143,7 +143,7 @@ than once; the default is your home folder). In the viewer, File ▸
 Connect to Server… takes a *Host* as `ssh` knows it (`user@host`, or a
 Host from `~/.ssh/config`, jump hosts included; key or agent login is
 needed), *Find Servers* lists what runs there, and *Connect* opens the
-**Servers** panel (View ▸ Servers). It lists the server's targets and
+**Servers** panel (View ▸ Panels ▸ Servers). It lists the server's targets and
 the files under its roots: double-click a target to show it, a file to
 open it there (or one HDU of it). Only the tiles you look at are sent,
 at the resolution shown. Scripts on that computer use `fv.connect()` as

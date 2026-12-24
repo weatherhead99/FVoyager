@@ -671,7 +671,7 @@ fv::remote::PluginResult Panel::get(const QJsonObject& params) const {
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
     panel_ = new Panel(host);
-    QDockWidget* dock = host.addDock(panel_, tr("Table"), QStringLiteral("tableDock"));
+    QDockWidget* dock = host.addDock(panel_, tr("Table"), QStringLiteral("tableDock"), ui::PanelGroup::Data);
     panel_->setDock(dock);
     QAction* action = dock->toggleViewAction();
     action->setText(tr("&Table"));

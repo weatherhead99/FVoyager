@@ -16,7 +16,7 @@ clipping outliers, good for bias, dark and flat frames with hot pixels
 or cosmic rays; *σ-Clipped Width…* sets the 3). The method chosen is
 used for every view and whenever levels are set automatically (a new
 file, HDU or plane reset, per-layer levels), and is kept between runs;
-the *Auto* button's tooltip names it. *Box* (or View ▸ Levels from
+the *Auto* button's tooltip names it. *Box* (or Tools ▸ Levels from
 Box, B) sets the levels from part of the image: drag a box on it and
 the levels come from the pixels inside, with the Auto method; the tool
 then turns itself off, so dragging pans again (Esc cancels, a click

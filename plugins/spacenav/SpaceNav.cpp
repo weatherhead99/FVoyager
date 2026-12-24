@@ -600,7 +600,7 @@ void Panel::applyJson(const QJsonObject& p) {
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
     panel_ = new Panel(host, host.settings(*this));
-    QDockWidget* dock = host.addDock(panel_, tr("SpaceNavigator"), QStringLiteral("spacenavDock"));
+    QDockWidget* dock = host.addDock(panel_, tr("SpaceNavigator"), QStringLiteral("spacenavDock"), ui::PanelGroup::Devices);
     QAction* action = dock->toggleViewAction();
     action->setText(tr("Space&Navigator"));
     action->setToolTip(tr("Settings of the SpaceNavigator (3Dconnexion) pan and zoom through spacenavd"));

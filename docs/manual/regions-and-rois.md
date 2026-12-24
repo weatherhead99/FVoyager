@@ -2,7 +2,7 @@
 
 ## Regions
 
-The **Regions** panel (View ▸ Regions, Ctrl+R) lists the
+The **Regions** panel (View ▸ Panels ▸ Regions, Ctrl+R) lists the
 image sections found in the header (any `*SEC` keyword such as DATASEC,
 BIASSEC, TRIMSEC, DETSEC) with a checkbox each to outline it on the image.
 Sections in this image's own pixels are shown by default; DETSEC, CCDSEC
@@ -39,10 +39,10 @@ it is saved by *Export Regions…*; it cannot trim the image.
 
 ## Region files (ds9)
 
-**File ▸ Import Regions…** adds the regions of a ds9 region file (`.reg`)
-to the image shown, and **File ▸ Export Regions…** saves the regions
+**Region ▸ Import Regions…** adds the regions of a ds9 region file (`.reg`)
+to the image shown, and **Region ▸ Export Regions…** saves the regions
 shown in the Regions panel (header sections, ROIs and added regions; not
-the ones you have hidden) as one. **File ▸ Remove Added Regions** takes
+the ones you have hidden) as one. **Region ▸ Remove Added Regions** takes
 off what was imported, and regions added from Python.
 
 - **Shapes:** circle, ellipse, box (turned or not), polygon, point (ds9's
@@ -85,9 +85,9 @@ marked in the panel. Regions in another frame (dashed) cannot be used.
 
 ## ROIs
 
-Press **R** (Tools ▸ Draw ROI, or the toolbar button) and drag,
+Press **R** (Region ▸ Draw ROI, or the toolbar button) and drag,
 or Shift+left-drag at any time, to draw an ROI. It is a rectangle, a
-circle or an ellipse, as chosen in Tools ▸ ROI Shape (or the arrow next
+circle or an ellipse, as chosen in Region ▸ ROI Shape (or the arrow next
 to the toolbar button; choosing a shape there also starts drawing, and
 the choice is remembered):
 
@@ -107,7 +107,7 @@ and the FFT plugin use its bounding box, and the Overscan plugin, *Show
 Only* and *Trim Off* need a rectangle. A circle or ellipse read from a
 region file can be made an ROI from the Regions panel (right-click ▸
 *Convert to ROI*). The **ROIs** panel
-(View ▸ ROIs, Ctrl+Shift+R) lists each ROI's position, size and
+(View ▸ Panels ▸ ROIs, Ctrl+Shift+R) lists each ROI's position, size and
 statistics of the visible layers on the current plane (N, mean, median,
 std, σ MAD, skew, kurtosis, min, max, sum; NaN and BLANK pixels are
 skipped), updating live

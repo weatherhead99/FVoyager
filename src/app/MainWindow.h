@@ -57,6 +57,7 @@ class ImageView;
 class LayerPanel;
 class MetadataTable;
 class PluginHost;
+enum class PanelGroup;
 class PluginManager;
 struct PluginInfo;
 class RegionList;
@@ -133,6 +134,8 @@ private:
     /// Every dock back to its place at start-up, keeping the open ones open.
     void resetPanelLayout();
     void addPanelsMenu(QMenu* view);
+    /// Lists a panel's show/hide entry in View ▸ Panels, under its group.
+    void addPanelEntry(QAction* toggle, ui::PanelGroup group);
     void showSettings();
     /// The world coordinates' source and notes: pixel readout tooltip and,
     /// when there is something to say, the status bar.
@@ -454,6 +457,8 @@ private:
     QMenu* toolsMenu_ = nullptr;
     QToolBar* toolsBar_ = nullptr;
     QMenu* viewMenu_ = nullptr;
+    QMenu* panelsMenu_ = nullptr;                     // View ▸ Panels
+    std::vector<QAction*> panelSections_;             // its group titles, by PanelGroup
     ui::PluginHost* pluginHost_ = nullptr;
     std::unique_ptr<ui::PluginManager> pluginManager_;
     std::vector<fv::Region> baseRegions_;   // the file's header/frame sections
@@ -557,7 +562,7 @@ private:
     std::shared_ptr<fv::ProfileLibrary> profiles_;    // shipped, $FV_PROFILE_PATH, the user's
     QFileSystemWatcher* profileWatcher_ = nullptr;    // the user's profile folders and files
     QTimer* profileReload_ = nullptr;
-    QMenu* profileMenu_ = nullptr;                    // View ▸ Profile
+    QMenu* profileMenu_ = nullptr;                    // Image ▸ Profile
     bool fileUntrimmed_ = false;
     // Files added to the open file's mosaic (Add Files as Layers, Open Whole
     // Exposure, several files in Open Mosaic); dropped when another file opens.

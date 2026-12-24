@@ -24,7 +24,7 @@ their usual application-data folder):
 | Folder | What | Open it with |
 |---|---|---|
 | `colormaps/` | Your own colour maps | Gradient menu ▸ *My Colour Maps* ▸ *Open Colour Map Folder* |
-| `profiles/` | Your own instrument profiles | View ▸ Profile ▸ *Open Profile Folder* |
+| `profiles/` | Your own instrument profiles | Image ▸ Profile ▸ *Open Profile Folder* |
 
 Settings and the memory of how files were shown are kept with the other
 settings of the system (on Linux, under `~/.config/FVoyager/`).

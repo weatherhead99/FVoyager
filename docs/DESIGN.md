@@ -1870,6 +1870,17 @@ nothing for keyboard use. Plugins keep `addToolAction` (Tools) and
 `addDock` (View ▸ Panels, in a group the plugin names: a new optional
 `group` argument, "plugins" by default).
 
+*Menus as written (step 0):* as the table, without the Window menu (it
+comes with step 3). The menu bar is File, View, Image, Region, Tools,
+Help. Plugins name their panel's group with `ui::PanelGroup` (Image,
+Regions, Data, Analysis, Devices) in a new `PluginHost::addDock`
+overload; the old one means Analysis. Cut Lines and CCD Regions are in
+Regions, Table in Data, Archon and SpaceNavigator in Devices; a group's
+title shows once a panel joins it. Image Math stays in Tools as well as
+under Data. Box Zoom moved from View to Tools; *Keep View Parts* is now
+*Keep View &Parts* and Export Regions *&Export Regions…*, to avoid
+duplicate mnemonics.
+
 ### Docks
 Header / attribute viewer, HDF5 dataset tree, layer list, pixel table, Python
 console, node editor, plugin panels.

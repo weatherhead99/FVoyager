@@ -563,7 +563,7 @@ QJsonObject Panel::stateJson() const {
 
 void Plugin::initialize(fv::ui::PluginHost& host) {
     panel_ = new Panel(host, host.settings(*this), host.memory(*this));
-    QDockWidget* dock = host.addDock(panel_, tr("Archon"), QStringLiteral("archonDock"));
+    QDockWidget* dock = host.addDock(panel_, tr("Archon"), QStringLiteral("archonDock"), ui::PanelGroup::Devices);
     QAction* action = dock->toggleViewAction();
     action->setText(tr("&Archon Taps"));
     action->setToolTip(tr("Split an Archon frame into one layer per tap, from the controller's configuration"));

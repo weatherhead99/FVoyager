@@ -163,7 +163,7 @@ for frame in camera:                       # live data: newer frames replace
   `move_to` is for rectangles: move a round ROI with `set_roi`.
 - `load_regions(path, replace=False)` and `save_regions(path=None,
   system="image")` read and write ds9 region files for what the window
-  shows, as File ▸ Import Regions… and Export Regions… do (see the
+  shows, as Region ▸ Import Regions… and Export Regions… do (see the
   manual's Regions page for the shapes, properties and coordinate
   systems). The file is read and written on the Python side;
   `save_regions()` without a path returns the text. Lines that cannot be
@@ -217,7 +217,7 @@ for frame in camera:                       # live data: newer frames replace
   `call_plugin()` reaches; `cutline.get` returns the drawn lines and their
   profiles (`<name>.distance`, `.value`, `.x`, `.y`).
 - `export_image(path=None, **options)` draws the image as the viewer shows
-  it, again at any size, as File ▸ Export Image… does: `area` ("view" or
+  it, again at any size, as File ▸ Export ▸ Image… does: `area` ("view" or
   "image"), `zoom` (file pixels per image pixel) or `width` / `height`,
   `overlays`, `scale_overlays`, `colorbar`, `axes`, `scale_bar`, `format` ("png", "jpg",
   "tiff", "webp", "pdf"; by default from the path's suffix) and `timeout`

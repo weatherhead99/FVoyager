@@ -575,7 +575,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
         if (!host_->requestSeries(QStringLiteral("cutline:") + name))
             QMessageBox::information(host_->window(), tr("FFT"), tr("The FFT plugin is not loaded."));
     });
-    QDockWidget* dock = host.addDock(panel, tr("Cut Lines"), QStringLiteral("cutLineDock"));
+    QDockWidget* dock = host.addDock(panel, tr("Cut Lines"), QStringLiteral("cutLineDock"), ui::PanelGroup::Regions);
     // The panel's own shortcut, beside L for drawing (as Ctrl+R / Ctrl+Shift+R
     // pair Regions and ROIs; Ctrl+L is Layers).
     dock->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));

@@ -5,21 +5,21 @@ where each detector and output sits in the focal plane, so a mosaic is
 placed and given focal-plane coordinates in mm. The one that best
 matches the file's headers and name places its mosaic, and the status
 bar names it ("placed by profile …"); if it does not fit the file, the
-DETSEC or grid layout is used and the status bar says so. View ▸
+DETSEC or grid layout is used and the status bar says so. Image ▸
 Profile lists the profiles that match the open file and *Other
 Profiles*, plus *Automatic* and *None*; a choice is remembered with the
 file and lays the mosaic out again. A profile shows each output's
-image area where it sits on the focal plane; untick View ▸ Profile ▸
+image area where it sits on the focal plane; untick Image ▸ Profile ▸
 *Trim to Image Area* to see the outputs whole, prescans and overscans
 too, still turned as on the focal plane but spread apart so none
 overlaps. Spread out, the mosaic is no longer to scale, so it has no mm
 coordinates. The choice is remembered with the file. Profiles are TOML files: shipped
 ones (DEIMOS DTU science CCDs, `deimos-dtu`) and your own in
-`~/.local/share/FVoyager/FVoyager/profiles` on Linux (View ▸ Profile ▸
+`~/.local/share/FVoyager/FVoyager/profiles` on Linux (Image ▸ Profile ▸
 *Open Profile Folder*), plus folders in `$FV_PROFILE_PATH`. Yours
 replace shipped ones with the same `id`, and are read again when you
 save them, laying the shown mosaic out again. Profiles that could not
-be read are listed under View ▸ Profile ▸ *Profile Problems*. The
+be read are listed under Image ▸ Profile ▸ *Profile Problems*. The
 format is described under [Writing a profile](#writing-a-profile), below.
 
 A profile can also give **defaults**: trims, layer turns and hidden
@@ -28,7 +28,7 @@ Whatever you change is remembered with the file and wins from then on.
 
 ## Saving the current settings as a profile
 
-View ▸ Profile ▸ *Save Current Settings as Profile…* writes a profile to
+Image ▸ Profile ▸ *Save Current Settings as Profile…* writes a profile to
 your profile folder from what is shown, and chooses it for the open
 file. You give it a name (the id, its file name, follows) and say which
 files it is for: the same files as the profile in use, a header keyword
@@ -40,7 +40,7 @@ file has one), a file-name glob made from the open file's name, or none
   whole;
 - the trims, layer turns and flips, and hidden layers shown, as
   `[defaults]`;
-- world coordinates set by hand on a mosaic (View ▸ World Coordinates…),
+- world coordinates set by hand on a mosaic (Image ▸ World Coordinates…),
   as `[world]`'s `scale` and `offset`.
 
 A preview shows the TOML it will write. Without a profile's layout to
@@ -51,7 +51,7 @@ file asks first.
 ## Writing a profile
 
 A profile is a TOML file, one per instrument or mode, in your profile
-folder (View ▸ Profile ▸ *Open Profile Folder*). The shipped
+folder (Image ▸ Profile ▸ *Open Profile Folder*). The shipped
 `profiles/deimos-dtu.toml` is a complete example. Every section but the
 first lines is optional.
 
@@ -69,7 +69,7 @@ description = "One science CCD per file"
 ### `[match]`: which files it is for
 
 Every condition given must hold;
-the best-scoring profile is chosen automatically (View ▸ Profile can
+the best-scoring profile is chosen automatically (Image ▸ Profile can
 override it). Without `[match]` a profile is only chosen by hand.
 
 ```toml

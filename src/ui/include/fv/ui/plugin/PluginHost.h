@@ -47,6 +47,15 @@ struct DataSeries {
     std::vector<double> y;
 };
 
+/// Where a plugin's panel is listed in View ▸ Panels.
+enum class PanelGroup {
+    Image,      ///< about the image shown: HDU list, layers, header
+    Regions,    ///< regions, ROIs, cut lines, CCD regions
+    Data,       ///< targets, servers, Image Math, tables
+    Analysis,   ///< histogram, FFT, overscan
+    Devices,    ///< instruments and input devices
+};
+
 class FV_UI_EXPORT PluginHost : public QObject {
     Q_OBJECT
 
@@ -57,7 +66,8 @@ public:
 
     /// What the application provides (MainWindow); unset functions are no-ops.
     struct Backend {
-        std::function<void(QDockWidget*, Qt::DockWidgetArea)> addDock;   ///< place it, list it in View
+        /// Place it and list it in View ▸ Panels, in its group.
+        std::function<void(QDockWidget*, Qt::DockWidgetArea, PanelGroup)> addDock;
         std::function<void(QAction*)> addToolAction;                      ///< Tools menu + toolbar
         std::function<std::vector<fv::Region>()> rois;                    ///< ROIs of what is shown
         /// Regions plugins add to what is shown (listed with the header's).
@@ -123,8 +133,11 @@ public:
 
     // --- adding things (call from Plugin::initialize) --------------------
     /// Wraps `content` in a dock (objectName: for saving the layout); hidden
-    /// until the user shows it from the View menu, unless `show`.
+    /// until the user shows it from View ▸ Panels, unless `show`. Listed
+    /// there under `group` (Analysis when not given).
     QDockWidget* addDock(QWidget* content, const QString& title, const QString& objectName,
+                         Qt::DockWidgetArea area = Qt::BottomDockWidgetArea, bool show = false);
+    QDockWidget* addDock(QWidget* content, const QString& title, const QString& objectName, PanelGroup group,
                          Qt::DockWidgetArea area = Qt::BottomDockWidgetArea, bool show = false);
     void addToolAction(QAction* action);
     void addCanvasTool(CanvasTool* tool);

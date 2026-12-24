@@ -521,8 +521,16 @@ void MainWindow::setupDocks() {
 }
 
 void MainWindow::addPanelsMenu(QMenu* view) {
-    QMenu* panels = view->addMenu(tr("Pa&nels"));
+    QMenu* panels = panelsMenu_ = view->addMenu(tr("Pa&nels"));
     panels->setToolTipsVisible(true);
+    // A titled section per group, shown once a panel joins it; entries go
+    // in before the next section (addPanelEntry).
+    for (const QString& title : {tr("Image"), tr("Regions"), tr("Data"), tr("Analysis"), tr("Devices")}) {
+        QAction* section = panels->addSection(title);
+        section->setVisible(false);
+        panelSections_.push_back(section);
+    }
+    panelSections_.push_back(panels->addSeparator());   // the end of the last group
     const std::pair<Qt::DockWidgetArea, QString> areas[] = {{Qt::LeftDockWidgetArea, tr("Collapse &Left Panels")},
                                                              {Qt::BottomDockWidgetArea, tr("Collapse &Bottom Panels")},
                                                              {Qt::RightDockWidgetArea, tr("Collapse &Right Panels")}};
@@ -561,6 +569,12 @@ void MainWindow::addPanelsMenu(QMenu* view) {
     reset->setToolTip(tr("Put every panel back where it starts (docked, tabbed by side); open panels stay open"));
 }
 
+void MainWindow::addPanelEntry(QAction* toggle, ui::PanelGroup group) {
+    const auto index = static_cast<std::size_t>(group);
+    panelSections_[index]->setVisible(true);
+    panelsMenu_->insertAction(panelSections_[index + 1], toggle);
+}
+
 void MainWindow::resetPanelLayout() {
     if (defaultLayout_.isEmpty()) return;
     dockAreas_->expandAll();
@@ -587,12 +601,12 @@ const std::vector<ui::PluginInfo>& MainWindow::plugins() const {
 
 void MainWindow::loadPlugins() {
     ui::PluginHost::Backend backend;
-    backend.addDock = [this](QDockWidget* dock, Qt::DockWidgetArea area) {
+    backend.addDock = [this](QDockWidget* dock, Qt::DockWidgetArea area, ui::PanelGroup group) {
         addDockWidget(area, dock);
         if (area == Qt::BottomDockWidgetArea) tabifyDockWidget(roiDock_, dock);
         else if (area == Qt::LeftDockWidgetArea) tabifyDockWidget(hduDock_, dock);
         dockAreas_->watch(dock);
-        viewMenu_->addAction(dock->toggleViewAction());
+        addPanelEntry(dock->toggleViewAction(), group);
     };
     backend.addToolAction = [this](QAction* action) {
         toolsMenu_->addAction(action);
@@ -759,6 +773,9 @@ QWidget* MainWindow::createNavigationSelector() {
 }
 
 void MainWindow::createMenus() {
+    // File: opening and saving; Image: what is shown; Region: ROIs and
+    // region files; Tools: canvas tools, Image Math and plugins' tools;
+    // View: zoom, axes, Keep View and the panels (docs/DESIGN.md §5, Menus).
     QMenu* file = menuBar()->addMenu(tr("&File"));
     QAction* open = file->addAction(tr("&Open…"), this, [this] { showOpenDialog(false); });
     open->setShortcut(QKeySequence::Open);
@@ -770,14 +787,9 @@ void MainWindow::createMenus() {
     exposureAction_ = file->addAction(tr("Open Whole &Exposure"), this, &MainWindow::openWholeExposure);
     exposureAction_->setToolTip(tr("Show the open file with the other files of its exposure, as its profile's "
                                    "[group] finds them in the same folder"));
-    file->addSeparator();
-    addToTargetsAction_ = file->addAction(tr("Add to &Targets"), this, &MainWindow::addShownToTargets);
-    addToTargetsAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
-    addToTargetsAction_->setToolTip(tr("Keep the image on screen (this HDU or the mosaic) as a target, so it "
-                                       "stays at hand in the Targets panel while other files are opened; on a "
-                                       "target, a copy of what it shows (one HDU of a file target, say)"));
     QAction* openTargets = file->addAction(tr("Open as Ta&rgets…"), this, &MainWindow::openAsTargets);
     openTargets->setToolTip(tr("Open one or more files, each as its own target, leaving the open file as it is"));
+    file->addSeparator();
     QAction* connectServer = file->addAction(tr("Connect to &Server…"), this, [this] {
         serverDock_->show();
         serverPanel_->connectToServer();
@@ -785,26 +797,20 @@ void MainWindow::createMenus() {
     connectServer->setToolTip(tr("Browse images held by fvoyager-server or a viewer on this or another computer "
                                  "(over SSH); tiles are fetched as you view them"));
     file->addSeparator();
-    QAction* exportImage = file->addAction(tr("E&xport Image…"), this, [this] {
+    QMenu* exportMenu = file->addMenu(tr("E&xport"));
+    exportMenu->setToolTipsVisible(true);
+    QAction* exportImage = exportMenu->addAction(tr("&Image…"), this, [this] {
         ExportImageDialog dialog(*imageView_, lastDirectory_, this);
         if (dialog.exec() == QDialog::Accepted) lastDirectory_ = dialog.directory();
     });
     exportImage->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
     exportImage->setToolTip(tr("Save the image as shown (PNG, JPEG, TIFF, PDF…), drawn again at any size"));
-    QAction* copyImage = file->addAction(tr("&Copy Image"), this, [this] {
+    QAction* copyImage = exportMenu->addAction(tr("&Copy Image"), this, [this] {
         if (auto image = ExportImageDialog::renderVisible(*imageView_->canvas(), this))
             QApplication::clipboard()->setImage(*image);
     });
     copyImage->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_C));
     copyImage->setToolTip(tr("Copy the visible area, as shown, to the clipboard"));
-    file->addSeparator();
-    QAction* importRegions = file->addAction(tr("&Import Regions…"), this, &MainWindow::importRegions);
-    importRegions->setToolTip(tr("Add the regions of a ds9 region file (.reg) to the image shown"));
-    QAction* exportRegions = file->addAction(tr("Export &Regions…"), this, &MainWindow::exportRegions);
-    exportRegions->setToolTip(tr("Save the regions shown as a ds9 region file (.reg), in image pixels or in the "
-                                 "header's sky coordinates"));
-    QAction* removeAdded = file->addAction(tr("Remove Added Re&gions"), this, &MainWindow::removeAddedRegions);
-    removeAdded->setToolTip(tr("Remove the regions imported from region files or added from Python"));
     file->addSeparator();
     QAction* settings = file->addAction(tr("&Settings…"), this, &MainWindow::showSettings);
     settings->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Comma));
@@ -813,8 +819,141 @@ void MainWindow::createMenus() {
     QAction* quit = file->addAction(tr("&Quit"), this, &QWidget::close);
     quit->setShortcut(QKeySequence::Quit);
 
-    QMenu* tools = toolsMenu_ = menuBar()->addMenu(tr("&Tools"));
-    roiToolAction_ = tools->addAction(tr("Draw &ROI"));
+
+    QMenu* view = viewMenu_ = menuBar()->addMenu(tr("&View"));
+    view->setToolTipsVisible(true);
+    QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
+    fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
+    view->addSeparator();
+    QMenu* axes = view->addMenu(tr("&Axes"));
+    axes->setToolTipsVisible(true);
+    auto* axesGroup = new QActionGroup(axes);
+    QAction* worldAxes = axes->addAction(tr("&World Coordinates"));
+    worldAxes->setToolTip(tr("Label the axes in world units (e.g. mm) when the world coordinates run along them;\n"
+                             "otherwise, and for sky coordinates, they stay in pixels"));
+    QAction* pixelAxes = axes->addAction(tr("&Pixels"));
+    for (QAction* a : {worldAxes, pixelAxes}) {
+        a->setCheckable(true);
+        axesGroup->addAction(a);
+    }
+    const bool world = QSettings().value(QStringLiteral("view/worldAxes"), true).toBool();
+    (world ? worldAxes : pixelAxes)->setChecked(true);
+    imageView_->setWorldAxes(world);
+    connect(worldAxes, &QAction::toggled, this, [this](bool on) {
+        imageView_->setWorldAxes(on);
+        QSettings().setValue(QStringLiteral("view/worldAxes"), on);
+    });
+    view->addSeparator();
+    keepViewAction_ = view->addAction(tr("&Keep View"));
+    keepViewAction_->setCheckable(true);
+    keepViewAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
+    keepViewAction_->setToolTip(tr("Keep the view, levels, trims and the other parts chosen in Keep View Parts "
+                                   "when moving to another HDU or target (Ctrl+K)"));
+    connect(keepViewAction_, &QAction::toggled, this, &MainWindow::setKeepView);
+    QMenu* keepMenu = view->addMenu(tr("Keep View &Parts"));
+    keepMenu->setToolTipsVisible(true);
+    for (fv::KeepPart part : fv::keepParts()) {
+        QAction* a = keepMenu->addAction(keepPartMenuText(part));
+        a->setCheckable(true);
+        connect(a, &QAction::toggled, this, [this, part](bool on) {
+            const unsigned bit = static_cast<unsigned>(part);
+            setKeepParts(on ? keepParts_ | bit : keepParts_ & ~bit);
+        });
+        keepPartActions_.emplace_back(part, a);
+    }
+    keepMenu->addSeparator();
+    keepMenu->addAction(tr("&All"), this, [this] { setKeepParts(fv::kAllKeepParts); });
+    keepMenu->addAction(tr("&None"), this, [this] { setKeepParts(0); });
+    {
+        const QSettings saved;
+        setKeepParts(saved.value(QStringLiteral("view/keepParts"), fv::kAllKeepParts).toUInt() & fv::kAllKeepParts);
+        keepViewAction_->setChecked(saved.value(QStringLiteral("view/keep"), false).toBool());
+    }
+    view->addSeparator();
+    addPanelsMenu(view);
+    QAction* showHdus = hduDock_->toggleViewAction();
+    showHdus->setText(tr("HDU &List"));
+    showHdus->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
+    addPanelEntry(showHdus, ui::PanelGroup::Image);
+    QAction* showLayers = layerDock_->toggleViewAction();
+    showLayers->setText(tr("&Layers"));
+    showLayers->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
+    addPanelEntry(showLayers, ui::PanelGroup::Image);
+    QAction* showRegions = regionDock_->toggleViewAction();
+    showRegions->setText(tr("&Regions"));
+    showRegions->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
+    addPanelEntry(showRegions, ui::PanelGroup::Regions);
+    QAction* showRois = roiDock_->toggleViewAction();
+    showRois->setText(tr("R&OIs"));
+    showRois->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
+    addPanelEntry(showRois, ui::PanelGroup::Regions);
+    addPanelEntry(imageMathDock_->toggleViewAction(), ui::PanelGroup::Data);
+    QAction* showServers = serverDock_->toggleViewAction();
+    showServers->setText(tr("&Servers"));
+    addPanelEntry(showServers, ui::PanelGroup::Data);
+    QAction* showTargets = targetDock_->toggleViewAction();
+    showTargets->setText(tr("&Targets"));
+    showTargets->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
+    addPanelEntry(showTargets, ui::PanelGroup::Data);
+    QAction* showHeader = headerDock_->toggleViewAction();
+    showHeader->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
+    addPanelEntry(showHeader, ui::PanelGroup::Image);
+    QMenu* diagnostics = view->addMenu(tr("&Diagnostics"));
+    diagnostics->setToolTipsVisible(true);
+    QAction* showTiles = diagnostics->addAction(tr("Show Pyramid &Tiles"));
+    showTiles->setCheckable(true);
+    showTiles->setToolTip(tr("Outline the tiles drawn, labelled with their pyramid level (L0 = full resolution)"));
+    connect(showTiles, &QAction::toggled, this, [this](bool on) {
+        ui::ImageLayerItem::setShowTiles(on);
+        imageView_->canvas()->replot();
+    });
+
+    QMenu* image = menuBar()->addMenu(tr("&Image"));
+    image->setToolTipsVisible(true);
+    mosaicAction_ = image->addAction(tr("Show All HDUs as &Mosaic"));
+    mosaicAction_->setCheckable(true);
+    mosaicAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    connect(mosaicAction_, &QAction::triggered, this, &MainWindow::toggleMosaic);
+    nextHduAction_ = image->addAction(tr("&Next Image HDU"), this, [this] { stepHdu(+1); });
+    nextHduAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageDown));
+    previousHduAction_ = image->addAction(tr("&Previous Image HDU"), this, [this] { stepHdu(-1); });
+    previousHduAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageUp));
+    QAction* swap = image->addAction(tr("S&wap with Previous"), this, &MainWindow::swapWithPrevious);
+    swap->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+    swap->setToolTip(tr("Show the HDU or target shown before; press again to blink between the two (Ctrl+B)"));
+    image->addSeparator();
+    QMenu* orientation = image->addMenu(tr("&Orientation"));
+    orientation->setToolTipsVisible(true);
+    orientation->setToolTip(tr("Flip or turn the image, or the layers selected in the Layers dock"));
+    const auto addTurn = [this, orientation](const QString& text, fv::Orientation step) {
+        orientation->addAction(text, this, [this, step] { orientLayers(orientationTargets(), step); });
+    };
+    addTurn(tr("Flip &Horizontally"), fv::Orientation::FlipHorizontal);
+    addTurn(tr("Flip &Vertically"), fv::Orientation::FlipVertical);
+    addTurn(tr("Rotate 90° &Left"), fv::Orientation::RotateLeft);
+    addTurn(tr("Rotate 90° &Right"), fv::Orientation::RotateRight);
+    orientation->addSeparator();
+    orientation->addAction(tr("Re&set Orientation"), this, [this] {
+        imageView_->resetOrientation(orientationTargets());
+        refreshRegions();
+        notifyShownSettings();
+    });
+    QAction* worldAction = image->addAction(tr("World &Coordinates…"), this, &MainWindow::editWorld);
+    worldAction->setToolTip(tr("Choose the world coordinates (e.g. mm on the focal plane): from the header WCS or set by hand"));
+    profileMenu_ = image->addMenu(tr("&Profile"));
+    profileMenu_->setToolTipsVisible(true);
+    connect(profileMenu_, &QMenu::aboutToShow, this, &MainWindow::fillProfileMenu);
+    fillProfileMenu();
+    image->addSeparator();
+    addToTargetsAction_ = image->addAction(tr("Add to &Targets"), this, &MainWindow::addShownToTargets);
+    addToTargetsAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
+    addToTargetsAction_->setToolTip(tr("Keep the image on screen (this HDU or the mosaic) as a target, so it "
+                                       "stays at hand in the Targets panel while other files are opened; on a "
+                                       "target, a copy of what it shows (one HDU of a file target, say)"));
+
+    QMenu* region = menuBar()->addMenu(tr("&Region"));
+    region->setToolTipsVisible(true);
+    roiToolAction_ = region->addAction(tr("Draw &ROI"));
     roiToolAction_->setCheckable(true);
     roiToolAction_->setShortcut(QKeySequence(Qt::Key_R));
     roiToolAction_->setToolTip(tr("Draw an ROI of the shape chosen in ROI Shape: drag on the image (R; or "
@@ -828,7 +967,7 @@ void MainWindow::createMenus() {
     });
     // The shape new ROIs are drawn as, remembered between runs. Choosing one
     // also turns the ROI tool on, ready to draw.
-    QMenu* roiShapeMenu = tools->addMenu(tr("ROI &Shape"));
+    QMenu* roiShapeMenu = region->addMenu(tr("ROI &Shape"));
     auto* roiShapeGroup = new QActionGroup(roiShapeMenu);
     const QString savedShape =
         QSettings().value(QStringLiteral("roi/shape"), QStringLiteral("rectangle")).toString();
@@ -851,25 +990,19 @@ void MainWindow::createMenus() {
         });
     }
     if (!roiShapeGroup->checkedAction()) roiShapeGroup->actions().front()->setChecked(true);
-    tools->addSeparator();
-    QAction* showMath = imageMathDock_->toggleViewAction();
-    showMath->setText(tr("Image &Math"));
-    showMath->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
-    showMath->setToolTip(tr("Compute an expression over targets into a new target (Ctrl+Shift+M)"));
-    tools->addAction(showMath);
-    QToolBar* toolsBar = toolsBar_ = addToolBar(tr("Tools"));
-    toolsBar->setObjectName(QStringLiteral("toolsToolBar"));
-    auto* roiButton = new QToolButton(toolsBar);   // click: draw; arrow: the shape
-    roiButton->setDefaultAction(roiToolAction_);
-    roiButton->setMenu(roiShapeMenu);
-    roiButton->setPopupMode(QToolButton::MenuButtonPopup);
-    toolsBar->addWidget(roiButton);
+    region->addSeparator();
+    QAction* importRegions = region->addAction(tr("&Import Regions…"), this, &MainWindow::importRegions);
+    importRegions->setToolTip(tr("Add the regions of a ds9 region file (.reg) to the image shown"));
+    QAction* exportRegions = region->addAction(tr("&Export Regions…"), this, &MainWindow::exportRegions);
+    exportRegions->setToolTip(tr("Save the regions shown as a ds9 region file (.reg), in image pixels or in the "
+                                 "header's sky coordinates"));
+    QAction* removeAdded = region->addAction(tr("Remove Added Re&gions"), this, &MainWindow::removeAddedRegions);
+    removeAdded->setToolTip(tr("Remove the regions imported from region files or added from Python"));
 
-    QMenu* view = viewMenu_ = menuBar()->addMenu(tr("&View"));
-    QAction* fit = view->addAction(tr("Zoom to &Fit"), imageView_->canvas(), &ui::CanvasView::zoomToFit);
-    fit->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
-    view->addAction(boxZoomAction_);
-    boxLevelsAction_ = view->addAction(tr("&Levels from Box"));
+    QMenu* tools = toolsMenu_ = menuBar()->addMenu(tr("&Tools"));
+    tools->setToolTipsVisible(true);
+    tools->addAction(boxZoomAction_);
+    boxLevelsAction_ = tools->addAction(tr("&Levels from Box"));
     boxLevelsAction_->setCheckable(true);
     boxLevelsAction_->setShortcut(QKeySequence(Qt::Key_B));
     boxLevelsAction_->setToolTip(tr("Levels from a box (B): drag a box on the image to set the levels from the "
@@ -889,121 +1022,21 @@ void MainWindow::createMenus() {
         else
             statusBar()->showMessage(tr("Levels from the box (%1).").arg(method), 6000);
     });
-    QAction* showTiles = view->addAction(tr("Show Pyramid &Tiles"));
-    showTiles->setCheckable(true);
-    showTiles->setToolTip(tr("Outline the tiles drawn, labelled with their pyramid level (L0 = full resolution)"));
-    connect(showTiles, &QAction::toggled, this, [this](bool on) {
-        ui::ImageLayerItem::setShowTiles(on);
-        imageView_->canvas()->replot();
-    });
-    QMenu* orientation = view->addMenu(tr("&Orientation"));
-    orientation->setToolTipsVisible(true);
-    orientation->setToolTip(tr("Flip or turn the image, or the layers selected in the Layers dock"));
-    const auto addTurn = [this, orientation](const QString& text, fv::Orientation step) {
-        orientation->addAction(text, this, [this, step] { orientLayers(orientationTargets(), step); });
-    };
-    addTurn(tr("Flip &Horizontally"), fv::Orientation::FlipHorizontal);
-    addTurn(tr("Flip &Vertically"), fv::Orientation::FlipVertical);
-    addTurn(tr("Rotate 90° &Left"), fv::Orientation::RotateLeft);
-    addTurn(tr("Rotate 90° &Right"), fv::Orientation::RotateRight);
-    orientation->addSeparator();
-    orientation->addAction(tr("Re&set Orientation"), this, [this] {
-        imageView_->resetOrientation(orientationTargets());
-        refreshRegions();
-        notifyShownSettings();
-    });
-    QMenu* axes = view->addMenu(tr("&Axes"));
-    axes->setToolTipsVisible(true);
-    auto* axesGroup = new QActionGroup(axes);
-    QAction* worldAxes = axes->addAction(tr("&World Coordinates"));
-    worldAxes->setToolTip(tr("Label the axes in world units (e.g. mm) when the world coordinates run along them;\n"
-                             "otherwise, and for sky coordinates, they stay in pixels"));
-    QAction* pixelAxes = axes->addAction(tr("&Pixels"));
-    for (QAction* a : {worldAxes, pixelAxes}) {
-        a->setCheckable(true);
-        axesGroup->addAction(a);
-    }
-    const bool world = QSettings().value(QStringLiteral("view/worldAxes"), true).toBool();
-    (world ? worldAxes : pixelAxes)->setChecked(true);
-    imageView_->setWorldAxes(world);
-    connect(worldAxes, &QAction::toggled, this, [this](bool on) {
-        imageView_->setWorldAxes(on);
-        QSettings().setValue(QStringLiteral("view/worldAxes"), on);
-    });
-    QAction* worldAction = view->addAction(tr("World &Coordinates…"), this, &MainWindow::editWorld);
-    worldAction->setToolTip(tr("Choose the world coordinates (e.g. mm on the focal plane): from the header WCS or set by hand"));
-    profileMenu_ = view->addMenu(tr("&Profile"));
-    profileMenu_->setToolTipsVisible(true);
-    connect(profileMenu_, &QMenu::aboutToShow, this, &MainWindow::fillProfileMenu);
-    fillProfileMenu();
-    addPanelsMenu(view);
-    view->addSeparator();
-    mosaicAction_ = view->addAction(tr("Show All HDUs as &Mosaic"));
-    mosaicAction_->setCheckable(true);
-    mosaicAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
-    connect(mosaicAction_, &QAction::triggered, this, &MainWindow::toggleMosaic);
-    nextHduAction_ = view->addAction(tr("&Next Image HDU"), this, [this] { stepHdu(+1); });
-    nextHduAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageDown));
-    previousHduAction_ = view->addAction(tr("&Previous Image HDU"), this, [this] { stepHdu(-1); });
-    previousHduAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_PageUp));
-    view->addSeparator();
-    keepViewAction_ = view->addAction(tr("&Keep View"));
-    keepViewAction_->setCheckable(true);
-    keepViewAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
-    keepViewAction_->setToolTip(tr("Keep the view, levels, trims and the other parts chosen in Keep View Parts "
-                                   "when moving to another HDU or target (Ctrl+K)"));
-    connect(keepViewAction_, &QAction::toggled, this, &MainWindow::setKeepView);
-    toolsBar_->addAction(keepViewAction_);
-    QMenu* keepMenu = view->addMenu(tr("Keep View P&arts"));
-    keepMenu->setToolTipsVisible(true);
-    for (fv::KeepPart part : fv::keepParts()) {
-        QAction* a = keepMenu->addAction(keepPartMenuText(part));
-        a->setCheckable(true);
-        connect(a, &QAction::toggled, this, [this, part](bool on) {
-            const unsigned bit = static_cast<unsigned>(part);
-            setKeepParts(on ? keepParts_ | bit : keepParts_ & ~bit);
-        });
-        keepPartActions_.emplace_back(part, a);
-    }
-    keepMenu->addSeparator();
-    keepMenu->addAction(tr("&All"), this, [this] { setKeepParts(fv::kAllKeepParts); });
-    keepMenu->addAction(tr("&None"), this, [this] { setKeepParts(0); });
-    QAction* swap = view->addAction(tr("S&wap with Previous"), this, &MainWindow::swapWithPrevious);
-    swap->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
-    swap->setToolTip(tr("Show the HDU or target shown before; press again to blink between the two (Ctrl+B)"));
-    {
-        const QSettings saved;
-        setKeepParts(saved.value(QStringLiteral("view/keepParts"), fv::kAllKeepParts).toUInt() & fv::kAllKeepParts);
-        keepViewAction_->setChecked(saved.value(QStringLiteral("view/keep"), false).toBool());
-    }
-    QAction* showHdus = hduDock_->toggleViewAction();
-    showHdus->setText(tr("HDU &List"));
-    showHdus->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
-    view->addAction(showHdus);
-    QAction* showLayers = layerDock_->toggleViewAction();
-    showLayers->setText(tr("&Layers"));
-    showLayers->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
-    view->addAction(showLayers);
-    QAction* showRegions = regionDock_->toggleViewAction();
-    showRegions->setText(tr("&Regions"));
-    showRegions->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
-    view->addAction(showRegions);
-    QAction* showRois = roiDock_->toggleViewAction();
-    showRois->setText(tr("R&OIs"));
-    showRois->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
-    view->addAction(showRois);
-    view->addAction(imageMathDock_->toggleViewAction());
-    QAction* showServers = serverDock_->toggleViewAction();
-    showServers->setText(tr("&Servers"));
-    view->addAction(showServers);
-    QAction* showTargets = targetDock_->toggleViewAction();
-    showTargets->setText(tr("&Targets"));
-    showTargets->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
-    view->addAction(showTargets);
-    QAction* showHeader = headerDock_->toggleViewAction();
-    showHeader->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_H));
-    view->addAction(showHeader);
-    view->addSeparator();   // plugin docks follow
+    QAction* showMath = imageMathDock_->toggleViewAction();
+    showMath->setText(tr("Image &Math"));
+    showMath->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+    showMath->setToolTip(tr("Compute an expression over targets into a new target (Ctrl+Shift+M)"));
+    tools->addAction(showMath);
+    tools->addSeparator();   // plugins' tools follow
+    QToolBar* toolsBar = toolsBar_ = addToolBar(tr("Tools"));
+    toolsBar->setObjectName(QStringLiteral("toolsToolBar"));
+    auto* roiButton = new QToolButton(toolsBar);   // click: draw; arrow: the shape
+    roiButton->setDefaultAction(roiToolAction_);
+    roiButton->setMenu(roiShapeMenu);
+    roiButton->setPopupMode(QToolButton::MenuButtonPopup);
+    toolsBar->addWidget(roiButton);
+    toolsBar->addAction(keepViewAction_);
+
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&Plugins…"), this, &MainWindow::showPlugins);

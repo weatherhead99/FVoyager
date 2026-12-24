@@ -24,7 +24,7 @@ In both colour modes Shift makes the drag finer, Esc puts the colours
 back as they were before the drag, the status bar shows the values while
 you drag, and a right double-click resets (contrast 1 and bias 0.5, or
 auto levels). **Box zoom** (the *Box zoom* button beside the Right drag
-choice, View ▸ Box Zoom, or Z) works in every mode: drag a
+choice, Tools ▸ Box Zoom, or Z) works in every mode: drag a
 box on the image to zoom so it fills the canvas (pixels stay square, so
 the tighter side fits), or click to zoom in 2×; it then turns itself off,
 so dragging pans again. Esc cancels it. Over an image from a [server](opening-data.md#servers), a value
@@ -56,7 +56,7 @@ it, with its levels, colour map and orientation:
   export like the overlays, and widens the file by its own width.
 - **Axes:** ticks, labels and titles below and to the left of the image,
   as the canvas shows them: in world units when the canvas axes are (an
-  axis-aligned world map, View ▸ World Coordinates), otherwise in pixels.
+  axis-aligned world map, Image ▸ World Coordinates), otherwise in pixels.
   They grow with the export like the colour bar, and the file grows by
   the room they need; *Size* still gives the image's own size.
 - **Scale bar:** a white bar of a round length, about a fifth of the
@@ -74,13 +74,28 @@ the clipboard.
 From Python, `viewer.export_image(...)` does the same (see the Python
 guide).
 
+## Menus
+
+- **File:** opening files (Open, Open Mosaic, Open as Targets, Add Files
+  as Layers, Open Whole Exposure), Connect to Server, *Export* (the image
+  as a file or to the clipboard), Settings.
+- **View:** Zoom to Fit, *Axes*, Keep View and its parts, *Panels* (every
+  panel, grouped: image, regions, data, analysis, devices; and folding
+  the dock areas), *Diagnostics*.
+- **Image:** what is shown: the mosaic and the HDUs, Swap with Previous,
+  *Orientation*, World Coordinates, *Profile*, Add to Targets.
+- **Region:** drawing ROIs and their shape; importing and exporting ds9
+  region files.
+- **Tools:** Box Zoom, Levels from Box, Image Math, and the plugins'
+  tools.
+
 ## Panels
 
 Docks on the left are tabbed along the edge, and those at
 the bottom (header, ROIs and plugin panels) below the image. Click the
 current tab of a dock area to fold the whole area down to its tabs and
 give the image the room; click any of its tabs (or open one of its
-panels from the View menu) to bring it back. View ▸ Panels folds the
+panels from View ▸ Panels) to bring it back. View ▸ Panels also folds the
 left, bottom or right area, or *Collapse All Panels* (Ctrl+Shift+F) all
 of them at once; a panel on its own folds to its title bar, which
 unfolds it when clicked. *Reset Panel Layout* puts every panel back in
@@ -90,7 +105,7 @@ are open, and where, are kept between runs. By default the viewer
 starts with every dock area folded, so even a small screen shows the
 image: panels that open when a file does (HDUs, Layers, Header…) appear
 as tabs, and a click on one unfolds its area; a panel opened from the
-View menu opens unfolded. A panel's View menu entry or shortcut (Ctrl+E,
+View ▸ Panels opens unfolded. A panel's entry there or its shortcut (Ctrl+E,
 Ctrl+R, Ctrl+T…) closes it only when it is in front: one open behind
 another panel's tab, or in a folded area, is brought to the front
 instead, so the shortcut always shows it first. Untick File ▸ Settings ▸ *Start with the
@@ -104,4 +119,4 @@ changing plane.
 
 ## Header
 
-View ▸ Header (Ctrl+H).
+View ▸ Panels ▸ Header (Ctrl+H).
