@@ -52,11 +52,15 @@ cleanup:
   - '*.a'
   - '*.la'
 
+# Every CMake module has builddir: true. flatpak-builder otherwise builds in
+# the source tree, which Eigen and HDF5 refuse ("In-source builds not
+# allowed").
 modules:
   # --- Header-only and build-only ------------------------------------------
 
   - name: eigen
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DBUILD_TESTING=OFF
       - -DEIGEN_BUILD_DOC=OFF
@@ -69,6 +73,7 @@ modules:
 
   - name: tomlplusplus
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DBUILD_TESTING=OFF
     cleanup: ['*']
@@ -112,6 +117,7 @@ modules:
 
   - name: cfitsio
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DTESTS=OFF
       - -DUTILS=OFF
@@ -123,6 +129,7 @@ modules:
 
   - name: hdf5
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DBUILD_TESTING=OFF
       - -DHDF5_BUILD_CPP_LIB=ON
@@ -141,6 +148,7 @@ modules:
 
   - name: libzmq
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DBUILD_TESTS=OFF
       - -DBUILD_STATIC=OFF
@@ -154,6 +162,7 @@ modules:
 
   - name: cppzmq
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DCPPZMQ_BUILD_TESTS=OFF
     cleanup: ['*']
@@ -165,6 +174,7 @@ modules:
 
   - name: abseil-cpp
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DBUILD_SHARED_LIBS=ON
       - -DBUILD_TESTING=OFF
@@ -178,6 +188,7 @@ modules:
 
   - name: protobuf
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DBUILD_SHARED_LIBS=ON
       - -Dprotobuf_BUILD_TESTS=OFF
@@ -194,6 +205,7 @@ modules:
 
   - name: ceres-solver
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DBUILD_SHARED_LIBS=ON
       - -DBUILD_TESTING=OFF
@@ -212,6 +224,7 @@ modules:
 
   - name: diplib
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DDIP_SHARED_LIBRARY=ON
       - -DDIP_BUILD_PYDIP=OFF
@@ -229,6 +242,7 @@ modules:
 
   - name: fvoyager
     buildsystem: cmake-ninja
+    builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
       - -DFV_BUILD_TESTS=OFF

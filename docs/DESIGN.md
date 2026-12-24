@@ -3450,7 +3450,9 @@ Everything packaging-specific lives in `packaging/`.
   a source package); `packaging/icons/fvoyager.ico` and `.icns`, packed from
   the PNGs by `make_platform_icons.py`, not used yet. Settings stay under the
   organisation name "FVoyager".
-- **Flatpak (as written, 2026-12-24, not yet built):**
+- **Flatpak (as written, 2026-12-24, not yet built; the first CI runs stopped
+  at Eigen, which refuses in-source builds, so every CMake module now has
+  `builddir: true`):**
   `packaging/flatpak/io.github.weatherhead99.FVoyager.yml` on
   `org.kde.Platform` 6.10 (Qt). Built
   as modules, each a git source pinned to its release tag and commit:
