@@ -358,12 +358,15 @@ zmq::message_t arrayMessage(const EncodedArray& array) {
 
 void encodeLayers(const std::vector<LayerData>& layers,
                   google::protobuf::RepeatedPtrField<fvpb::ArrayHeader>* headers,
-                  std::vector<zmq::message_t>& buffers) {
+                  std::vector<zmq::message_t>& buffers, bool headerOnly) {
     for (const LayerData& layer : layers) {
-        EncodedArray array = encodeArray(layer.image);
+        std::optional<EncodedArray> array;
+        if (!headerOnly) array = encodeArray(layer.image);
         fvpb::ArrayHeader* h = headers->Add();
-        h->set_dtype(array.spec.dtype);
-        for (std::uint64_t n : array.spec.shape) h->add_shape(n);
+        if (array) {
+            h->set_dtype(array->spec.dtype);
+            for (std::uint64_t n : array->spec.shape) h->add_shape(n);
+        }
         h->set_name(layer.name);
         h->set_label(layer.label);
         for (const MetadataRecord& rec : layer.metadata.records()) {
@@ -389,7 +392,7 @@ void encodeLayers(const std::vector<LayerData>& layers,
             c->set_y0(layer.crop->y0);
             c->set_y1(layer.crop->y1);
         }
-        buffers.push_back(arrayMessage(array));
+        buffers.push_back(array ? arrayMessage(*array) : zmq::message_t());
     }
 }
 

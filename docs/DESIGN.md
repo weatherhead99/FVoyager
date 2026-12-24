@@ -1906,10 +1906,26 @@ to the image it was drawn on.
   make a target's image depend on the view asking). The HDU list's
   right-click ▸ *Show in New View* makes that entry its own target in a
   new view.
-- **Not yet:** two views of one target keep their own levels (the record
-  is the last one left), not shared live; `show(..., view=)` and a `view`
-  field on events; per-view cut lines (a plugin's tools draw on the
-  current view only); restoring views between runs.
+- **Views of one target** share levels, stretch, colour map and
+  contrast/bias live (`syncDisplay` applies them to views whose
+  `ViewState::target` is the current one, whatever the levels and
+  colours locks), unless Lock ▸ *Same Target: Levels and Colours*
+  (`ViewLocks::sameTarget`, proto `ViewLocks.same_target` field 6,
+  optional, unset = on; QSettings `views/lockSameTarget`) is off: then
+  each view of it keeps its own, as views of different targets do.
+- **Python:** `show(..., view="2")` makes that view current first, so only
+  it shows the target; `TargetChanged.view` (field 3) names the current
+  view on DISPLAYED (`RemoteController::setCurrentViewSource`), and
+  Python's `Event.view` carries it.
+- **Plugin overlays on every view:** `CanvasTool::snapshot()` gives a
+  copy that only draws; `PluginHost::setImageView` leaves one on the
+  view it leaves (`CanvasView::addOverlay`, owned and drawn by the canvas,
+  no input) and clears the new view's. Views of the same target as the
+  current one get fresh snapshots whenever a tool redraws
+  (`CanvasTool::redrawn`, `Backend::viewsLikeCurrent`). The cut-line
+  plugin implements it; its lines are drawn without handles there.
+- **Not yet:** restoring views between runs (which targets they showed
+  would mean reopening files: a session, left for a decision).
 - **Remote API:** `ViewsRequest` (Request 39) with one action per message,
   `ViewsReply` (Reply 30); `TargetStore::setViewsHandler`, Unsupported on
   the server. Python: `views()`, `new_view()`, `close_view()`,
@@ -3313,11 +3329,35 @@ package) has module-level functions over a **current viewer**:
   shows and return plain types; for a mosaic they return a
   {layer name: …} dict, which their docstrings and annotations say.
 - `header()` returns `Header`, a list of (key, value, comment) that also
-  answers `h["KEY"]`, `get`, `keys`; it fetches the pixels too (no
-  header-only request for targets yet).
+  answers `h["KEY"]`, `get`, `keys`. It uses `Target.header()`, a
+  get_data request with `header_only` set (GetDataRequest field 4): the
+  reply has each layer's name, metadata and placement, no dtype or shape,
+  and an empty buffer frame per layer.
 - `fv.open` is left out of `__all__`, so `from fvoyager import *` keeps
   the builtin. Views stay in the full interface: they are for the person
   at the window.
+
+### Command line and `[entry]` names (written 2026-12-24)
+- `fvoyager [options] [file ...]`; `--help` (and `--version`,
+  `--self-test`) need no display. Several files open as one target each
+  (`openFile(f, asMosaic=false, replace=false)`), `--mosaic` as one
+  mosaic.
+- **`file[entry]`**, as ds9 and ginga: `io::splitEntrySuffix` splits a
+  trailing `[2]`, `[AMPE]`, `['AMPE']` or `[/entry/data]` off a name;
+  `io::parseEntrySpec` does so only when the whole text is not an
+  existing file. Used by the window's `openFiles`, the viewer's
+  `openFileForClient` and `TargetStore::openFile` (server), so Python's
+  `open_file("f.fits[1]")` works everywhere. No ds9 extras (`[EXTNAME,
+  ver]`, image sections, `[bin …]`).
+- **Hand-off:** with files and none of `--new-window`, `--no-remote`,
+  `--mosaic`, `--list-plugins`, `main` looks for the newest running
+  viewer (a connection file not written by `fvoyager-server`; `--name`
+  picks one) before starting Qt, sends `open_file` for each file
+  (absolute paths) and exits: 0, or 1 if a file failed, with the error
+  printed. A viewer that does not answer `hello` within 3 s counts as
+  none, and a window starts. No D-Bus: the connection files already work
+  on every platform. The viewer window is not raised (focus-stealing
+  rules on Wayland would stop it anyway).
 
 ### Embedded interpreter
 - CPython embedded via pybind11; **PyDIP** built from the same DIPlib source

@@ -1,5 +1,6 @@
 #include "fv/core/io/ImageFile.h"
 
+#include <algorithm>
 #include <cctype>
 
 #include "fv/core/io/ArchonRawFile.h"
@@ -7,6 +8,7 @@
 #include "fv/core/io/Hdf5File.h"
 #include "fv/core/io/NpyFile.h"
 
+#include <filesystem>
 #include <stdexcept>
 
 namespace fv::io {
@@ -61,6 +63,32 @@ std::unique_ptr<ImageFile> openImageFile(const std::string& path) {
     // FITS last: CFITSIO also opens gzip-compressed and remote files, so it
     // is the fallback rather than something to sniff for.
     return std::make_unique<FitsFile>(FitsFile::open(path));
+}
+
+EntrySpec splitEntrySuffix(const std::string& text) {
+    EntrySpec spec{text, std::nullopt, {}};
+    if (text.size() < 3 || text.back() != ']') return spec;
+    const std::size_t open = text.rfind('[');
+    if (open == std::string::npos || open == 0) return spec;
+    std::string inner = text.substr(open + 1, text.size() - open - 2);
+    const auto blank = [](unsigned char c) { return std::isspace(c) != 0; };
+    while (!inner.empty() && blank(static_cast<unsigned char>(inner.front()))) inner.erase(inner.begin());
+    while (!inner.empty() && blank(static_cast<unsigned char>(inner.back()))) inner.pop_back();
+    if (inner.size() >= 2 && (inner.front() == '\'' || inner.front() == '"') && inner.back() == inner.front())
+        inner = inner.substr(1, inner.size() - 2);
+    if (inner.empty()) return spec;
+    spec.path = text.substr(0, open);
+    if (std::all_of(inner.begin(), inner.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) && inner.size() < 9)
+        spec.hdu = std::stoi(inner);
+    else
+        spec.name = inner;
+    return spec;
+}
+
+EntrySpec parseEntrySpec(const std::string& text) {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(std::filesystem::path(text), ec)) return {text, std::nullopt, {}};
+    return splitEntrySuffix(text);
 }
 
 } // namespace fv::io

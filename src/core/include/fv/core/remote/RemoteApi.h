@@ -310,6 +310,9 @@ struct ViewLocks {
     bool levels = false;
     bool colors = false;   ///< colour map, stretch, contrast/bias
     bool plane = false;
+    /// Views showing the same target share its levels, stretch, colour map
+    /// and contrast/bias (whatever `levels` and `colors` say for the rest).
+    bool sameTarget = true;
 };
 
 /// A request about the views of the viewer's window (docs/DESIGN.md §5).

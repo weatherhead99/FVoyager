@@ -70,6 +70,8 @@ public:
     /// ("" for a file or nothing): the displayed target follows, without
     /// the window being told to show it (that view already does).
     void adoptDisplayed(const QString& name);
+    /// Gives the current view's name, sent with "displayed" events.
+    void setCurrentViewSource(std::function<QString()> source);
     /// Creates or updates a target from inside the application (plugins);
     /// see ShowCommand::display. Throws remote::RemoteError.
     void showTarget(remote::ShowCommand command);
@@ -158,6 +160,7 @@ signals:
     void targetDataChanged(const QString& name, bool resetView, bool resetLevels);
 
 private:
+    std::function<QString()> currentView_;
     class Store;
     void scheduleFlush();
     void flush();

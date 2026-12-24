@@ -142,6 +142,9 @@ message GetDataRequest {
   string target = 1;            // empty = the displayed target
   string layer = 2;             // empty = all layers
   optional uint32 plane = 3;    // unset = all planes; set = that 2-D plane
+  // Only the layers' headers (names, metadata, placement): dtype and shape
+  // are left empty and each layer's buffer frame is empty.
+  bool header_only = 4;
 }
 
 message SetDisplayRequest {
@@ -555,6 +558,8 @@ message ViewLocks {
   bool levels = 3;
   bool colors = 4;          // colour map, stretch, contrast/bias
   bool plane = 5;           // the cube plane
+  // Views of the same target share levels and colours; unset = true.
+  optional bool same_target = 6;
 }
 
 message ViewInfo {
@@ -786,6 +791,7 @@ message TargetChanged {
   }
   string target = 1;
   Kind kind = 2;
+  string view = 3;              // DISPLAYED: the window's view now showing it ("" on a server)
 }
 
 message RegionsChanged {

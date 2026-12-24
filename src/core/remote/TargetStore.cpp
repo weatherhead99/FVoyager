@@ -776,7 +776,14 @@ FileListing TargetStore::listFiles(const std::string& path) {
     return out;
 }
 
-TargetSummary TargetStore::openFile(const OpenFileCommand& command) {
+TargetSummary TargetStore::openFile(const OpenFileCommand& given) {
+    OpenFileCommand command = given;
+    if (!command.hdu && command.hduName.empty()) {   // "flat.fits[1]", as ds9 takes it
+        const io::EntrySpec spec = io::parseEntrySpec(command.path);
+        command.path = spec.path;
+        command.hdu = spec.hdu;
+        command.hduName = spec.name;
+    }
     const std::filesystem::path file = resolveInRoots(command.path);
     if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + command.path);
     Frame frame;

@@ -221,15 +221,16 @@ class Header(List[Tuple[str, str, str]]):
 
 
 def header(name: Optional[str] = None, layer: str = "") -> Union[Header, Dict[str, Header]]:
-    """The header of target `name` (default: what the current view shows).
+    """The header of target `name` (default: what the current view shows),
+    without its pixels.
 
     Warning: for a mosaic, a {layer name: Header} dict unless layer= names
-    one. (This fetches the pixels too, so it is slow for a large image.)
+    one.
     """
-    layers = viewer().frame(name or "").layers(layer, plane=0)
-    if len(layers) == 1:
-        return Header(layers[0].metadata)
-    return {l.name: Header(l.metadata) for l in layers}
+    got = viewer().frame(name or "").header(layer)
+    if isinstance(got, dict):
+        return {k: Header(v) for k, v in got.items()}
+    return Header(got)
 
 
 def rois(name: Optional[str] = None) -> List[str]:

@@ -113,3 +113,16 @@ def test_open_on_a_server(server):
     name = fv.open(path)                  # a server has no views: not shown, no error
     assert name in fv.targets()
     np.testing.assert_array_equal(fv.get(name), np.full((3, 2), 7.0))
+
+
+def test_header_without_pixels(server):
+    v = fv.connect(runtime_dir=server, timeout=5)
+    fv.show(fv.Layer(np.zeros((500, 400), dtype=np.float32), "big", metadata={"EXPTIME": "30"}), "big")
+    assert v.frame("big").header() == [("EXPTIME", "30", "")]
+    request = fv.client.pb.Request()
+    request.get_data.target = "big"
+    request.get_data.header_only = True
+    reply, frames = v._call(request)
+    assert [len(f.buffer) for f in frames] == [0]
+    assert reply.data.arrays[0].dtype == "" and list(reply.data.arrays[0].shape) == []
+    assert fv.header("big")["EXPTIME"] == "30"

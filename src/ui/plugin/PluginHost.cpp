@@ -34,9 +34,23 @@ void PluginHost::connectView() {
     };
 }
 
+void PluginHost::snapshotTools(ImageView* view) {
+    if (!view) return;
+    CanvasView* canvas = view->canvas();
+    canvas->clearOverlays();
+    for (const QPointer<CanvasTool>& tool : tools_)
+        if (tool) canvas->addOverlay(tool->snapshot());
+}
+
+void PluginHost::clearSnapshots(ImageView* view) {
+    if (view) view->canvas()->clearOverlays();
+}
+
 void PluginHost::setImageView(ImageView* view) {
     if (!view || view == view_) return;
     CanvasView* from = view_->canvas();
+    snapshotTools(view_);   // the view left keeps what the tools drew there
+    view->canvas()->clearOverlays();
     view_ = view;
     connectView();
     for (const QPointer<CanvasTool>& tool : tools_) {
@@ -84,6 +98,12 @@ void PluginHost::addToolAction(QAction* action) {
 
 void PluginHost::addCanvasTool(CanvasTool* tool) {
     tools_.emplace_back(tool);
+    // Other views of the same target follow what it draws.
+    connect(tool, &CanvasTool::redrawn, this, [this] {
+        if (backend_.viewsLikeCurrent)
+            for (ImageView* v : backend_.viewsLikeCurrent())
+                if (v != view_) snapshotTools(v);
+    });
     view_->canvas()->addTool(tool);
 }
 

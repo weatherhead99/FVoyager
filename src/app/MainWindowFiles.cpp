@@ -71,8 +71,18 @@ bool MainWindow::openFile(const QString& path, bool asMosaic, bool replace) {
     return openFiles({path}, asMosaic, replace);
 }
 
-bool MainWindow::openFiles(const QStringList& paths, bool asMosaic, bool replace) {
-    if (paths.isEmpty()) return false;
+bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace) {
+    if (given.isEmpty()) return false;
+    // "flat.fits[1]" or "flat.fits[AMPE]": that entry, as ds9 and ginga take it.
+    QStringList paths = given;
+    io::EntrySpec picked;
+    if (paths.size() == 1) {
+        picked = io::parseEntrySpec(QFile::encodeName(paths.front()).toStdString());
+        if (picked.picked()) {
+            paths = {QFile::decodeName(QByteArray::fromStdString(picked.path))};
+            asMosaic = false;
+        }
+    }
     // What it replaces: the file target in the current view.
     QString replaced;
     if (replace)
@@ -88,8 +98,9 @@ bool MainWindow::openFiles(const QStringList& paths, bool asMosaic, bool replace
         if (!asMosaic && paths.size() == 1) {
             // One file: its default image, else its first table (a catalogue).
             const auto file = io::openImageFile(QFile::encodeName(paths.front()).toStdString());
-            int entry = file->defaultImageHdu();
-            if (entry < 0) entry = file->firstTableHdu();
+            int entry = picked.picked() ? remote::TargetStore::entryOf(*file, picked.hdu, picked.name).value_or(-1)
+                                        : file->defaultImageHdu();
+            if (entry < 0 && !picked.picked()) entry = file->firstTableHdu();
             if (entry < 0) {
                 QApplication::restoreOverrideCursor();
                 QMessageBox::warning(this, tr("No image"), tr("%1 contains no image or table data.").arg(fileName));
@@ -183,7 +194,14 @@ QString MainWindow::addFileAsTarget(const QString& path, std::optional<int> hdu,
     return name;
 }
 
-std::string MainWindow::openFileForClient(const remote::OpenFileCommand& command) {
+std::string MainWindow::openFileForClient(const remote::OpenFileCommand& given) {
+    remote::OpenFileCommand command = given;
+    if (!command.hdu && command.hduName.empty()) {   // "flat.fits[1]", as ds9 takes it
+        const io::EntrySpec spec = io::parseEntrySpec(command.path);
+        command.path = spec.path;
+        command.hdu = spec.hdu;
+        command.hduName = spec.name;
+    }
     QString path = QString::fromStdString(command.path);
     if (path == QLatin1String("~") || path.startsWith(QLatin1String("~/")))
         path = QDir::homePath() + path.mid(1);

@@ -420,8 +420,8 @@ class WindowViews:
     """The viewer window's views and how they are arranged: `arrangement`
     is "tiled" or "tabs", `tiling` (for tiled) "grid", "row" or
     "column"; `locks` what they keep in step (Window > Lock: "pan" is "",
-    "pixels" or "world"; "crosshair", "levels", "colors", "plane" are
-    True or False); `blinking` whether Blink is stepping through them."""
+    "pixels" or "world"; "crosshair", "levels", "colors", "plane" and
+    "same_target" are True or False); `blinking` whether Blink is stepping through them."""
 
     views: List[WindowView]
     arrangement: str
@@ -451,6 +451,7 @@ class WindowViews:
             "levels": r.locks.levels,
             "colors": r.locks.colors,
             "plane": r.locks.plane,
+            "same_target": r.locks.same_target if r.locks.HasField("same_target") else True,
         }
         return cls(
             [WindowView(v.name, v.target, v.current, v.detached) for v in r.views],
@@ -934,10 +935,12 @@ class TargetInfo:
 class Event:
     """`kind` is "added", "updated", "removed", "displayed", "settings" (a
     target's trims, turns or world settings changed; target events) or
-    "regions" (regions changed)."""
+    "regions" (regions changed). `view`: for "displayed" in a viewer, the
+    name of the view that now shows the target (the current view)."""
 
     kind: str
     target: str
+    view: str = ""
 
 
 # --- trims, turns and world settings (docs/DESIGN.md §8, Target settings) -----
@@ -1507,8 +1510,11 @@ class Viewer:
         trims: Optional[Sequence[Tuple[str, str]]] = None,
         turns: Optional[Mapping[str, Union[str, Sequence[Sequence[int]]]]] = None,
         labels: Optional[Mapping[str, str]] = None,
+        view: Optional[str] = None,
     ) -> "Target":
         """Shows an array, or several as a mosaic, as target `name`.
+        `view`: show it in that view of the window (see views()), which
+        becomes current; None or "": the current view. A viewer only.
 
         `data` is an array, a {layer name: array} mapping, or a list of
         `Layer` objects (with transforms/crops). An existing target is
@@ -1522,6 +1528,8 @@ class Viewer:
         """
         layers = _with_labels(_layers_from(data, origin, metadata), labels)
         request, buffers = self._show_request(name, layers, layout, reset_view, reset_levels)
+        if view:   # that view first: the window shows a target in the current view
+            self.set_current_view(view)
         self._call(request, buffers)
         target = Target(self, name)
         if world is not None or trims is not None or turns is not None:
@@ -1643,13 +1651,17 @@ class Viewer:
         levels: Optional[bool] = None,
         colors: Optional[bool] = None,
         plane: Optional[bool] = None,
+        same_target: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """What the views keep in step, as Window > Lock: `pan` "" (off),
         "pixels" or "world" (pan and zoom), and the crosshair, levels,
-        colours (map, stretch, contrast/bias) and cube plane. Arguments
-        left None keep their setting. Returns the locks."""
+        colours (map, stretch, contrast/bias) and cube plane. `same_target`
+        (on by default): views showing the same target share its levels
+        and colours; off, each keeps its own. Arguments left None keep
+        their setting. Returns the locks."""
         locks = dict(self.views().locks)
-        for key, value in (("pan", pan), ("crosshair", crosshair), ("levels", levels), ("colors", colors), ("plane", plane)):
+        for key, value in (("pan", pan), ("crosshair", crosshair), ("levels", levels), ("colors", colors),
+                           ("plane", plane), ("same_target", same_target)):
             if value is not None:
                 locks[key] = value
         return self._views(pb.ViewsRequest.LOCK, locks=locks).locks
@@ -2196,7 +2208,7 @@ class Viewer:
                 message.ParseFromString(sub.recv())
                 if message.HasField("target_changed"):
                     event = Event(_EVENT_KINDS.get(message.target_changed.kind, "updated"),
-                                  message.target_changed.target)
+                                  message.target_changed.target, message.target_changed.view)
                     keys = ("*", "target_changed", event.kind)
                 elif message.HasField("regions_changed"):
                     event = Event("regions", message.regions_changed.target)
@@ -2260,6 +2272,20 @@ class Target:
         elif origin != "lower":
             raise ValueError("origin must be 'lower' or 'upper'")
         return out
+
+    def header(self, layer: str = "") -> Union[List[Tuple[str, str, str]], Dict[str, List[Tuple[str, str, str]]]]:
+        """The header records (key, value, comment) of a one-layer target
+        (or of `layer`), without fetching its pixels; for several layers a
+        {layer name: records} dict."""
+        request = pb.Request()
+        request.get_data.target = self.name
+        request.get_data.layer = layer
+        request.get_data.header_only = True
+        reply, _ = self.viewer._call(request)
+        records = {h.name: [(m.key, m.value, m.comment) for m in h.metadata] for h in reply.data.arrays}
+        if len(reply.data.arrays) == 1:
+            return next(iter(records.values()))
+        return records
 
     def data(
         self, layer: str = "", origin: str = "lower", plane: Optional[int] = None

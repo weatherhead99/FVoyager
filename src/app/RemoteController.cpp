@@ -188,7 +188,7 @@ RemoteController::RemoteController(QObject* parent) : QObject(parent), store_(st
     // Events go to the API's clients while it runs; settings changes are also
     // the window's business (a server target's mirror sends them back).
     store_->setListener([this](const std::string& t, remote::TargetEvent e) {
-        if (server_) server_->notifyTarget(t, e);
+        if (server_) server_->notifyTarget(t, e, e == remote::TargetEvent::Displayed && currentView_ ? currentView_().toStdString() : std::string());
         if (e == remote::TargetEvent::Settings) emit targetSettingsChanged(QString::fromStdString(t));
     });
     // Image Math off the GUI thread: one worker job at a time per key.
@@ -311,6 +311,8 @@ void RemoteController::displayTarget(const QString& name) {
     store_->setDisplayed(n);
     flush();
 }
+
+void RemoteController::setCurrentViewSource(std::function<QString()> source) { currentView_ = std::move(source); }
 
 void RemoteController::adoptDisplayed(const QString& name) {
     const std::string n = name.toStdString();
