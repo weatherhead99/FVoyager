@@ -10,7 +10,9 @@
 #include "fv/ui/plugin/PluginSettings.h"
 
 #include <QJsonObject>
+#include <QMetaObject>
 #include <QObject>
+#include <QPointer>
 #include <QPointF>
 #include <QRectF>
 #include <QString>
@@ -99,6 +101,11 @@ public:
     };
 
     PluginHost(ImageView* view, Backend backend, QObject* parent = nullptr);
+    /// The window's current view changed (several views, docs/DESIGN.md §5):
+    /// what is shown, the canvas and its signals are now `view`'s, and the
+    /// canvas tools move to it. currentViewChanged(), dataChanged() and
+    /// roisChanged() follow.
+    void setImageView(ImageView* view);
 
     // --- what is shown --------------------------------------------------
     ImageView* imageView() const { return view_; }
@@ -203,6 +210,11 @@ public:
     void setPluginList(std::vector<std::pair<QString, QString>> plugins) { pluginList_ = std::move(plugins); }
 
 signals:
+    /// Another of the window's views became current (setImageView): what is
+    /// shown, the canvas and the view rectangle are now that view's.
+    void currentViewChanged();
+    /// A click (no drag) on the current view's canvas, in frame coordinates.
+    void canvasClicked(QPointF frame);
     /// The pixels on screen changed: new frame or data, plane, layer visibility.
     void dataChanged();
     /// Levels, stretch or colour map may have changed (the image was redrawn).
@@ -229,6 +241,9 @@ private:
     friend class PluginMemory;
     std::map<const Plugin*, QString> ids_;
     ImageView* view_;
+    void connectView();
+    std::vector<QMetaObject::Connection> viewConnections_;
+    std::vector<QPointer<CanvasTool>> tools_;   // added by plugins; on the current canvas
     Backend backend_;
     std::map<std::pair<std::string, std::string>, RemoteMethod> methods_;
     std::vector<std::pair<QString, QString>> pluginList_;

@@ -69,6 +69,10 @@ public:
     void windowShowsFile();
     /// Shows an existing target (e.g. picked from the targets list).
     void displayTarget(const QString& name);
+    /// Another of the window's views became current, showing target `name`
+    /// ("" for a file or nothing): the displayed target follows, without
+    /// the window being told to show it (that view already does).
+    void adoptDisplayed(const QString& name);
     /// Creates or updates a target from inside the application (plugins);
     /// see ShowCommand::display. Throws remote::RemoteError.
     void showTarget(remote::ShowCommand command);
@@ -108,6 +112,7 @@ public:
     math::Resolver mathResolver();
     /// What the window shows when it is not a target (an opened file), so
     /// clients asking for the displayed data get it; see TargetStore.
+    void setViewsHandler(remote::TargetStore::ViewsHandler handler);
     void setWindowFrameSource(remote::TargetStore::WindowFrameSource source);
     /// The canvas, for clients' view()/setView() of what is on screen.
     /// Pending updates are shown first, so a view set right after show()
@@ -152,6 +157,9 @@ signals:
     void displayedTargetClosed();
     /// Targets were added, removed or renamed (for the targets list).
     void targetsChanged();
+    /// The frame of a target that is not the displayed one was replaced
+    /// (for the window's other views that show it).
+    void targetDataChanged(const QString& name, bool resetView, bool resetLevels);
     /// The window file's ROIs were changed (e.g. from Python).
     void fileRegionsChanged();
 

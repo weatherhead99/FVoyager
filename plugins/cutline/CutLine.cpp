@@ -556,7 +556,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     task_ = new fv::ui::LatestTask(this);
     tool_ = new Tool(&model_, this);
     host.addCanvasTool(tool_);
-    connect(host.canvas(), &fv::ui::CanvasView::clicked, tool_, &Tool::canvasClicked);
+    connect(&host, &fv::ui::PluginHost::canvasClicked, tool_, &Tool::canvasClicked);
 
     action_ = new QAction(tr("Draw Cut &Line"), this);
     action_->setCheckable(true);

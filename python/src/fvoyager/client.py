@@ -403,6 +403,67 @@ class RoiStats:
 
 
 @dataclass
+class WindowView:
+    """One of the viewer window's views (Window > New View): its name, the
+    target it shows ("" for the window's open file, `file`, or nothing),
+    whether it is the current one (the panels follow it) and whether it is
+    detached into a window of its own."""
+
+    name: str
+    target: str
+    file: bool
+    current: bool
+    detached: bool
+
+
+@dataclass
+class WindowViews:
+    """The viewer window's views and how they are arranged: `arrangement`
+    is "tiled" or "tabs", `tiling` (for tiled) "grid", "row" or
+    "column"; `locks` what they keep in step (Window > Lock: "pan" is "",
+    "pixels" or "world"; "crosshair", "levels", "colors", "plane" are
+    True or False); `blinking` whether Blink is stepping through them."""
+
+    views: List[WindowView]
+    arrangement: str
+    tiling: str
+    locks: Dict[str, Any]
+    blinking: bool
+    blink_interval: float
+
+    @property
+    def current(self) -> WindowView:
+        return next(v for v in self.views if v.current)
+
+    def __getitem__(self, name: str) -> WindowView:
+        for v in self.views:
+            if v.name == name:
+                return v
+        raise KeyError(name)
+
+    def __len__(self) -> int:
+        return len(self.views)
+
+    @classmethod
+    def _from_reply(cls, r: Any) -> "WindowViews":
+        locks = {
+            "pan": r.locks.pan,
+            "crosshair": r.locks.crosshair,
+            "levels": r.locks.levels,
+            "colors": r.locks.colors,
+            "plane": r.locks.plane,
+        }
+        return cls(
+            [WindowView(v.name, v.target, v.file, v.current, v.detached) for v in r.views],
+            r.arrangement,
+            r.tiling,
+            locks,
+            r.blinking,
+            r.blink_interval,
+        )
+
+
+@dataclass
 class View:
     """The viewer's view of a target. Coordinates are 0-based pixel indices
     with y = 0 the bottom row (pixel centres at integers). `zoom` is screen
@@ -1518,6 +1579,85 @@ class Viewer:
         f = reply.files
         entries = [FileEntry(e.name, e.directory, int(e.size), int(e.modified)) for e in f.entries]
         return FileList(f.path, f.parent, entries, list(f.roots), f.truncated)
+
+    # --- the window's views (docs/DESIGN.md §5) ---------------------------
+
+    def _views(self, action: int, **fields: Any) -> WindowViews:
+        request = pb.Request()
+        v = request.views
+        v.action = action
+        for key, value in fields.items():
+            if key == "locks":
+                for k, x in value.items():
+                    setattr(v.locks, k, x)
+            elif value is not None:
+                setattr(v, key, value)
+        reply, _ = self._call(request)
+        return WindowViews._from_reply(reply.views)
+
+    def views(self) -> WindowViews:
+        """The viewer window's views, their arrangement and locks. A
+        headless server has no window: FVoyagerError("unsupported")."""
+        return self._views(pb.ViewsRequest.LIST)
+
+    def new_view(self, target: Optional[Union[str, "Target"]] = None) -> WindowView:
+        """A new view in the window, made current, showing `target` (a
+        target or its name) or nothing. Returns it."""
+        name = target.name if isinstance(target, Target) else (target or "")
+        state = self._views(pb.ViewsRequest.NEW, target=name)
+        return state.current
+
+    def close_view(self, view: str = "") -> WindowViews:
+        """Closes a view ("" : the current one); what it shows stays a
+        target. The last view cannot be closed."""
+        return self._views(pb.ViewsRequest.CLOSE, view=view)
+
+    def show_in(self, view: str, target: Union[str, "Target"]) -> WindowViews:
+        """Shows `target` in view `view` ("" : the current one), which
+        becomes current."""
+        name = target.name if isinstance(target, Target) else target
+        return self._views(pb.ViewsRequest.SHOW, view=view, target=name)
+
+    def set_current_view(self, view: str) -> WindowViews:
+        """Makes `view` the current view: the panels follow it."""
+        return self._views(pb.ViewsRequest.CURRENT, view=view)
+
+    def arrange(self, arrangement: Optional[str] = None, tiling: Optional[str] = None) -> WindowViews:
+        """Arranges the views: "tiled" (all at once; `tiling` "grid", "row"
+        or "column") or "tabs" (one at a time, a tab each). With one view in
+        the main window both show just it."""
+        return self._views(pb.ViewsRequest.ARRANGE, arrangement=arrangement or "", tiling=tiling or "")
+
+    def detach(self, view: str = "", on: bool = True) -> WindowViews:
+        """Moves a view into a window of its own (`on`), or back into the
+        main window, which keeps at least one view."""
+        return self._views(pb.ViewsRequest.DETACH, view=view, on=on)
+
+    def rename_view(self, view: str, name: str) -> WindowViews:
+        return self._views(pb.ViewsRequest.RENAME, view=view, name=name)
+
+    def lock(
+        self,
+        pan: Optional[str] = None,
+        crosshair: Optional[bool] = None,
+        levels: Optional[bool] = None,
+        colors: Optional[bool] = None,
+        plane: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """What the views keep in step, as Window > Lock: `pan` "" (off),
+        "pixels" or "world" (pan and zoom), and the crosshair, levels,
+        colours (map, stretch, contrast/bias) and cube plane. Arguments
+        left None keep their setting. Returns the locks."""
+        locks = dict(self.views().locks)
+        for key, value in (("pan", pan), ("crosshair", crosshair), ("levels", levels), ("colors", colors), ("plane", plane)):
+            if value is not None:
+                locks[key] = value
+        return self._views(pb.ViewsRequest.LOCK, locks=locks).locks
+
+    def blink(self, on: bool = True, interval: Optional[float] = None) -> WindowViews:
+        """Starts (or stops) stepping through the views of the main window
+        every `interval` seconds (None: as set)."""
+        return self._views(pb.ViewsRequest.BLINK, on=on, interval=float(interval or 0.0))
 
     def list_hdus(self, path: Union[str, Path]) -> HduList:
         """A file's entries (FITS HDUs, HDF5 datasets, MAT variables), as the

@@ -303,6 +303,46 @@ enum class TargetEvent { Updated, Added, Removed, Displayed, Settings };
 
 /// Calls arrive on the host thread, one at a time. Throw RemoteError for
 /// failures the client should see.
+/// What the views of a viewer's window keep in step (Window ▸ Lock).
+struct ViewLocks {
+    std::string pan;   ///< "" (off), "pixels" or "world"
+    bool crosshair = false;
+    bool levels = false;
+    bool colors = false;   ///< colour map, stretch, contrast/bias
+    bool plane = false;
+};
+
+/// A request about the views of the viewer's window (docs/DESIGN.md §5).
+struct ViewsCommand {
+    enum class Action { List, New, Close, Show, Current, Arrange, Detach, Rename, Lock, Blink };
+    Action action = Action::List;
+    std::string view;          ///< empty: the current view
+    std::string target;
+    std::string arrangement;   ///< "single", "tiled", "tabs"; empty: unchanged
+    std::string tiling;        ///< "grid", "row", "column"; empty: unchanged
+    bool on = false;
+    std::string name;
+    ViewLocks locks;
+    double interval = 0;       ///< blink: seconds; 0: unchanged
+};
+
+struct ViewInfo {
+    std::string name;
+    std::string target;   ///< empty: the open file (`file`) or nothing
+    bool file = false;
+    bool current = false;
+    bool detached = false;
+};
+
+struct ViewsState {
+    std::vector<ViewInfo> views;
+    std::string arrangement;
+    std::string tiling;
+    ViewLocks locks;
+    bool blinking = false;
+    double blinkInterval = 0;
+};
+
 class FV_CORE_EXPORT RemoteApi {
 public:
     virtual ~RemoteApi();
@@ -387,6 +427,8 @@ public:
     virtual HduListing listHdus(const std::string& path);
     /// An entry's header or attributes, as the Header panel shows them.
     virtual Metadata readHeader(const HeaderCommand& command);
+    /// The views of the window (a viewer only); Unsupported elsewhere.
+    virtual ViewsState views(const ViewsCommand& command);
 
     /// Computes an expression over targets into a new one, shown
     /// (BadRequest for an expression that does not parse or resolve, or a

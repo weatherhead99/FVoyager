@@ -88,6 +88,8 @@ guide).
   region files.
 - **Tools:** Box Zoom, Levels from Box, Image Math, and the plugins'
   tools.
+- **Window:** [several views](views.md): New View, Close View, Next and
+  Previous View, Detach View, *Arrange*, *Blink*, *Lock*.
 
 ## Panels
 

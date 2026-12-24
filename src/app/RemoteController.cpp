@@ -325,6 +325,21 @@ void RemoteController::displayTarget(const QString& name) {
     flush();
 }
 
+void RemoteController::adoptDisplayed(const QString& name) {
+    const std::string n = name.toStdString();
+    if (n.empty() || !store_->find(n)) {
+        windowShowsFile();
+        return;
+    }
+    shownTarget_ = n;   // first, so a flush on the way does not show it again
+    if (store_->displayed() != n) store_->setDisplayed(n);
+    emit targetsChanged();   // the bold mark moves
+}
+
+void RemoteController::setViewsHandler(remote::TargetStore::ViewsHandler handler) {
+    store_->setViewsHandler(std::move(handler));
+}
+
 void RemoteController::setWindowFrameSource(remote::TargetStore::WindowFrameSource source) {
     store_->setWindowFrameSource(std::move(source));
 }
@@ -458,6 +473,9 @@ void RemoteController::flush() {
     }
     for (const std::string& name : p.settings)
         if (name != shownTarget_) emit targetDisplaySet(QString::fromStdString(name));
+    for (const std::string& name : p.data)
+        if (name != shownTarget_ && store_->find(name))
+            emit targetDataChanged(QString::fromStdString(name), p.resetView, p.resetLevels);
     if (p.listChanged || !p.data.empty()) emit targetsChanged();
     if (p.fileRegions) emit fileRegionsChanged();
 }

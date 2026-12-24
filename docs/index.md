@@ -13,6 +13,7 @@ work.
 manual/getting-started
 manual/opening-data
 manual/canvas
+manual/views
 manual/levels
 manual/colour-maps
 manual/orientation-and-world

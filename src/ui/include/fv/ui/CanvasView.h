@@ -185,6 +185,12 @@ public:
     // own them. At most one is active; turning on the ROI tool deactivates
     // it, and activating one turns the ROI tool off.
     void addTool(CanvasTool* tool);
+    /// Takes a tool off this canvas (deactivating it first), e.g. to move it
+    /// to another view's canvas.
+    void removeTool(CanvasTool* tool);
+    /// Marks a frame point with a crosshair across the canvas (another
+    /// view's cursor, when views lock their crosshairs); nullopt: none.
+    void setCrosshair(std::optional<QPointF> frame);
     void setActiveTool(CanvasTool* tool);   ///< nullptr: none
     CanvasTool* activeTool() const { return activeTool_; }
     /// Redraws the tool overlays (coalesced into one replot per event-loop pass).
@@ -272,6 +278,7 @@ private:
 
     CanvasMouseEvent mouseEvent(const QMouseEvent* mouse) const;
 
+    std::optional<QPointF> crosshair_;
     std::vector<QPointer<CanvasTool>> tools_;
     QPointer<CanvasTool> activeTool_;
     QPointer<CanvasTool> toolDrag_;          // tool owning the current drag

@@ -72,7 +72,20 @@ Qt::CursorShape roiCursor(int handle) {
 class CanvasView::ToolOverlayItem : public QwtPlotItem {
 public:
     explicit ToolOverlayItem(const CanvasView* view) : view_(view) { setZ(20.0); }
-    void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap, const QRectF&) const override {
+    void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
+              const QRectF& canvasRect) const override {
+        if (view_->crosshair_) {
+            painter->save();
+            const double x = xMap.transform(view_->crosshair_->x());
+            const double y = yMap.transform(view_->crosshair_->y());
+            painter->setPen(QPen(QColor(255, 255, 255, 160), 3));   // a halo, so it shows on any colour
+            painter->drawLine(QPointF(x, canvasRect.top()), QPointF(x, canvasRect.bottom()));
+            painter->drawLine(QPointF(canvasRect.left(), y), QPointF(canvasRect.right(), y));
+            painter->setPen(QPen(QColor(220, 40, 40), 1));
+            painter->drawLine(QPointF(x, canvasRect.top()), QPointF(x, canvasRect.bottom()));
+            painter->drawLine(QPointF(canvasRect.left(), y), QPointF(canvasRect.right(), y));
+            painter->restore();
+        }
         for (const QPointer<CanvasTool>& tool : view_->tools_) {
             if (!tool) continue;
             painter->save();
@@ -157,6 +170,22 @@ void CanvasView::addTool(CanvasTool* tool) {
         tools_.erase(std::remove_if(tools_.begin(), tools_.end(), [](const QPointer<CanvasTool>& t) { return !t; }),
                      tools_.end());
     });
+    updateOverlay();
+}
+
+void CanvasView::setCrosshair(std::optional<QPointF> frame) {
+    if (crosshair_ == frame) return;
+    crosshair_ = frame;
+    updateOverlay();
+}
+
+void CanvasView::removeTool(CanvasTool* tool) {
+    const auto it = std::find(tools_.begin(), tools_.end(), tool);
+    if (!tool || it == tools_.end()) return;
+    if (activeTool_ == tool) setActiveTool(nullptr);
+    tools_.erase(it);
+    disconnect(tool, &QObject::destroyed, this, nullptr);
+    if (tool->canvas_ == this) tool->canvas_ = nullptr;
     updateOverlay();
 }
 

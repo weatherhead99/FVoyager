@@ -19,11 +19,35 @@ namespace fv::ui {
 
 PluginHost::PluginHost(ImageView* view, Backend backend, QObject* parent)
     : QObject(parent), view_(view), backend_(std::move(backend)) {
-    connect(view_, &ImageView::dataChanged, this, &PluginHost::dataChanged);
-    connect(view_, &ImageView::displayChanged, this, &PluginHost::displayChanged);
-    connect(view_->canvas(), &CanvasView::viewChanged, this, &PluginHost::viewChanged);
-    connect(view_->canvas(), &CanvasView::cursorMoved, this, &PluginHost::cursorMoved);
-    connect(view_->canvas(), &CanvasView::cursorLeft, this, &PluginHost::cursorLeft);
+    connectView();
+}
+
+void PluginHost::connectView() {
+    for (const QMetaObject::Connection& c : viewConnections_) disconnect(c);
+    viewConnections_ = {
+        connect(view_, &ImageView::dataChanged, this, &PluginHost::dataChanged),
+        connect(view_, &ImageView::displayChanged, this, &PluginHost::displayChanged),
+        connect(view_->canvas(), &CanvasView::viewChanged, this, &PluginHost::viewChanged),
+        connect(view_->canvas(), &CanvasView::cursorMoved, this, &PluginHost::cursorMoved),
+        connect(view_->canvas(), &CanvasView::cursorLeft, this, &PluginHost::cursorLeft),
+        connect(view_->canvas(), &CanvasView::clicked, this, &PluginHost::canvasClicked),
+    };
+}
+
+void PluginHost::setImageView(ImageView* view) {
+    if (!view || view == view_) return;
+    CanvasView* from = view_->canvas();
+    view_ = view;
+    connectView();
+    for (const QPointer<CanvasTool>& tool : tools_) {
+        if (!tool) continue;
+        from->removeTool(tool);
+        view_->canvas()->addTool(tool);
+    }
+    emit currentViewChanged();
+    emit dataChanged();
+    emit viewChanged();
+    emit roisChanged();
 }
 
 CanvasView* PluginHost::canvas() const { return view_->canvas(); }
@@ -58,7 +82,10 @@ void PluginHost::addToolAction(QAction* action) {
     if (backend_.addToolAction) backend_.addToolAction(action);
 }
 
-void PluginHost::addCanvasTool(CanvasTool* tool) { view_->canvas()->addTool(tool); }
+void PluginHost::addCanvasTool(CanvasTool* tool) {
+    tools_.emplace_back(tool);
+    view_->canvas()->addTool(tool);
+}
 
 void PluginHost::addRemoteMethod(const QString& plugin, const QString& method, RemoteMethod function) {
     methods_[{plugin.toStdString(), method.toStdString()}] = std::move(function);

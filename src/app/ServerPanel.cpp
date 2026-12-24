@@ -493,7 +493,7 @@ void ServerPanel::openFile(QTreeWidgetItem* item) {
                         -> std::function<void()> {
                         QString target, error;
                         try {
-                            target = QString::fromStdString(client.openFile({path.toStdString(), "", hdu}).name);
+                            target = QString::fromStdString(client.openFile({path.toStdString(), "", hdu, {}}).name);
                         } catch (const std::exception& e) {
                             error = QString::fromStdString(e.what());
                         }
