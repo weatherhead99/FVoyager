@@ -61,9 +61,10 @@ has some (`git describe --match *[0-9]*`).
 
 Before saving, `deps.py build` runs the test packages of FVoyager's own
 recipes with the same profile, then prunes the Conan cache: sources, build
-trees, downloaded archives and temporary files (`conan cache clean`), so the
-archive holds only the packages (and recipes) the graph uses, without
-sources.
+trees, downloaded archives and temporary files (`conan cache clean`), and
+saves every recipe of the graph with the binaries it uses, without sources.
+Restored, `conan install --build=never` needs nothing from ConanCenter. The
+Windows archive is about 90 MiB (from a 19 GiB cache before pruning).
 
 The jobs that build FVoyager run `deps.py fetch`, which downloads their
 profile's archive and restores it (`conan cache restore`), then `conan

@@ -23,8 +23,10 @@ key    prints the key: a hash of every package reference (with its recipe
        binary would: compiler, settings, options, a recipe revision.
 build  builds the graph's packages (conan install --build=missing), runs
        the test packages of FVoyager's own recipes, prunes the Conan cache
-       (sources, build trees, downloads, temporary files) and saves exactly
-       the graph's packages, without sources, to DIR/PROFILE-KEY.tgz.
+       (sources, build trees, downloads, temporary files) and saves every
+       recipe of the graph and the binaries it uses, without sources, to
+       DIR/PROFILE-KEY.tgz: restored, `conan install --build=never` needs
+       nothing from ConanCenter.
 fetch  downloads PROFILE-KEY.tgz from the repository's conan-deps release
        and restores it into the Conan cache. Prints whether it was found.
 
@@ -93,11 +95,13 @@ def graph_args(profile, extra):
 def compute_key(profile, extra):
     graph = json.loads(conan("graph", "info", ROOT, *graph_args(profile, extra),
                              "--format=json", capture=True))
-    entries = sorted(
+    # One line per package: a tool used by several packages (ninja, meson,
+    # msys2...) is a node of its own for each of them.
+    entries = sorted({
         f"{node['ref']}:{node['package_id']}"
         for node in graph["graph"]["nodes"].values()
         if node.get("recipe") != "Consumer"
-    )
+    })
     digest = hashlib.sha256("\n".join(entries).encode()).hexdigest()[:16]
     return digest, entries
 
@@ -147,10 +151,14 @@ def cmd_build(args):
         conan("cache", "clean", "*", "--source", "--build", "--download",
               "--temp", "--backup-sources")
 
+        # Every recipe of the graph, and the binaries it uses. The recipes
+        # of packages whose binaries are skipped (tools, and libraries only
+        # others link) are needed too: without them, conan install looks
+        # them up on ConanCenter, and the archive would not work offline.
         pkglist = Path(tmp) / "pkglist.json"
-        conan("list", f"--graph={graph}", "--graph-binaries=build",
-              "--graph-binaries=cache", "--graph-binaries=download",
-              "--format=json", f"--out-file={pkglist}")
+        conan("list", f"--graph={graph}", "--graph-recipes=*",
+              "--graph-binaries=build", "--graph-binaries=cache",
+              "--graph-binaries=download", "--format=json", f"--out-file={pkglist}")
         conan("cache", "save", f"--list={pkglist}", "--no-source",
               f"--file={out / asset}")
 
