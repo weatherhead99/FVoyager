@@ -165,10 +165,12 @@ jobs:
   publish:
     name: Publish
     needs: [build, build-portable-server]
-    # Not for a fork's pull request: its token cannot write to the release.
+    # Publishes whichever profiles built, even if another failed. Not for a
+    # fork's pull request: its token cannot write to the release.
     if: >-
-      github.event_name != 'pull_request' ||
-      github.event.pull_request.head.repo.full_name == github.repository
+      always() && !cancelled() &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
       contents: write   # the conan-deps release
@@ -202,15 +204,19 @@ jobs:
           gh release upload conan-deps "${files[@]}" --clobber
 
       # Only from main (a branch's run must not drop main's sets), and per
-      # profile: an asset of a profile whose key this run computed, with
-      # another key. Assets of other branches' keys go too, once main moves.
+      # profile: an asset of a profile whose current set is on the release,
+      # with another key. A profile whose build failed keeps its old sets.
+      # Assets of other branches' keys go too, once main moves.
       - name: Drop assets main no longer uses
         if: github.ref == 'refs/heads/main'
         run: |
           echo "Keeping: $KEEP"
-          gh release view conan-deps --json assets --jq '.assets[].name' | while read -r name; do
+          assets=$(gh release view conan-deps --json assets --jq '.assets[].name' || true)
+          printf '%s\n' "$assets" | while read -r name; do
+            [ -n "$name" ] || continue
             for keep in $KEEP; do
               case "$keep" in *-.tgz) continue ;; esac   # no key: keep all
+              printf '%s\n' "$assets" | grep -qxF "$keep" || continue   # not published
               profile=${keep%-*}
               case "$name" in
                 "$profile"-*.tgz|"$profile"-*.txt)

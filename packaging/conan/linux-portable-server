@@ -26,6 +26,10 @@ compiler.version=14
 compiler.libcxx=libstdc++11
 compiler.cppstd=20
 build_type=Release
+# Qt 6.12 stops its build (qtypes.cpp: "Qt needs to be compiled in a mode
+# that enables INT128") when GCC supports __int128 but libstdc++ hides it,
+# which strict -std=c++20 does. GNU mode keeps it; the ABI is the same.
+qt/*:compiler.cppstd=gnu20
 
 [options]
 # fvcore and fvoyager-server only: no Qwt, Qt without GUI or Widgets. By
