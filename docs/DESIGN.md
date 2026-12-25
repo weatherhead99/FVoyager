@@ -3416,7 +3416,12 @@ package) has module-level functions over a **current viewer**:
   hash of the graph's package references and IDs
   (`packaging/conan/deps.py`). CI and the packaging jobs restore it and
   install with `--build=never`; only a fork's pull request, which cannot
-  publish, builds them from source. Release
+  publish, builds them from source. A changed set is built starting from
+  the newest published one, so a bump rebuilds only the packages it moves
+  and those that depend on them. `deps.py lock` updates the lockfiles
+  keeping what is locked; the Conan version is pinned once
+  (`packaging/conan/requirements.txt`) and DIPlib's in its
+  `conandata.yml`. Release
   assets rather than the Actions cache: they don't expire and don't count
   against its 10 GB.
 - **macOS:** Conan as on Windows, for every build (not Homebrew, even

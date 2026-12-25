@@ -125,4 +125,9 @@ get there:
 2. Check that each patch still applies. If upstream fixed the problem,
    drop the patch.
 3. Run `conan create` as above, and update `FV_DIPLIB_GIT_TAG` in
-   `cmake/FVDependencies.cmake` to the same version.
+   `cmake/FVDependencies.cmake` to the same version (the Linux build's
+   source fallback).
+4. Update the lockfiles (`python3 packaging/conan/deps.py lock`).
+   `conanfile.py` requires the last version listed in `conandata.yml`, and
+   `deps.py export` exports every version listed, so nothing else names it.
+   Once no lockfile uses the old version, remove it from `conandata.yml`.

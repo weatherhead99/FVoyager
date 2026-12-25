@@ -63,7 +63,7 @@ jobs:
       - name: Install Conan and Ninja
         run: |
           /opt/python/cp312-cp312/bin/python -m venv /opt/conan
-          /opt/conan/bin/pip install "conan==2.36.0" ninja
+          /opt/conan/bin/pip install -r packaging/conan/requirements.txt ninja
           echo /opt/conan/bin >> "$GITHUB_PATH"
           gcc --version | head -1
           cmake --version | head -1

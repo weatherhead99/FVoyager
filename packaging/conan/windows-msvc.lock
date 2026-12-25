@@ -69,7 +69,7 @@
             "freetype/2.15.0"
         ],
         "freetype/[^2.13]": [
-            "freetype/2.15.0"
+            "freetype/2.15.0#0f0c86e212ae787ef3d7dab7db43fad1"
         ],
         "libffi/[>=3.4.4 <4]": [
             "libffi/3.4.8"
