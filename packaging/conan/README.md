@@ -6,7 +6,7 @@ Linux viewer uses distro packages and needs neither.
 | Build | Profile | Lockfile | Compiler (CI) |
 |---|---|---|---|
 | Windows x86_64 | `windows-msvc` | `windows-msvc.lock` | MSVC 19.44 (`windows-2022`) |
-| macOS, Apple silicon | `macos-armv8` | `macos-armv8.lock` | Apple Clang 17, Xcode 16.4 (`macos-15`) |
+| macOS, Apple silicon | `macos-armv8` | `macos-armv8.lock` | Apple Clang 17 and SDK 15.5, Xcode 16.4 (`macos-15`) |
 | Portable `fvoyager-server`, Linux x86_64 | `linux-portable-server` | `linux-portable-server.lock` | GCC 14, gcc-toolset-14 (`manylinux_2_28` container) |
 
 - **The profile** pins every setting that picks a binary: OS and its
@@ -39,6 +39,55 @@ and on macOS or for the portable server the same with `macos-armv8` or
 the build context too, where Qt is also built for its tools (moc), and
 needs C++20 as well. `docs/BUILDING.md` has the rest of each build.
 
+## Prebuilt dependencies
+
+CI and the packaging jobs don't build the dependencies: they download them.
+`deps.py` names each profile's set of binary packages by a key, a hash of
+every package reference (with its recipe revision) and package ID in the
+graph, so the key changes exactly when a binary would. The
+[Conan dependencies](../../.github/workflows/conan-deps.yml) workflow builds
+a set whose key is new, and publishes it as `PROFILE-KEY.tgz` (a `conan cache
+save` archive), with `PROFILE-KEY.txt` listing its packages, on the
+`conan-deps` prerelease. CI calls it as its first job, on every push to
+`main` and every pull request: when nothing changed, each of its jobs only
+computes the key and finds the asset; when a change alters the
+dependencies, they are built once, on that branch, and every later run
+fetches them. It can also be run by hand (*Run workflow*, with `force` to
+rebuild what is there). Runs on `main` also delete each profile's assets
+with another key.
+
+The tag has no digits on purpose: the version comes from the last tag that
+has some (`git describe --match *[0-9]*`).
+
+Before saving, `deps.py build` runs the test packages of FVoyager's own
+recipes with the same profile, then prunes the Conan cache: sources, build
+trees, downloaded archives and temporary files (`conan cache clean`), so the
+archive holds only the packages (and recipes) the graph uses, without
+sources.
+
+The jobs that build FVoyager run `deps.py fetch`, which downloads their
+profile's archive and restores it (`conan cache restore`), then `conan
+install --build=never`: a binary that doesn't match fails at once, and
+`conan graph explain` says which setting or option differs. Pull requests
+from forks can't publish (their token is read-only): there the archive may
+be missing, and the job warns and builds the dependencies from source. So
+does the *Packages* workflow, for a commit whose dependencies never went
+through CI.
+
+Locally, the same commands work with any Conan home:
+
+```bash
+python3 packaging/conan/deps.py key linux-portable-server
+```
+
+```bash
+python3 packaging/conan/deps.py fetch windows-msvc --repo weatherhead99/FVoyager
+```
+
+`build` prunes the whole Conan cache it runs in, so give it a Conan home of
+its own (`CONAN_HOME`). Arguments after `--` go to Conan and take part in
+the key, e.g. `-- -s:a compiler.version=21` with another Xcode.
+
 ## The compiler
 
 Each profile names the compiler its CI job uses (the table above; on
@@ -55,8 +104,14 @@ When a runner image moves to a newer compiler, update the profile's
 `compiler.version`, then the lockfile (below); the cache keys follow, and
 the next CI run rebuilds the dependencies once.
 
-Locally, with another compiler (say a newer Xcode), override the version on
-the command line, e.g. `-s:a compiler.version=21`. The lockfile still
+On macOS the profile also names the SDK (`os.sdk_version`), and the script
+checks it: a package built against a newer SDK can use functions an older
+macOS lacks (`pipe2`, for one, which SDK 27.2 declares), and Conan's
+package ID does not record the SDK unless the profile names it. Keep the SDK
+no newer than the macOS the build runs on.
+
+Locally, with another compiler (say a newer Xcode), override the versions on
+the command line, e.g. `-s:a compiler.version=21 -s:a os.sdk_version=26.5`. The lockfile still
 applies; the binaries are then your own, not CI's.
 
 ## Updating a lockfile
@@ -81,8 +136,8 @@ conan lock create . -pr:a packaging/conan/macos-armv8 --lockfile-out=packaging/c
 conan lock create . -pr:a packaging/conan/linux-portable-server --lockfile-out=packaging/conan/linux-portable-server.lock
 ```
 
-This also picks up ConanCenter's newest recipe revisions, so expect the
-next CI run to rebuild what changed. To move only some packages, edit
+This also picks up ConanCenter's newest recipe revisions, so the keys
+change and the dependencies are built again (once, by the workflow). To move only some packages, edit
 `conanfile.py` and use `conan lock create` with `--lockfile` pointing at the
 old lockfile, which keeps the rest as they were.
 
@@ -90,5 +145,5 @@ The recipes in `conan_dep_recipes/` are kept with LF line endings
 (`.gitattributes`): a recipe revision is a hash of its files, so a Windows
 checkout with CRLF would no longer match the lockfile.
 
-CI pins Conan itself (`conan==2.36.0` in `.github/workflows/ci.yml`): a new
-Conan can change how package IDs are computed.
+CI pins Conan itself (`conan==2.36.0` in the workflows): a new Conan can
+change how package IDs are computed.
