@@ -43,7 +43,9 @@ A large FITS mosaic (from 32 MB of pixels) is shown placed, with its
 outlines, as soon as its headers are read, and its layers are drawn one
 by one as their pixels arrive; the automatic levels follow until every
 layer is there. Asking Python for its pixels meanwhile reads the rest at
-once rather than giving only some of the layers.
+once rather than giving only some of the layers. *Show in New View* on an
+HDU, and `open_file()` from Python, still read the file while the window
+waits.
 
 An image too big to hold comfortably in memory (by default above 20 %
 of the computer's memory, see [Settings](settings.md)) is not read

@@ -1558,10 +1558,9 @@ class Viewer:
         return [TargetInfo._from_pb(t) for t in reply.targets.targets]
 
     def frame(self, name: str = "") -> "Target":
-        """A handle on target `name`. Empty: whatever the window shows, a
-        file opened in the viewer included. A file the user named in the
-        viewer (Targets ▸ Set Python Name…) is reachable by that name.
-        Files are read-only: data(), layers() and regions()."""
+        """A handle on target `name`. Empty: whatever the window shows.
+        Files opened in the viewer are targets too, named after the file
+        (targets() lists the names; the Targets panel renames them)."""
         return Target(self, name)
 
     def colormaps(self, own: bool = False) -> List[str]:
@@ -1877,7 +1876,7 @@ class Viewer:
         timeout: float = 60.0,
     ) -> Union[np.ndarray, bytes, None]:
         """The image as the viewer shows it, drawn again at any size (as
-        File ▸ Export Image… does).
+        File ▸ Export ▸ Image… does).
 
         area            "view" (what is on screen) or "image" (every
                         visible layer)
@@ -1934,7 +1933,7 @@ class Viewer:
 
     def load_regions(self, path: Union[str, Path], *, replace: bool = False) -> int:
         """Adds the regions of a ds9 region file (.reg) to what the window
-        shows, as add_region() does, and returns how many were added. The
+        shows, as add_regions() does, and returns how many were added. The
         file is read here, on the client.
 
         Positions in image, physical or sky coordinates are placed as ds9
@@ -1942,7 +1941,7 @@ class Viewer:
         header in the same system (fk5 and icrs count as one). Lines the
         viewer cannot read (annuli, pandas, other sky systems, ...) are
         skipped, with a RegionFileWarning listing them. replace=True first
-        removes the regions added earlier (from files or add_region())."""
+        removes the regions added earlier (from files or add_regions())."""
         text = Path(path).read_text(encoding="utf-8", errors="replace")
         result, _ = self._call_plugin("regions", "import_ds9", {"text": text, "replace": bool(replace)})
         skipped = [str(w) for w in result.get("warnings", [])]

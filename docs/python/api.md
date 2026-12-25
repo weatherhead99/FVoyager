@@ -38,6 +38,8 @@ fit together.
 .. autoclass:: fvoyager.Target
 .. autoclass:: fvoyager.TargetInfo
 .. autoclass:: fvoyager.View
+.. autoclass:: fvoyager.WindowView
+.. autoclass:: fvoyager.WindowViews
 .. autoclass:: fvoyager.FrameSettings
 .. autoclass:: fvoyager.World
 .. autoclass:: fvoyager.WorldAxis
@@ -74,6 +76,7 @@ fit together.
 .. autoclass:: fvoyager.Raster
 .. autoclass:: fvoyager.Table
 .. autoclass:: fvoyager.TableColumn
+.. autoclass:: fvoyager.MathCheck
 ```
 
 ## Files and pyramids on a server
@@ -94,4 +97,6 @@ fit together.
 .. autoclass:: fvoyager.Event
 .. autoclass:: fvoyager.PluginInfo
 .. autoexception:: fvoyager.FVoyagerError
+.. autoexception:: fvoyager.RegionFileWarning
+.. autoexception:: fvoyager.MathWarning
 ```
