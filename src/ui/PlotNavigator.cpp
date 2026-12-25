@@ -35,8 +35,8 @@ PlotNavigator::Mode& currentMode() {
 
 } // namespace
 
-PlotNavigator::PlotNavigator(QwtPlot* plot) : QObject(plot), plot_(plot) {
-    plot_->canvas()->installEventFilter(this);
+PlotNavigator::PlotNavigator(QwtPlot* plot) : QObject(plot), plot_(plot), canvas_(plot->canvas()) {
+    canvas_->installEventFilter(this);
     instances().append(this);
     updateToolTip();
 }
@@ -154,7 +154,7 @@ void PlotNavigator::showMenu(const QPoint& globalPos) {
 }
 
 bool PlotNavigator::eventFilter(QObject* watched, QEvent* event) {
-    if (watched != plot_->canvas()) return QObject::eventFilter(watched, event);
+    if (watched != canvas_) return QObject::eventFilter(watched, event);
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
         auto* mouse = static_cast<QMouseEvent*>(event);

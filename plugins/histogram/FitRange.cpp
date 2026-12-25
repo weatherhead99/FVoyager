@@ -20,7 +20,7 @@ constexpr int kGrabPixels = 5;   // how near an edge a press grabs it
 const QColor kRangeColour(120, 230, 120);
 } // namespace
 
-RangeOverlay::RangeOverlay(QwtPlot* plot) : QObject(plot), plot_(plot) {
+RangeOverlay::RangeOverlay(QwtPlot* plot) : QObject(plot), plot_(plot), canvas_(plot->canvas()) {
     zone_ = new QwtPlotZoneItem;
     zone_->setOrientation(Qt::Vertical);   // a band between two x values
     zone_->setBrush(QColor(kRangeColour.red(), kRangeColour.green(), kRangeColour.blue(), 40));
@@ -38,7 +38,7 @@ RangeOverlay::RangeOverlay(QwtPlot* plot) : QObject(plot), plot_(plot) {
     first_->setLinePen(kRangeColour, 1.0, Qt::DashLine);
     first_->attach(plot_);
     plot_->canvas()->setMouseTracking(true);
-    plot_->canvas()->installEventFilter(this);
+    canvas_->installEventFilter(this);
     update();
 }
 
@@ -87,7 +87,7 @@ void RangeOverlay::update() {
 }
 
 bool RangeOverlay::eventFilter(QObject* watched, QEvent* event) {
-    if (watched != plot_->canvas()) return false;
+    if (watched != canvas_) return false;
     switch (event->type()) {
     case QEvent::KeyPress:
         if (picking_ && static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
