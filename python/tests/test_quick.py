@@ -83,6 +83,20 @@ def test_no_viewer_says_how_to_start():
         fv.show(np.zeros((2, 2)))
 
 
+@pytest.mark.parametrize("server", [["--headless", "--name", "lab"]], indirect=True)
+def test_server_only_by_name(server, monkeypatch):
+    """Nothing would appear on screen: a headless server must be asked for."""
+    monkeypatch.setenv("FVOYAGER_RUNTIME_DIR", str(server))
+    assert [i.window for i in fv.list_viewers()] == [False]
+    with pytest.raises(ConnectionError, match=r'start=True.*fv\.connect\("lab"\)'):
+        fv.show(np.zeros((2, 2)))
+    with pytest.raises(FileNotFoundError):       # start=True starts a viewer all the same
+        monkeypatch.setenv("FVOYAGER", str(server / "no-such-program"))
+        fv.show(np.zeros((2, 2)), start=True)
+    fv.connect("lab")
+    assert fv.show(np.zeros((2, 2)), "z") == "z"
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="uses a shell script as the viewer")
 def test_start_runs_the_viewer(tmp_path, monkeypatch):
     exe = _find_server()

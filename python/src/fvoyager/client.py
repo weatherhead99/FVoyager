@@ -2992,7 +2992,8 @@ def connect(
     """Connects to a running viewer.
 
     name: a viewer name ("fvoyager", "fvoyager-2", ...); default: the most
-        recently started viewer.
+        recently started viewer (a headless fvoyager-server only if no
+        viewer is running).
     ssh: "user@host" to reach a viewer on another machine through an SSH
         tunnel (needs the `ssh` command and key-based login).
     runtime_dir: where to look for connection files (default: this machine's

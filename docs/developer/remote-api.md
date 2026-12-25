@@ -15,7 +15,7 @@ drive a viewer the same way.
   byte order, metadata, target) followed by the raw buffers, never encoded
   in Protobuf. Replies use the same encoding, so data comes back the same way.
 - **Finding a viewer:** viewers listen on 127.0.0.1 only, and write a
-  connection file (ports, name, process) to a user-only runtime folder;
+  connection file (ports, name, process, whether it has a window) to a user-only runtime folder;
   `fvoyager.list_viewers()` reads them. Every request carries a per-viewer
   key from that file. Other machines are reached through an SSH tunnel.
 

@@ -31,7 +31,9 @@ fv.targets(); fv.close("dark")
 ```
 
 - The first call connects to the viewer most recently started on this
-  machine. With no viewer running, `start=True` starts one (the
+  machine. A headless `fvoyager-server` has no screen to show anything
+  on, so these functions use one only after `fv.connect("NAME")`. With no
+  viewer running, `start=True` starts one (the
   `fvoyager` program on `PATH`, or the one `$FVOYAGER` names; or pass
   its path as `start="/path/to/fvoyager"`), waits until it answers and
   leaves it running after Python exits. `fv.start()` does the same
@@ -252,7 +254,9 @@ for frame in camera:                       # live data: newer frames replace
   `view().keep_parts` tell a script whether that will happen.
 - Several viewers: each gets a name (`fvoyager`, `fvoyager-2`, … or
   `--name`); `fv.connect("fvoyager-2")` picks one, `fv.list_viewers()` lists
-  them. The status bar shows this viewer's name.
+  them. Without a name, `fv.connect()` takes the viewer started last, and a
+  headless `fvoyager-server` (`window` is False in the list) only when no
+  viewer is running. The status bar shows this viewer's name.
 - Another machine: `fv.connect(ssh="me@desktop")` tunnels through SSH (needs
   key-based login). Viewers only listen on 127.0.0.1, and every request
   carries a per-viewer key from a user-only file, so other users cannot

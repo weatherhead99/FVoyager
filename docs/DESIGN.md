@@ -3329,7 +3329,10 @@ package) has module-level functions over a **current viewer**:
 `header(name=None, layer="")`, `levels(...)`, `rois()`, `roi()`,
 `targets()`, `close()`, plus `viewer()`, `use(v)`, `start()` and a
 `connect()` that makes its viewer current. Decisions:
-- The first call connects to the newest local viewer. With none running,
+- The first call connects to the newest local viewer, never to a headless
+  server unless `connect("NAME")` chose it (`window` in the connection
+  file tells them apart; `connect()` without a name falls back to a
+  server when no viewer runs). With none running,
   `show(..., start=True)` (or `start="/path/to/fvoyager"`) starts one:
   `$FVOYAGER`, else `fvoyager` on PATH, detached (it outlives Python),
   waited for by the pid in its connection file. Without `start`, the
@@ -3362,7 +3365,7 @@ package) has module-level functions over a **current viewer**:
   ver]`, image sections, `[bin …]`).
 - **Hand-off:** with files and none of `--new-window`, `--no-remote`,
   `--mosaic`, `--list-plugins`, `main` looks for the newest running
-  viewer (a connection file not written by `fvoyager-server`; `--name`
+  viewer (`window` true in its connection file; `--name`
   picks one) before starting Qt, sends the files in one `open_in_window`
   request (absolute paths, `[entry]` kept) and exits: 0, or 1 if a file
   does not exist, which `main` checks and prints itself. The viewer's

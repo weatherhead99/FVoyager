@@ -24,9 +24,10 @@ def _find_server():
 
 
 @pytest.fixture
-def server(tmp_path):
+def server(request, tmp_path):
     """A running test server; yields its runtime directory. It serves the
-    files under tmp_path / "files" (list_files, open_file)."""
+    files under tmp_path / "files" (list_files, open_file). Parametrize it
+    (indirect) with extra arguments, e.g. ["--headless"]."""
     exe = _find_server()
     if exe is None or not exe.exists():
         pytest.skip(f"{EXE} not built (set FVOYAGER_TEST_SERVER)")
@@ -34,7 +35,7 @@ def server(tmp_path):
     files = tmp_path / "files"
     files.mkdir()
     proc = subprocess.Popen(
-        [str(exe), "--runtime-dir", str(runtime), "--root", str(files)],
+        [str(exe), "--runtime-dir", str(runtime), "--root", str(files), *getattr(request, "param", [])],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,

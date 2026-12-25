@@ -32,6 +32,7 @@ struct ConnectionInfo {
     std::string key;            ///< auth key sent with every request
     std::int64_t pid = 0;
     std::string server;         ///< e.g. "FVoyager 0.1.0"
+    bool window = true;         ///< it shows images; false for a headless server
     double started = 0.0;       ///< seconds since the Unix epoch
 };
 

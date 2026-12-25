@@ -65,7 +65,8 @@ def connect(
     quick functions (fv.show(), fv.get(), ...).
 
     name: a viewer name ("fvoyager", "fvoyager-2", ...); default: the most
-        recently started viewer.
+        recently started viewer (a headless fvoyager-server only if no
+        viewer is running).
     ssh: "user@host" to reach a viewer on another machine through an SSH
         tunnel (needs the `ssh` command and key-based login).
     runtime_dir: where to look for connection files (default: this machine's
@@ -86,19 +87,23 @@ def use(v: Viewer) -> None:
 
 def viewer(*, start: Union[bool, str] = False) -> Viewer:
     """The current viewer, connecting to the most recently started one on
-    this machine if there is none yet. start=True starts a viewer when none
+    this machine if there is none yet (never a headless fvoyager-server by
+    itself: connect() to one by name). start=True starts a viewer when none
     is running (see start())."""
     global _current
     if _current is not None and not _current._closed:
         return _current
-    try:
-        return connect()
-    except ConnectionError:
-        if not start:
-            raise ConnectionError(
-                "no FVoyager viewer is running: start one, or pass start=True "
-                "(e.g. fv.show(a, start=True)) to have Python start it"
-            ) from None
+    running = list_viewers()
+    for info in running:
+        if info.window:
+            return connect(info.name)
+    if not start:
+        servers = ", ".join(f'fv.connect("{i.name}")' for i in running)
+        raise ConnectionError(
+            "no FVoyager viewer is running: start one, or pass start=True "
+            "(e.g. fv.show(a, start=True)) to have Python start it"
+            + (f"; to use a server without a window: {servers}" if servers else "")
+        )
     return start_viewer(None if start is True else str(start))
 
 
