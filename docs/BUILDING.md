@@ -265,11 +265,13 @@ cmake --preset linux-checks && cmake --build --preset linux-checks
 ```
 
 ```bash
-LSAN_OPTIONS=suppressions=$PWD/tests/lsan.supp QT_QPA_PLATFORM=offscreen ctest --preset linux-checks
+QT_QPA_PLATFORM=offscreen ctest --preset linux-checks
 ```
 
 The few sources that use Protobuf directly are built without AddressSanitizer,
-which changes how its headers lay out messages. `tests/lsan.supp` names the leaks inside libraries that are not ours to fix.
+which changes how its headers lay out messages. `tests/lsan.supp`, which the
+test preset passes on, names the leaks inside libraries that are not ours to
+fix.
 Building DIPlib is most of the first build; an installed one can be used
 instead (above). The coverage report, after the tests (needs `gcovr`):
 
