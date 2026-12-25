@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 #include <diplib.h>
 #include <diplib/linear.h>
@@ -10,10 +11,28 @@
 #include <diplib/statistics.h>
 #include <diplib/transform.h>
 
+// DIPlib's public compile definitions must arrive through the CMake config
+// that CMakeDeps writes (the recipe's package_info()).
+#if defined(EXPECT_STATIC) != defined(DIP_CONFIG_DIP_IS_STATIC)
+#error "DIP_CONFIG_DIP_IS_STATIC does not match the package's shared option"
+#endif
+#if defined(EXPECT_STACK_TRACE) != defined(DIP_CONFIG_ENABLE_STACK_TRACE)
+#error "DIP_CONFIG_ENABLE_STACK_TRACE does not match the package's stack_trace option"
+#endif
+#if !defined(_MSC_VER) && !defined(DIP_CONFIG_HAS_PRETTY_FUNCTION)
+#error "DIP_CONFIG_HAS_PRETTY_FUNCTION missing"
+#endif
+
 int main() {
    std::printf("DIPlib %s (%s), %zu thread(s)\n",
                dip::libraryInformation.version.c_str(), dip::libraryInformation.type.c_str(),
                static_cast<std::size_t>(dip::GetNumberOfThreads()));
+#ifdef EXPECT_OPENMP
+   if (dip::libraryInformation.type.find("with OpenMP") == std::string::npos) {
+      std::printf("FAIL: DIPlib was built without OpenMP (multithreading=True)\n");
+      return 1;
+   }
+#endif
 
    // A unit impulse blurred by a Gaussian keeps its sum, and its peak is
    // 1 / (2 pi sigma^2).

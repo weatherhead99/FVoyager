@@ -3428,11 +3428,20 @@ package) has module-level functions over a **current viewer**:
   in CI on Fedora, which installs no DIPlib package),
   `SYSTEM` (installed only) or `FETCH` (always from source). Windows and
   macOS still use `FetchContent`. A Conan recipe for DIPlib is in
-  `conan_dep_recipes/diplib/` (tested on Linux and Windows, not yet on
-  macOS); it ships
-  DIPlib's own `DIPlibConfig.cmake`, so once `conanfile.py` requires it,
-  `AUTO` finds it with no change to the CMake. The plan is to prebuild it
-  with the other Conan dependencies, so that CI stops compiling DIPlib.
+  `conan_dep_recipes/diplib/` (tested on Linux, Windows and macOS).
+  Consumers get the `DIPlibConfig.cmake` CMakeDeps writes, under DIPlib's
+  own names (`DIPlib::DIP`), so once `conanfile.py` requires it, `AUTO`
+  finds it with no change to the CMake. DIPlib's own config is left out of
+  the package because it hides llvm-openmp (macOS) from Conan's graph; with
+  the generated one, programs linking DIPlib get an rpath to `libomp.dylib`.
+  The plan is to prebuild it with the other Conan dependencies, so that CI
+  stops compiling DIPlib.
+  The recipe also builds it static (`shared=False`) for the portable
+  server, and leaves out DIPlib's bundled file formats (TIFF, JPEG, PNG,
+  ICS, zlib) by default, because a static DIPlib can't use them. FVoyager
+  reads none of those formats through DIPlib yet. When it wants TIFF, the
+  likely route is reading it with ConanCenter's (or the distro's) libtiff
+  and handing the pixels to DIPlib (`conan_dep_recipes/README.md`).
   PyDIP must be built against the same DIPlib as the app: with a distro
   DIPlib that means the distro's PyDIP package, if it has one.
 - **pybind11 and CPython:** not dependencies until the embedded console is
