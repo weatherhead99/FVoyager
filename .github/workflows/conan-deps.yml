@@ -66,7 +66,7 @@ jobs:
 
       # Pinned: a new Conan can change how package IDs are computed.
       - name: Install Conan and Ninja
-        run: pip install "conan==2.36.0" ninja
+        run: pip install -r packaging/conan/requirements.txt ninja
 
       - name: Select Xcode
         if: runner.os == 'macOS'
@@ -91,11 +91,15 @@ jobs:
           if curl -sfIL -o /dev/null "$url"; then echo "yes=true" >> "$GITHUB_OUTPUT"; echo "Published: $url"
           else echo "yes=false" >> "$GITHUB_OUTPUT"; echo "Not published yet: $url"; fi
 
-      # Builds every package (Qt takes most of it), runs the test packages
-      # of FVoyager's own recipes, prunes the cache and saves the archive.
+      # Starts from the newest published set for this profile and builds
+      # what changed since (everything, the first time: Qt takes most of
+      # an hour), runs the test packages of FVoyager's own recipes, prunes
+      # the cache and saves the archive.
       - name: Build
         if: steps.published.outputs.yes != 'true' || inputs.force
-        run: python packaging/conan/deps.py build ${{ matrix.profile }} --out dist
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # to list the release's assets
+        run: python packaging/conan/deps.py build ${{ matrix.profile }} --out dist --repo "$GITHUB_REPOSITORY"
 
       - uses: actions/upload-artifact@v4
         if: steps.published.outputs.yes != 'true' || inputs.force
@@ -124,7 +128,7 @@ jobs:
       - name: Install Conan and Ninja
         run: |
           /opt/python/cp312-cp312/bin/python -m venv /opt/conan
-          /opt/conan/bin/pip install "conan==2.36.0" ninja
+          /opt/conan/bin/pip install -r packaging/conan/requirements.txt ninja
           echo /opt/conan/bin >> "$GITHUB_PATH"
 
       - name: Compiler matches the profile
@@ -147,7 +151,9 @@ jobs:
 
       - name: Build
         if: steps.published.outputs.yes != 'true' || inputs.force
-        run: python packaging/conan/deps.py build $PROFILE --out dist
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # to list the release's assets
+        run: python packaging/conan/deps.py build $PROFILE --out dist --repo "$GITHUB_REPOSITORY"
 
       - uses: actions/upload-artifact@v4
         if: steps.published.outputs.yes != 'true' || inputs.force

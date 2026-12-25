@@ -8,7 +8,7 @@
 # newer than the system's statically and the rest from the system's
 # libstdc++.so.6, which every distribution has.
 #
-#   conan export conan_dep_recipes/diplib --version=3.6.1
+#   python3 packaging/conan/deps.py export
 #   conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
 #   cmake --preset conan-release
 #   cmake --build --preset conan-release

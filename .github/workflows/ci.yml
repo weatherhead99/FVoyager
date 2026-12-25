@@ -85,7 +85,7 @@ jobs:
 
       # Pinned: a new Conan can change how package IDs are computed.
       - name: Install Conan
-        run: pip install "conan==2.36.0"
+        run: pip install -r packaging/conan/requirements.txt
 
       # packaging/conan/windows-msvc names the runner's compiler, so the
       # cached binaries match; this stops if the runner image moved on.
@@ -164,7 +164,7 @@ jobs:
 
       # Pinned: a new Conan can change how package IDs are computed.
       - name: Install Conan and Ninja
-        run: pip install "conan==2.36.0" ninja
+        run: pip install -r packaging/conan/requirements.txt ninja
 
       # packaging/conan/macos-armv8 names Xcode 16.4 (Apple Clang 17, SDK 15.5); the
       # runner's default Xcode may change, so select it, and check.

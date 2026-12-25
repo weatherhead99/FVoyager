@@ -12,14 +12,14 @@ Conan cache first.
 
 Windows (Visual Studio generator, multi-config):
 
-    conan export conan_dep_recipes/diplib --version=3.6.1
+    python packaging/conan/deps.py export
     conan install . --build=missing -pr:a packaging/conan/windows-msvc --lockfile=packaging/conan/windows-msvc.lock
     cmake --preset conan-default
     cmake --build --preset conan-release
 
 macOS (Apple silicon, Ninja):
 
-    conan export conan_dep_recipes/diplib --version=3.6.1
+    python3 packaging/conan/deps.py export
     conan install . --build=missing -pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock
     cmake --preset conan-release
     cmake --build --preset conan-release
@@ -27,7 +27,7 @@ macOS (Apple silicon, Ninja):
 Portable fvoyager-server for Linux hosts (no viewer, everything static, built
 on an old glibc; see docs/BUILDING.md, "Portable fvoyager-server"):
 
-    conan export conan_dep_recipes/diplib --version=3.6.1
+    python3 packaging/conan/deps.py export
     conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
     cmake --preset conan-release
     cmake --build --preset conan-release --target fvoyager-server
@@ -40,6 +40,8 @@ every other build keeps them shared.
 """
 
 import os
+
+import yaml
 
 from conan import ConanFile
 from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
@@ -100,16 +102,26 @@ class FVoyagerRecipe(ConanFile):
         self.requires("cli11/2.4.2")
         self.requires("ceres-solver/2.2.0")
         self.requires("protobuf/5.27.0")
-        # Not on ConanCenter: conan_dep_recipes/diplib, exported beforehand.
-        # cmake/FVDependencies.cmake finds it through the DIPlibConfig.cmake
-        # that CMakeDeps writes (FV_DIPLIB_PROVIDER=SYSTEM, set below).
-        self.requires("diplib/3.6.1")
+        # Not on ConanCenter: conan_dep_recipes/diplib, exported beforehand
+        # (deps.py export), at the version its conandata.yml lists, so the
+        # version is written in one place. cmake/FVDependencies.cmake finds
+        # it through the DIPlibConfig.cmake that CMakeDeps writes
+        # (FV_DIPLIB_PROVIDER=SYSTEM, set below).
+        self.requires(self._own_recipe("diplib"))
 
         #override
         self.requires("libffi/3.4.8", override=True)
 
         if self.settings.os == "Windows":
             self.requires("zlib/1.4")
+
+    def _own_recipe(self, name):
+        """name/version of one of our recipes in conan_dep_recipes/: the
+        last version its conandata.yml lists."""
+        path = os.path.join(self.recipe_folder, "conan_dep_recipes", name, "conandata.yml")
+        with open(path, encoding="utf-8") as f:
+            versions = list(yaml.safe_load(f)["sources"])
+        return f"{name}/{versions[-1]}"
 
     def layout(self):
         cmake_layout(self)
@@ -119,7 +131,7 @@ class FVoyagerRecipe(ConanFile):
         toolchain = CMakeToolchain(self)
         toolchain.cache_variables["FV_BUILD_TESTS"] = True
         toolchain.cache_variables["FV_BUILD_VIEWER"] = bool(self.options.with_viewer)
-        # DIPlib comes from Conan (diplib/3.6.1 above): fail rather than
+        # DIPlib comes from Conan (our recipe, above): fail rather than
         # quietly build it from source if CMake does not find it.
         toolchain.cache_variables["FV_DIPLIB_PROVIDER"] = "SYSTEM"
         # A static Qt (the portable server's *:shared=False) must be linked

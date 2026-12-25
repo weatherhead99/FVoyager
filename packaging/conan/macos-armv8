@@ -1,7 +1,7 @@
 # Conan profile for FVoyager on macOS (Apple silicon): CI's macos job, and
 # local Mac builds. See packaging/conan/README.md.
 #
-#   conan export conan_dep_recipes/diplib --version=3.6.1
+#   python3 packaging/conan/deps.py export
 #   conan install . --build=missing -pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock
 #   cmake --preset conan-release
 #   cmake --build --preset conan-release

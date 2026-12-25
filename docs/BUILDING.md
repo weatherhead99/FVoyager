@@ -156,7 +156,7 @@ takes a long time; set `CONAN_HOME` to a short path such as `C:\c` to avoid
 path-length failures.
 
 ```bash
-conan export conan_dep_recipes/diplib --version=3.6.1
+python packaging/conan/deps.py export
 ```
 
 ```bash
@@ -164,7 +164,8 @@ conan install . --build=missing -pr:a packaging/conan/windows-msvc --lockfile=pa
 ```
 
 DIPlib comes from FVoyager's own recipe, so it is exported into the Conan
-cache first. The profile pins the compiler (Visual Studio 2022 17.14), C++20
+cache first (`deps.py export` exports each of our recipes, at the version
+its `conandata.yml` lists). The profile pins the compiler (Visual Studio 2022 17.14), C++20
 and Release, and the lockfile every dependency's version; with a different
 Visual Studio, add e.g. `-s:a compiler.version=193`. See
 [packaging/conan/README.md](../packaging/conan/README.md) for both, for
@@ -208,7 +209,7 @@ Python client, and Conan 2 and Ninja (`pip install conan ninja`). Builds are
 for Apple silicon (arm64). The first build of Qt takes a long time.
 
 ```bash
-conan export conan_dep_recipes/diplib --version=3.6.1
+python3 packaging/conan/deps.py export
 ```
 
 ```bash
@@ -311,11 +312,11 @@ podman run --rm -it -v "$PWD":/src:Z -w /src quay.io/pypa/manylinux_2_28_x86_64 
 Then, inside it:
 
 ```bash
-/opt/python/cp312-cp312/bin/python -m venv /opt/conan && /opt/conan/bin/pip install "conan==2.36.0" ninja && export PATH=/opt/conan/bin:$PATH
+/opt/python/cp312-cp312/bin/python -m venv /opt/conan && /opt/conan/bin/pip install -r packaging/conan/requirements.txt ninja && export PATH=/opt/conan/bin:$PATH
 ```
 
 ```bash
-conan export conan_dep_recipes/diplib --version=3.6.1 && conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
+python packaging/conan/deps.py export && conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
 ```
 
 ```bash

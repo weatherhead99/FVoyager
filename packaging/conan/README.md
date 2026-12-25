@@ -27,7 +27,7 @@ exported into the Conan cache first. Then, from the repository root, on
 Windows:
 
 ```bash
-conan export conan_dep_recipes/diplib --version=3.6.1
+python3 packaging/conan/deps.py export
 ```
 
 ```bash
@@ -120,33 +120,42 @@ applies; the binaries are then your own, not CI's.
 ## Updating a lockfile
 
 After changing `conanfile.py`'s requirements, a profile, or a recipe in
-`conan_dep_recipes/`, create the lockfile again. Any machine will do, since
-creating one resolves versions but builds nothing:
+`conan_dep_recipes/`, update the lockfiles. Any machine will do, since this
+resolves versions but builds nothing:
 
 ```bash
-conan export conan_dep_recipes/diplib --version=3.6.1
+python3 packaging/conan/deps.py lock
+```
+
+What is already locked stays as it is; only what changed is resolved
+afresh, and entries nothing uses any more are dropped. So bumping Qt in
+`conanfile.py` moves Qt, and whatever new requirements it brings, and
+nothing else. To move packages to ConanCenter's newest version and recipe
+revision that `conanfile.py` allows, name them; to re-resolve everything,
+use `--all`:
+
+```bash
+python3 packaging/conan/deps.py lock --refresh "openssl/*"
 ```
 
 ```bash
-conan lock create . -pr:a packaging/conan/windows-msvc --lockfile-out=packaging/conan/windows-msvc.lock
+python3 packaging/conan/deps.py lock --all
 ```
 
-```bash
-conan lock create . -pr:a packaging/conan/macos-armv8 --lockfile-out=packaging/conan/macos-armv8.lock
-```
+Give profile names to update only those lockfiles. Then push: CI's
+dependency job builds the sets whose keys changed, starting from the newest
+published set for each profile, so only the moved packages and those that
+depend on them are built (a Qt bump still costs Qt). The archives keep every
+other package's binary.
 
-```bash
-conan lock create . -pr:a packaging/conan/linux-portable-server --lockfile-out=packaging/conan/linux-portable-server.lock
-```
-
-This also picks up ConanCenter's newest recipe revisions, so the keys
-change and the dependencies are built again (once, by the workflow). To move only some packages, edit
-`conanfile.py` and use `conan lock create` with `--lockfile` pointing at the
-old lockfile, which keeps the rest as they were.
+A new version of one of our own recipes (DIPlib) goes in its
+`conandata.yml` (with the patches it needs): `conanfile.py` requires the
+last version listed there, and `deps.py export` exports every one listed.
 
 The recipes in `conan_dep_recipes/` are kept with LF line endings
 (`.gitattributes`): a recipe revision is a hash of its files, so a Windows
 checkout with CRLF would no longer match the lockfile.
 
-CI pins Conan itself (`conan==2.36.0` in the workflows): a new Conan can
-change how package IDs are computed.
+Conan itself is pinned in `requirements.txt` (`pip install -r
+packaging/conan/requirements.txt`), which every workflow installs: a new
+Conan can change how package IDs are computed, and with them every key.
