@@ -191,7 +191,10 @@ void parse(const Metadata& header, Parsed& out) {
 
 std::string errorText(const wcsprm& wcs, int status) {
     if (wcs.err && wcs.err->msg[0] != '\0') return wcs.err->msg;
-    return status > 0 && status < 14 ? wcs_errmsg[status] : "wcslib error " + std::to_string(status);
+    // Not wcs_errmsg[status]: wcslib's headers do not mark its data
+    // __declspec(dllimport), so a wcslib DLL (Conan on Windows) cannot give
+    // it to us. With wcserr_enable(1), wcs.err has the message anyway.
+    return "wcslib error " + std::to_string(status);
 }
 
 /// Whether the header gives a CDi_j keyword of description `alt` in row or
