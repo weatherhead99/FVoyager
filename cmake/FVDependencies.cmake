@@ -144,6 +144,10 @@ endif()
 # Upstream CFITSIO's CMake build exports CFITSIO::cfitsio; Conan generates
 # cfitsio::cfitsio.
 set(_fv_cfitsio_config_targets CFITSIO::cfitsio cfitsio::cfitsio CFITSIO::CFITSIO cfitsio)
+# Upstream CFITSIO built against curl's CMake package exports a link to
+# CURL::libcurl_shared but never finds CURL itself, so configuring fails with
+# "target was not found" (seen in the Flatpak). Find CURL first so it exists.
+find_package(CURL QUIET)
 find_package(cfitsio CONFIG QUIET)
 fv_any_target(_fv_have_cfitsio ${_fv_cfitsio_config_targets})
 if(cfitsio_FOUND AND NOT _fv_have_cfitsio)
