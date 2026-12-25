@@ -1,0 +1,30 @@
+# Conan profile for FVoyager on macOS (Apple silicon): CI's macos job, and
+# local Mac builds. See packaging/conan/README.md.
+#
+#   conan export conan_dep_recipes/diplib --version=3.6.1
+#   conan install . --build=missing -pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock
+#   cmake --preset conan-release
+#   cmake --build --preset conan-release
+#
+# Every setting that picks a binary is written out, rather than taken from
+# `conan profile detect`, so the Conan cache matches from one run to the next.
+# compiler.version is Xcode 16.4's Apple Clang 17, which CI selects on its
+# macos-15 runner; CI checks that the detected compiler agrees. With another
+# Xcode locally, add e.g. -s:a compiler.version=21 (binaries then differ
+# from CI's).
+# Use with -pr:a: Qt is also built in the build context, for its tools (moc),
+# and needs C++20 there too.
+
+[settings]
+os=Macos
+# The deployment target: the oldest macOS the build runs on.
+os.version=14.0
+arch=armv8
+compiler=apple-clang
+compiler.version=17
+compiler.libcxx=libc++
+compiler.cppstd=20
+build_type=Release
+
+[conf]
+tools.cmake.cmaketoolchain:generator=Ninja

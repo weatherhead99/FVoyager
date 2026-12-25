@@ -8,26 +8,32 @@
 # newer than the system's statically and the rest from the system's
 # libstdc++.so.6, which every distribution has.
 #
-#   conan profile detect
-#   conan install . --build=missing -pr:a packaging/conan/linux-portable-server
+#   conan export conan_dep_recipes/diplib --version=3.6.1
+#   conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
 #   cmake --preset conan-release
 #   cmake --build --preset conan-release
-
-# The detected compiler (gcc-toolset's gcc) and architecture.
-include(default)
+#
+# Every setting that picks a binary is written out, rather than taken from
+# `conan profile detect`, so the Conan cache matches from one run to the next.
+# compiler.version is the image's gcc-toolset-14; CI checks that the
+# detected compiler agrees.
 
 [settings]
-build_type=Release
+os=Linux
+arch=x86_64
+compiler=gcc
+compiler.version=14
+compiler.libcxx=libstdc++11
 compiler.cppstd=20
-# Qt on GCC needs __int128, which strict -std=c++20 turns off (qtypes.cpp:
-# "#error Qt needs to be compiled in a mode that enables INT128"), so Qt
-# builds with GNU extensions, as Qt's own build and ConanCenter's do.
-qt/*:compiler.cppstd=gnu20
+build_type=Release
 
 [options]
 # fvcore and fvoyager-server only: no Qwt, Qt without GUI or Widgets.
 &:with_viewer=False
 *:shared=False
+# DIPlib without OpenMP: libgomp.so is missing from many hosts, and fvcore
+# builds tiles on its own threads anyway.
+diplib/*:multithreading=False
 # Qt Core needs none of these (fvcore uses no Qt Network, so no OpenSSL).
 qt/*:with_icu=False
 qt/*:with_glib=False

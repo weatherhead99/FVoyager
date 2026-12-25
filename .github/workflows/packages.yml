@@ -63,36 +63,40 @@ jobs:
       - name: Install Conan and Ninja
         run: |
           /opt/python/cp312-cp312/bin/python -m venv /opt/conan
-          /opt/conan/bin/pip install "conan>=2.0" ninja
+          /opt/conan/bin/pip install "conan==2.36.0" ninja
           echo /opt/conan/bin >> "$GITHUB_PATH"
-          /opt/conan/bin/conan profile detect --force
           gcc --version | head -1
           cmake --version | head -1
+
+      # The profile names the image's gcc-toolset; this stops if it moved on.
+      - name: Compiler matches the profile
+        run: packaging/conan/check-compiler.sh packaging/conan/linux-portable-server
 
       # The first run builds Qt (Core only) and the rest from source.
       - name: Restore Conan cache
         uses: actions/cache/restore@v4
         with:
           path: ${{ env.CONAN_HOME }}/p
-          key: conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server') }}-${{ github.run_id }}
+          key: conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server', 'packaging/conan/linux-portable-server.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
           restore-keys: |
-            conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server') }}-
+            conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server', 'packaging/conan/linux-portable-server.lock', 'conan_dep_recipes/**') }}-
             conan-portable-server-
 
       - name: Install dependencies
-        run: conan install . --build=missing -pr:a packaging/conan/linux-portable-server
+        run: |
+          conan export conan_dep_recipes/diplib --version=3.6.1
+          conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
 
       - name: Save Conan cache
         if: always()
         uses: actions/cache/save@v4
         with:
           path: ${{ env.CONAN_HOME }}/p
-          key: conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server') }}-${{ github.run_id }}
+          key: conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server', 'packaging/conan/linux-portable-server.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
 
-      # DIPlib without OpenMP: libgomp.so is missing from many hosts, and
-      # fvcore builds tiles on its own threads anyway.
+      # DIPlib (from Conan) is built without OpenMP: see the profile.
       - name: Configure
-        run: cmake --preset conan-release -DDIP_ENABLE_MULTITHREADING=OFF
+        run: cmake --preset conan-release
 
       - name: Build
         run: cmake --build --preset conan-release

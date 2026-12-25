@@ -2,7 +2,11 @@
 # its version (setuptools-scm, cmake/FVGitVersion.cmake).
 .git_archival.txt  export-subst
 
-# Patches for Conan recipes must keep LF line endings: the upstream sources
-# they apply to are LF, and Git for Windows' default core.autocrlf=true
-# would otherwise check them out with CRLF.
-conan_dep_recipes/**/patches/*.patch  text eol=lf
+# Conan recipes keep LF line endings everywhere. Git for Windows' default
+# core.autocrlf=true would check them out with CRLF, and then the patches
+# would no longer apply to the upstream (LF) sources, and a recipe's revision
+# (a hash of its files) would differ from the one in the lockfiles.
+conan_dep_recipes/**  text eol=lf
+
+# Shell scripts run under bash on Windows runners too, which chokes on CRLF.
+*.sh  text eol=lf
