@@ -38,7 +38,7 @@ Much of what ds9 does is here under similar names:
   [Contrast and bias](levels.md#contrast-and-bias).
 - **ZScale** is one of the *Auto* levels methods, with ds9's contrast
   setting. See [Levels and stretch](levels.md#levels).
-- **Region files:** File ▸ *Import Regions…* and *Export Regions…* read
+- **Region files:** Region ▸ *Import Regions…* and *Export Regions…* read
   and write ds9's `.reg` files. See [Region files](regions-and-rois.md#region-files-ds9).
 - **Colour maps:** ds9's `.sao` colour map files load from the gradient
   bar's menu. See [Colour maps](colour-maps.md).

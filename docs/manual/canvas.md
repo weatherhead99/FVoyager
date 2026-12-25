@@ -34,7 +34,7 @@ in for the pixel's own)`; zoomed in, it is the pixel's own.
 
 ## Exporting the image
 
-File ▸ *Export Image…* (Ctrl+Shift+E) saves the image as the canvas shows
+File ▸ Export ▸ *Image…* (Ctrl+Shift+E) saves the image as the canvas shows
 it, with its levels, colour map and orientation:
 
 - **Area:** the *Visible area*, or the *Whole image* (every visible
@@ -68,7 +68,7 @@ it, with its levels, colour map and orientation:
   Qt can write them), or PDF, which holds the image as pixels at 300 dpi
   with the overlays as vector lines.
 
-File ▸ *Copy Image* (Ctrl+Shift+C) copies the visible area, as shown, to
+File ▸ Export ▸ *Copy Image* (Ctrl+Shift+C) copies the visible area, as shown, to
 the clipboard.
 
 From Python, `viewer.export_image(...)` does the same (see the Python

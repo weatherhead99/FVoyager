@@ -109,11 +109,11 @@ their usual application-data folder):
 |---|---|---|
 | `colormaps/` | Your own colour maps | Gradient menu ▸ *My Colour Maps* ▸ *Open Colour Map Folder* |
 | `profiles/` | Your own instrument profiles | Image ▸ Profile ▸ *Open Profile Folder* |
+| `views/` | How each file was shown, and plugins' memory of it | (*Forget All* in Settings empties it) |
 
-The settings are in `fvoyager.toml` (above). The memory of how files
-were shown, the window layout and other state the viewer keeps for
-itself are kept with the other settings of the system (on Linux, under
-`~/.config/FVoyager/`).
+The settings are in `fvoyager.toml` (above). The window layout, plugins'
+settings and other state the viewer keeps for itself are kept with the
+other settings of the system (on Linux, under `~/.config/FVoyager/`).
 
 Environment variables:
 

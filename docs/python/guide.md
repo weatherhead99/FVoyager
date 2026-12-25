@@ -231,7 +231,7 @@ for frame in camera:                       # live data: newer frames replace
   systems). The file is read and written on the Python side;
   `save_regions()` without a path returns the text. Lines that cannot be
   read, and regions that cannot be written, come as a
-  `fv.RegionFileWarning`. `add_region` and `load_regions` work on an
+  `fv.RegionFileWarning`. `add_regions` and `load_regions` work on an
   opened file as well as on a frame shown from Python.
 - `set_view()` uses the same pixel coordinates; `zoom` is screen pixels per
   image pixel (1 = one to one). Values left out are kept. It changes the
