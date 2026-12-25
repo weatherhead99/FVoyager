@@ -241,15 +241,15 @@ void testBackgroundRequests() {
 
     // A pyramid that goes away with work queued: the jobs are skipped.
     auto q = std::make_shared<const Pyramid>(a.view, a.pixels);
-    std::atomic<int> late{0};
-    q->request({{1, 0, 0}, {1, 1, 0}, {1, 2, 0}, {1, 3, 0}, {2, 0, 0}, {3, 0, 0}}, [&late] { ++late; });
+    auto late = std::make_shared<std::atomic<int>>(0);   // a job already started may outlast this function
+    q->request({{1, 0, 0}, {1, 1, 0}, {1, 2, 0}, {1, 3, 0}, {2, 0, 0}, {3, 0, 0}}, [late] { ++*late; });
     q.reset();
     // An empty request cancels what is queued (whatever already started still finishes).
     auto r = std::make_shared<const Pyramid>(a.view, a.pixels);
     r->request({{1, 0, 0}, {1, 1, 0}, {1, 2, 0}, {1, 3, 0}}, [] {});
     r->request({}, {});
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
-    FV_CHECK(late.load() <= 6);
+    FV_CHECK(late->load() <= 6);
 
     // request needs shared ownership.
     const Pyramid onStack(a.view, a.pixels);

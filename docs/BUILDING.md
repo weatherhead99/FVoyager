@@ -249,6 +249,56 @@ is no `.app` bundle yet. For the Python client tests, install
 the client into a virtual environment of an ordinary Python (not Conan's)
 and point `FVOYAGER_TEST_SERVER` at `build/Release/bin/fvoyager-test-server`.
 
+## Checks
+
+Beside the tests, CI's *Checks* job looks for mistakes in four ways. Each
+can be run here too.
+
+**Sanitizers and coverage.** The `linux-checks` preset builds FVoyager's own
+code with AddressSanitizer, UndefinedBehaviorSanitizer and libstdc++'s
+assertions, which stop a program at a memory error, undefined behaviour or an
+out-of-range index, and counts the lines that run. It is several times slower
+than a release build, so use it for testing only:
+
+```bash
+cmake --preset linux-checks && cmake --build --preset linux-checks
+```
+
+```bash
+LSAN_OPTIONS=suppressions=$PWD/tests/lsan.supp QT_QPA_PLATFORM=offscreen ctest --preset linux-checks
+```
+
+The few sources that use Protobuf directly are built without AddressSanitizer,
+which changes how its headers lay out messages. `tests/lsan.supp` names the leaks inside libraries that are not ours to fix.
+Building DIPlib is most of the first build; an installed one can be used
+instead (above). The coverage report, after the tests (needs `gcovr`):
+
+```bash
+mkdir -p coverage && gcovr --html-details coverage/index.html
+```
+
+CI shows the totals in the run's summary and keeps the report as the
+*coverage* artifact. No minimum is asked for.
+
+**clang-tidy** reads the C++ code for likely bugs, with the checks chosen in
+`.clang-tidy`. It needs the `linux-checks` build, for the compiler flags and
+the generated files. In a pull request CI checks only the sources it changes:
+
+```bash
+run-clang-tidy -quiet -p build/linux-checks 'src/core/Trim[.]cpp$'
+```
+
+**ruff** does the same for the Python code (settings in
+`python/pyproject.toml`):
+
+```bash
+.venv/bin/pip install -e "./python[checks]"
+```
+
+```bash
+.venv/bin/ruff check python
+```
+
 ## Building the manual
 
 The manual (`docs/`) is written in Markdown and built with Sphinx and MyST;

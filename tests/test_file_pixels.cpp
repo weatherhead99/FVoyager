@@ -171,7 +171,8 @@ void testFilePixels() {
     // A cut-out, and the analyses through the layer.
     const auto cut = pixels->readCutout({4, 9, 6, 8}, 0);
     FV_CHECK(cut->width() == 6 && cut->height() == 3);
-    FV_CHECK(std::isnan(*sampleAt(planeView(*cut), 1, 1)) || !sampleAt(planeView(*cut), 1, 1));   // (5, 7): blank
+    const auto blank = sampleAt(planeView(*cut), 1, 1);   // (5, 7)
+    FV_CHECK(!blank || std::isnan(*blank));
     Frame frame;
     Layer layer;
     layer.name = "cube";
