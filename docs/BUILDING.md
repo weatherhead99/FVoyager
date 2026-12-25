@@ -167,8 +167,9 @@ DIPlib comes from FVoyager's own recipe, so it is exported into the Conan
 cache first. The profile pins the compiler (Visual Studio 2022 17.14), C++20
 and Release, and the lockfile every dependency's version; with a different
 Visual Studio, add e.g. `-s:a compiler.version=193`. See
-[packaging/conan/README.md](../packaging/conan/README.md) for both, and for
-how to update a lockfile.
+[packaging/conan/README.md](../packaging/conan/README.md) for both, for
+how to update a lockfile, and for the prebuilt dependencies CI uses, which
+you can fetch instead of building them (`packaging/conan/deps.py fetch`).
 
 ```bash
 cmake --preset conan-default
@@ -214,8 +215,12 @@ conan export conan_dep_recipes/diplib --version=3.6.1
 conan install . --build=missing -pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock
 ```
 
-The profile pins the compiler to Xcode 16.4's Apple clang 17, which CI uses;
-with another Xcode, add its version, e.g. `-s:a compiler.version=21`. It
+The profile pins the compiler and SDK to Xcode 16.4's (Apple clang 17, macOS
+SDK 15.5), which CI uses; with another Xcode, add its versions, e.g. `-s:a
+compiler.version=21 -s:a os.sdk_version=26.5` (`xcrun --show-sdk-version`
+gives the SDK's). Use an SDK no newer than the macOS you build on: Conan's
+dependencies take what the SDK declares, and can then call functions the
+running macOS lacks. It
 also sets the deployment target (`os.version=14.0`, the oldest macOS the
 build runs on) and the Ninja generator. `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
 `/usr/local`) out of CMake's searches, so nothing of Homebrew's is linked.

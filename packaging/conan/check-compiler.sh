@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Stops with an error when this machine's compiler is not the one a Conan
-# profile in packaging/conan pins (compiler and compiler.version).
+# profile in packaging/conan pins (compiler and compiler.version, and on
+# macOS the SDK, os.sdk_version).
 #
 #   packaging/conan/check-compiler.sh packaging/conan/windows-msvc
 #
@@ -31,4 +32,15 @@ if [[ "$got_compiler" != "$want_compiler" || "$got_version" != "$want_version" ]
          "($want_compiler $want_version). Update the profile and its lockfile, or select" \
          "the profile's compiler on this machine." >&2
     exit 1
+fi
+
+want_sdk=$(setting "$profile" os.sdk_version)
+if [[ -n "$want_sdk" ]]; then
+    got_sdk=$(xcrun --sdk macosx --show-sdk-version)
+    echo "Profile $profile: macOS SDK $want_sdk; this machine: $got_sdk"
+    if [[ "$got_sdk" != "$want_sdk" ]]; then
+        echo "::error::The macOS SDK here ($got_sdk) is not the one $profile names" \
+             "($want_sdk). Update the profile, or select the Xcode that has it." >&2
+        exit 1
+    fi
 fi

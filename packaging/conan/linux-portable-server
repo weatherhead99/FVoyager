@@ -28,8 +28,9 @@ compiler.cppstd=20
 build_type=Release
 
 [options]
-# fvcore and fvoyager-server only: no Qwt, Qt without GUI or Widgets.
-&:with_viewer=False
+# fvcore and fvoyager-server only: no Qwt, Qt without GUI or Widgets. By
+# name, not `&:`, which would also mean the package a test_package tests.
+fvoyager/*:with_viewer=False
 *:shared=False
 # DIPlib without OpenMP: libgomp.so is missing from many hosts, and fvcore
 # builds tiles on its own threads anyway.

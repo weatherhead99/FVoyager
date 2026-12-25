@@ -3408,8 +3408,17 @@ package) has module-level functions over a **current viewer**:
 - **Windows:** Conan 2 (`conanfile.py`, `CMakeDeps` + `CMakeToolchain`)
   provides Qt 6, Qwt, cfitsio, hdf5, zeromq + cppzmq and protobuf (pybind11
   and the bundled CPython join them with the console, §9). Qt is built
-  through Conan (slow first build; use a
-  shared Conan cache / binary remote).
+  through Conan (slow first build). Each Conan build has a checked-in
+  profile and lockfile (`packaging/conan/`), and its dependencies are
+  built once per change, by the *Conan dependencies* workflow (CI's first
+  job, `workflow_call`), into a
+  `conan cache save` archive on the `conan-deps` prerelease, keyed by a
+  hash of the graph's package references and IDs
+  (`packaging/conan/deps.py`). CI and the packaging jobs restore it and
+  install with `--build=never`; only a fork's pull request, which cannot
+  publish, builds them from source. Release
+  assets rather than the Actions cache: they don't expire and don't count
+  against its 10 GB.
 - **macOS:** Conan as on Windows, for every build (not Homebrew, even
   where it is installed: `conanfile.py` keeps its prefixes out of CMake's
   searches). Apple silicon only; deployment target from Conan's
