@@ -160,15 +160,16 @@ if(FV_BUILD_VIEWER)
   target_link_libraries(test_image_math_panel PRIVATE fv::ui fv::core fv::warnings)
   add_test(NAME ui.image_math_panel COMMAND test_image_math_panel)
   set_tests_properties(ui.image_math_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-endif()
 
-add_executable(test_view_area test_view_area.cpp testing.h
-               ${PROJECT_SOURCE_DIR}/src/app/ViewArea.h ${PROJECT_SOURCE_DIR}/src/app/ViewArea.cpp)
-set_target_properties(test_view_area PROPERTIES AUTOMOC ON)
-target_include_directories(test_view_area PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(test_view_area PRIVATE fv::ui fv::core fv::warnings)
-add_test(NAME ui.view_area COMMAND test_view_area)
-set_tests_properties(ui.view_area PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  # The view area (several views in one window), built from the app's source, offscreen.
+  add_executable(test_view_area test_view_area.cpp testing.h
+                 ${PROJECT_SOURCE_DIR}/src/app/ViewArea.h ${PROJECT_SOURCE_DIR}/src/app/ViewArea.cpp)
+  set_target_properties(test_view_area PROPERTIES AUTOMOC ON)
+  target_include_directories(test_view_area PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+  target_link_libraries(test_view_area PRIVATE fv::ui fv::core fv::warnings)
+  add_test(NAME ui.view_area COMMAND test_view_area)
+  set_tests_properties(ui.view_area PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
 
 # Headless server the Python client tests run against.
 add_executable(fvoyager-test-server remote_test_server.cpp)
