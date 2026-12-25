@@ -4,9 +4,10 @@ import dataclasses
 import threading
 import time
 
-import fvoyager as fv
 import numpy as np
 import pytest
+
+import fvoyager as fv
 from fvoyager.connection import ConnectionInfo, choose_viewer, parse_viewers
 
 

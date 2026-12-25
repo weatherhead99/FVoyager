@@ -4,10 +4,11 @@ import os
 import stat
 import sys
 
-import fvoyager as fv
 import numpy as np
 import pytest
 from conftest import _find_server
+
+import fvoyager as fv
 from fvoyager import quick
 
 

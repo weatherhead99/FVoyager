@@ -25,8 +25,9 @@ block of image pixels:
 import argparse
 import time
 
-import fvoyager as fv
 import numpy as np
+
+import fvoyager as fv
 
 N = 2048
 

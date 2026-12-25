@@ -3,9 +3,10 @@ disk: the requests a viewer uses to browse fvoyager-server, from Python."""
 
 from pathlib import Path
 
-import fvoyager as fv
 import numpy as np
 import pytest
+
+import fvoyager as fv
 
 
 @pytest.fixture

@@ -94,13 +94,11 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -e "./python[checks]" gcovr
 
-      - name: Lint Python (ruff)
-        run: .venv/bin/ruff check --output-format=github python
-
       - name: Configure
         run: cmake --preset linux-checks
 
       - name: Build
+        id: build
         run: cmake --build --preset linux-checks
 
       - name: Test with sanitizers
@@ -109,7 +107,11 @@ jobs:
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp
         run: ctest --preset linux-checks
 
+      # From here on, each step runs even if a check before it failed, so that
+      # one run shows everything there is to fix.
       - name: Python tests with sanitizers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        shell: bash   # with pipefail: a failed test must not be lost to tee
         env:
           LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp
         run: |
@@ -120,17 +122,17 @@ jobs:
 
       # Reported in the run's summary; no minimum is asked for.
       - name: Coverage
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           mkdir -p coverage
           .venv/bin/gcovr -f src/ -f plugins/ --html-details coverage/index.html --txt coverage/summary.txt
           {
             echo "### C++ coverage"; echo '```'; tail -n 4 coverage/summary.txt; echo '```'
-            echo "### Python coverage"; echo '```'; grep -E '^(Name|src|python|TOTAL)' python-coverage.txt; echo '```'
+            echo "### Python coverage"; echo '```'; grep -E '^(Name|src|python|TOTAL)' python-coverage.txt || true; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         with:
           name: coverage
           path: coverage
@@ -138,7 +140,7 @@ jobs:
 
       # On a pull request, only the source files it changes.
       - name: clang-tidy
-        if: always()
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           BASE: ${{ github.base_ref }}
         run: |
@@ -149,6 +151,10 @@ jobs:
           fi
           [ -n "$files" ] || { echo "No C++ sources changed."; exit 0; }
           echo "$files" | sed 's/[.]/[.]/g; s/$/$/' | xargs run-clang-tidy -quiet -p build/linux-checks -warnings-as-errors='*'
+
+      - name: Lint Python (ruff)
+        if: ${{ !cancelled() }}
+        run: .venv/bin/ruff check --output-format=github python
 
   windows:
     name: Windows (MSVC, Conan)
