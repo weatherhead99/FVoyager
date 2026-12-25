@@ -6,9 +6,9 @@ presets; this recipe is needed there only for the portable server (below).
 
 Each build has a profile and a lockfile in packaging/conan/ (see the README
 there): the profile pins every setting that picks a binary, and the lockfile
-pins every dependency's version and recipe revision. DIPlib is not on
-ConanCenter: its recipe is in conan_dep_recipes/diplib, exported into the
-Conan cache first.
+pins every dependency's version and recipe revision. DIPlib and wcslib are
+not on ConanCenter: their recipes are in conan_dep_recipes/, exported into
+the Conan cache first (packaging/conan/deps.py exports every one).
 
 Windows (Visual Studio generator, multi-config):
 
@@ -35,8 +35,8 @@ on an old glibc; see docs/BUILDING.md, "Portable fvoyager-server"):
 with_viewer=False leaves out Qwt and Qt's GUI modules and configures CMake
 with FV_BUILD_VIEWER=OFF (fvcore and fvoyager-server only). With a static Qt
 as well (the profile's *:shared=False), it also sets FV_CORE_STATIC=ON, so
-fvcore is static and the server is one file (DIPlib follows *:shared=False);
-every other build keeps them shared.
+fvcore is static and the server is one file (DIPlib and wcslib follow
+*:shared=False); every other build keeps them shared.
 """
 
 import os
@@ -108,6 +108,11 @@ class FVoyagerRecipe(ConanFile):
         # it through the DIPlibConfig.cmake that CMakeDeps writes
         # (FV_DIPLIB_PROVIDER=SYSTEM, set below).
         self.requires(self._own_recipe("diplib"))
+        # Not on ConanCenter either: conan_dep_recipes/wcslib, likewise at the
+        # version its conandata.yml lists. World coordinates from FITS
+        # headers; found through the wcslib-config.cmake CMakeDeps writes
+        # (target wcslib::wcslib, FV_WCSLIB=ON below).
+        self.requires(self._own_recipe("wcslib"))
 
         #override
         self.requires("libffi/3.4.8", override=True)
@@ -134,8 +139,12 @@ class FVoyagerRecipe(ConanFile):
         # DIPlib comes from Conan (our recipe, above): fail rather than
         # quietly build it from source if CMake does not find it.
         toolchain.cache_variables["FV_DIPLIB_PROVIDER"] = "SYSTEM"
+        # wcslib comes from Conan (our recipe, above): fail rather than
+        # quietly build without world coordinates if CMake does not find it.
+        toolchain.cache_variables["FV_WCSLIB"] = "ON"
         # A static Qt (the portable server's *:shared=False) must be linked
-        # once: fvcore is then static too (and DIPlib, by the same option).
+        # once: fvcore is then static too (and DIPlib and wcslib, by the same
+        # option).
         # Otherwise they stay shared, as usual.
         qt_static = not self.dependencies["qt"].options.shared
         toolchain.cache_variables["FV_CORE_STATIC"] = bool(qt_static and not self.options.with_viewer)
