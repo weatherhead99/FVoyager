@@ -50,6 +50,7 @@ private:
     void update();
 
     QwtPlot* plot_;
+    QWidget* canvas_;   // the plot's; asking the plot is not safe while it is destroyed
     QwtPlotZoneItem* zone_;
     QwtPlotMarker* edges_[2];
     QwtPlotMarker* first_;   ///< the first click of a pick

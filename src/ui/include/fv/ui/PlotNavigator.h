@@ -68,6 +68,7 @@ private:
     void updateToolTip();
 
     QwtPlot* plot_;
+    QWidget* canvas_;   // the plot's; asking the plot is not safe while it is destroyed
     Drag drag_ = Drag::None;
     Qt::MouseButton button_ = Qt::NoButton;   // that started the drag
     bool moved_ = false;
