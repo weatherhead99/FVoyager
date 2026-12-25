@@ -1,0 +1,11 @@
+--- a/tools/compiler_flags.cmake
++++ b/tools/compiler_flags.cmake
+@@ -43,7 +43,7 @@
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /bigobj /MP")
+    # /wd4180 : Disable "qualifier applied to function type has no meaning; ignored" that happens in union_find.h as used in maxima.cpp
+    # /MP : Enable Multi-Processor compilation
+-   add_definitions(/EHa) # This exception handling model apparently is what MATLAB uses (default is /EHsc)
++   add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:/EHa>) # This exception handling model apparently is what MATLAB uses (default is /EHsc)
+    # TODO: Add the /EHa above only if building for MATLAB. It generates lots of warnings otherwise.
+    add_definitions(-D_SCL_SECURE_NO_WARNINGS -D_CRT_SECURE_NO_WARNINGS) # Disable unchecked iterator warnings and unsafe (string manipulation) function warnings
+ endif()
