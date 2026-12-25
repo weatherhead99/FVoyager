@@ -77,7 +77,7 @@ public:
     /// `keep` owns the plane's data and is held for the pyramid's lifetime.
     Pyramid(const PlaneView& base, std::shared_ptr<const void> keep,
             std::shared_ptr<const Downsampler> method = meanDownsampler());
-    ~Pyramid();
+    ~Pyramid() override;
     Pyramid(const Pyramid&) = delete;
     Pyramid& operator=(const Pyramid&) = delete;
 

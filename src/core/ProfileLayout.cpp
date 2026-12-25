@@ -567,7 +567,7 @@ std::optional<std::vector<Placement>> ProfileLayout::place(const std::vector<Lay
             maxX = std::max(maxX, fx);
             minY = std::min(minY, fy);
         }
-        placements[i] = std::move(*p);
+        placements[i] = *p;
     }
 
     // Sources that are no part of the focal plane go to its right, bottom up.
