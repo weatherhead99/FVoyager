@@ -90,7 +90,12 @@ void testLayers() {
     FV_CHECK(!c.setFromCommandLine("files.open", "0", "--open-files"));      // below the minimum
     FV_CHECK(!c.setFromCommandLine("files.dropped", "nah", "--set"));         // not a choice
     FV_CHECK(!c.setFromCommandLine("nope", "1", "--set"));                    // unknown
+    // Lists are separated by ";" on Windows, where ":" is part of a drive.
+#ifdef _WIN32
+    FV_CHECK(c.setFromCommandLine("roots", "/x;/y", "--set"));
+#else
     FV_CHECK(c.setFromCommandLine("roots", "/x:/y", "--set"));
+#endif
     FV_CHECK(c.getStrings("roots") == (std::vector<std::string>{"/x", "/y"}));
     FV_CHECK(c.setFromCommandLine("roots", "[\"/p\"]", "--set"));
     FV_CHECK(c.getStrings("roots") == (std::vector<std::string>{"/p"}));
