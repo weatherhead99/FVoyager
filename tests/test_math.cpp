@@ -103,7 +103,8 @@ void testTokens() {
 void testInputs() {
     const std::vector<Input> in = inputs("(A - B) / 2 + A.EXPTIME + `flat 1` - max(A, 3)");
     FV_CHECK(in.size() == 3);
-    FV_CHECK(in[0].label == "A" && in[0].keywords == std::vector<std::string>{"EXPTIME"});
+    const std::vector<std::string> keywords{"EXPTIME"};   // named: GCC 16 warns falsely about a temporary
+    FV_CHECK(in[0].label == "A" && in[0].keywords == keywords);
     FV_CHECK(in[1].label == "B" && in[2].label == "flat 1");
     FV_CHECK(in[0].begin == 1 && in[0].end == 2);
     // Parse errors say where.
@@ -197,7 +198,8 @@ void testHeadersAndBindings() {
     // Labels bound to images; an explicit binding wins over a name.
     r = evaluate({"(A - B) / 2", {{"A", "flat1"}, {"B", "flat2"}}, ResultType::Float32}, im.resolver());
     FV_CHECK(at(r.frame, 0, 1, 1) == 2.0);
-    FV_CHECK((r.plan.names == std::vector<std::string>{"flat1", "flat2"}));
+    const std::vector<std::string> names{"flat1", "flat2"};   // named, as in testInputs
+    FV_CHECK(r.plan.names == names);
     r = evaluate({"flat1 - flat2", {{"flat1", "flat2"}}, ResultType::Float32}, im.resolver());
     FV_CHECK(at(r.frame, 0, 0, 0) == 0.0);
     // Unknown names and bindings are errors at the input.
