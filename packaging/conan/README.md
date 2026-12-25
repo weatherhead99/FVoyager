@@ -66,7 +66,7 @@ saves every recipe of the graph with the binaries it uses, and the binaries
 it skips on the host (a library only a shared library links still decides
 that library's package ID), without sources.
 Restored, `conan install --build=never` needs nothing from ConanCenter. The
-Windows archive is about 90 MiB (from a 19 GiB cache before pruning).
+Windows archive is about 150 MiB (from a 19.7 GiB cache before pruning).
 
 The jobs that build FVoyager run `deps.py fetch`, which downloads their
 profile's archive and restores it (`conan cache restore`), then `conan
