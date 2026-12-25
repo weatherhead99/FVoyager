@@ -123,6 +123,7 @@ int main(int argc, char** argv) {
 
     ServerOptions options;
     options.serverName = "FVoyager server " + fv::version();
+    options.window = false;
     options.name = config.getString("name");
     options.runtimeDir = config.getString("runtime_dir");
     std::vector<std::filesystem::path> rootPaths;

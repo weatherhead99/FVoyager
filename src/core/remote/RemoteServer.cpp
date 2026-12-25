@@ -283,6 +283,7 @@ RemoteServer::RemoteServer(RemoteApi& api, Dispatcher dispatcher, ServerOptions 
     info.eventPort = eventPort;
     info.key = options.key;
     info.server = options.serverName;
+    info.window = options.window;
     if (options.publishConnectionFile) {
         const auto dir = options.runtimeDir.empty() ? defaultRuntimeDirectory() : options.runtimeDir;
         d.file = ConnectionFile::publish(dir, std::move(info));

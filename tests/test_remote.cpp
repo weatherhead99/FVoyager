@@ -217,8 +217,12 @@ void testConnectionJson() {
         FV_CHECK(back->key == "abc" && back->pid == 1234 && back->server == info.server);
         FV_CHECK_NEAR(back->started, info.started, 1e-6);
         FV_CHECK(back->host == "127.0.0.1" && back->transport == "tcp");
+        FV_CHECK(back->window);
         FV_CHECK(back->protocolVersion == kProtocolVersion);
     }
+    info.window = false;
+    back = connectionFromJson(connectionToJson(info));
+    FV_CHECK(back && !back->window);
     FV_CHECK(!connectionFromJson("").has_value());
     FV_CHECK(!connectionFromJson("{\"name\": \"x\"}").has_value());
     FV_CHECK(!connectionFromJson("{\"name\": \"x\",}").has_value());
@@ -309,6 +313,32 @@ LayerData layer(std::string name, dip::Image img, Metadata md = {}) {
     l.image = std::move(img);
     l.metadata = std::move(md);
     return l;
+}
+
+// A headless server is chosen by name, or when no viewer runs.
+void testFindViewer() {
+    const fs::path dir = tempDir("find");
+    TargetStore store;
+    ServerOptions options;
+    options.runtimeDir = dir;
+    options.window = false;
+    options.name = "lab";
+    RemoteServer older(store, {}, options);
+    FV_CHECK(RemoteClient::findViewer(dir) && RemoteClient::findViewer(dir)->name == "lab");
+    {
+        options.window = true;
+        options.name = "viewer";
+        RemoteServer viewer(store, {}, options);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        options.window = false;
+        options.name = "newest";
+        RemoteServer newest(store, {}, options);
+        FV_CHECK(listViewers(dir).front().name == "newest");
+        FV_CHECK(RemoteClient::findViewer(dir)->name == "viewer");
+        FV_CHECK(RemoteClient::findViewer(dir, "lab")->name == "lab");
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 void testBuildFrame() {
@@ -2189,6 +2219,7 @@ int main() {
     fv::test::run("encode", testEncode);
     fv::test::run("connection json", testConnectionJson);
     fv::test::run("connection files", testConnectionFiles);
+    fv::test::run("find viewer", testFindViewer);
     fv::test::run("build frame", testBuildFrame);
     fv::test::run("target store", testTargetStore);
     fv::test::run("rois", testRois);

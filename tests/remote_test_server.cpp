@@ -1,7 +1,7 @@
 // Headless remote API server for client tests (python/fvoyager/tests):
 // a TargetStore behind a RemoteServer, no GUI.
 //
-//   fvoyager-test-server [--name NAME] [--runtime-dir DIR] [--root DIR]...
+//   fvoyager-test-server [--name NAME] [--runtime-dir DIR] [--root DIR]... [--headless]
 //
 // Prints the connection file path on the first line of stdout once ready,
 // then serves until stdin is closed (so a test harness stops it portably by
@@ -38,10 +38,12 @@ int main(int argc, char** argv) {
             options.name = argv[++i];
         } else if (arg == "--runtime-dir" && i + 1 < argc) {
             options.runtimeDir = argv[++i];
+        } else if (arg == "--headless") {   // says it has no window, as fvoyager-server does
+            options.window = false;
         } else if (arg == "--root" && i + 1 < argc) {
             roots.emplace_back(argv[++i]);
         } else {
-            std::cerr << "usage: " << argv[0] << " [--name NAME] [--runtime-dir DIR] [--root DIR]...\n";
+            std::cerr << "usage: " << argv[0] << " [--name NAME] [--runtime-dir DIR] [--root DIR]... [--headless]\n";
             return 2;
         }
     }

@@ -87,8 +87,9 @@ RemoteClient& RemoteClient::operator=(RemoteClient&&) noexcept = default;
 std::optional<ConnectionInfo> RemoteClient::findViewer(const std::filesystem::path& runtimeDir,
                                                        const std::string& name) {
     const auto viewers = listViewers(runtimeDir.empty() ? defaultRuntimeDirectory() : runtimeDir);
-    for (const ConnectionInfo& v : viewers)
-        if (name.empty() || v.name == name) return v;   // newest first
+    for (const ConnectionInfo& v : viewers)   // newest first
+        if (name.empty() ? v.window : v.name == name) return v;
+    if (name.empty() && !viewers.empty()) return viewers.front();   // headless servers only
     return std::nullopt;
 }
 

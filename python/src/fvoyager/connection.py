@@ -30,6 +30,7 @@ class ConnectionInfo:
     protocol_version: int = PROTOCOL_VERSION
     transport: str = "tcp"
     server: str = ""
+    window: bool = True         # False: a headless fvoyager-server
     started: float = 0.0
     path: Optional[Path] = None
 
@@ -50,6 +51,7 @@ class ConnectionInfo:
             protocol_version=int(d.get("protocol_version", PROTOCOL_VERSION)),
             transport=str(d.get("transport", "tcp")),
             server=str(d.get("server", "")),
+            window=bool(d.get("window", True)),
             started=float(d.get("started", 0.0)),
             path=path,
         )
@@ -114,7 +116,8 @@ def parse_viewers(files: "dict[str, str]", check_pid: bool) -> List[ConnectionIn
 
 
 def list_viewers(directory: Optional[Path] = None) -> List[ConnectionInfo]:
-    """Running viewers on this machine, most recently started first."""
+    """Running viewers and servers on this machine, most recently started
+    first; `window` is False for a headless `fvoyager-server`."""
     d = Path(directory) if directory else runtime_dir()
     files = {}
     try:
@@ -129,10 +132,12 @@ def list_viewers(directory: Optional[Path] = None) -> List[ConnectionInfo]:
 
 
 def choose_viewer(viewers: List[ConnectionInfo], name: Optional[str]) -> ConnectionInfo:
+    """The one called `name`; without a name the newest viewer, or the
+    newest headless server if no viewer runs. `viewers` is newest first."""
     if not viewers:
         raise ConnectionError("no FVoyager viewer is running (no connection file found)")
     if name is None:
-        return viewers[0]
+        return next((v for v in viewers if v.window), viewers[0])
     for v in viewers:
         if v.name == name:
             return v

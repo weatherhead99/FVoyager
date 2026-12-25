@@ -81,7 +81,7 @@ bool isQtOption(std::string_view arg, bool& takesValue) {
 std::optional<fv::remote::ConnectionInfo> runningViewer(const std::string& name) {
     std::optional<fv::remote::ConnectionInfo> best;
     for (const fv::remote::ConnectionInfo& info : fv::remote::listViewers(fv::remote::defaultRuntimeDirectory())) {
-        if (info.server.rfind("FVoyager server", 0) == 0) continue;
+        if (!info.window) continue;
         if (!name.empty() && info.name != name) continue;
         if (!best || info.started > best->started) best = info;
     }

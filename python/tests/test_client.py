@@ -42,6 +42,14 @@ def test_choose_newest():
     assert parse_viewers({"x": "not json"}, check_pid=False) == []
 
 
+def test_choose_viewer_before_server():
+    viewer = ConnectionInfo("v", "127.0.0.1", 1, 2, 3, "k", started=1.0)
+    server = ConnectionInfo("s", "127.0.0.1", 1, 2, 3, "k", started=2.0, window=False)
+    assert choose_viewer([server, viewer], None).name == "v"
+    assert choose_viewer([server, viewer], "s").name == "s"
+    assert choose_viewer([server], None).name == "s"
+
+
 def test_wrong_key(server, viewer):
     bad = dataclasses.replace(viewer.info, key="wrong")
     with fv.Viewer(bad, timeout=5) as intruder:

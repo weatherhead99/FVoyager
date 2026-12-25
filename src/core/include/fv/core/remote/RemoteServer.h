@@ -27,6 +27,9 @@ struct ServerOptions {
     std::filesystem::path runtimeDir;   ///< empty = defaultRuntimeDirectory()
     bool publishConnectionFile = true;
     std::string serverName;          ///< e.g. "FVoyager 0.1.0"
+    /// It shows images; false for a headless server, which clients then
+    /// choose only by name or when no viewer runs.
+    bool window = true;
     /// Opens files in the window (open_in_window), on the host thread after
     /// the reply has gone; must not throw. Empty: the request is Unsupported.
     std::function<void(const std::vector<std::string>& files)> openInWindow;

@@ -289,6 +289,7 @@ std::string connectionToJson(const ConnectionInfo& info) {
       << "  \"key\": " << jsonString(info.key) << ",\n"
       << "  \"pid\": " << info.pid << ",\n"
       << "  \"server\": " << jsonString(info.server) << ",\n"
+      << "  \"window\": " << (info.window ? "true" : "false") << ",\n"
       << "  \"started\": " << info.started << "\n"
       << "}\n";
     return o.str();
@@ -330,6 +331,8 @@ std::optional<ConnectionInfo> connectionFromJson(std::string_view json) {
     if (auto v = str("transport")) info.transport = *v;
     if (auto v = str("host")) info.host = *v;
     if (auto v = str("server")) info.server = *v;
+    if (auto it = obj->find("window"); it != obj->end() && std::holds_alternative<bool>(it->second))
+        info.window = std::get<bool>(it->second);
     if (auto v = num("started")) info.started = *v;
     return info;
 }
