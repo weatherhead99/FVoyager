@@ -32,7 +32,8 @@ as well (the profile's *:shared=False), it also sets FV_CORE_STATIC=ON, so
 fvcore and DIPlib are static and the server is one file; every other build
 keeps them shared.
 
-DIPlib is fetched by CMake (FetchContent) until a Conan recipe exists for it.
+DIPlib is still fetched by CMake (FetchContent). Its Conan recipe, in
+conan_dep_recipes/diplib, is not required here yet.
 """
 
 import os

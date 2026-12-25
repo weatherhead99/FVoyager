@@ -1,3 +1,8 @@
 # `git archive` fills in .git_archival.txt, so a source tarball still knows
 # its version (setuptools-scm, cmake/FVGitVersion.cmake).
 .git_archival.txt  export-subst
+
+# Patches for Conan recipes must keep LF line endings: the upstream sources
+# they apply to are LF, and Git for Windows' default core.autocrlf=true
+# would otherwise check them out with CRLF.
+conan_dep_recipes/**/patches/*.patch  text eol=lf

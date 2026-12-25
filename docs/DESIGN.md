@@ -3424,9 +3424,15 @@ package) has module-level functions over a **current viewer**:
   hdf5, zeromq, cppzmq, protobuf). `cmake/FindQwt.cmake` is needed
   because Qwt ships no CMake config.
 - **DIPlib:** selected by `FV_DIPLIB_PROVIDER` — `AUTO` (installed package,
-  e.g. openSUSE's, if ≥ `FV_DIPLIB_MIN_VERSION`, else `FetchContent`),
-  `SYSTEM` (installed only) or `FETCH` (always from source). Windows uses
-  `FetchContent` until a Conan recipe for DIPlib exists (planned follow-up).
+  e.g. openSUSE's, if ≥ `FV_DIPLIB_MIN_VERSION`, else `FetchContent`, as
+  in CI on Fedora, which installs no DIPlib package),
+  `SYSTEM` (installed only) or `FETCH` (always from source). Windows and
+  macOS still use `FetchContent`. A Conan recipe for DIPlib is in
+  `conan_dep_recipes/diplib/` (tested on Linux and Windows, not yet on
+  macOS); it ships
+  DIPlib's own `DIPlibConfig.cmake`, so once `conanfile.py` requires it,
+  `AUTO` finds it with no change to the CMake. The plan is to prebuild it
+  with the other Conan dependencies, so that CI stops compiling DIPlib.
   PyDIP must be built against the same DIPlib as the app: with a distro
   DIPlib that means the distro's PyDIP package, if it has one.
 - **pybind11 and CPython:** not dependencies until the embedded console is

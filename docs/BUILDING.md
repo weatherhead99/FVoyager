@@ -123,9 +123,11 @@ The Python API inside the container is only reachable from the container
 | `SYSTEM` | Installed DIPlib only; configure fails if it is missing |
 | `FETCH` | Always build from source, even if DIPlib is installed |
 
-The configure log states which one was used. To use the openSUSE package,
-install its development package (`zypper search diplib` shows the exact name)
-and, to make sure it is never silently rebuilt:
+The configure log states which one was used. CI (Fedora) installs no DIPlib
+package, so it builds DIPlib from source. To use a distribution's DIPlib
+instead, install its development package (on openSUSE, `zypper search
+diplib` shows the exact name) and, to make sure it is never silently
+rebuilt:
 
 ```bash
 cmake --fresh --preset linux-release -DFV_DIPLIB_PROVIDER=SYSTEM
@@ -137,8 +139,12 @@ DIPlib installed outside the standard prefixes is found with
 A DIPlib built from source is installed with FVoyager by `cmake --install`.
 Its own install rules put `libDIP.so` in `lib/` whatever the platform's
 library folder is, so FVoyager also installs it in its own (`lib64/` on
-openSUSE), where the installed programs look; the copy in `lib/` (and
-DIPlib's headers and CMake files) can be ignored.
+openSUSE and Fedora), where the installed programs look; the copy in
+`lib/` (and DIPlib's headers and CMake files) can be ignored.
+
+A Conan recipe for DIPlib, which ConanCenter does not have, is in
+`conan_dep_recipes/diplib/`. The Conan builds do not use it yet. See
+`conan_dep_recipes/README.md` for building it on its own.
 
 ## Building on Windows (Conan)
 
@@ -232,7 +238,8 @@ and point `FVOYAGER_TEST_SERVER` at `build/Release/bin/fvoyager-test-server`.
 The manual (`docs/`) is written in Markdown and built with Sphinx and MyST;
 the C++ API pages come from Doxygen through Breathe, and the Python API
 pages from the `fvoyager` package's docstrings. Install the tools, and
-doxygen from your distribution (`zypper install doxygen`), then build:
+doxygen from your distribution (`zypper install doxygen` on openSUSE,
+`dnf install doxygen` on Fedora), then build:
 
 ```bash
 python3 -m venv .venv-docs && .venv-docs/bin/pip install -r docs/requirements.txt
