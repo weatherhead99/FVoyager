@@ -147,6 +147,7 @@ Frame TargetStore::buildFrame(const ShowCommand& command) {
         }
         layer.crop = in.crop;
         layer.label = in.label;
+        layer.ignoredSections = in.ignoredSections;
         frame.layers().push_back(std::move(layer));
     }
 

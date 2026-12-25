@@ -213,6 +213,25 @@ int main() {
                  QStringLiteral("{DTU_POS}"));
     });
 
+    fv::test::run("header sections to ignore", [] {
+        const std::string base = "version = 1\nid = \"s\"\n";
+        FV_CHECK(!ProfileSections::of(Profile::parse(base)));
+        const auto s = ProfileSections::of(Profile::parse(base + "[sections]\nignore = [\"DETSEC\", \" biassec \"]\n"));
+        FV_CHECK(s && s->ignore == (std::vector<std::string>{"DETSEC", "BIASSEC"}));
+        const auto sectionsThrow = [&](const std::string& text, const std::string& what) {
+            try {
+                ProfileSections::of(Profile::parse(base + text));
+            } catch (const std::exception& e) {
+                return std::string(e.what()).find(what) != std::string::npos;
+            }
+            return false;
+        };
+        FV_CHECK(sectionsThrow("[sections]\nignored = [\"DETSEC\"]\n", "s: sections: unknown setting \"ignored\""));
+        FV_CHECK(sectionsThrow("[sections]\nignore = \"DETSEC\"\n", "s: sections.ignore: must be a list"));
+        FV_CHECK(sectionsThrow("[sections]\nignore = [3]\n", "must be a list"));
+        FV_CHECK(sectionsThrow("[sections]\n", "must be a list"));
+    });
+
     fv::test::run("read a profile", [] {
         const Profile p = Profile::parse(kDeimos, "deimos.toml");
         FV_CHECK(p.id() == "deimos");
@@ -467,6 +486,8 @@ b1 = { type = "b", x_mm = 0.1 }
     fv::test::run("DEIMOS DTU profile", [] {
         const Profile dtu = Profile::read(fs::path(FV_PROFILES_DIR) / "deimos-dtu.toml");
         FV_CHECK(dtu.id() == "deimos-dtu");
+        const auto sections = ProfileSections::of(dtu);
+        FV_CHECK(sections && sections->ignore == (std::vector<std::string>{"DETSEC", "BIASSEC"}));
 
         const Metadata primary5 = header({{"INSTR", "DEIMOS_DTU"}, {"FPTYPE", "SCI"}, {"DTU_POS", "5"}});
         // Stored in readout order (TAPLR F: prescan first; TOP_UP T: first row read first).

@@ -156,6 +156,22 @@ offset = [-61.6, 0]
 unit = "mm"
 ```
 
+### `[sections]`: header sections to ignore
+
+Some files have wrong values in the header keywords that describe parts
+of the image, such as BIASSEC (the overscan) or DETSEC (the place on the
+detector). List them and the viewer leaves them alone in matching files:
+
+```toml
+[sections]
+ignore = ["DETSEC", "BIASSEC"]
+```
+
+They are not listed in the Regions panel or used for trimming, an ignored
+DETSEC does not place a mosaic, and the Overscan panel does not detect
+its overscan from them. The Header panel still shows the keywords, and
+you can still pick one yourself in the Overscan panel.
+
 ### `[labels]`: short names for the layers
 
 Layer names are the EXTNAME, after the part of the file name that tells

@@ -1351,6 +1351,7 @@ Result evaluate(const Request& request, const Resolver& resolve) {
             layer.readout = ref.readout;
         }
         layer.label = ref.label;
+        layer.ignoredSections = ref.ignoredSections;
         layer.visible = ref.visible;
         result.frame.layers().push_back(std::move(layer));
     }

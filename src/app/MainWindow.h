@@ -642,6 +642,7 @@ private:
         QString note;                            ///< what the status bar should say about the profile
     };
     static LoadedMosaic loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile,
+                                   const std::vector<std::string>& ignoredSections,
                                    bool untrimmed, bool plan = false);
     /// Replaces the layer outlines in the Regions panel after the frame's
     /// crops changed (trimming), keeping the other regions.

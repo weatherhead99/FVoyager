@@ -472,8 +472,10 @@ this, YAML would read better; nothing planned does.
   registers), which keyword holds the data section, keywords to ignore
   (the DEIMOS DTU files' DETSEC and BIASSEC, wrong until fixed
   upstream), and fixed sections per detector when headers have none.
-  Only `ignore` is written in a profile so far, and nothing reads it yet
-  (step 3); the DEIMOS DTU profile does not need the syntax, since its
+  Only `ignore` exists so far (`ProfileSections`). The loader copies it to
+  `Layer::ignoredSections`, and everything that reads header sections goes
+  by it: regions and trimming (`io::layerSectionRegions`), `DetsecLayout`
+  and the Overscan plugin's detection. The DEIMOS DTU profile does not need the syntax, since its
   detector types give each output's pixels.
 - `detector_types`: each detector design (above): size, pitch (µm),
   binning keyword, and its outputs with their readout corners, the

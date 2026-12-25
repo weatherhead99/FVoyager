@@ -4,7 +4,8 @@ Press **O** (Tools ▸ Overscan). Subtracts the
 bias measured in the overscan from every layer of the image shown. The
 overscan is *Detected* from each layer's header (BIASSEC, else the CCD
 Regions panel's *BIASSEC (CCD)*, else another overscan-like `*SEC`
-section), a header section or CCD region picked by name, or an ROI
+section; keywords the file's
+[instrument profile](../profiles.md) ignores are passed over), a header section or CCD region picked by name, or an ROI
 drawn over it. *One value*, *Per row/column*, or *Polynomial* (a
 Chebyshev fit of the chosen *Degree* to the per-row values, leaving out
 rows more than *Clip* robust σ off the fit); *Median* or *Mean*. *Skip*

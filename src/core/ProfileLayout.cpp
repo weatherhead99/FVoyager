@@ -675,6 +675,26 @@ QJsonObject draftProfile(const ProfileDraft& draft) {
     return out;
 }
 
+std::optional<ProfileSections> ProfileSections::of(const Profile& profile) {
+    const QJsonValue v = profile.data().value(qs("sections"));
+    if (v.isUndefined()) return std::nullopt;
+    const std::string where = profile.id() + ": sections";
+    if (!v.isObject()) fail(where, "must be a table");
+    const QJsonObject sections = v.toObject();
+    for (auto it = sections.begin(); it != sections.end(); ++it)
+        if (it.key() != qs("ignore")) fail(where, "unknown setting \"" + it.key().toStdString() + "\" (ignore)");
+    const QJsonValue ignore = sections.value(qs("ignore"));
+    const std::string what = "must be a list of header keywords such as [\"BIASSEC\"]";
+    if (!ignore.isArray()) fail(where + ".ignore", what);
+    ProfileSections out;
+    for (const QJsonValue& k : ignore.toArray()) {
+        const QString keyword = k.toString().trimmed().toUpper();
+        if (keyword.isEmpty()) fail(where + ".ignore", what);
+        out.ignore.push_back(keyword.toStdString());
+    }
+    return out;
+}
+
 std::optional<ProfileLabels> ProfileLabels::of(const Profile& profile) {
     const QJsonValue v = profile.data().value(qs("labels"));
     if (v.isUndefined()) return std::nullopt;
