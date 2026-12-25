@@ -147,6 +147,16 @@ FVoyager's own recipe, since ConanCenter has none: it is in
 `conan_dep_recipes/diplib/`, and `conanfile.py` sets `FV_DIPLIB_PROVIDER` to
 `SYSTEM` there. See `conan_dep_recipes/README.md` for building it on its own.
 
+### wcslib
+
+wcslib gives world coordinates from FITS headers. It is optional:
+`FV_WCSLIB` is `AUTO` (use it if found), `ON` (configure fails without it)
+or `OFF`. On Linux it comes from the distro package (`wcslib-devel` or
+`wcslib-dev`). ConanCenter has no wcslib either, so the Conan builds take
+it from FVoyager's own recipe, `conan_dep_recipes/wcslib/`, which builds
+wcslib's C library with CMake (its own autotools build does not work with
+MSVC); `conanfile.py` sets `FV_WCSLIB=ON` there.
+
 ## Building on Windows (Conan)
 
 Requirements: Visual Studio 2022, CMake ≥ 3.25, Python 3.10+ for Conan and the
@@ -163,9 +173,9 @@ python packaging/conan/deps.py export
 conan install . --build=missing -pr:a packaging/conan/windows-msvc --lockfile=packaging/conan/windows-msvc.lock
 ```
 
-DIPlib comes from FVoyager's own recipe, so it is exported into the Conan
-cache first (`deps.py export` exports each of our recipes, at the version
-its `conandata.yml` lists). The profile pins the compiler (Visual Studio 2022 17.14), C++20
+DIPlib and wcslib come from FVoyager's own recipes, so they are exported
+into the Conan cache first (`deps.py export` exports each of our recipes,
+at the version its `conandata.yml` lists). The profile pins the compiler (Visual Studio 2022 17.14), C++20
 and Release, and the lockfile every dependency's version; with a different
 Visual Studio, add e.g. `-s:a compiler.version=193`. See
 [packaging/conan/README.md](../packaging/conan/README.md) for both, for
@@ -187,10 +197,6 @@ The build runs `windeployqt` (`cmake/FVDeployQt.cmake`), which copies Qt's
 DLLs and plugins next to `fvoyager.exe`, so the app starts from the build tree
 even when another Qt (MiKTeX, Anaconda, ...) is on `PATH`. `cmake --install`
 does the same in the install prefix. Set `-DFV_DEPLOY_QT=OFF` to skip it.
-
-ConanCenter has no wcslib recipe, so Windows builds have no world
-coordinates from FITS headers yet (hand-set maps still work); see
-`docs/DESIGN.md` §10 for the plan to build it ourselves.
 
 Run tests with the Conan runtime environment so the remaining Conan DLLs are
 found. From PowerShell (the script is under `build\generators` or
@@ -239,8 +245,7 @@ source build/Release/generators/conanrun.sh && ctest --preset conan-release
 ```
 
 The build tree has the Linux layout (`bin/`, `lib/fvoyager/plugins`); there
-is no `.app` bundle yet. As on Windows, there is no wcslib from Conan, so no
-world coordinates from FITS headers. For the Python client tests, install
+is no `.app` bundle yet. For the Python client tests, install
 the client into a virtual environment of an ordinary Python (not Conan's)
 and point `FVOYAGER_TEST_SERVER` at `build/Release/bin/fvoyager-test-server`.
 
@@ -330,7 +335,7 @@ The binary is `build/Release/bin/fvoyager-server`. How it works:
   of libstdc++ newer than the system's into the binary, and the rest comes
   from the host's `libstdc++.so.6`, which every distribution has.
 - The profile `packaging/conan/linux-portable-server` builds every Conan
-  dependency static, DIPlib included, with the recipe's `with_viewer=False`:
+  dependency static, DIPlib and wcslib included, with the recipe's `with_viewer=False`:
   no Qwt, and Qt without GUI or Widgets. The recipe passes
   `FV_BUILD_VIEWER=OFF` to CMake, and, since Qt is static,
   `FV_CORE_STATIC=ON`, which makes `fvcore` static too (every other build
@@ -339,8 +344,11 @@ The binary is `build/Release/bin/fvoyager-server`. How it works:
 - DIPlib is built without OpenMP (`diplib/*:multithreading=False` in the
   profile), since `libgomp` is missing on many hosts; `fvcore` builds its
   tiles on its own threads.
-- There is no wcslib (ConanCenter has no recipe), so files on the server
-  give no world coordinates from their headers.
+- wcslib (LGPL-3.0) is linked in statically, from FVoyager's own recipe,
+  so files on the server give world coordinates from their headers. Qt
+  (LGPL-3.0) is static there too.
+- Qt is built with `compiler.cppstd=gnu20` (in the profile): on GCC it
+  needs `__int128`, which strict `-std=c++20` turns off.
 
 The first build compiles Qt Core and the other libraries and takes a while;
 Conan keeps them in its cache (`~/.conan2`, lost with the container unless
