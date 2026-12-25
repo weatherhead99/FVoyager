@@ -209,7 +209,7 @@ if(NOT _fv_have_toml AND NOT TARGET PkgConfig::TOMLPP_PC)
     add_library(fv_tomlplusplus_plain INTERFACE IMPORTED)
     set_target_properties(fv_tomlplusplus_plain PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${FV_TOMLPP_INCLUDE_DIR}")
   else()
-    message(FATAL_ERROR "FVoyager: toml++ not found. Install tomlplusplus-devel (openSUSE), "
+    message(FATAL_ERROR "FVoyager: toml++ not found. Install tomlplusplus-devel (openSUSE, Fedora), "
                         "or on Windows run 'conan install' first (see docs/BUILDING.md).")
   endif()
 endif()
@@ -238,8 +238,8 @@ add_library(fv::exprtk ALIAS fv_dep_exprtk)
 # --- CLI11 (header-only) -----------------------------------------------------
 # Command-line parsing for fvoyager and fvoyager-server (docs/DESIGN.md §10,
 # Configuration). An installed CLI11 (its CMake config: cli11-devel on
-# openSUSE, Conan's cli11 on Windows and macOS) is used if found, else the
-# headers are fetched at a pinned tag.
+# openSUSE and Fedora, Conan's cli11 on Windows and macOS) is used if
+# found, else the headers are fetched at a pinned tag.
 set(FV_CLI11_GIT_TAG v2.7.2 CACHE STRING "CLI11 tag fetched when not installed")
 find_package(CLI11 CONFIG QUIET)
 if(TARGET CLI11::CLI11)
@@ -266,11 +266,12 @@ add_library(fv::cli11 ALIAS fv_dep_cli11)
 
 # --- Ceres Solver ------------------------------------------------------------
 # Histogram fitting (docs/DESIGN.md §7). Upstream's CMake config (the distro
-# package, libceres-devel on openSUSE) and Conan's ceres-solver both
-# define Ceres::ceres; it brings Eigen with it.
+# package: libceres-devel on openSUSE, ceres-solver-devel on Fedora) and
+# Conan's ceres-solver both define Ceres::ceres; it brings Eigen with it.
 find_package(Ceres CONFIG QUIET)
 if(NOT TARGET Ceres::ceres AND NOT TARGET ceres)
-  message(FATAL_ERROR "FVoyager: Ceres Solver not found. Install libceres-devel (openSUSE, from the science repository), "
+  message(FATAL_ERROR "FVoyager: Ceres Solver not found. Install libceres-devel (openSUSE, from the science repository) "
+                      "or ceres-solver-devel (Fedora), "
                       "or on Windows run 'conan install' first (see docs/BUILDING.md).")
 endif()
 fv_dependency_target(ceres CANDIDATES Ceres::ceres ceres)

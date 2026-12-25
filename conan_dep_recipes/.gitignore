@@ -1,0 +1,3 @@
+# Left behind by `conan create` running a test_package.
+**/test_package/build/
+**/test_package/CMakeUserPresets.json
