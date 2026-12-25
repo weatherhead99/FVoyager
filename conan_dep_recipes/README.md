@@ -192,10 +192,13 @@ there. As a C library its package ID ignores `compiler.cppstd` and
 build exports every symbol (`WINDOWS_EXPORT_ALL_SYMBOLS`). Functions work
 as usual, but data such as `wcs_errmsg[]` or `prj_codes[]` cannot be
 reached from outside the DLL without `__declspec(dllimport)`, which the
-headers don't give; fvcore uses none. Also, a C file that includes both
-`<string.h>` and `<wcslib/wcs.h>` under MSVC needs
-`_CRT_DECLARE_NONSTDC_NAMES=0` itself (C++ is fine: the two `wcsset`s are
-overloads).
+headers don't give; fvcore uses none. Also, a C or C++ file that includes
+`<wcslib/wcs.h>` under MSVC must define `_CRT_DECLARE_NONSTDC_NAMES` as 0
+before its first `#include`, as `src/core/Wcs.cpp` does: the CRT's
+`wcsset()` and wcslib's are both `extern "C"`, so they clash in C++ too
+(error C2733). The recipe doesn't pass the definition on to its consumers,
+because it also hides names that HDF5's and Ceres's headers use (`off_t`,
+`j0`).
 
 `test_package` (C++, as fvcore) parses a small TAN header with `wcspih`,
 runs `wcsfix` and `wcsset`, checks that the reference pixel lands on the
