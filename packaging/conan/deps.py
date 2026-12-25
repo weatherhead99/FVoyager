@@ -24,7 +24,8 @@ key    prints the key: a hash of every package reference (with its recipe
 build  builds the graph's packages (conan install --build=missing), runs
        the test packages of FVoyager's own recipes, prunes the Conan cache
        (sources, build trees, downloads, temporary files) and saves every
-       recipe of the graph and the binaries it uses, without sources, to
+       recipe of the graph, the binaries it uses, and the host binaries it
+       skips (they decide other packages' IDs), without sources, to
        DIR/PROFILE-KEY.tgz: restored, `conan install --build=never` needs
        nothing from ConanCenter.
 fetch  downloads PROFILE-KEY.tgz from the repository's conan-deps release
@@ -145,6 +146,28 @@ def cmd_build(args):
                 conan("test", folder / "test_package", ref,
                       *graph_args(args.profile, args.conan_args))
 
+        # Binaries the install skipped (libraries only a shared library
+        # links, such as Qt's harfbuzz) still decide the package IDs of
+        # those that use them: Conan takes the ID of the compatible binary
+        # it finds (on ConanCenter, e.g. built with C++14), and offline,
+        # finding none, falls back to another ID, and the package using it
+        # (Qt) gets an ID that doesn't exist. So fetch the host's skipped
+        # binaries and keep them too. One that ConanCenter doesn't have
+        # makes no difference offline, and is left out.
+        nodes = json.loads(graph.read_text())["graph"]["nodes"].values()
+        skipped = sorted({f"{n['ref']}:{n['package_id']}" for n in nodes
+                          if n.get("context") == "host" and n.get("binary") == "Skip"})
+        extra_lists = []
+        for i, pattern in enumerate(skipped):
+            try:
+                conan("download", pattern, "-r", "conancenter")
+            except subprocess.CalledProcessError:
+                print(f"{pattern}: not on ConanCenter, left out", file=sys.stderr)
+                continue
+            listed = Path(tmp) / f"skipped-{i}.json"
+            conan("list", f"{pattern}#*", "--format=json", f"--out-file={listed}")
+            extra_lists.append(listed)
+
         # Prune: keep only the built packages. Sources, build trees,
         # downloaded archives and temporary files make the cache several
         # times larger and are not needed to use the packages.
@@ -155,10 +178,13 @@ def cmd_build(args):
         # of packages whose binaries are skipped (tools, and libraries only
         # others link) are needed too: without them, conan install looks
         # them up on ConanCenter, and the archive would not work offline.
-        pkglist = Path(tmp) / "pkglist.json"
+        used = Path(tmp) / "used.json"
         conan("list", f"--graph={graph}", "--graph-recipes=*",
               "--graph-binaries=build", "--graph-binaries=cache",
-              "--graph-binaries=download", "--format=json", f"--out-file={pkglist}")
+              "--graph-binaries=download", "--format=json", f"--out-file={used}")
+        pkglist = Path(tmp) / "pkglist.json"
+        conan("pkglist", "merge", *(f"--list={p}" for p in [used, *extra_lists]),
+              "--format=json", f"--out-file={pkglist}")
         conan("cache", "save", f"--list={pkglist}", "--no-source",
               f"--file={out / asset}")
 
