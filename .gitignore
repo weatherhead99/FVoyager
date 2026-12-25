@@ -20,6 +20,9 @@ __pycache__/
 python/build/
 python/src/fvoyager/_version.py
 .venv/
+.coverage
+/coverage/
+/python-coverage.txt
 */uv.lock
 # Built manual (sphinx-build docs docs/_build/html)
 /docs/_build/

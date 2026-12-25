@@ -141,6 +141,14 @@ if(FV_HAVE_WCSLIB)
   target_compile_definitions(fvcore PRIVATE FV_HAVE_WCSLIB=1)
 endif()
 
+if(FV_SANITIZE)
+  # Protobuf's headers lay out messages differently under AddressSanitizer
+  # than the installed library, built without it, expects. So the sources
+  # that include them (and the generated code) do without that one check.
+  set_source_files_properties(BuildInfo.cpp remote/ProtoConvert.cpp remote/RemoteClient.cpp remote/RemoteServer.cpp
+    PROPERTIES COMPILE_OPTIONS -fno-sanitize=address)
+endif()
+
 # Hidden by default, as on Windows: a missing FV_CORE_EXPORT then fails the
 # Linux build too, instead of only surfacing on Windows.
 set_target_properties(fvcore PROPERTIES

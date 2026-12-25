@@ -1,3 +1,6 @@
 # LeakSanitizer suppressions for the linux-checks build (LSAN_OPTIONS=
 # suppressions=<this file>): one-time allocations that libraries keep.
 leak:libfontconfig
+# wcslib 8.6's wcsfix() and wcsset() lose a few dozen bytes per header.
+leak:linset
+leak:wcserr_set

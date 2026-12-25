@@ -1,14 +1,34 @@
 # Checks for likely bugs and wasted copies, not style; see docs/BUILDING.md,
 # "Checks". Each check left out is noisy here or against how the code is
 # written:
-#   easily-swappable-parameters   any f(int x, int y)
-#   narrowing-conversions         pixel indices and doubles, everywhere
-#   signed-bitwise                Qt flags and byte swapping
-#   empty-catch                   "best effort" steps, each with a comment
+#   easily-swappable-parameters     any f(int x, int y)
+#   narrowing-conversions,
+#   implicit-widening-of-…          pixel indices and doubles, everywhere
+#   signed-bitwise                  Qt flags and byte swapping
+#   empty-catch                     "best effort" steps, each with a comment
 #   throwing-static-initialization  constant std::string names
-#   random-generator-seed         fixed seeds, so results repeat
-#   implicit-widening-of-…        width * 4 of small ints
-#   enum-size                     saves nothing here
+#   random-generator-seed           fixed seeds, so results repeat
+#   unchecked-optional-access       about 70 false alarms: it does not follow
+#                                   checks made through a second call or in
+#                                   another function. The linux-checks build
+#                                   catches these, in lines the tests run
+#   suspicious-stringview-data-…    std::from_chars(data, data + size)
+#   exception-escape                main(), where it ends the program anyway
+#   multi-level-implicit-pointer-…  HDF5's char** as void*
+#   misplaced-widening-cast,
+#   integer-division,
+#   incorrect-roundings,
+#   float loop counters             index arithmetic, written as meant
+#   std-exception-baseclass         a parser's own error type, caught in it
+#   branch-clone, bool-pointer-…,
+#   optional-value-conversion       correct code, read more easily as it is
+#   EnumCastOutOfRange              flags combined with |, in Qt and zmq.hpp
+#   NewDeleteLeaks                  Qt deletes children with their parent
+#   enum-size, use-std-move,
+#   no-automatic-move, avoid-endl, inefficient-…,
+#   unnecessary-value-param,
+#   implicit-conversion-in-loop,
+#   prefer-single-char-overloads    save nothing that matters here
 Checks: >
   -*,
   bugprone-*,
@@ -19,11 +39,35 @@ Checks: >
   modernize-use-override,
   -bugprone-easily-swappable-parameters,
   -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
   -bugprone-signed-bitwise,
   -bugprone-empty-catch,
   -bugprone-throwing-static-initialization,
   -bugprone-random-generator-seed,
-  -bugprone-implicit-widening-of-multiplication-result,
-  -performance-enum-size
+  -bugprone-unchecked-optional-access,
+  -bugprone-suspicious-stringview-data-usage,
+  -bugprone-exception-escape,
+  -bugprone-multi-level-implicit-pointer-conversion,
+  -bugprone-misplaced-widening-cast,
+  -bugprone-integer-division,
+  -bugprone-incorrect-roundings,
+  -bugprone-float-loop-counter,
+  -clang-analyzer-security.FloatLoopCounter,
+  -bugprone-std-exception-baseclass,
+  -bugprone-branch-clone,
+  -bugprone-bool-pointer-implicit-conversion,
+  -bugprone-optional-value-conversion,
+  -clang-analyzer-cplusplus.NewDeleteLeaks,
+  -clang-analyzer-optin.core.EnumCastOutOfRange,
+  -performance-use-std-move,
+  -performance-no-automatic-move,
+  -performance-avoid-endl,
+  -performance-unnecessary-value-param,
+  -performance-enum-size,
+  -performance-inefficient-vector-operation,
+  -performance-inefficient-string-concatenation,
+  -performance-implicit-conversion-in-loop,
+  -performance-faster-string-find,
+  -performance-prefer-single-char-overloads
 HeaderFilterRegex: '/(src|plugins)/'
 ExcludeHeaderFilterRegex: '/(build|_deps)/'
