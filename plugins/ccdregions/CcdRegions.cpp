@@ -91,6 +91,8 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::
         (*b)->setRange(1, 64);
         (*b)->setPrefix(QStringLiteral("× "));
     }
+    // The analyzer takes the loop above for one that may not run.
+    // NOLINTNEXTLINE(clang-analyzer-core.CallAndMessage)
     binX_->setToolTip(tr("Binning along the image's x axis (CCDSUM's first value)"));
     binY_->setToolTip(tr("Binning along the image's y axis"));
     serialAxis_ = new QComboBox;
