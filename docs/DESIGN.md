@@ -50,12 +50,9 @@ Written beside the milestones:
 - The user guide, a Sphinx manual (`docs/index.md`) with Python and C++
   API references, built and published by CI.
 
-On Windows, commit e277ef0 built with MSVC and passed ctest (checked
-2026-12-17), before world coordinates and without wcslib; the Windows CI
-job has changed since (C++20 for Conan's build context, plugins beside
-the executable, the Python client tests) and is not yet confirmed
-passing. Large files in the GUI and the Python client have not been
-tried there yet. Open items are listed at the end.
+The Windows CI job (MSVC, Conan) passes (2026-12-25, `77fc8ed`). Large
+files in the GUI and the Python client have not been tried there by hand
+yet. Open items are listed at the end.
 
 Many sections below give the plan first and then "As written" notes;
 where the two differ, the notes describe the code.
@@ -70,7 +67,7 @@ where the two differ, the notes describe the code.
 | File formats | FITS (CFITSIO), HDF5 (HDF5 C/C++ API) |
 | Remote API | ZeroMQ transport, Protobuf message schema — language neutral; Python client first |
 | Python | Embedded CPython console (pybind11 + PyDIP), bundled interpreter by default, user environment optional — planned (§9); nothing links Python today, and the console will link it into the app, never into fvcore or the server |
-| Window model | One main window, multiple frames; each frame is a canvas holding multiple image layers (mosaics) |
+| Window model | One main window with one or more views (§5); each view is a canvas holding multiple image layers (mosaics) |
 | Extensibility | C++ plugins for UI panels, canvas tools, processors, mosaic layouts |
 | Processing | Directed acyclic node graphs, editable in a node-editor GUI, also usable from Python |
 | Target scale | ZTF focal plane: 16 CCDs × ~6144×6160 px (~600 Mpix) |
@@ -759,7 +756,7 @@ As written (step 3):
   directions get their regions right, and lists them whether or not CCD
   regions are enabled (that switch is for the panel's own settings); the corner box for those rows is
   disabled. An HDU shown alone gets the same readout
-  (`ProfileLayout::readout`, set by `MainWindow::singleHduFrame`), shown
+  (`ProfileLayout::readout`, set by `MainWindow::entryFrame`), shown
   as stored. *Use the instrument profile's readout* (`use_profile`, on by
   default, saved with the other settings) turns this off to set them by
   hand. This is the geometry part of step 4 without
