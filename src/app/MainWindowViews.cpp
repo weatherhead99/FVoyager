@@ -250,7 +250,7 @@ void MainWindow::viewSwitched(ViewPane* previous, ViewPane* current) {
 }
 
 void MainWindow::refreshShownPanels() {
-    if (const remote::Target* t = remote_->displayedTarget(); t && t->frame.empty() && !t->file.empty()) {
+    if (const remote::Target* t = remote_->displayedTarget(); t && t->frame.empty() && (!t->file.empty() || displayedMirror())) {
         showFileWithoutImage();   // a file of tables only
         return;
     }

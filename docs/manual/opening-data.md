@@ -64,14 +64,26 @@ always read whole.
 
 Quote names with brackets, as the shell would otherwise read them as a
 pattern. A file whose name really ends in brackets still opens as itself.
-When a viewer is already running, the files open there (each as a new
-target, shown) and the command returns at once, so double-clicking files
-in a file manager fills one window; `--new-window` starts another viewer
+When a viewer is already running, the files open there (each file as
+its own target, the last one shown) and the command returns at once, without waiting
+for them to load, so double-clicking files in a file manager fills one
+window. A file that does not exist is reported in the terminal; one that
+cannot be read is reported in the viewer's window. `--new-window` starts another viewer
 instead, and `--name NAME` picks which running viewer gets them.
 `fvoyager --help` lists the options, and the
 [configuration keys](settings.md#configuration-file-variables-and-options)
 that `--set KEY=VALUE` and `FVOYAGER_*` variables change. The same `[entry]` suffix works in
 Python's `open_file()` and `fv.open()`.
+
+A file that is already open is not opened twice: its target shows what you
+asked for instead. With `flat.fits` open, `fvoyager 'flat.fits[AMPE]'`
+switches the `flat` target to AMPE rather than adding a second one; with
+several entries of one file in one command, the last one named is shown. Each
+entry keeps its own zoom, levels and ROIs, so they are back when you switch
+back. To see two entries of one file at once, use
+**Image ▸ Duplicate Target** (Ctrl+Shift+T) and pick the other entry in the
+copy, or open them from Python: `open_file("/data/flat.fits[AMPE]")` adds a
+target of its own, `flat[AMPE]`.
 
 ## HDF5 and MATLAB
 
@@ -170,7 +182,9 @@ by side there while you open other files.
   to its mosaic. Each entry keeps its own zoom, levels, colour map, flips,
   trims, ROIs and regions, remembered with the file between runs, as
   described under [HDUs](#hdus). A file with no image (only tables)
-  becomes a target with an empty canvas, its header and the Table plugin.
+  becomes a target with an empty canvas, its header and the Table plugin,
+  however it is opened. From a server it shows its HDU list and headers;
+  its tables' rows are not shown yet.
 - **Image ▸ Duplicate Target** (Ctrl+Shift+T) adds a copy of what the
   current target shows under a new name, leaving the original as it was:
   a file target switched to one HDU gives `flat_001[AMPE]`. The copy

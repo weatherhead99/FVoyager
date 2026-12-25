@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace fv::remote {
 
@@ -26,6 +27,9 @@ struct ServerOptions {
     std::filesystem::path runtimeDir;   ///< empty = defaultRuntimeDirectory()
     bool publishConnectionFile = true;
     std::string serverName;          ///< e.g. "FVoyager 0.1.0"
+    /// Opens files in the window (open_in_window), on the host thread after
+    /// the reply has gone; must not throw. Empty: the request is Unsupported.
+    std::function<void(const std::vector<std::string>& files)> openInWindow;
 };
 
 /// Runs a task on the host thread (e.g. a queued call to the Qt main

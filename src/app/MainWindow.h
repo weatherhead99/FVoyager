@@ -667,6 +667,8 @@ private:
     /// targets), only the one started last is shown when it lands, so
     /// `fvoyager a.fits b.fits` ends on b.fits whichever is read first.
     std::uint64_t openSerial_ = 0;
+    /// By files opened: the latest openFiles() call (its openSerial_) to land.
+    std::map<QStringList, std::uint64_t> landedOpens_;
     /// The entry a file target is being reloaded to (unset: its mosaic),
     /// so stepping through HDUs goes on from there before it lands.
     std::map<QString, std::optional<int>> pendingEntry_;

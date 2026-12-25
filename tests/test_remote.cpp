@@ -773,6 +773,36 @@ void testServer() {
     fs::remove_all(dir);
 }
 
+// `fvoyager FILE...` handing its files to a running viewer.
+void testOpenInWindow() {
+    TargetStore store;
+    ManualDispatcher host;
+    ServerOptions options;
+    options.publishConnectionFile = false;
+    std::vector<std::vector<std::string>> opened;
+    options.openInWindow = [&](const std::vector<std::string>& files) { opened.push_back(files); };
+    {
+        RemoteServer server(store, host.dispatcher(), options);
+        RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
+        // Answered while the host thread does nothing, as when it is busy.
+        const std::vector<std::string> files{"/data/a.fits", "/data/run.h5[/entry/data]"};
+        client.openInWindow(files);
+        FV_CHECK(opened.empty());
+        for (int i = 0; i < 200 && host.pending() == 0; ++i)   // queued just after the reply
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        host.runAll();
+        FV_CHECK(opened.size() == 1 && opened[0] == files);   // in one go, in order, entries kept
+        client.openInWindow({});   // nothing to open: only says the viewer is there
+        client.hello();
+        host.runAll();
+        FV_CHECK(opened.size() == 1);
+    }
+    options.openInWindow = {};   // no window (fvoyager-server)
+    RemoteServer server(store, host.dispatcher(), options);
+    RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
+    FV_CHECK(errorCode([&] { client.openInWindow({"/data/a.fits"}); }) == RemoteError::Code::Unsupported);
+}
+
 void testServerLatestWins() {
     TargetStore store;
     ManualDispatcher host;
@@ -1903,6 +1933,58 @@ void testFileHdus() {
     fs::remove_all(dir, ec);
 }
 
+/// An HDF5 file of one table, "/cat", and no image.
+void writeTableOnly(const fs::path& path) {
+    const hid_t f = H5Fcreate(path.string().c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+    const hid_t type = H5Tcreate(H5T_COMPOUND, 2 * sizeof(double));
+    H5Tinsert(type, "x", 0, H5T_NATIVE_DOUBLE);
+    H5Tinsert(type, "y", sizeof(double), H5T_NATIVE_DOUBLE);
+    const hsize_t rows = 3;
+    const hid_t space = H5Screate_simple(1, &rows, nullptr);
+    const hid_t d = H5Dcreate2(f, "cat", type, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+    const double v[6] = {1, 2, 3, 4, 5, 6};
+    FV_CHECK(H5Dwrite(d, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, v) >= 0);
+    H5Dclose(d);
+    H5Sclose(space);
+    H5Tclose(type);
+    H5Fclose(f);
+}
+
+// A file with only tables opens as a target with an empty frame, its table
+// the entry shown.
+void testTableOnlyFiles() {
+    const fs::path dir = tempDir("tables");
+    const fs::path cat = dir / "cat.h5";
+    writeTableOnly(cat);
+    writeNpy(dir / "one.npy", 3, 4);
+    TargetStore store;
+    store.setFileRoots({dir});
+    {
+        const auto file = io::openImageFile(cat.string());
+        const int table = file->firstTableHdu();
+        FV_CHECK(table >= 0 && file->defaultImageHdu() < 0);
+        FV_CHECK(TargetStore::entryToOpen(*file, {}, "", true) == table);
+        FV_CHECK(TargetStore::entryToOpen(*file, {}, "", false) == table);
+        FV_CHECK(TargetStore::entryToOpen(*file, {}, "/cat", true) == table);
+        FV_CHECK(errorCode([&] { TargetStore::entryToOpen(*file, {}, "/dog", true); }) == RemoteError::Code::BadRequest);
+        const TargetSummary s = store.openFile({cat.string(), "", {}, {}});
+        FV_CHECK(s.name == "cat.h5" && s.hdu == table && s.layers.empty());
+        FV_CHECK(store.displayed() == "cat.h5" && store.find("cat.h5")->frame.empty());
+        FV_CHECK(store.openFile({cat.string() + "[/cat]", "", {}, {}}).hdu == table);
+    }
+    ServerOptions options;
+    options.publishConnectionFile = false;
+    RemoteServer server(store, {}, options);
+    RemoteClient client(server.connection(), std::chrono::milliseconds(5000));
+    const TargetSummary s = client.openFile({cat.string(), "wire", {}, {}});
+    FV_CHECK(s.hdu && s.layers.empty() && s.source.starts_with("file:"));
+    FV_CHECK(client.geometry("wire").empty());
+    client.frameSettings("wire");   // a viewer showing it asks; must not fail
+    FV_CHECK(client.openFile({(dir / "one.npy").string(), "wire", {}, {}}).layers.size() == 1);
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+}
+
 void testFiles() {
     const fs::path dir = tempDir("files");
     const fs::path root = dir / "data";
@@ -2115,6 +2197,7 @@ int main() {
     fv::test::run("frame settings over the server", testFrameSettingsOverServer);
     fv::test::run("colour maps over the server", testColorMapsOverServer);
     fv::test::run("server", testServer);
+    fv::test::run("open in window", testOpenInWindow);
     fv::test::run("server latest wins", testServerLatestWins);
     fv::test::run("server refuses non-local bind", testServerRefusesNonLocal);
     fv::test::run("tiles from the store", testTilesFromStore);
@@ -2123,6 +2206,7 @@ int main() {
     fv::test::run("remote analyses", testRemoteAnalyses);
     fv::test::run("files", testFiles);
     fv::test::run("file entries", testFileHdus);
+    fv::test::run("files of tables only", testTableOnlyFiles);
     fv::test::run("files as targets", testFileTargets);
     fv::test::run("math recompute", testMathRecompute);
     return fv::test::report();

@@ -131,17 +131,10 @@ public:
     // connection key and runs as the user), loaded as the window loads it.
     std::function<std::string(const remote::OpenFileCommand&)> fileOpener;
 
-    remote::TargetSummary openFile(const remote::OpenFileCommand& command) override {
-        if (!fileOpener) return TargetStore::openFile(command);
-        const std::string name = fileOpener(command);
-        for (const remote::TargetSummary& s : targets())
-            if (s.name == name) return s;
-        throw remote::RemoteError(remote::RemoteError::Code::Internal, "the opened target vanished");
-    }
-
-    /// A client's path on the viewer's disk (`~` expanded, relative to the
-    /// working folder), checked to be a file.
-    static std::string localFile(const std::string& path) {
+protected:
+    /// `~` expanded, relative to the working folder.
+    std::string resolveFile(const std::string& path) const override {
+        if (!fileOpener) return TargetStore::resolveFile(path);
         QString p = QString::fromStdString(path);
         if (p == QLatin1String("~") || p.startsWith(QLatin1String("~/"))) p = QDir::homePath() + p.mid(1);
         const QFileInfo info(p);
@@ -150,37 +143,8 @@ public:
         return QFile::encodeName(info.absoluteFilePath()).toStdString();
     }
 
-    Metadata readHeader(const remote::HeaderCommand& command) override {
-        if (!fileOpener) return TargetStore::readHeader(command);
-        const std::string file = localFile(command.path);
-        io::FileCache::Lease f;
-        try {
-            f = io::FileCache::shared().open(file);
-        } catch (const std::exception& e) {
-            throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "cannot open " + command.path + ": " + e.what());
-        }
-        if (f->hdus().empty())
-            throw remote::RemoteError(remote::RemoteError::Code::BadRequest, command.path + " has no entries");
-        const int entry = entryOf(*f, command.hdu, command.hduName).value_or(0);
-        try {
-            return f->readHeader(entry);
-        } catch (const std::exception& e) {
-            throw remote::RemoteError(remote::RemoteError::Code::BadRequest, std::string("cannot read the header: ") + e.what());
-        }
-    }
-
-    remote::HduListing listHdus(const std::string& path) override {
-        if (!fileOpener) return TargetStore::listHdus(path);
-        remote::HduListing out;
-        out.path = localFile(path);
-        try {
-            io::FileCache::Lease f = io::FileCache::shared().open(out.path);
-            out.hdus = f->hdus();
-            out.mosaic = io::mosaicHdus(*f);
-        } catch (const std::exception& e) {
-            throw remote::RemoteError(remote::RemoteError::Code::BadRequest, std::string("cannot open ") + path + ": " + e.what());
-        }
-        return out;
+    std::string loadFile(const remote::OpenFileCommand& command) override {
+        return fileOpener ? fileOpener(command) : TargetStore::loadFile(command);
     }
 };
 

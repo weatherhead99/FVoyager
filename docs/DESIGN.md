@@ -1872,7 +1872,12 @@ to the image it was drawn on.
     entries keep zoom and pan, and Swap with Previous returns to the
     previous entry (`previousEntry_`).
   - A file with no image (only tables) is a target with an empty frame;
-    `showFileWithoutImage` shows its HDU list, header and Table plugin.
+    `showFileWithoutImage` shows its HDU list, header and Table plugin
+    (a server's: its HDU list and header, from the server).
+    `TargetStore::entryToOpen` is the one rule for what a file opens as,
+    for the window, file targets, clients and `fvoyager-server`: the entry
+    named, else all its images as one frame (not for File ▸ Open), else
+    its default image, else its first table.
     Plugins reach the shown target's file through `pluginFile`, and
     `checkPluginFile` sends `notifyFileChanged` when it changes.
   - Image ▸ *Add to Targets* became *Duplicate Target* (Ctrl+Shift+T);
@@ -2946,6 +2951,10 @@ settles its open choice (§7) in favour of names over slots.
   name is refused.
 - Dropping: `AppSettings::dropAddsTargets` (`files/dropAction`), in a
   new *Files* group in Settings; Ctrl inverts it for one drop.
+- One implementation: `TargetStore` holds `openFile`, `readHeader` and
+  `listHdus` for the viewer and the headless server. The viewer's store
+  overrides only `resolveFile` (any file, instead of the roots) and
+  `loadFile` (through the window's loader, with profiles).
 - Python: the viewer's store gets a file opener from the window, so
   `open_file` and `list_hdus` read any file (`~` expanded, relative to
   the viewer's working folder) and load as the window does, profile
@@ -3354,10 +3363,18 @@ package) has module-level functions over a **current viewer**:
 - **Hand-off:** with files and none of `--new-window`, `--no-remote`,
   `--mosaic`, `--list-plugins`, `main` looks for the newest running
   viewer (a connection file not written by `fvoyager-server`; `--name`
-  picks one) before starting Qt, sends `open_file` for each file
-  (absolute paths) and exits: 0, or 1 if a file failed, with the error
-  printed. A viewer that does not answer `hello` within 3 s counts as
-  none, and a window starts. No D-Bus: the connection files already work
+  picks one) before starting Qt, sends the files in one `open_in_window`
+  request (absolute paths, `[entry]` kept) and exits: 0, or 1 if a file
+  does not exist, which `main` checks and prints itself. The viewer's
+  network thread acknowledges the request before the window hears of it,
+  so a slow file or a busy window never delays the reply, and that thread
+  touches no disk. The window then opens each file as at start-up
+  (`openFile(f, asMosaic=false, replace=false)`: in the background, its
+  default image, else its first table) and shows any error itself. No
+  answer within 3 s therefore means the viewer is gone or hung, and a
+  window starts. `fvoyager-server` has no window and answers
+  `UNSUPPORTED`. Python's `open_file` is separate: it waits for the
+  target. No D-Bus: the connection files already work
   on every platform. The viewer window is not raised (focus-stealing
   rules on Wayland would stop it anyway).
 

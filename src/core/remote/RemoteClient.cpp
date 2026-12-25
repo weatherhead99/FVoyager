@@ -323,6 +323,13 @@ TargetSummary RemoteClient::openFile(const OpenFileCommand& command) {
     return fromPb(r.targets().targets(0));
 }
 
+void RemoteClient::openInWindow(const std::vector<std::string>& files) {
+    fvpb::Request req;
+    fvpb::OpenInWindowRequest* o = req.mutable_open_in_window();
+    for (const std::string& f : files) o->add_files(f);
+    impl_->call(req);
+}
+
 MathOutcome RemoteClient::math(const MathCommand& command) {
     fvpb::Request req;
     fvpb::MathRequest* m = req.mutable_math();
