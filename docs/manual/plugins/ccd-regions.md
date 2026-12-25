@@ -4,7 +4,10 @@ Open it with Tools ▸ CCD Regions. Regions for a CCD's
 readout layout when the header has no (or wrong) sections. *Enable CCD
 regions* adds them to the region list, where other panels such as
 Overscan use them; to hide them from view but keep them, untick them in
-the Regions panel instead. Give the
+the Regions panel instead. When an instrument profile gives a layer's
+readout, its regions are listed without enabling anything, as header
+sections are, with *profile* as their source (*ccd* for those set up
+here). Otherwise, give the
 serial and parallel *Prescan*, the *Image area* (light-sensitive
 columns × rows) and the *Binning* along the image's x and y (counts are
 physical pixels, divided by the binning), which way the *Serial
@@ -20,14 +23,16 @@ image area from the profile instead (their corner can't be changed in
 the table; binning still comes from the panel). An HDU shown on its own
 gets its readout from the file's profile too. While every layer shown
 takes its readout from a profile, the panel shows the profile's
-prescans, image area and corner greyed out. Untick *Use the
-instrument profile's readout* to set them by hand; the choice is
+prescans, image area and corner greyed out, and *Enable CCD regions*
+ticked. Untick *Use the
+instrument profile's readout* to set them by hand (then *Enable CCD
+regions* adds yours) or to have none; the choice is
 remembered with the file like the other settings.
 The *image area*, *serial prescan*, *serial overscan*, *parallel
 prescan* and *parallel overscan* join the region list like header
-sections (*Show Only*, *Trim Off*), with *DATASEC (CCD)* and *BIASSEC
-(CCD)* equivalents (hidden at first), which the Overscan panel uses
-when the header has no DATASEC or BIASSEC. The settings are remembered
+sections (*Show Only*, *Trim Off*). The Overscan panel uses the *serial
+overscan* and the *image area* when the header has no BIASSEC or
+DATASEC, or the file's instrument profile ignores them. The settings are remembered
 per file (and, for a split Archon frame, for its taps), so a file opened
 again gets its own geometry back; a file with none gets the last one
 used. With *Remember how files were shown* off, only the last one used

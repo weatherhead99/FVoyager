@@ -753,7 +753,8 @@ As written (step 3):
   pixel read, from the storage-direction flags, and the output's
   prescans and image area). CCD Regions uses it for that layer in place
   of its own corner and sizes, so DTU outputs stored in different
-  directions get their regions right; the corner box for those rows is
+  directions get their regions right, and lists them whether or not CCD
+  regions are enabled (that switch is for the panel's own settings); the corner box for those rows is
   disabled. An HDU shown alone gets the same readout
   (`ProfileLayout::readout`, set by `MainWindow::singleHduFrame`), shown
   as stored. *Use the instrument profile's readout* (`use_profile`, on by
@@ -2179,9 +2180,9 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   Python: `call_plugin("overscan", "get"|"show")` → `Viewer.overscan`,
   `show_overscan`; arrays `corrected/<i>`, `model/<i>`, `lines/<i>`,
   `measured/<i>`, `rejected/<i>` per layer. Its "auto" region is the
-  header's BIASSEC, else the CCD Regions plugin's "BIASSEC (CCD)", else
+  header's BIASSEC, else the CCD Regions plugin's "serial overscan", else
   another overscan-like header section; "region:<name>" picks any region
-  a plugin added, and "DATASEC (CCD)" stands in for a missing DATASEC.
+  a plugin added, and its "image area" stands in for a missing DATASEC.
 - **CCD Regions plugin** (`plugins/ccdregions`): the layout is plain C++
   (`CcdLayout.h`, unit-tested in `tests/test_ccd_layout.cpp`): from the
   serial/parallel prescan, image columns × rows and binning along the
@@ -2199,7 +2200,7 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   takes each layer's corner as it appears on the canvas, mapped through
   `toFrame` by `shownCorner`/`ownCorner`), on `dataChanged` and setting changes, and hands
   the regions — in frame coordinates, `layer` set for mosaics, source
-  "ccd" — to the window with `PluginHost::setPluginRegions("ccdregions",
+  "ccd", or "profile" for a readout from an instrument profile — to the window with `PluginHost::setPluginRegions("ccdregions",
   …)`, only when they changed. The host API: plugins own lists of regions
   per owner name; `MainWindow::refreshRegions` appends them to the header
   sections and ROIs of whatever is shown (files and targets), so trims and

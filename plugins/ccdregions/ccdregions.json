@@ -3,5 +3,5 @@
   "name": "CCD Regions",
   "version": "0.1.0",
   "apiVersion": 1,
-  "description": "Regions for a CCD's readout layout (serial and parallel prescan and overscan, image area, DATASEC and BIASSEC equivalents) from the prescan and image sizes, binning and readout corner of each amplifier, with Python access."
+  "description": "Regions for a CCD's readout layout (serial and parallel prescan and overscan, image area) from the prescan and image sizes, binning and readout corner of each amplifier, with Python access."
 }

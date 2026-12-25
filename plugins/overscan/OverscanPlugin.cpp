@@ -45,9 +45,9 @@ QString roiName(const QString& region) { return region.startsWith("roi:") ? regi
 QString headerKeyword(const QString& region) { return region.startsWith("header:") ? region.mid(7) : QString(); }
 QString pluginRegionName(const QString& region) { return region.startsWith("region:") ? region.mid(7) : QString(); }
 
-// The CCD Regions plugin's FITS-section equivalents (plugins/ccdregions).
-const QString kCcdBiassec = QStringLiteral("BIASSEC (CCD)");
-const QString kCcdDatasec = QStringLiteral("DATASEC (CCD)");
+// The CCD Regions plugin's regions that stand in for BIASSEC and DATASEC (plugins/ccdregions).
+const QString kCcdOverscan = QStringLiteral("serial overscan");
+const QString kCcdImageArea = QStringLiteral("image area");
 
 /// Plugin regions that may be an overscan (not the image area).
 bool overscanRegionName(const QString& name) {
@@ -244,7 +244,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
         refreshSource();
         const QString region = resolvedRegion();
         // An ROI used moved; or plugin regions (an overscan or the
-        // DATASEC (CCD) fallback) changed, or changed what "auto" picks.
+        // "image area" fallback) changed, or changed what "auto" picks.
         if (!roiName(region).isEmpty() || region != regionBefore || before != regionsKey(sourceRegions_))
             invalidate(kDataDelayMs);
     });
@@ -279,7 +279,7 @@ QString Panel::resolvedRegion() const {
     if (std::find(found.begin(), found.end(), QStringLiteral("BIASSEC")) != found.end()) return "header:BIASSEC";
     // The CCD layout the user gave beats guessing from other keywords.
     for (const fv::Region& r : sourceRegions_)
-        if (QString::fromStdString(r.name) == kCcdBiassec) return "region:" + kCcdBiassec;
+        if (QString::fromStdString(r.name) == kCcdOverscan) return "region:" + kCcdOverscan;
     for (const QString& k : found)
         if (overscanLikeName(k)) return "header:" + k;
     return {};
@@ -414,7 +414,7 @@ void Panel::recompute() {
                                 : fv::io::parseFitsSection(header.value("DATASEC").value_or(""));
             if (ds)
                 dataSection = fv::regionPixels(fv::io::sectionRegion("DATASEC", *ds), view.width, view.height);
-            else if (const fv::Region* d = findRegion(sourceRegions_, kCcdDatasec, i))
+            else if (const fv::Region* d = findRegion(sourceRegions_, kCcdImageArea, i))
                 dataSection = fv::regionPixels(fv::transformed(*d, layer.toFrame.inverse()), view.width, view.height);
             std::optional<fv::PixelRect> overscan;
             if (!pluginRegion.isEmpty()) {
@@ -626,7 +626,7 @@ void Panel::applyJson(const QJsonObject& p) {
             if (r == "auto" || r.startsWith("header:") || r.startsWith("region:") || r.startsWith("roi:")) s.region = r;
             else {
                 // A bare name: a header keyword if a layer has it, else a
-                // plugin's region (e.g. "BIASSEC (CCD)"), else an ROI.
+                // plugin's region (e.g. "serial overscan"), else an ROI.
                 bool header = false;
                 for (const fv::Layer& layer : source_.layers())
                     header = header || (layer.document && layer.document->metadata().value(r.toUpper().toStdString()));

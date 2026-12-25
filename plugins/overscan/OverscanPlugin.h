@@ -38,7 +38,7 @@ namespace fv::plugins::overscan {
 inline const QString kTarget = QStringLiteral("overscan.corrected");
 
 struct Settings {
-    /// "auto" (the header's BIASSEC, else a plugin's "BIASSEC (CCD)", else
+    /// "auto" (the header's BIASSEC, else CCD Regions' "serial overscan", else
     /// another overscan-like header section), "header:<KEYWORD>",
     /// "region:<name>" (a region a plugin added) or "roi:<name>".
     QString region = QStringLiteral("auto");

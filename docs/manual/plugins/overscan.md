@@ -3,7 +3,7 @@
 Press **O** (Tools ▸ Overscan). Subtracts the
 bias measured in the overscan from every layer of the image shown. The
 overscan is *Detected* from each layer's header (BIASSEC, else the CCD
-Regions panel's *BIASSEC (CCD)*, else another overscan-like `*SEC`
+Regions panel's *serial overscan*, else another overscan-like `*SEC`
 section; keywords the file's
 [instrument profile](../profiles.md) ignores are passed over), a header section or CCD region picked by name, or an ROI
 drawn over it. *One value*, *Per row/column*, or *Polynomial* (a

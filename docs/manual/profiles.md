@@ -13,7 +13,9 @@ image area where it sits on the focal plane; untick Image ▸ Profile ▸
 *Trim to Image Area* to see the outputs whole, prescans and overscans
 too, still turned as on the focal plane but spread apart so none
 overlaps. Spread out, the mosaic is no longer to scale, so it has no mm
-coordinates. The choice is remembered with the file. Profiles are TOML files: shipped
+coordinates. The choice is remembered with the file. The image area,
+prescans and overscans of each output are listed in the Regions panel,
+where the Overscan panel can use them. Profiles are TOML files: shipped
 ones (DEIMOS DTU science CCDs, `deimos-dtu`) and your own in
 `~/.local/share/FVoyager/FVoyager/profiles` on Linux (Image ▸ Profile ▸
 *Open Profile Folder*), plus folders in `$FV_PROFILE_PATH`. Yours

@@ -117,7 +117,7 @@ void testErrors() {
 void testRegions() {
     const Layout l = computeLayout({50, 4, 2000, 4000, 1, 1}, 2098, 4100, Corner::BottomLeft);
     const std::vector<fv::Region> regions = layoutRegions(l, 3);
-    FV_CHECK(regions.size() == 7);   // 5 sections + DATASEC + BIASSEC
+    FV_CHECK(regions.size() == 5);   // one per section, nothing twice
     const auto find = [&](const std::string& name) -> const fv::Region* {
         for (const fv::Region& r : regions)
             if (r.name == name) return &r;
@@ -125,15 +125,17 @@ void testRegions() {
     };
     const fv::Region* image = find("image area");
     FV_CHECK(image && image->layer == 3 && image->source == "ccd" && image->visible);
+    // Those an instrument profile gives say so.
+    for (const fv::Region& r : layoutRegions(l, 3, true)) FV_CHECK(r.source == "profile");
     // Pixel edges: x 50..2049 -> [49.5, 2049.5].
     FV_CHECK(image && image->xMin == 49.5 && image->xMax == 2049.5 && image->yMin == 3.5 && image->yMax == 4003.5);
-    const fv::Region* datasec = find(kDatasec);
-    FV_CHECK(datasec && !datasec->visible && datasec->description == "[51:2050,5:4004]");
-    const fv::Region* biassec = find(kBiassec);
-    FV_CHECK(biassec && biassec->description == "[2051:2098,5:4004]" && biassec->xMin == image->xMax);
-    // No serial overscan: no BIASSEC.
+    FV_CHECK(image && image->description == "[51:2050,5:4004]");
+    const fv::Region* overscan = find("serial overscan");
+    FV_CHECK(overscan && overscan->visible && overscan->description == "[2051:2098,5:4004]" &&
+             overscan->xMin == image->xMax);
+    // No serial overscan: no region for it.
     const Layout none = computeLayout({0, 0, 2098, 4100, 1, 1}, 2098, 4100, Corner::BottomLeft);
-    FV_CHECK(layoutRegions(none, -1).size() == 2);   // image area + DATASEC
+    FV_CHECK(layoutRegions(none, -1).size() == 1);   // the image area
 }
 
 void testCornerNames() {
