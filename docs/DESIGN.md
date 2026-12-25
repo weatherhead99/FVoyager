@@ -72,7 +72,7 @@ where the two differ, the notes describe the code.
 | Processing | Directed acyclic node graphs, editable in a node-editor GUI, also usable from Python |
 | Target scale | ZTF focal plane: 16 CCDs × ~6144×6160 px (~600 Mpix) |
 | WCS | FITS header WCS through wcslib (optional at build time), or a linear map from a profile or set by hand (§3) |
-| Build | CMake; Conan 2 on Windows and macOS (including Qt and DIPlib), with checked-in profiles and lockfiles (`packaging/conan/`); distro packages on Linux where possible, DIPlib via FetchContent there |
+| Build | CMake; Conan 2 on Windows and macOS (including Qt, DIPlib and wcslib), with checked-in profiles and lockfiles (`packaging/conan/`); distro packages on Linux where possible, DIPlib via FetchContent there |
 
 ## 2. Architecture overview
 
@@ -3475,14 +3475,23 @@ package) has module-level functions over a **current viewer**:
   `FetchContent` of `FV_EXPRTK_GIT_TAG`.
 - **Ceres Solver** (histogram fitting, §7): the distro package
   on Linux (with Eigen), Conan's `ceres-solver` on Windows.
-- **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
-  found through pkg-config). ConanCenter has no wcslib recipe, so on
-  Windows it has to be vendored: a pinned wcslib release fetched with
-  `FetchContent` (URL and hash) and built as a shared library by our own
-  CMake list of its C sources (its releases include the flex-generated
-  parsers, so no flex is needed); shared keeps the LGPL-3.0 terms simple.
-  Not tried with MSVC yet. Without it `FV_HAVE_WCSLIB` is off and FITS
-  headers give no world coordinates.
+- **wcslib** (optional, `FV_WCSLIB` `AUTO`/`ON`/`OFF`): the distro
+  package on Linux (`wcslib-devel`, found through pkg-config). ConanCenter
+  has no wcslib recipe, so Windows, macOS and the portable server get it
+  from FVoyager's own, `conan_dep_recipes/wcslib/` (wcslib 8.10), and
+  `conanfile.py` sets `FV_WCSLIB=ON` so that a missing package fails the
+  configure. The recipe builds the C library with a small CMake file of its
+  own in place of autotools `configure` (which does not work with MSVC):
+  the release tarball includes the flex-generated parsers, so no flex is
+  needed, and the CMake file writes `wcsconfig.h`. Consumers get
+  `wcslib-config.cmake` and `wcslib::wcslib` from CMakeDeps, and include
+  `<wcslib/wcs.h>` as with the distro packages. Shared by default, which
+  keeps the LGPL-3.0 terms simple; static (LGPL-3.0, like the static Qt)
+  in the portable server. A wcslib DLL exports its functions but not,
+  usably, its data (the headers have no `dllimport`), so fvcore uses no
+  wcslib data such as `wcs_errmsg[]`. Built and tested on Linux, static
+  and shared; not yet built with MSVC or Apple Clang. Without wcslib
+  `FV_HAVE_WCSLIB` is off and FITS headers give no world coordinates.
 
 ### Configuration
 
@@ -3602,7 +3611,10 @@ Everything packaging-specific lives in `packaging/`.
   comes from FVoyager's Conan recipe, static by the profile's
   `*:shared=False` and with `diplib/*:multithreading=False`, and the
   profile names gcc-toolset-14 and has a lockfile
-  (`packaging/conan/`). No wcslib (no ConanCenter recipe). `fvoyager-server`
+  (`packaging/conan/`). wcslib comes from FVoyager's Conan recipe too, static
+  likewise, so the server gives header WCS; Qt builds with
+  `qt/*:compiler.cppstd=gnu20`, since GCC's strict C++20 turns off the
+  `__int128` Qt needs. `fvoyager-server`
   gained `--self-test` and lists its libraries in `--version`. CI: the
   *Packages* workflow builds and tests it, checks the binary needs at
   most `GLIBC_2.28` and `GLIBCXX_3.4.25` and links only the C and C++
@@ -3611,7 +3623,7 @@ Everything packaging-specific lives in `packaging/`.
   on Ubuntu 22.04 (no margin, and still every library to bundle), fully
   static musl (untested for DIPlib and HDF5, slow allocator), AppImage
   (needs FUSE, aimed at desktops). Open: whether Conan's static Qt Core
-  builds as configured; wcslib; DIPlib's OpenMP, if server-side
+  builds as configured; DIPlib's OpenMP, if server-side
   computation ever needs it (libgomp linked statically).
 
 ### Repository layout
@@ -4599,5 +4611,6 @@ Steps:
   removed with the unused Python link, 2026-12-24).
   Resolve by using DIPlib's copy, or by patching/pre-defining the targets,
   before work on milestone 8 starts.
-- wcslib on Windows: ConanCenter has no recipe, so Windows builds have no
-  header WCS until we vendor it (§10 says how).
+- wcslib on Windows and macOS: FVoyager's own Conan recipe
+  (`conan_dep_recipes/wcslib/`, §10) has been built only on Linux so far;
+  the first MSVC and Apple Clang builds are still to come.

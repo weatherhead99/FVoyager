@@ -22,8 +22,8 @@ Linux viewer uses distro packages and needs neither.
 
 ## Building
 
-DIPlib comes from our own recipe (`conan_dep_recipes/diplib`), so it is
-exported into the Conan cache first. Then, from the repository root, on
+DIPlib and wcslib come from our own recipes (`conan_dep_recipes/`), so they
+are exported into the Conan cache first. Then, from the repository root, on
 Windows:
 
 ```bash

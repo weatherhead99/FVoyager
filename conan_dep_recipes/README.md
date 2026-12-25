@@ -8,10 +8,12 @@ compiling it in every build tree with CMake's `FetchContent`.
 | Recipe | Version | Status |
 |---|---|---|
 | [`diplib/`](diplib/) | 3.6.1 | Builds and passes its test package on Linux (gcc 16: shared, and static with and without OpenMP), Windows (MSVC 19.44 from Visual Studio 2022 Build Tools, shared, with the Visual Studio and Ninja generators) and macOS (Apple Clang 21 on Apple silicon, `os.version=14.0`, shared). Required by `conanfile.py` (Windows, macOS and the portable server) |
+| [`wcslib/`](wcslib/) | 8.10 | Builds and passes its test package on Linux (gcc 16 under the portable server profile, static and shared). Not yet built with MSVC or Apple Clang. Required by `conanfile.py` (Windows, macOS and the portable server) |
 
 Each recipe follows ConanCenter's layout: `conanfile.py`, `conandata.yml`
 (the source tarball and its sha256 for each version, and the patches),
-`patches/`, and a `test_package/` that `conan create` builds and runs.
+`patches/` (if any), and a `test_package/` that `conan create` builds and
+runs. wcslib also ships a `CMakeLists.txt` of its own (below).
 
 ## Building a recipe
 
@@ -25,7 +27,13 @@ conan create conan_dep_recipes/diplib --version=3.6.1 --build=missing -s:a build
 This puts `diplib/3.6.1` in the local Conan cache and then builds and runs
 `test_package`. Add the same platform flags as FVoyager's build (on macOS
 `-s:a os.version=14.0` and the Ninja generator), or the package will not
-match the one FVoyager's `conan install` looks for.
+match the one FVoyager's `conan install` looks for. wcslib likewise, here
+with the portable server's profile (static; add `-o "wcslib/*:shared=True"`
+for the shared library):
+
+```bash
+conan create conan_dep_recipes/wcslib --version=8.10 --build=missing -pr:a packaging/conan/linux-portable-server
+```
 
 To only put the recipe in the cache, so that a later
 `conan install . --build=missing` builds it when needed:
@@ -33,6 +41,9 @@ To only put the recipe in the cache, so that a later
 ```bash
 conan export conan_dep_recipes/diplib --version=3.6.1
 ```
+
+`python3 packaging/conan/deps.py export` exports every recipe here, each
+version its `conandata.yml` lists, so CI needs no change for a new recipe.
 
 ## DIPlib
 
@@ -131,3 +142,75 @@ get there:
    `conanfile.py` requires the last version listed in `conandata.yml`, and
    `deps.py export` exports every version listed, so nothing else names it.
    Once no lockfile uses the old version, remove it from `conandata.yml`.
+
+## wcslib
+
+[wcslib](https://www.atnf.csiro.au/computing/software/wcs/) (LGPL-3.0)
+converts between pixel and world coordinates as FITS headers describe
+them; `fv::Wcs` (`src/core/Wcs.cpp`) uses it. The recipe takes the release
+tarball from ATNF.
+
+**No configure:** wcslib's own build is autotools, whose `configure` does
+not work with MSVC. The recipe builds the C library with its own
+[`CMakeLists.txt`](wcslib/CMakeLists.txt), exported with it, which compiles
+`C/*.c` and does what `configure` would:
+
+- The header parsers (`wcspih`, `wcsbth`, `wcsulex`, `wcsutrn`, `fitshdr`)
+  are flex scanners, and the release tarball carries the generated C
+  files in `C/flexed/`, so flex is not needed.
+- It writes `wcsconfig.h` (`WCSLIB_VERSION`, `WCSLIB_INT64`), which is
+  installed, since `fitshdr.h` and `wcstrig.h` include it.
+- `HAVE_SINCOS` (if `sincos()` links, as on glibc) and `WCSLIB_TLS`
+  (`__thread`, or `__declspec(thread)` with MSVC) are private compile
+  definitions. `HAVE_SINCOS` stays out of `wcsconfig.h` because
+  `wcstrig.h` then declares `sincos()` itself, which would clash with
+  glibc's in C++.
+- With MSVC, as astropy does when it builds wcslib from bare sources:
+  `YY_NO_UNISTD_H` (the scanners include `<unistd.h>` otherwise),
+  `_CRT_SECURE_NO_WARNINGS`, and `_CRT_DECLARE_NONSTDC_NAMES=0`, which
+  hides the CRT's old name `wcsset()` (a wide-string function) that clashes
+  with wcslib's `wcsset()` in C. astropy defines `__STDC__` for the same.
+- Left out, as in wcslib's own `libwcs`: `getwcstab.c` (it needs CFITSIO),
+  the PGPLOT and Fortran parts, the utilities and the test programs.
+  `getwcstab.h` and `wcslib.h` (which includes it, and so `fitsio.h`) are
+  still installed with the other headers.
+
+**Headers and CMake:** the headers go to `include/wcslib/`, so they are
+included as `<wcslib/wcs.h>`, as `src/core` does and as with the distro
+packages. CMakeDeps writes `wcslib-config.cmake` with the target
+`wcslib::wcslib`, which `cmake/FVDependencies.cmake` looks for first. The
+library is `libwcs` (`wcs.lib`/`wcs.dll` on Windows), with `libm` on Linux.
+wcslib's `COPYING` and `COPYING.LESSER` go to `licenses/`.
+
+Options: `shared` (default `True`) and `fPIC` (default `True`, for a static
+build outside Windows), as for DIPlib. The portable server's profile makes
+it static (`*:shared=False`); LGPL-3.0 code linked statically, as Qt is
+there. As a C library its package ID ignores `compiler.cppstd` and
+`compiler.libcxx`.
+
+**On Windows:** wcslib's headers mark nothing for export, so a shared
+build exports every symbol (`WINDOWS_EXPORT_ALL_SYMBOLS`). Functions work
+as usual, but data such as `wcs_errmsg[]` or `prj_codes[]` cannot be
+reached from outside the DLL without `__declspec(dllimport)`, which the
+headers don't give; fvcore uses none. Also, a C file that includes both
+`<string.h>` and `<wcslib/wcs.h>` under MSVC needs
+`_CRT_DECLARE_NONSTDC_NAMES=0` itself (C++ is fine: the two `wcsset`s are
+overloads).
+
+`test_package` (C++, as fvcore) parses a small TAN header with `wcspih`,
+runs `wcsfix` and `wcsset`, checks that the reference pixel lands on the
+reference value, converts two pixels to sky and back with `wcsp2s` and
+`wcss2p`, and checks wcslib's `sincosd`.
+
+### A new wcslib version
+
+1. Add the version to `conandata.yml`: the tarball URL under
+   `https://www.atnf.csiro.au/computing/software/wcs/wcslib-releases/`
+   and its sha256 (`curl -sL <url> | sha256sum`).
+2. Check that `C/flexed/` still has a generated file for each `C/*.l`,
+   and whether `wcsconfig.h.in` or `configure.ac` gained anything the
+   library needs (compare with `CMakeLists.txt`).
+3. Run `conan create` as above, then update the lockfiles
+   (`python3 packaging/conan/deps.py lock`). `conanfile.py` requires the
+   last version listed in `conandata.yml`, so nothing else names it. Once
+   no lockfile uses the old version, remove it from `conandata.yml`.
