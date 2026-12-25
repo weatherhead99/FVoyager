@@ -42,6 +42,11 @@
   "testPresets": [
     { "name": "linux-debug", "configurePreset": "linux-debug", "output": { "outputOnFailure": true } },
     { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
-    { "name": "linux-checks", "configurePreset": "linux-checks", "output": { "outputOnFailure": true } }
+    {
+      "name": "linux-checks",
+      "configurePreset": "linux-checks",
+      "environment": { "LSAN_OPTIONS": "suppressions=${sourceDir}/tests/lsan.supp" },
+      "output": { "outputOnFailure": true }
+    }
   ]
 }

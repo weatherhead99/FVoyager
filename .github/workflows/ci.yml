@@ -95,7 +95,6 @@ jobs:
       - name: Test with sanitizers
         env:
           QT_QPA_PLATFORM: offscreen
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp
         run: ctest --preset linux-checks
 
       # From here on, each step runs even if a check before it failed, so that
@@ -103,9 +102,9 @@ jobs:
       - name: Python tests with sanitizers
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash   # with pipefail: a failed test must not be lost to tee
-        env:
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp
         run: |
+          # Not the github.workspace expression, which is the path outside the container.
+          export LSAN_OPTIONS="suppressions=$GITHUB_WORKSPACE/tests/lsan.supp"
           server="$GITHUB_WORKSPACE/build/linux-checks/bin/fvoyager-test-server"
           test -x "$server"
           FVOYAGER_TEST_SERVER="$server" .venv/bin/python -m pytest -q -rs -p no:cacheprovider \
@@ -116,7 +115,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           mkdir -p coverage
-          .venv/bin/gcovr -f src/ -f plugins/ --html-details coverage/index.html --txt coverage/summary.txt
+          .venv/bin/gcovr -j "$(nproc)" -f src/ -f plugins/ --html-details coverage/index.html --txt coverage/summary.txt
           {
             echo "### C++ coverage"; echo '```'; tail -n 4 coverage/summary.txt; echo '```'
             echo "### Python coverage"; echo '```'; grep -E '^(Name|src|python|TOTAL)' python-coverage.txt || true; echo '```'
