@@ -1,0 +1,226 @@
+name: Conan dependencies
+
+# Builds the Conan dependencies of each Conan build (a profile in
+# packaging/conan, with its lockfile) once, and publishes them as assets of
+# the `conan-deps` prerelease, where CI and the packaging jobs fetch them
+# instead of building Qt and the rest from source. See
+# packaging/conan/README.md.
+#
+# An asset is named PROFILE-KEY.tgz; the key (packaging/conan/deps.py key)
+# is a hash of every package reference and package ID in the graph, so a
+# set is built only when a binary would change. Assets already published
+# are not built again unless `force` is set.
+#
+# CI calls it as its first job (workflow_call), on every push to main and
+# every pull request, so a change to the dependencies is built once, on its
+# own branch, and every later run fetches it; when nothing changed, each
+# job only computes its key and finds the asset (a minute or two). It can
+# also be run by hand (Actions ▸ Conan dependencies), with `force` to
+# rebuild sets already published.
+#
+# Pull requests from forks get a read-only token and cannot publish: their
+# CI builds the dependencies from source instead (deps.py fetch falls back).
+# Only runs on main drop assets: for each profile, those with another key.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build and publish even where the asset exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.profile }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: windows-msvc
+            runs-on: windows-2022
+            conan-home: C:\c          # short: Qt's build tree overflows MAX_PATH
+          - profile: macos-armv8
+            runs-on: macos-15
+            conan-home: /Users/runner/conan-home
+    runs-on: ${{ matrix.runs-on }}
+    env:
+      CONAN_HOME: ${{ matrix.conan-home }}
+    outputs:
+      # One output per profile (matrix jobs share the names).
+      windows-msvc: ${{ steps.key.outputs.windows-msvc }}
+      macos-armv8: ${{ steps.key.outputs.macos-armv8 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Pinned: a new Conan can change how package IDs are computed.
+      - name: Install Conan and Ninja
+        run: pip install -r packaging/conan/requirements.txt ninja
+
+      - name: Select Xcode
+        if: runner.os == 'macOS'
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Compiler matches the profile
+        run: packaging/conan/check-compiler.sh packaging/conan/${{ matrix.profile }}
+
+      - name: Key
+        id: key
+        run: |
+          python packaging/conan/deps.py key ${{ matrix.profile }} | tee key.txt
+          key=$(sed -n 's/^key=//p' key.txt)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "${{ matrix.profile }}=$key" >> "$GITHUB_OUTPUT"
+          echo "asset=${{ matrix.profile }}-$key.tgz" >> "$GITHUB_OUTPUT"
+
+      - name: Already published?
+        id: published
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/conan-deps/${{ steps.key.outputs.asset }}"
+          if curl -sfIL -o /dev/null "$url"; then echo "yes=true" >> "$GITHUB_OUTPUT"; echo "Published: $url"
+          else echo "yes=false" >> "$GITHUB_OUTPUT"; echo "Not published yet: $url"; fi
+
+      # Starts from the newest published set for this profile and builds
+      # what changed since (everything, the first time: Qt takes most of
+      # an hour), runs the test packages of FVoyager's own recipes, prunes
+      # the cache and saves the archive.
+      - name: Build
+        if: steps.published.outputs.yes != 'true' || inputs.force
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # to list the release's assets
+        run: python packaging/conan/deps.py build ${{ matrix.profile }} --out dist --repo "$GITHUB_REPOSITORY"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.published.outputs.yes != 'true' || inputs.force
+        with:
+          name: conan-deps-${{ matrix.profile }}
+          path: dist/
+          retention-days: 3
+
+  # Same, in the manylinux_2_28 container the portable server is built in
+  # (packages.yml), with the image's gcc-toolset.
+  build-portable-server:
+    name: linux-portable-server
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    env:
+      CONAN_HOME: /github/home/conan-home
+      PROFILE: linux-portable-server
+    outputs:
+      linux-portable-server: ${{ steps.key.outputs.key }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install Conan and Ninja
+        run: |
+          /opt/python/cp312-cp312/bin/python -m venv /opt/conan
+          /opt/conan/bin/pip install -r packaging/conan/requirements.txt ninja
+          echo /opt/conan/bin >> "$GITHUB_PATH"
+
+      - name: Compiler matches the profile
+        run: packaging/conan/check-compiler.sh packaging/conan/$PROFILE
+
+      - name: Key
+        id: key
+        run: |
+          python packaging/conan/deps.py key $PROFILE | tee key.txt
+          key=$(sed -n 's/^key=//p' key.txt)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "asset=$PROFILE-$key.tgz" >> "$GITHUB_OUTPUT"
+
+      - name: Already published?
+        id: published
+        run: |
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/conan-deps/${{ steps.key.outputs.asset }}"
+          if curl -sfIL -o /dev/null "$url"; then echo "yes=true" >> "$GITHUB_OUTPUT"; echo "Published: $url"
+          else echo "yes=false" >> "$GITHUB_OUTPUT"; echo "Not published yet: $url"; fi
+
+      - name: Build
+        if: steps.published.outputs.yes != 'true' || inputs.force
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # to list the release's assets
+        run: python packaging/conan/deps.py build $PROFILE --out dist --repo "$GITHUB_REPOSITORY"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.published.outputs.yes != 'true' || inputs.force
+        with:
+          name: conan-deps-linux-portable-server
+          path: dist/
+          retention-days: 3
+
+  publish:
+    name: Publish
+    needs: [build, build-portable-server]
+    # Publishes whichever profiles built, even if another failed. Not for a
+    # fork's pull request: its token cannot write to the release.
+    if: >-
+      always() && !cancelled() &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the conan-deps release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KEEP: >-
+        windows-msvc-${{ needs.build.outputs.windows-msvc }}.tgz
+        macos-armv8-${{ needs.build.outputs.macos-armv8 }}.tgz
+        linux-portable-server-${{ needs.build-portable-server.outputs.linux-portable-server }}.tgz
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: conan-deps-*
+          path: dist
+          merge-multiple: true
+
+      - name: Upload to the conan-deps release
+        run: |
+          shopt -s nullglob
+          files=(dist/*.tgz dist/*.txt)
+          if [ ${#files[@]} -eq 0 ]; then echo "Nothing new to publish."; exit 0; fi
+          # Another run may create it at the same moment: then use theirs.
+          if ! gh release view conan-deps > /dev/null 2>&1; then
+            gh release create conan-deps --prerelease --target "$GITHUB_SHA" \
+              --title "Prebuilt Conan dependencies" \
+              --notes "Conan packages for FVoyager's CI and packaging jobs, built by the Conan dependencies workflow: one archive (conan cache save) per profile in packaging/conan and key. Not a release of FVoyager." ||
+              gh release view conan-deps > /dev/null
+          fi
+          ls -l "${files[@]}"
+          gh release upload conan-deps "${files[@]}" --clobber
+
+      # Only from main (a branch's run must not drop main's sets), and per
+      # profile: an asset of a profile whose current set is on the release,
+      # with another key. A profile whose build failed keeps its old sets.
+      # Assets of other branches' keys go too, once main moves.
+      - name: Drop assets main no longer uses
+        if: github.ref == 'refs/heads/main'
+        run: |
+          echo "Keeping: $KEEP"
+          assets=$(gh release view conan-deps --json assets --jq '.assets[].name' || true)
+          printf '%s\n' "$assets" | while read -r name; do
+            [ -n "$name" ] || continue
+            for keep in $KEEP; do
+              case "$keep" in *-.tgz) continue ;; esac   # no key: keep all
+              printf '%s\n' "$assets" | grep -qxF "$keep" || continue   # not published
+              profile=${keep%-*}
+              case "$name" in
+                "$profile"-*.tgz|"$profile"-*.txt)
+                  [ "${name%.*}" = "${keep%.tgz}" ] || { echo "Deleting $name"; gh release delete-asset conan-deps "$name" -y; } ;;
+              esac
+            done
+          done

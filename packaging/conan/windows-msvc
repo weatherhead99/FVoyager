@@ -1,0 +1,26 @@
+# Conan profile for FVoyager on Windows (x86_64, MSVC): CI's windows job, and
+# local Windows builds. See packaging/conan/README.md.
+#
+#   python packaging/conan/deps.py export
+#   conan install . --build=missing -pr:a packaging/conan/windows-msvc --lockfile=packaging/conan/windows-msvc.lock
+#   cmake --preset conan-default
+#   cmake --build --preset conan-release
+#
+# Every setting that picks a binary is written out, rather than taken from
+# `conan profile detect`, so the Conan cache matches from one run to the next.
+# compiler.version is the compiler on CI's windows-2022 runner (Visual Studio
+# 2022 17.14, MSVC 19.44); CI checks that the detected compiler agrees.
+# Use with -pr:a: Qt is also built in the build context, for its tools (moc),
+# and needs C++20 there too.
+
+[settings]
+os=Windows
+arch=x86_64
+compiler=msvc
+compiler.version=194
+compiler.runtime=dynamic
+compiler.cppstd=20
+build_type=Release
+
+# No generator conf: the Visual Studio generator (multi-config), so the
+# configure preset is conan-default.

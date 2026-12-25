@@ -11,6 +11,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The Conan dependencies of the Windows and macOS jobs (and of the
+  # portable server), built and published only when they change; the
+  # Conan jobs below fetch them. See packaging/conan/README.md.
+  deps:
+    name: Conan dependencies
+    uses: ./.github/workflows/conan-deps.yml
+    permissions:
+      contents: write   # publishes to the conan-deps release
+
   linux:
     name: Linux (Fedora 45, distro packages)
     runs-on: ubuntu-latest
@@ -57,10 +66,13 @@ jobs:
 
   windows:
     name: Windows (MSVC, Conan)
+    needs: deps
+    # Also when another profile's dependencies failed: fetch falls back to
+    # building this profile's from source if its set is not published.
+    if: ${{ !cancelled() }}
     runs-on: windows-2022
     permissions:
       contents: read
-      actions: write   # to remove older Conan caches
     env:
       # Short path: Qt's build tree overflows MAX_PATH under the default home.
       CONAN_HOME: C:\c
@@ -74,55 +86,37 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Pinned: a new Conan can change how package IDs are computed.
       - name: Install Conan
-        run: |
-          pip install "conan>=2.0"
-          conan profile detect --force
+        run: pip install -r packaging/conan/requirements.txt
 
-      # Restored and saved separately (not actions/cache), as on macOS.
-      - name: Restore Conan cache
-        uses: actions/cache/restore@v4
-        with:
-          path: C:\c\p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
-          restore-keys: |
-            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-
-            conan-${{ runner.os }}-${{ runner.arch }}-
-            conan-${{ runner.os }}-
-
-      # The first run builds Qt from source and takes a long time; later runs
-      # hit the cache. -s:a: C++20 in the build context too, where Qt is also
-      # built (for its tools, such as moc); `conan profile detect` gives MSVC C++14,
-      # which Qt refuses.
-      - name: Install dependencies
-        run: conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
-
-      # Keep only the built packages: Qt's sources and build trees would
-      # make each cache several GB, and GitHub keeps 10 GB per repository.
-      - name: Trim Conan cache
-        if: always()
-        run: conan cache clean "*" --source --build --download --temp
-
-      - name: Save Conan cache
-        id: save-cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: C:\c\p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
-
-      # One cache per platform and branch: drop this branch's older ones
-      # once the new one is saved (other branches' caches are left alone).
-      - name: Remove older Conan caches
-        if: always() && steps.save-cache.outcome == 'success'
+      # packaging/conan/windows-msvc names the runner's compiler, so the
+      # cached binaries match; this stops if the runner image moved on.
+      - name: Compiler matches the profile
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NEW: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+        run: packaging/conan/check-compiler.sh packaging/conan/windows-msvc
+
+      # Prebuilt dependencies from the conan-deps release, which the deps
+      # job above has just brought up to date. Missing only where it could
+      # not publish (a fork's pull request): then they are built from
+      # source here (Qt takes most of an hour).
+      - name: Fetch prebuilt dependencies
+        id: deps
+        shell: bash
+        run: python packaging/conan/deps.py fetch windows-msvc --repo "$GITHUB_REPOSITORY"
+
+      # --build=never with the prebuilt set: a binary that does not match
+      # fails here at once (conan graph explain says why), instead of
+      # quietly building Qt again.
+      - name: Install dependencies
+        shell: bash
         run: |
-          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "conan-$RUNNER_OS-$RUNNER_ARCH-" \
-              --limit 100 --json id,key --jq '.[] | select(.key != env.NEW) | .id' |
-            while read -r id; do gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true; done
+          lock="-pr:a packaging/conan/windows-msvc --lockfile=packaging/conan/windows-msvc.lock"
+          if [ "${{ steps.deps.outputs.found }}" = true ]; then
+            conan install . --build=never $lock || { conan graph explain . $lock; exit 1; }
+          else
+            conan install . --build=missing $lock
+          fi
 
       - name: Configure
         run: cmake --preset conan-default
@@ -155,10 +149,13 @@ jobs:
 
   macos:
     name: macOS (Apple silicon, Conan)
+    needs: deps
+    # Also when another profile's dependencies failed: fetch falls back to
+    # building this profile's from source if its set is not published.
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     permissions:
       contents: read
-      actions: write   # to remove older Conan caches
     env:
       CONAN_HOME: ${{ github.workspace }}/../conan-home
     steps:
@@ -171,57 +168,37 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Pinned: a new Conan can change how package IDs are computed.
       - name: Install Conan and Ninja
-        run: |
-          pip install "conan>=2.0" ninja
-          conan profile detect --force
+        run: pip install -r packaging/conan/requirements.txt ninja
 
-      # Restored and saved separately (not actions/cache), so the packages
-      # built so far are kept even when a later step, or Conan itself,
-      # fails: otherwise each failed run builds Qt again from source.
-      - name: Restore Conan cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ github.workspace }}/../conan-home/p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
-          restore-keys: |
-            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-
-            conan-${{ runner.os }}-${{ runner.arch }}-
+      # packaging/conan/macos-armv8 names Xcode 16.4 (Apple Clang 17, SDK 15.5); the
+      # runner's default Xcode may change, so select it, and check.
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
 
-      # As on Windows, the first run builds Qt (and the rest) from source.
-      # The runner has Homebrew installed; conanfile.py keeps its prefixes out
-      # of CMake's searches, and the check after the build makes sure.
+      - name: Compiler matches the profile
+        run: packaging/conan/check-compiler.sh packaging/conan/macos-armv8
+
+      # Prebuilt dependencies from the conan-deps release, which the deps
+      # job above has just brought up to date. Missing only where it could
+      # not publish (a fork's pull request): then they are built from
+      # source here (Qt takes most of an hour).
+      - name: Fetch prebuilt dependencies
+        id: deps
+        run: python packaging/conan/deps.py fetch macos-armv8 --repo "$GITHUB_REPOSITORY"
+
+      # --build=never with the prebuilt set: a binary that does not match
+      # fails here at once (conan graph explain says why), instead of
+      # quietly building Qt again.
       - name: Install dependencies
         run: |
-          conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
-            -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
-
-      # Keep only the built packages: Qt's sources and build trees would
-      # make each cache several GB, and GitHub keeps 10 GB per repository.
-      - name: Trim Conan cache
-        if: always()
-        run: conan cache clean "*" --source --build --download --temp
-
-      - name: Save Conan cache
-        id: save-cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ github.workspace }}/../conan-home/p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
-
-      # One cache per platform and branch: drop this branch's older ones
-      # once the new one is saved (other branches' caches are left alone).
-      - name: Remove older Conan caches
-        if: always() && steps.save-cache.outcome == 'success'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NEW: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
-        run: |
-          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "conan-$RUNNER_OS-$RUNNER_ARCH-" \
-              --limit 100 --json id,key --jq '.[] | select(.key != env.NEW) | .id' |
-            while read -r id; do gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true; done
+          lock="-pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock"
+          if [ "${{ steps.deps.outputs.found }}" = true ]; then
+            conan install . --build=never $lock || { conan graph explain . $lock; exit 1; }
+          else
+            conan install . --build=missing $lock
+          fi
 
       - name: Configure
         run: cmake --preset conan-release

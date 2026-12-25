@@ -72,7 +72,7 @@ where the two differ, the notes describe the code.
 | Processing | Directed acyclic node graphs, editable in a node-editor GUI, also usable from Python |
 | Target scale | ZTF focal plane: 16 CCDs × ~6144×6160 px (~600 Mpix) |
 | WCS | FITS header WCS through wcslib (optional at build time), or a linear map from a profile or set by hand (§3) |
-| Build | CMake; Conan 2 on Windows (including Qt); distro packages on Linux where possible; DIPlib via FetchContent |
+| Build | CMake; Conan 2 on Windows and macOS (including Qt, DIPlib and wcslib), with checked-in profiles and lockfiles (`packaging/conan/`); distro packages on Linux where possible, DIPlib via FetchContent there |
 
 ## 2. Architecture overview
 
@@ -3408,8 +3408,22 @@ package) has module-level functions over a **current viewer**:
 - **Windows:** Conan 2 (`conanfile.py`, `CMakeDeps` + `CMakeToolchain`)
   provides Qt 6, Qwt, cfitsio, hdf5, zeromq + cppzmq and protobuf (pybind11
   and the bundled CPython join them with the console, §9). Qt is built
-  through Conan (slow first build; use a
-  shared Conan cache / binary remote).
+  through Conan (slow first build). Each Conan build has a checked-in
+  profile and lockfile (`packaging/conan/`), and its dependencies are
+  built once per change, by the *Conan dependencies* workflow (CI's first
+  job, `workflow_call`), into a
+  `conan cache save` archive on the `conan-deps` prerelease, keyed by a
+  hash of the graph's package references and IDs
+  (`packaging/conan/deps.py`). CI and the packaging jobs restore it and
+  install with `--build=never`; only a fork's pull request, which cannot
+  publish, builds them from source. A changed set is built starting from
+  the newest published one, so a bump rebuilds only the packages it moves
+  and those that depend on them. `deps.py lock` updates the lockfiles
+  keeping what is locked; the Conan version is pinned once
+  (`packaging/conan/requirements.txt`) and DIPlib's in its
+  `conandata.yml`. Release
+  assets rather than the Actions cache: they don't expire and don't count
+  against its 10 GB.
 - **macOS:** Conan as on Windows, for every build (not Homebrew, even
   where it is installed: `conanfile.py` keeps its prefixes out of CMake's
   searches). Apple silicon only; deployment target from Conan's
@@ -3424,9 +3438,24 @@ package) has module-level functions over a **current viewer**:
   hdf5, zeromq, cppzmq, protobuf). `cmake/FindQwt.cmake` is needed
   because Qwt ships no CMake config.
 - **DIPlib:** selected by `FV_DIPLIB_PROVIDER` — `AUTO` (installed package,
-  e.g. openSUSE's, if ≥ `FV_DIPLIB_MIN_VERSION`, else `FetchContent`),
-  `SYSTEM` (installed only) or `FETCH` (always from source). Windows uses
-  `FetchContent` until a Conan recipe for DIPlib exists (planned follow-up).
+  e.g. openSUSE's, if ≥ `FV_DIPLIB_MIN_VERSION`, else `FetchContent`, as
+  in CI on Fedora, which installs no DIPlib package),
+  `SYSTEM` (installed only) or `FETCH` (always from source). Windows,
+  macOS and the portable server get it from Conan, built by FVoyager's own recipe in
+  `conan_dep_recipes/diplib/`, and `conanfile.py` sets `SYSTEM` so that a
+  missing package fails rather than falling back to source. Consumers get
+  the `DIPlibConfig.cmake` CMakeDeps writes, under DIPlib's own names
+  (`DIPlib::DIP`), so the CMake is the same as for a distro package. DIPlib's own config is left out of
+  the package because it hides llvm-openmp (macOS) from Conan's graph; with
+  the generated one, programs linking DIPlib get an rpath to `libomp.dylib`.
+  The plan is to prebuild it with the other Conan dependencies, so that CI
+  stops compiling DIPlib.
+  The recipe also builds it static (`shared=False`, and without OpenMP)
+  for the portable server, and leaves out DIPlib's bundled file formats (TIFF, JPEG, PNG,
+  ICS, zlib) by default, because a static DIPlib can't use them. FVoyager
+  reads none of those formats through DIPlib yet. When it wants TIFF, the
+  likely route is reading it with ConanCenter's (or the distro's) libtiff
+  and handing the pixels to DIPlib (`conan_dep_recipes/README.md`).
   PyDIP must be built against the same DIPlib as the app: with a distro
   DIPlib that means the distro's PyDIP package, if it has one.
 - **pybind11 and CPython:** not dependencies until the embedded console is
@@ -3446,14 +3475,23 @@ package) has module-level functions over a **current viewer**:
   `FetchContent` of `FV_EXPRTK_GIT_TAG`.
 - **Ceres Solver** (histogram fitting, §7): the distro package
   on Linux (with Eigen), Conan's `ceres-solver` on Windows.
-- **wcslib** (optional): the distro package on Linux (`wcslib-devel`,
-  found through pkg-config). ConanCenter has no wcslib recipe, so on
-  Windows it has to be vendored: a pinned wcslib release fetched with
-  `FetchContent` (URL and hash) and built as a shared library by our own
-  CMake list of its C sources (its releases include the flex-generated
-  parsers, so no flex is needed); shared keeps the LGPL-3.0 terms simple.
-  Not tried with MSVC yet. Without it `FV_HAVE_WCSLIB` is off and FITS
-  headers give no world coordinates.
+- **wcslib** (optional, `FV_WCSLIB` `AUTO`/`ON`/`OFF`): the distro
+  package on Linux (`wcslib-devel`, found through pkg-config). ConanCenter
+  has no wcslib recipe, so Windows, macOS and the portable server get it
+  from FVoyager's own, `conan_dep_recipes/wcslib/` (wcslib 8.10), and
+  `conanfile.py` sets `FV_WCSLIB=ON` so that a missing package fails the
+  configure. The recipe builds the C library with a small CMake file of its
+  own in place of autotools `configure` (which does not work with MSVC):
+  the release tarball includes the flex-generated parsers, so no flex is
+  needed, and the CMake file writes `wcsconfig.h`. Consumers get
+  `wcslib-config.cmake` and `wcslib::wcslib` from CMakeDeps, and include
+  `<wcslib/wcs.h>` as with the distro packages. Shared by default, which
+  keeps the LGPL-3.0 terms simple; static (LGPL-3.0, like the static Qt)
+  in the portable server. A wcslib DLL exports its functions but not,
+  usably, its data (the headers have no `dllimport`), so fvcore uses no
+  wcslib data such as `wcs_errmsg[]`. Built and tested on Linux, static
+  and shared; not yet built with MSVC or Apple Clang. Without wcslib
+  `FV_HAVE_WCSLIB` is off and FITS headers give no world coordinates.
 
 ### Configuration
 
@@ -3569,8 +3607,14 @@ Everything packaging-specific lives in `packaging/`.
   source-built DIPlib static, so a static Qt Core is linked once and the
   server is one file. A headless build on distro packages keeps shared
   libraries like any other. DIPlib
-  without OpenMP (`DIP_ENABLE_MULTITHREADING=OFF`; libgomp is missing on
-  many hosts). No wcslib (no ConanCenter recipe). `fvoyager-server`
+  without OpenMP (libgomp is missing on many hosts). *Since:* DIPlib
+  comes from FVoyager's Conan recipe, static by the profile's
+  `*:shared=False` and with `diplib/*:multithreading=False`, and the
+  profile names gcc-toolset-14 and has a lockfile
+  (`packaging/conan/`). wcslib comes from FVoyager's Conan recipe too, static
+  likewise, so the server gives header WCS; Qt builds with
+  `qt/*:compiler.cppstd=gnu20`, since GCC's strict C++20 turns off the
+  `__int128` Qt needs. `fvoyager-server`
   gained `--self-test` and lists its libraries in `--version`. CI: the
   *Packages* workflow builds and tests it, checks the binary needs at
   most `GLIBC_2.28` and `GLIBCXX_3.4.25` and links only the C and C++
@@ -3579,7 +3623,7 @@ Everything packaging-specific lives in `packaging/`.
   on Ubuntu 22.04 (no margin, and still every library to bundle), fully
   static musl (untested for DIPlib and HDF5, slow allocator), AppImage
   (needs FUSE, aimed at desktops). Open: whether Conan's static Qt Core
-  builds as configured; wcslib; DIPlib's OpenMP, if server-side
+  builds as configured; DIPlib's OpenMP, if server-side
   computation ever needs it (libgomp linked statically).
 
 ### Repository layout
@@ -4560,5 +4604,6 @@ Steps:
   removed with the unused Python link, 2026-12-24).
   Resolve by using DIPlib's copy, or by patching/pre-defining the targets,
   before work on milestone 8 starts.
-- wcslib on Windows: ConanCenter has no recipe, so Windows builds have no
-  header WCS until we vendor it (§10 says how).
+- wcslib on Windows and macOS: FVoyager's own Conan recipe
+  (`conan_dep_recipes/wcslib/`, §10) has been built only on Linux so far;
+  the first MSVC and Apple Clang builds are still to come.

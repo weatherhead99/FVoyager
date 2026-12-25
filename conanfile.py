@@ -4,38 +4,44 @@ Used on Windows and macOS, where every dependency (including Qt) comes from
 Conan. On Linux, prefer distro packages and configure with the linux-* CMake
 presets; this recipe is needed there only for the portable server (below).
 
+Each build has a profile and a lockfile in packaging/conan/ (see the README
+there): the profile pins every setting that picks a binary, and the lockfile
+pins every dependency's version and recipe revision. DIPlib and wcslib are
+not on ConanCenter: their recipes are in conan_dep_recipes/, exported into
+the Conan cache first (packaging/conan/deps.py exports every one).
+
 Windows (Visual Studio generator, multi-config):
 
-    conan profile detect
-    conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
+    python packaging/conan/deps.py export
+    conan install . --build=missing -pr:a packaging/conan/windows-msvc --lockfile=packaging/conan/windows-msvc.lock
     cmake --preset conan-default
     cmake --build --preset conan-release
 
-macOS (Apple silicon, Ninja; os.version is the deployment target):
+macOS (Apple silicon, Ninja):
 
-    conan profile detect
-    conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
-        -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+    python3 packaging/conan/deps.py export
+    conan install . --build=missing -pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock
     cmake --preset conan-release
     cmake --build --preset conan-release
 
 Portable fvoyager-server for Linux hosts (no viewer, everything static, built
 on an old glibc; see docs/BUILDING.md, "Portable fvoyager-server"):
 
-    conan install . --build=missing -pr:a packaging/conan/linux-portable-server
+    python3 packaging/conan/deps.py export
+    conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
     cmake --preset conan-release
     cmake --build --preset conan-release --target fvoyager-server
 
 with_viewer=False leaves out Qwt and Qt's GUI modules and configures CMake
 with FV_BUILD_VIEWER=OFF (fvcore and fvoyager-server only). With a static Qt
 as well (the profile's *:shared=False), it also sets FV_CORE_STATIC=ON, so
-fvcore and DIPlib are static and the server is one file; every other build
-keeps them shared.
-
-DIPlib is fetched by CMake (FetchContent) until a Conan recipe exists for it.
+fvcore is static and the server is one file (DIPlib and wcslib follow
+*:shared=False); every other build keeps them shared.
 """
 
 import os
+
+import yaml
 
 from conan import ConanFile
 from conan.tools.cmake import CMake, CMakeDeps, CMakeToolchain, cmake_layout
@@ -96,12 +102,31 @@ class FVoyagerRecipe(ConanFile):
         self.requires("cli11/2.4.2")
         self.requires("ceres-solver/2.2.0")
         self.requires("protobuf/5.27.0")
+        # Not on ConanCenter: conan_dep_recipes/diplib, exported beforehand
+        # (deps.py export), at the version its conandata.yml lists, so the
+        # version is written in one place. cmake/FVDependencies.cmake finds
+        # it through the DIPlibConfig.cmake that CMakeDeps writes
+        # (FV_DIPLIB_PROVIDER=SYSTEM, set below).
+        self.requires(self._own_recipe("diplib"))
+        # Not on ConanCenter either: conan_dep_recipes/wcslib, likewise at the
+        # version its conandata.yml lists. World coordinates from FITS
+        # headers; found through the wcslib-config.cmake CMakeDeps writes
+        # (target wcslib::wcslib, FV_WCSLIB=ON below).
+        self.requires(self._own_recipe("wcslib"))
 
         #override
         self.requires("libffi/3.4.8", override=True)
 
         if self.settings.os == "Windows":
             self.requires("zlib/1.4")
+
+    def _own_recipe(self, name):
+        """name/version of one of our recipes in conan_dep_recipes/: the
+        last version its conandata.yml lists."""
+        path = os.path.join(self.recipe_folder, "conan_dep_recipes", name, "conandata.yml")
+        with open(path, encoding="utf-8") as f:
+            versions = list(yaml.safe_load(f)["sources"])
+        return f"{name}/{versions[-1]}"
 
     def layout(self):
         cmake_layout(self)
@@ -111,8 +136,15 @@ class FVoyagerRecipe(ConanFile):
         toolchain = CMakeToolchain(self)
         toolchain.cache_variables["FV_BUILD_TESTS"] = True
         toolchain.cache_variables["FV_BUILD_VIEWER"] = bool(self.options.with_viewer)
+        # DIPlib comes from Conan (our recipe, above): fail rather than
+        # quietly build it from source if CMake does not find it.
+        toolchain.cache_variables["FV_DIPLIB_PROVIDER"] = "SYSTEM"
+        # wcslib comes from Conan (our recipe, above): fail rather than
+        # quietly build without world coordinates if CMake does not find it.
+        toolchain.cache_variables["FV_WCSLIB"] = "ON"
         # A static Qt (the portable server's *:shared=False) must be linked
-        # once: fvcore, and the DIPlib CMake builds, are then static too.
+        # once: fvcore is then static too (and DIPlib and wcslib, by the same
+        # option).
         # Otherwise they stay shared, as usual.
         qt_static = not self.dependencies["qt"].options.shared
         toolchain.cache_variables["FV_CORE_STATIC"] = bool(qt_static and not self.options.with_viewer)

@@ -123,9 +123,11 @@ The Python API inside the container is only reachable from the container
 | `SYSTEM` | Installed DIPlib only; configure fails if it is missing |
 | `FETCH` | Always build from source, even if DIPlib is installed |
 
-The configure log states which one was used. To use the openSUSE package,
-install its development package (`zypper search diplib` shows the exact name)
-and, to make sure it is never silently rebuilt:
+The configure log states which one was used. CI (Fedora) installs no DIPlib
+package, so it builds DIPlib from source. To use a distribution's DIPlib
+instead, install its development package (on openSUSE, `zypper search
+diplib` shows the exact name) and, to make sure it is never silently
+rebuilt:
 
 ```bash
 cmake --fresh --preset linux-release -DFV_DIPLIB_PROVIDER=SYSTEM
@@ -137,8 +139,23 @@ DIPlib installed outside the standard prefixes is found with
 A DIPlib built from source is installed with FVoyager by `cmake --install`.
 Its own install rules put `libDIP.so` in `lib/` whatever the platform's
 library folder is, so FVoyager also installs it in its own (`lib64/` on
-openSUSE), where the installed programs look; the copy in `lib/` (and
-DIPlib's headers and CMake files) can be ignored.
+openSUSE and Fedora), where the installed programs look; the copy in
+`lib/` (and DIPlib's headers and CMake files) can be ignored.
+
+The Conan builds (Windows, macOS and the portable server) get DIPlib from
+FVoyager's own recipe, since ConanCenter has none: it is in
+`conan_dep_recipes/diplib/`, and `conanfile.py` sets `FV_DIPLIB_PROVIDER` to
+`SYSTEM` there. See `conan_dep_recipes/README.md` for building it on its own.
+
+### wcslib
+
+wcslib gives world coordinates from FITS headers. It is optional:
+`FV_WCSLIB` is `AUTO` (use it if found), `ON` (configure fails without it)
+or `OFF`. On Linux it comes from the distro package (`wcslib-devel` or
+`wcslib-dev`). ConanCenter has no wcslib either, so the Conan builds take
+it from FVoyager's own recipe, `conan_dep_recipes/wcslib/`, which builds
+wcslib's C library with CMake (its own autotools build does not work with
+MSVC); `conanfile.py` sets `FV_WCSLIB=ON` there.
 
 ## Building on Windows (Conan)
 
@@ -149,16 +166,21 @@ takes a long time; set `CONAN_HOME` to a short path such as `C:\c` to avoid
 path-length failures.
 
 ```bash
-conan profile detect
+python packaging/conan/deps.py export
 ```
 
 ```bash
-conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
+conan install . --build=missing -pr:a packaging/conan/windows-msvc --lockfile=packaging/conan/windows-msvc.lock
 ```
 
-`-s:a` sets C++20 and Release for Conan's build context as well as the host:
-Qt is built there too (for its tools, such as moc), and the profile `conan
-profile detect` makes for MSVC says C++14, which Qt refuses.
+DIPlib and wcslib come from FVoyager's own recipes, so they are exported
+into the Conan cache first (`deps.py export` exports each of our recipes,
+at the version its `conandata.yml` lists). The profile pins the compiler (Visual Studio 2022 17.14), C++20
+and Release, and the lockfile every dependency's version; with a different
+Visual Studio, add e.g. `-s:a compiler.version=193`. See
+[packaging/conan/README.md](../packaging/conan/README.md) for both, for
+how to update a lockfile, and for the prebuilt dependencies CI uses, which
+you can fetch instead of building them (`packaging/conan/deps.py fetch`).
 
 ```bash
 cmake --preset conan-default
@@ -175,10 +197,6 @@ The build runs `windeployqt` (`cmake/FVDeployQt.cmake`), which copies Qt's
 DLLs and plugins next to `fvoyager.exe`, so the app starts from the build tree
 even when another Qt (MiKTeX, Anaconda, ...) is on `PATH`. `cmake --install`
 does the same in the install prefix. Set `-DFV_DEPLOY_QT=OFF` to skip it.
-
-ConanCenter has no wcslib recipe, so Windows builds have no world
-coordinates from FITS headers yet (hand-set maps still work); see
-`docs/DESIGN.md` §10 for the plan to build it ourselves.
 
 Run tests with the Conan runtime environment so the remaining Conan DLLs are
 found. From PowerShell (the script is under `build\generators` or
@@ -197,16 +215,21 @@ Python client, and Conan 2 and Ninja (`pip install conan ninja`). Builds are
 for Apple silicon (arm64). The first build of Qt takes a long time.
 
 ```bash
-conan profile detect
+python3 packaging/conan/deps.py export
 ```
 
 ```bash
-conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+conan install . --build=missing -pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock
 ```
 
-`compiler.cppstd=20` for the same reason as on Windows (the detected profile
-says `gnu17`); `os.version` is the deployment target, the oldest macOS the
-build runs on. `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
+The profile pins the compiler and SDK to Xcode 16.4's (Apple clang 17, macOS
+SDK 15.5), which CI uses; with another Xcode, add its versions, e.g. `-s:a
+compiler.version=21 -s:a os.sdk_version=26.5` (`xcrun --show-sdk-version`
+gives the SDK's). Use an SDK no newer than the macOS you build on: Conan's
+dependencies take what the SDK declares, and can then call functions the
+running macOS lacks. It
+also sets the deployment target (`os.version=14.0`, the oldest macOS the
+build runs on) and the Ninja generator. `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
 `/usr/local`) out of CMake's searches, so nothing of Homebrew's is linked.
 
 ```bash
@@ -222,8 +245,7 @@ source build/Release/generators/conanrun.sh && ctest --preset conan-release
 ```
 
 The build tree has the Linux layout (`bin/`, `lib/fvoyager/plugins`); there
-is no `.app` bundle yet. As on Windows, there is no wcslib from Conan, so no
-world coordinates from FITS headers. For the Python client tests, install
+is no `.app` bundle yet. For the Python client tests, install
 the client into a virtual environment of an ordinary Python (not Conan's)
 and point `FVOYAGER_TEST_SERVER` at `build/Release/bin/fvoyager-test-server`.
 
@@ -232,7 +254,8 @@ and point `FVOYAGER_TEST_SERVER` at `build/Release/bin/fvoyager-test-server`.
 The manual (`docs/`) is written in Markdown and built with Sphinx and MyST;
 the C++ API pages come from Doxygen through Breathe, and the Python API
 pages from the `fvoyager` package's docstrings. Install the tools, and
-doxygen from your distribution (`zypper install doxygen`), then build:
+doxygen from your distribution (`zypper install doxygen` on openSUSE,
+`dnf install doxygen` on Fedora), then build:
 
 ```bash
 python3 -m venv .venv-docs && .venv-docs/bin/pip install -r docs/requirements.txt
@@ -294,15 +317,15 @@ podman run --rm -it -v "$PWD":/src:Z -w /src quay.io/pypa/manylinux_2_28_x86_64 
 Then, inside it:
 
 ```bash
-/opt/python/cp312-cp312/bin/python -m venv /opt/conan && /opt/conan/bin/pip install "conan>=2.0" ninja && export PATH=/opt/conan/bin:$PATH
+/opt/python/cp312-cp312/bin/python -m venv /opt/conan && /opt/conan/bin/pip install -r packaging/conan/requirements.txt ninja && export PATH=/opt/conan/bin:$PATH
 ```
 
 ```bash
-conan profile detect && conan install . --build=missing -pr:a packaging/conan/linux-portable-server
+python packaging/conan/deps.py export && conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
 ```
 
 ```bash
-cmake --preset conan-release -DDIP_ENABLE_MULTITHREADING=OFF && cmake --build --preset conan-release && ctest --preset conan-release
+cmake --preset conan-release && cmake --build --preset conan-release && ctest --preset conan-release
 ```
 
 The binary is `build/Release/bin/fvoyager-server`. How it works:
@@ -312,15 +335,20 @@ The binary is `build/Release/bin/fvoyager-server`. How it works:
   of libstdc++ newer than the system's into the binary, and the rest comes
   from the host's `libstdc++.so.6`, which every distribution has.
 - The profile `packaging/conan/linux-portable-server` builds every Conan
-  dependency static, with the recipe's `with_viewer=False`: no Qwt, and Qt
-  without GUI or Widgets. The recipe passes `FV_BUILD_VIEWER=OFF` to CMake,
-  and, since Qt is static, `FV_CORE_STATIC=ON`, which makes `fvcore` and
-  DIPlib static too (every other build keeps them shared).
-- DIPlib is built without OpenMP (`DIP_ENABLE_MULTITHREADING=OFF`), since
-  `libgomp` is missing on many hosts; `fvcore` builds its tiles on its own
-  threads.
-- There is no wcslib (ConanCenter has no recipe), so files on the server
-  give no world coordinates from their headers.
+  dependency static, DIPlib and wcslib included, with the recipe's `with_viewer=False`:
+  no Qwt, and Qt without GUI or Widgets. The recipe passes
+  `FV_BUILD_VIEWER=OFF` to CMake, and, since Qt is static,
+  `FV_CORE_STATIC=ON`, which makes `fvcore` static too (every other build
+  keeps it and DIPlib shared). It names the image's compiler (gcc-toolset-14)
+  and comes with a lockfile, as for Windows and macOS.
+- DIPlib is built without OpenMP (`diplib/*:multithreading=False` in the
+  profile), since `libgomp` is missing on many hosts; `fvcore` builds its
+  tiles on its own threads.
+- wcslib (LGPL-3.0) is linked in statically, from FVoyager's own recipe,
+  so files on the server give world coordinates from their headers. Qt
+  (LGPL-3.0) is static there too.
+- Qt is built with `compiler.cppstd=gnu20` (in the profile): on GCC it
+  needs `__int128`, which strict `-std=c++20` turns off.
 
 The first build compiles Qt Core and the other libraries and takes a while;
 Conan keeps them in its cache (`~/.conan2`, lost with the container unless

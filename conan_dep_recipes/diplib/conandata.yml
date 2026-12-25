@@ -1,0 +1,12 @@
+sources:
+  "3.6.1":
+    url: "https://github.com/DIPlib/diplib/archive/refs/tags/3.6.1.tar.gz"
+    sha256: "97b3a1e83d082b18d27539e0dc3c953dc4aeb4dc2e3de14d9fecec5aa34817c6"
+patches:
+  "3.6.1":
+    - patch_file: "patches/3.6.1-0001-eha-cxx-only.patch"
+      patch_description: >-
+        Restrict DIPlib's /EHa to C and C++. add_definitions() passes it to
+        every language, so under Ninja it reaches rc.exe and the bundled
+        libtiff's version resource fails with RC1106.
+      patch_type: "portability"
