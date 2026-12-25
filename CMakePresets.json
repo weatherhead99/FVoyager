@@ -20,14 +20,28 @@
       "displayName": "Linux Release (distro packages)",
       "inherits": "linux-base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    },
+    {
+      "name": "linux-checks",
+      "displayName": "Linux with sanitizers and coverage (distro packages)",
+      "inherits": "linux-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS_DEBUG": "-O1 -g",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "FV_SANITIZE": "ON",
+        "FV_COVERAGE": "ON"
+      }
     }
   ],
   "buildPresets": [
     { "name": "linux-debug", "configurePreset": "linux-debug" },
-    { "name": "linux-release", "configurePreset": "linux-release" }
+    { "name": "linux-release", "configurePreset": "linux-release" },
+    { "name": "linux-checks", "configurePreset": "linux-checks" }
   ],
   "testPresets": [
     { "name": "linux-debug", "configurePreset": "linux-debug", "output": { "outputOnFailure": true } },
-    { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } }
+    { "name": "linux-release", "configurePreset": "linux-release", "output": { "outputOnFailure": true } },
+    { "name": "linux-checks", "configurePreset": "linux-checks", "output": { "outputOnFailure": true } }
   ]
 }

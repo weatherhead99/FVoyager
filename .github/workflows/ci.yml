@@ -8,7 +8,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A new push replaces a pull request's run. Runs on main finish, so that
+  # the slow macOS job gets a result there.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
@@ -54,6 +56,90 @@ jobs:
           python3 -m venv .venv
           .venv/bin/pip install -e "./python[test]"
           FVOYAGER_TEST_SERVER="$server" .venv/bin/python -m pytest -v -rs -p no:cacheprovider python/tests
+
+  # Sanitizers, coverage, clang-tidy and ruff; see docs/BUILDING.md, "Checks".
+  checks:
+    name: Checks (sanitizers, coverage, lint)
+    runs-on: ubuntu-latest
+    container: docker.io/library/fedora:45
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf -y install --setopt=install_weak_deps=False \
+            git tar gzip cmake ninja-build gcc-c++ pkgconf-pkg-config \
+            libasan libubsan clang-tools-extra \
+            qt6-qtbase-devel qwt-qt6-devel \
+            cfitsio-devel libcurl-devel hdf5-devel wcslib-devel tomlplusplus-devel ceres-solver-devel \
+            zeromq-devel cppzmq-devel \
+            protobuf-devel python3-pip
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags, and the base branch to compare with
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Python tools
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install -e "./python[checks]" gcovr
+
+      - name: Lint Python (ruff)
+        run: .venv/bin/ruff check --output-format=github python
+
+      - name: Configure
+        run: cmake --preset linux-checks
+
+      - name: Build
+        run: cmake --build --preset linux-checks
+
+      - name: Test with sanitizers
+        env:
+          QT_QPA_PLATFORM: offscreen
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp
+        run: ctest --preset linux-checks
+
+      - name: Python tests with sanitizers
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp
+        run: |
+          server="$GITHUB_WORKSPACE/build/linux-checks/bin/fvoyager-test-server"
+          test -x "$server"
+          FVOYAGER_TEST_SERVER="$server" .venv/bin/python -m pytest -q -rs -p no:cacheprovider \
+            --cov --cov-config=python/pyproject.toml --cov-report=term python/tests | tee python-coverage.txt
+
+      # Reported in the run's summary; no minimum is asked for.
+      - name: Coverage
+        if: always()
+        run: |
+          mkdir -p coverage
+          .venv/bin/gcovr --html-details coverage/index.html --txt coverage/summary.txt
+          {
+            echo "### C++ coverage"; echo '```'; tail -n 4 coverage/summary.txt; echo '```'
+            echo "### Python coverage"; echo '```'; grep -E '^(Name|src|python|TOTAL)' python-coverage.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage
+          path: coverage
+          if-no-files-found: ignore
+
+      # On a pull request, only the source files it changes.
+      - name: clang-tidy
+        if: always()
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE" ]; then
+            files=$(git diff --name-only --diff-filter=d "origin/$BASE...HEAD" -- 'src/*.cpp' 'plugins/*.cpp')
+          else
+            files=$(git ls-files 'src/*.cpp' 'plugins/*.cpp')
+          fi
+          [ -n "$files" ] || { echo "No C++ sources changed."; exit 0; }
+          echo "$files" | sed 's/[.]/[.]/g; s/$/$/' | xargs run-clang-tidy -quiet -p build/linux-checks -warnings-as-errors='*'
 
   windows:
     name: Windows (MSVC, Conan)

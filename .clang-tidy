@@ -1,0 +1,29 @@
+# Checks for likely bugs and wasted copies, not style; see docs/BUILDING.md,
+# "Checks". Each check left out is noisy here or against how the code is
+# written:
+#   easily-swappable-parameters   any f(int x, int y)
+#   narrowing-conversions         pixel indices and doubles, everywhere
+#   signed-bitwise                Qt flags and byte swapping
+#   empty-catch                   "best effort" steps, each with a comment
+#   throwing-static-initialization  constant std::string names
+#   random-generator-seed         fixed seeds, so results repeat
+#   implicit-widening-of-…        width * 4 of small ints
+#   enum-size                     saves nothing here
+Checks: >
+  -*,
+  bugprone-*,
+  clang-analyzer-*,
+  performance-*,
+  misc-unused-*,
+  misc-redundant-expression,
+  modernize-use-override,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  -bugprone-signed-bitwise,
+  -bugprone-empty-catch,
+  -bugprone-throwing-static-initialization,
+  -bugprone-random-generator-seed,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -performance-enum-size
+HeaderFilterRegex: '/(src|plugins)/'
+ExcludeHeaderFilterRegex: '/(build|_deps)/'

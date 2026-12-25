@@ -1,0 +1,3 @@
+# LeakSanitizer suppressions for the linux-checks build (LSAN_OPTIONS=
+# suppressions=<this file>): one-time allocations that libraries keep.
+leak:libfontconfig
