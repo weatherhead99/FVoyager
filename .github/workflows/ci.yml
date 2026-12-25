@@ -58,6 +58,9 @@ jobs:
   windows:
     name: Windows (MSVC, Conan)
     runs-on: windows-2022
+    permissions:
+      contents: read
+      actions: write   # to remove older Conan caches
     env:
       # Short path: Qt's build tree overflows MAX_PATH under the default home.
       CONAN_HOME: C:\c
@@ -76,12 +79,16 @@ jobs:
           pip install "conan>=2.0"
           conan profile detect --force
 
+      # Restored and saved separately (not actions/cache), as on macOS.
       - name: Restore Conan cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: C:\c\p
-          key: conan-${{ runner.os }}-${{ hashFiles('conanfile.py') }}
-          restore-keys: conan-${{ runner.os }}-
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+          restore-keys: |
+            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-
+            conan-${{ runner.os }}-${{ runner.arch }}-
+            conan-${{ runner.os }}-
 
       # The first run builds Qt from source and takes a long time; later runs
       # hit the cache. -s:a: C++20 in the build context too, where Qt is also
@@ -89,6 +96,33 @@ jobs:
       # which Qt refuses.
       - name: Install dependencies
         run: conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
+
+      # Keep only the built packages: Qt's sources and build trees would
+      # make each cache several GB, and GitHub keeps 10 GB per repository.
+      - name: Trim Conan cache
+        if: always()
+        run: conan cache clean "*" --source --build --download --temp
+
+      - name: Save Conan cache
+        id: save-cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: C:\c\p
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+
+      # One cache per platform and branch: drop this branch's older ones
+      # once the new one is saved (other branches' caches are left alone).
+      - name: Remove older Conan caches
+        if: always() && steps.save-cache.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "conan-$RUNNER_OS-$RUNNER_ARCH-" \
+              --limit 100 --json id,key --jq '.[] | select(.key != env.NEW) | .id' |
+            while read -r id; do gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true; done
 
       - name: Configure
         run: cmake --preset conan-default
@@ -122,6 +156,9 @@ jobs:
   macos:
     name: macOS (Apple silicon, Conan)
     runs-on: macos-15
+    permissions:
+      contents: read
+      actions: write   # to remove older Conan caches
     env:
       CONAN_HOME: ${{ github.workspace }}/../conan-home
     steps:
@@ -159,12 +196,32 @@ jobs:
           conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
             -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
 
+      # Keep only the built packages: Qt's sources and build trees would
+      # make each cache several GB, and GitHub keeps 10 GB per repository.
+      - name: Trim Conan cache
+        if: always()
+        run: conan cache clean "*" --source --build --download --temp
+
       - name: Save Conan cache
+        id: save-cache
         if: always()
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/../conan-home/p
           key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+
+      # One cache per platform and branch: drop this branch's older ones
+      # once the new one is saved (other branches' caches are left alone).
+      - name: Remove older Conan caches
+        if: always() && steps.save-cache.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+        run: |
+          gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "conan-$RUNNER_OS-$RUNNER_ARCH-" \
+              --limit 100 --json id,key --jq '.[] | select(.key != env.NEW) | .id' |
+            while read -r id; do gh cache delete -R "$GITHUB_REPOSITORY" "$id" || true; done
 
       - name: Configure
         run: cmake --preset conan-release
