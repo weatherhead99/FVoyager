@@ -72,7 +72,7 @@ where the two differ, the notes describe the code.
 | Processing | Directed acyclic node graphs, editable in a node-editor GUI, also usable from Python |
 | Target scale | ZTF focal plane: 16 CCDs × ~6144×6160 px (~600 Mpix) |
 | WCS | FITS header WCS through wcslib (optional at build time), or a linear map from a profile or set by hand (§3) |
-| Build | CMake; Conan 2 on Windows (including Qt); distro packages on Linux where possible; DIPlib via FetchContent |
+| Build | CMake; Conan 2 on Windows and macOS (including Qt and DIPlib), with checked-in profiles and lockfiles (`packaging/conan/`); distro packages on Linux where possible, DIPlib via FetchContent there |
 
 ## 2. Architecture overview
 
@@ -3426,18 +3426,18 @@ package) has module-level functions over a **current viewer**:
 - **DIPlib:** selected by `FV_DIPLIB_PROVIDER` — `AUTO` (installed package,
   e.g. openSUSE's, if ≥ `FV_DIPLIB_MIN_VERSION`, else `FetchContent`, as
   in CI on Fedora, which installs no DIPlib package),
-  `SYSTEM` (installed only) or `FETCH` (always from source). Windows and
-  macOS still use `FetchContent`. A Conan recipe for DIPlib is in
-  `conan_dep_recipes/diplib/` (tested on Linux, Windows and macOS).
-  Consumers get the `DIPlibConfig.cmake` CMakeDeps writes, under DIPlib's
-  own names (`DIPlib::DIP`), so once `conanfile.py` requires it, `AUTO`
-  finds it with no change to the CMake. DIPlib's own config is left out of
+  `SYSTEM` (installed only) or `FETCH` (always from source). Windows,
+  macOS and the portable server get it from Conan, built by FVoyager's own recipe in
+  `conan_dep_recipes/diplib/`, and `conanfile.py` sets `SYSTEM` so that a
+  missing package fails rather than falling back to source. Consumers get
+  the `DIPlibConfig.cmake` CMakeDeps writes, under DIPlib's own names
+  (`DIPlib::DIP`), so the CMake is the same as for a distro package. DIPlib's own config is left out of
   the package because it hides llvm-openmp (macOS) from Conan's graph; with
   the generated one, programs linking DIPlib get an rpath to `libomp.dylib`.
   The plan is to prebuild it with the other Conan dependencies, so that CI
   stops compiling DIPlib.
-  The recipe also builds it static (`shared=False`) for the portable
-  server, and leaves out DIPlib's bundled file formats (TIFF, JPEG, PNG,
+  The recipe also builds it static (`shared=False`, and without OpenMP)
+  for the portable server, and leaves out DIPlib's bundled file formats (TIFF, JPEG, PNG,
   ICS, zlib) by default, because a static DIPlib can't use them. FVoyager
   reads none of those formats through DIPlib yet. When it wants TIFF, the
   likely route is reading it with ConanCenter's (or the distro's) libtiff
@@ -3584,8 +3584,11 @@ Everything packaging-specific lives in `packaging/`.
   source-built DIPlib static, so a static Qt Core is linked once and the
   server is one file. A headless build on distro packages keeps shared
   libraries like any other. DIPlib
-  without OpenMP (`DIP_ENABLE_MULTITHREADING=OFF`; libgomp is missing on
-  many hosts). No wcslib (no ConanCenter recipe). `fvoyager-server`
+  without OpenMP (libgomp is missing on many hosts). *Since:* DIPlib
+  comes from FVoyager's Conan recipe, static by the profile's
+  `*:shared=False` and with `diplib/*:multithreading=False`, and the
+  profile names gcc-toolset-14 and has a lockfile
+  (`packaging/conan/`). No wcslib (no ConanCenter recipe). `fvoyager-server`
   gained `--self-test` and lists its libraries in `--version`. CI: the
   *Packages* workflow builds and tests it, checks the binary needs at
   most `GLIBC_2.28` and `GLIBCXX_3.4.25` and links only the C and C++

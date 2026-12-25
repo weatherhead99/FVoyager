@@ -142,9 +142,10 @@ library folder is, so FVoyager also installs it in its own (`lib64/` on
 openSUSE and Fedora), where the installed programs look; the copy in
 `lib/` (and DIPlib's headers and CMake files) can be ignored.
 
-A Conan recipe for DIPlib, which ConanCenter does not have, is in
-`conan_dep_recipes/diplib/`. The Conan builds do not use it yet. See
-`conan_dep_recipes/README.md` for building it on its own.
+The Conan builds (Windows, macOS and the portable server) get DIPlib from
+FVoyager's own recipe, since ConanCenter has none: it is in
+`conan_dep_recipes/diplib/`, and `conanfile.py` sets `FV_DIPLIB_PROVIDER` to
+`SYSTEM` there. See `conan_dep_recipes/README.md` for building it on its own.
 
 ## Building on Windows (Conan)
 
@@ -155,16 +156,19 @@ takes a long time; set `CONAN_HOME` to a short path such as `C:\c` to avoid
 path-length failures.
 
 ```bash
-conan profile detect
+conan export conan_dep_recipes/diplib --version=3.6.1
 ```
 
 ```bash
-conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
+conan install . --build=missing -pr:a packaging/conan/windows-msvc --lockfile=packaging/conan/windows-msvc.lock
 ```
 
-`-s:a` sets C++20 and Release for Conan's build context as well as the host:
-Qt is built there too (for its tools, such as moc), and the profile `conan
-profile detect` makes for MSVC says C++14, which Qt refuses.
+DIPlib comes from FVoyager's own recipe, so it is exported into the Conan
+cache first. The profile pins the compiler (Visual Studio 2022 17.14), C++20
+and Release, and the lockfile every dependency's version; with a different
+Visual Studio, add e.g. `-s:a compiler.version=193`. See
+[packaging/conan/README.md](../packaging/conan/README.md) for both, and for
+how to update a lockfile.
 
 ```bash
 cmake --preset conan-default
@@ -203,16 +207,17 @@ Python client, and Conan 2 and Ninja (`pip install conan ninja`). Builds are
 for Apple silicon (arm64). The first build of Qt takes a long time.
 
 ```bash
-conan profile detect
+conan export conan_dep_recipes/diplib --version=3.6.1
 ```
 
 ```bash
-conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+conan install . --build=missing -pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock
 ```
 
-`compiler.cppstd=20` for the same reason as on Windows (the detected profile
-says `gnu17`); `os.version` is the deployment target, the oldest macOS the
-build runs on. `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
+The profile pins the compiler to Xcode 16.4's Apple clang 17, which CI uses;
+with another Xcode, add its version, e.g. `-s:a compiler.version=21`. It
+also sets the deployment target (`os.version=14.0`, the oldest macOS the
+build runs on) and the Ninja generator. `conanfile.py` keeps Homebrew's prefixes (`/opt/homebrew`,
 `/usr/local`) out of CMake's searches, so nothing of Homebrew's is linked.
 
 ```bash
@@ -301,15 +306,15 @@ podman run --rm -it -v "$PWD":/src:Z -w /src quay.io/pypa/manylinux_2_28_x86_64 
 Then, inside it:
 
 ```bash
-/opt/python/cp312-cp312/bin/python -m venv /opt/conan && /opt/conan/bin/pip install "conan>=2.0" ninja && export PATH=/opt/conan/bin:$PATH
+/opt/python/cp312-cp312/bin/python -m venv /opt/conan && /opt/conan/bin/pip install "conan==2.36.0" ninja && export PATH=/opt/conan/bin:$PATH
 ```
 
 ```bash
-conan profile detect && conan install . --build=missing -pr:a packaging/conan/linux-portable-server
+conan export conan_dep_recipes/diplib --version=3.6.1 && conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
 ```
 
 ```bash
-cmake --preset conan-release -DDIP_ENABLE_MULTITHREADING=OFF && cmake --build --preset conan-release && ctest --preset conan-release
+cmake --preset conan-release && cmake --build --preset conan-release && ctest --preset conan-release
 ```
 
 The binary is `build/Release/bin/fvoyager-server`. How it works:
@@ -319,13 +324,15 @@ The binary is `build/Release/bin/fvoyager-server`. How it works:
   of libstdc++ newer than the system's into the binary, and the rest comes
   from the host's `libstdc++.so.6`, which every distribution has.
 - The profile `packaging/conan/linux-portable-server` builds every Conan
-  dependency static, with the recipe's `with_viewer=False`: no Qwt, and Qt
-  without GUI or Widgets. The recipe passes `FV_BUILD_VIEWER=OFF` to CMake,
-  and, since Qt is static, `FV_CORE_STATIC=ON`, which makes `fvcore` and
-  DIPlib static too (every other build keeps them shared).
-- DIPlib is built without OpenMP (`DIP_ENABLE_MULTITHREADING=OFF`), since
-  `libgomp` is missing on many hosts; `fvcore` builds its tiles on its own
-  threads.
+  dependency static, DIPlib included, with the recipe's `with_viewer=False`:
+  no Qwt, and Qt without GUI or Widgets. The recipe passes
+  `FV_BUILD_VIEWER=OFF` to CMake, and, since Qt is static,
+  `FV_CORE_STATIC=ON`, which makes `fvcore` static too (every other build
+  keeps it and DIPlib shared). It names the image's compiler (gcc-toolset-14)
+  and comes with a lockfile, as for Windows and macOS.
+- DIPlib is built without OpenMP (`diplib/*:multithreading=False` in the
+  profile), since `libgomp` is missing on many hosts; `fvcore` builds its
+  tiles on its own threads.
 - There is no wcslib (ConanCenter has no recipe), so files on the server
   give no world coordinates from their headers.
 
