@@ -663,6 +663,10 @@ private:
     std::map<QString, std::shared_ptr<std::atomic<bool>>> loadCancels_;   // by key: to stop the one superseded
     std::map<std::uint64_t, QString> runningLoads_;   // what each is loading, for the status bar
     std::map<std::uint64_t, std::shared_ptr<std::atomic<bool>>> runningCancels_;   // all, to stop them on quitting
+    /// Counts openFiles() calls: of opens that run side by side (as new
+    /// targets), only the one started last is shown when it lands, so
+    /// `fvoyager a.fits b.fits` ends on b.fits whichever is read first.
+    std::uint64_t openSerial_ = 0;
     /// The entry a file target is being reloaded to (unset: its mosaic),
     /// so stepping through HDUs goes on from there before it lands.
     std::map<QString, std::optional<int>> pendingEntry_;

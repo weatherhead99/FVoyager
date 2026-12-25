@@ -51,6 +51,7 @@ Schema schema() {
         Key{"files.memory_mb", Type::Int, Value(std::int64_t(1024)), "memory", {}, 0, {}},
         Key{"files.dropped", Type::String, Value(std::string("open")), "dropped", {"open", "targets"}, {}, {}},
         Key{"live", Type::Bool, Value(true), "live", {}, {}, {}},
+        Key{"share", Type::Double, Value(20.0), "a percentage", {}, 0.1, 100.0},
     };
     return s;
 }
@@ -137,12 +138,29 @@ void testSave() {
     FV_CHECK(again.getStrings("roots") == std::vector<std::string>{"/r"});
 }
 
+/// Decimal keys keep to their range too, from a file and from a variable.
+void testDoubleRange() {
+    const Locations l = locations("range");
+    write(l.user / "test.toml", "share = 0.05\n");
+    setVariable("FVTEST_SHARE", "300");
+    Config c(schema());
+    c.load(l);
+    setVariable("FVTEST_SHARE", nullptr);
+    FV_CHECK(c.problems().size() == 2);
+    FV_CHECK(c.getDouble("share") == 20.0);
+    write(l.user / "test.toml", "share = 0.5\n");
+    Config ok(schema());
+    ok.load(l);
+    FV_CHECK(ok.problems().empty() && ok.getDouble("share") == 0.5);
+}
+
 } // namespace
 
 int main() {
     fv::test::run("layers", testLayers);
     fv::test::run("broken file", testBrokenFile);
     fv::test::run("save", testSave);
+    fv::test::run("decimal ranges", testDoubleRange);
     std::error_code ec;
     fs::remove_all(tempDir(), ec);
     return fv::test::report();

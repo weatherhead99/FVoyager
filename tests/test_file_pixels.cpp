@@ -9,7 +9,9 @@
 #include "fv/core/Roi.h"
 #include "fv/core/io/FileCache.h"
 #include "fv/core/io/FilePixels.h"
+#include "fv/core/Pyramid.h"
 #include "fv/core/io/FitsFile.h"
+#include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/Hdf5File.h"
 
 #include <fitsio.h>
@@ -193,6 +195,30 @@ void testFilePixels() {
     const FrameHistogram h = frameHistogram(frame, 0, std::nullopt, spec);
     FV_CHECK(h.histogram.total == static_cast<std::uint64_t>(kW * kH - 1));   // all but the blank
 
+    // Tiles for the remote API, read now: level 0 in the file's type, a
+    // coarser one the mean of its block, over the part shown (a crop).
+    const auto method = meanDownsampler();
+    const PixelRect all{0, kW - 1, 0, kH - 1};
+    const dip::Image t0 = pixels->tile(1, all, 0, 1, 0, *method);
+    FV_CHECK(t0.DataType() == dip::DT_SINT32 && t0.Size(0) == 256 && t0.Size(1) == 256);
+    FV_CHECK(static_cast<const std::int32_t*>(t0.Origin())[2 * t0.Stride(1) + 3] == value(259, 2, 1));
+    const PixelRect shown{10, kW - 1, 20, kH - 1};   // 690 x 580: level 1 is 345 x 290
+    const dip::Image t1 = pixels->tile(1, shown, 1, 1, 0, *method);
+    FV_CHECK(t1.DataType() == dip::DT_SFLOAT && t1.Size(0) == 345 - 256 && t1.Size(1) == 256);
+    // Pixel (3, 4) of tile (1, 0): level-0 shown (2*(256+3), 2*4) = image (528, 28).
+    double block = 0;
+    for (long y = 28; y < 30; ++y)
+        for (long x = 528; x < 530; ++x) block += value(x, y, 1) / 4.0;
+    const float got = static_cast<const float*>(t1.Origin())[4 * t1.Stride(1) + 3];
+    FV_CHECK(std::abs(got - block) < 1e-5 * block);
+    bool outside = false;
+    try {
+        pixels->tile(1, shown, 1, 2, 0, *method);
+    } catch (const std::out_of_range&) {
+        outside = true;
+    }
+    FV_CHECK(outside);
+
     // Whole reads within the limit, refused above it.
     FV_CHECK(pixels->readWhole()->width() == static_cast<std::size_t>(kW));
     io::ReadLimits::set({1e-9, 1e-9});
@@ -207,11 +233,44 @@ void testFilePixels() {
     FV_CHECK(!io::readsInParts(*io::FileCache::shared().open(path), 0));   // 20 % of memory: a small file loads whole
 }
 
+/// An HDF5 file of two image datasets, both read in parts, plans as a
+/// mosaic like FITS (it did not: the layers were read whole).
+void testHdf5Mosaic() {
+    const std::string path = (tempDir() / "two.h5").string();
+    {
+        const hid_t file = H5Fcreate(path.c_str(), H5F_ACC_TRUNC, H5P_DEFAULT, H5P_DEFAULT);
+        const hsize_t dims[2] = {40, 50};
+        std::vector<float> px(40 * 50, 1.0f);
+        for (const char* name : {"a", "b"}) {
+            const hid_t space = H5Screate_simple(2, dims, nullptr);
+            const hid_t set = H5Dcreate2(file, name, H5T_NATIVE_FLOAT, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+            H5Dwrite(set, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, px.data());
+            H5Dclose(set);
+            H5Sclose(space);
+        }
+        H5Fclose(file);
+    }
+    io::Hdf5File h5 = io::Hdf5File::open(path);
+    std::vector<io::ImageFile*> files{&h5};
+    FV_CHECK(!io::planFitsMosaic(files));   // progressive plans stay FITS only
+    const auto planned = io::planFitsMosaic(files, {}, /*anyFormat=*/true);
+    FV_CHECK(planned && planned->layers().size() == 2);
+    if (planned && planned->layers().size() == 2) {
+        FV_CHECK(planned->layers()[0].width() == 50 && planned->layers()[0].height() == 40);
+        std::size_t read = 0;
+        io::readPlannedLayers(*planned, files, [&](std::size_t, std::shared_ptr<ImageDocument> d) {
+            read += d->width() == 50 && d->height() == 40;
+        });
+        FV_CHECK(read == 2);
+    }
+}
+
 } // namespace
 
 int main() {
     test::run("regions of FITS and HDF5 images", testRegions);
     test::run("an image read in parts", testFilePixels);
+    test::run("an HDF5 mosaic planned", testHdf5Mosaic);
     std::error_code ec;
     fs::remove_all(tempDir(), ec);
     return test::report();

@@ -34,9 +34,10 @@ struct Key {
     Type type = Type::String;
     Value defaultValue;
     std::string help;   ///< one line, for --help and --print-config
-    /// Allowed values of a String key (empty: any), or the range of an Int.
+    /// Allowed values of a String key (empty: any).
     std::vector<std::string> choices;
-    std::optional<std::int64_t> min, max;
+    /// The range of an Int or Double key (inclusive).
+    std::optional<double> min, max;
 };
 
 enum class Source { Default, System, User, File, Environment, CommandLine };

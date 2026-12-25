@@ -10,6 +10,8 @@
 #include <exception>
 #include <filesystem>
 #include <optional>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace fv::io {
@@ -123,9 +125,10 @@ Frame loadFitsMosaic(const std::vector<ImageFile*>& files, const std::vector<std
 }
 
 std::optional<Frame> planFitsMosaic(const std::vector<ImageFile*>& files,
-                                    const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
-    for (const ImageFile* file : files)
-        if (file->formatName() != "FITS") return std::nullopt;
+                                    const std::vector<std::shared_ptr<ILayoutProvider>>& providers, bool anyFormat) {
+    if (!anyFormat)
+        for (const ImageFile* file : files)
+            if (file->formatName() != "FITS") return std::nullopt;
     std::vector<std::string> paths;
     for (const ImageFile* file : files) paths.push_back(file->path());
     const std::vector<std::string> tags = distinctNameParts(paths);
@@ -198,7 +201,16 @@ void readPlannedLayers(const Frame& planned, const std::vector<ImageFile*>& file
             for (std::size_t i : byFile[f]) {
                 if ((cancelled && cancelled()) || failed) return;
                 try {
-                    onRead(i, files[f]->readImage(planned.layers()[i].source.hdu));
+                    const Layer& layer = planned.layers()[i];
+                    std::shared_ptr<ImageDocument> read = files[f]->readImage(layer.source.hdu);
+                    // Placed by the listed size: a layer read otherwise would be misplaced.
+                    if (read->width() != layer.width() || read->height() != layer.height())
+                        throw std::runtime_error(layer.source.displayName() + " is " +
+                                                 std::to_string(read->width()) + " x " +
+                                                 std::to_string(read->height()) + " pixels, not the " +
+                                                 std::to_string(layer.width()) + " x " +
+                                                 std::to_string(layer.height()) + " its listing gives");
+                    onRead(i, std::move(read));
                 } catch (...) {
                     const std::lock_guard<std::mutex> lock(errorMutex);
                     if (!error) error = std::current_exception();

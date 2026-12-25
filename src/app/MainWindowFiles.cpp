@@ -97,6 +97,7 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
     const bool oneEntry = !asMosaic && paths.size() == 1;
     LoadContext context = loadContext(paths);
     const QPointer<MainWindow> self(this);
+    const std::uint64_t serial = ++openSerial_;
     auto work = [context, paths, oneEntry, picked, fileName, self](LoadOutcome& out, LoadSink& sink) {
         std::optional<int> hdu;   // unset: the files as one mosaic
         if (oneEntry) {
@@ -111,7 +112,9 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
         out.loaded.push_back(loadTarget(context, paths, hdu, {}, out.notes, /*plan=*/true));
         deliverThenRead(out, sink, self);
     };
-    auto done = [this, paths, replaced, fileName](LoadOutcome& out) {
+    auto done = [this, paths, replaced, fileName, serial](LoadOutcome& out) {
+        // Opened after this one: that one is shown, this one only added.
+        const bool show = serial == openSerial_;
         if (!out.errors.isEmpty()) {
             QMessageBox::critical(this, tr("Could not open %1").arg(fileName), out.errors.front());
             return;
@@ -144,16 +147,18 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
                                  .arg(b.yMax - b.yMin)
                                  .arg(loaded.frame.planeCount());
         if (changed) notes << tr("changed since it was last shown: its view and levels were not restored");
-        nextTargetNote_ = what + (notes.isEmpty() ? QString() : QStringLiteral(" — ") + notes.join(QStringLiteral("; ")));
+        if (show)
+            nextTargetNote_ =
+                what + (notes.isEmpty() ? QString() : QStringLiteral(" — ") + notes.join(QStringLiteral("; ")));
         try {
-            remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), /*display=*/true);
+            remote_->addFileFrame(name, std::move(loaded.frame), std::move(loaded.from), show);
         } catch (const std::exception& e) {
             nextTargetNote_.clear();
             QMessageBox::critical(this, tr("Could not open %1").arg(fileName), QString::fromLocal8Bit(e.what()));
             return;
         }
         // The file it replaced goes, unless another view still shows it.
-        if (!replaced.isEmpty() && replaced != name && remote_->store().find(replaced.toStdString()) &&
+        if (show && !replaced.isEmpty() && replaced != name && remote_->store().find(replaced.toStdString()) &&
             otherViewsShowing(replaced.toStdString()).isEmpty())
             remote_->closeTarget(replaced);
     };
@@ -475,7 +480,8 @@ MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*
     for (io::ImageFile* f : files)
         for (int hdu : io::mosaicHdus(*f)) inParts = inParts || io::readsInParts(*f, hdu);
     std::optional<fv::Frame> planned;
-    if ((plan && worthPlanning(files)) || inParts) planned = io::planFitsMosaic(files, providers);
+    if (inParts) planned = io::planFitsMosaic(files, providers, /*anyFormat=*/true);   // HDF5 too
+    else if (plan && worthPlanning(files)) planned = io::planFitsMosaic(files, providers);
     if (planned && inParts) {
         for (fv::Layer& layer : planned->layers())
             for (io::ImageFile* f : files)
