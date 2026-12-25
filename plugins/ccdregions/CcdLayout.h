@@ -77,14 +77,12 @@ struct Layout {
 /// The layout of an image of width x height pixels read out at `corner`.
 Layout computeLayout(const Geometry& geometry, long long width, long long height, Corner corner);
 
-/// Regions for a layout: one per section plus "DATASEC (CCD)" (the image
-/// area) and "BIASSEC (CCD)" (the serial overscan), whose descriptions are
-/// the FITS sections. source = "ccd"; `layer` as in fv::Region. The two
-/// FITS equivalents start hidden (they repeat the other rectangles).
-std::vector<fv::Region> layoutRegions(const Layout& layout, int layer);
+/// Regions for a layout: one per section, named as it is and described by
+/// its FITS section. `layer` as in fv::Region; `fromProfile`: the layout is an
+/// instrument profile's, so source = "profile" instead of "ccd".
+std::vector<fv::Region> layoutRegions(const Layout& layout, int layer, bool fromProfile = false);
 
 inline constexpr const char* kSource = "ccd";
-inline constexpr const char* kDatasec = "DATASEC (CCD)";
-inline constexpr const char* kBiassec = "BIASSEC (CCD)";
+inline constexpr const char* kProfileSource = "profile";
 
 } // namespace fv::plugins::ccdregions

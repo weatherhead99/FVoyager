@@ -54,8 +54,8 @@ QString layerName(const fv::Layer& layer, std::size_t index) {
 QString regionsKey(const std::vector<fv::Region>& regions) {
     QString key;
     for (const fv::Region& r : regions)
-        key += QStringLiteral("%1|%2|%3|%4|%5|%6|%7;")
-                   .arg(QString::fromStdString(r.name), QString::fromStdString(r.description))
+        key += QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8;")
+                   .arg(QString::fromStdString(r.name), QString::fromStdString(r.description), QString::fromStdString(r.source))
                    .arg(r.layer)
                    .arg(r.xMin)
                    .arg(r.xMax)
@@ -78,7 +78,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, fv::ui::
     : QWidget(parent), host_(host), store_(std::move(settings)), memory_(std::move(memory)) {
     const QString physical = tr(" (physical pixels; divided by the binning, rounded down)");
     enabled_ = new QCheckBox(tr("Enable CCD regions"));
-    enabled_->setToolTip(tr("Add the readout regions of each layer to the region list, for display and for other panels such as Overscan. To hide them but keep them, use the Regions panel"));
+    enabled_->setToolTip(tr("Add the readout regions of each layer to the region list, for display and for other panels such as Overscan. To hide them but keep them, use the Regions panel. Layers with a readout from an instrument profile have theirs without this"));
     useProfile_ = new QCheckBox(tr("Use the instrument profile's readout"));
     useProfile_->setToolTip(tr("Layers placed by an instrument profile take their readout corner, prescans and "
                                "image area from it. Untick to set them here instead."));
@@ -173,7 +173,7 @@ Corner Panel::cornerFor(const QString& layer) const { return settings_.corners.v
 
 void Panel::readControls() {
     Settings s = settings_;
-    s.enabled = enabled_->isChecked();
+    if (enabled_->isEnabled()) s.enabled = enabled_->isChecked();   // greyed: ticked for the profile's
     s.useProfile = useProfile_->isChecked();
     s.geometry.serialPrescan = serialPrescan_->value();
     s.geometry.parallelPrescan = parallelPrescan_->value();
@@ -241,8 +241,11 @@ void Panel::recompute() {
         l.toFrame = layer.toFrame;
         l.shown = shownCorner(l.corner, layer.toFrame);
         l.layout = computeLayout(geometry, l.width, l.height, l.corner);
-        if (settings_.enabled && l.layout.error.empty()) {
-            for (fv::Region r : layoutRegions(l.layout, mosaic ? int(i) : -1)) {
+        // What the profile knows is listed as header sections are; the
+        // panel's own settings only when enabled.
+        l.listed = l.fromProfile || settings_.enabled;
+        if (l.listed && l.layout.error.empty()) {
+            for (fv::Region r : layoutRegions(l.layout, mosaic ? int(i) : -1, l.fromProfile)) {
                 if (mosaic) r.description = layer.name + "  " + r.description;
                 regions.push_back(fv::transformed(std::move(r), layer.toFrame));
             }
@@ -271,13 +274,15 @@ void Panel::updateProfileControls() {
                                        "readout\" to set it here")
                                   : w->property("fvOwnToolTip").toString());
     }
+    enabled_->setEnabled(!allProfiled);
     if (!allProfiled) {
         syncControls();   // the panel's own, in case the profile's were shown
         return;
     }
     const fv::Readout& r = *host_.frame().layers().front().readout;
     const QSignalBlocker b1(serialPrescan_), b2(parallelPrescan_), b3(columns_), b4(rows_), b5(serialAxis_),
-        b6(corner_);
+        b6(corner_), b7(enabled_);
+    enabled_->setChecked(true);
     serialPrescan_->setValue(int(r.serialPrescan));
     parallelPrescan_->setValue(int(r.parallelPrescan));
     columns_->setValue(int(r.columns));
@@ -288,7 +293,7 @@ void Panel::updateProfileControls() {
 
 void Panel::updateTable() {
     table_->setRowCount(int(layers_.size()));
-    int failed = 0;
+    int listed = 0, failed = 0;   // failed: of those listed
     for (std::size_t i = 0; i < layers_.size(); ++i) {
         const LayerLayout& l = layers_[i];
         const int row = int(i);
@@ -322,21 +327,22 @@ void Panel::updateTable() {
         QString result;
         if (!l.layout.error.empty()) {
             result = QString::fromStdString(l.layout.error);
-            ++failed;
+            failed += l.listed;
         } else {
             result = tr("serial %1, parallel %2 px").arg(l.layout.serialOverscan).arg(l.layout.parallelOverscan);
         }
+        listed += l.listed;
         table_->setItem(row, 3, new QTableWidgetItem(result));
     }
     table_->resizeColumnsToContents();
 
     if (layers_.empty()) info_->setText(tr("No image shown."));
-    else if (!settings_.enabled) info_->setText(tr("CCD regions are off."));
-    else if (failed == int(layers_.size())) info_->setText(tr("No layer fits these sizes."));
-    else if (failed) info_->setText(tr("%1 of %2 layers do not fit these sizes.").arg(failed).arg(layers_.size()));
-    else info_->setText(tr("Regions added to the region list; DATASEC (CCD) and BIASSEC (CCD) start hidden."));
+    else if (!listed) info_->setText(tr("CCD regions are off."));
+    else if (failed == listed) info_->setText(tr("No layer fits these sizes."));
+    else if (failed) info_->setText(tr("%1 of %2 layers do not fit these sizes.").arg(failed).arg(listed));
+    else info_->setText(tr("Regions added to the region list."));
     const auto profiled = std::count_if(layers_.begin(), layers_.end(), [](const LayerLayout& l) { return l.fromProfile; });
-    if (profiled && settings_.enabled)
+    if (profiled)
         info_->setText(info_->text() + QLatin1Char('\n') +
                        (profiled == std::ptrdiff_t(layers_.size())
                             ? tr("Readout corners and sizes come from the instrument profile.")
@@ -505,8 +511,6 @@ QJsonObject Panel::stateJson() const {
                                                                          {"y1", sec.y1},
                                                                          {"section", QString::fromStdString(fitsSection(sec))}};
             x["sections"] = sections;
-            if (const Section* d = l.layout.find("image area")) x["datasec"] = QString::fromStdString(fitsSection(*d));
-            if (const Section* b = l.layout.find("serial overscan")) x["biassec"] = QString::fromStdString(fitsSection(*b));
         }
         layers.append(x);
     }

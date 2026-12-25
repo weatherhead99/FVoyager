@@ -2038,10 +2038,10 @@ class Viewer:
         panel first:
 
         region      "auto" (the header's BIASSEC, else the CCD Regions
-                    panel's "BIASSEC (CCD)", else another overscan
+                    panel's "serial overscan", else another overscan
                     section, without those the file's instrument
                     profile ignores), a header keyword ("BIASSEC" or
-                    "header:BIASSEC"), a plugin region ("BIASSEC (CCD)"
+                    "header:BIASSEC"), a plugin region ("serial overscan"
                     or "region:serial overscan"), or an ROI ("roi1" or
                     "roi:roi1")
         method      "constant" (one value), "line" (one per row or
@@ -2088,14 +2088,16 @@ class Viewer:
         use_profile       layers placed by an instrument profile take their
                           readout corner and sizes from it (default True);
                           False uses the settings above for them too
-        enabled           show the regions (default True when setting)
+        enabled           show the regions (default True when setting);
+                          those from an instrument profile are shown
+                          anyway, unless use_profile is False
 
         The overscans are whatever is left of each layer. Returns the
         settings and, per layer, its size, corner, error (if the sizes do
         not fit), serial_overscan, parallel_overscan, sections ({name:
         {x0, x1, y0, y1, section}}, 0-based inclusive pixels and the FITS
-        section) and the datasec / biassec equivalents. The Overscan panel
-        uses "BIASSEC (CCD)" when the header has no BIASSEC."""
+        section). The Overscan panel uses "serial overscan" when the header
+        has no BIASSEC."""
         result, _ = self.call_plugin("ccdregions", "set" if settings else "get", **settings)
         return result
 

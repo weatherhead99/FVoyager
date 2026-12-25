@@ -132,7 +132,7 @@ Layout computeLayout(const Geometry& g, long long width, long long height, Corne
     return out;
 }
 
-std::vector<fv::Region> layoutRegions(const Layout& layout, int layer) {
+std::vector<fv::Region> layoutRegions(const Layout& layout, int layer, bool fromProfile) {
     // Colours: the data green as header DATASECs are, overscans warm,
     // prescans cool.
     const auto colour = [](std::string_view name) -> fv::Rgba {
@@ -143,20 +143,14 @@ std::vector<fv::Region> layoutRegions(const Layout& layout, int layer) {
         return {120, 140, 255, 255};   // parallel prescan
     };
     std::vector<fv::Region> out;
-    const auto make = [&](std::string name, const Section& s, fv::Rgba rgba, bool visible) {
-        fv::Region r = fv::Region::pixelRect(std::move(name), s.x0, s.x1, s.y0, s.y1);
-        r.source = kSource;
+    for (const Section& s : layout.sections) {
+        fv::Region r = fv::Region::pixelRect(s.name, s.x0, s.x1, s.y0, s.y1);
+        r.source = fromProfile ? kProfileSource : kSource;
         r.description = fitsSection(s);
-        r.style.color = rgba;
-        r.visible = visible;
+        r.style.color = colour(s.name);
         r.layer = layer;
         out.push_back(std::move(r));
-    };
-    for (const Section& s : layout.sections) make(s.name, s, colour(s.name), true);
-    if (const Section* image = layout.find("image area")) make(kDatasec, *image, colour("image area"), false);
-    if (const Section* bias = layout.find("serial overscan")) make(kBiassec, *bias, colour("serial overscan"), false);
-    for (fv::Region& r : out)
-        if (r.name == kDatasec || r.name == kBiassec) r.style.dashed = true;
+    }
     return out;
 }
 

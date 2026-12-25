@@ -34,7 +34,7 @@ namespace fv::plugins::ccdregions {
 inline const QString kOwner = QStringLiteral("ccdregions");
 
 struct Settings {
-    bool enabled = false;
+    bool enabled = false;     ///< regions from the settings below; those a profile gives need no enabling
     bool useProfile = true;   ///< layers placed by a profile take its readout, not the settings below
     Geometry geometry;
     Corner corner = Corner::BottomLeft;   ///< for layers without their own
@@ -47,6 +47,7 @@ struct LayerLayout {
     Corner corner = Corner::BottomLeft;   ///< in the layer's own pixels
     Corner shown = Corner::BottomLeft;    ///< the same corner on the canvas
     bool fromProfile = false;             ///< corner and sizes from the layer's profile readout
+    bool listed = false;                  ///< its regions join the region list: from a profile, or enabled
     fv::Affine2D toFrame;
     Layout layout;
 };

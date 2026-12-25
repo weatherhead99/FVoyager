@@ -5,6 +5,9 @@
 The **Regions** panel (View ▸ Panels ▸ Regions, Ctrl+R) lists the
 image sections found in the header (any `*SEC` keyword such as DATASEC,
 BIASSEC, TRIMSEC, DETSEC) with a checkbox each to outline it on the image.
+When the file's [instrument profile](profiles.md) knows how the CCD was
+read out, its image area, prescans and overscans are listed too (see
+[CCD Regions](plugins/ccd-regions.md)).
 Sections in this image's own pixels are shown by default; DETSEC, CCDSEC
 and AMPSEC refer to other coordinate frames, so they start hidden and are
 drawn dashed. `*SEC` keywords written in a non-standard form (e.g.
