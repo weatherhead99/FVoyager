@@ -4,10 +4,9 @@ import dataclasses
 import threading
 import time
 
+import fvoyager as fv
 import numpy as np
 import pytest
-
-import fvoyager as fv
 from fvoyager.connection import ConnectionInfo, choose_viewer, parse_viewers
 
 
@@ -137,7 +136,7 @@ def test_detsec_from_metadata(viewer):
     assert t.info().layout == "DETSEC"
     names = {r.name for r in t.regions()}
     assert {"DATASEC", "DETSEC"} <= names
-    md = {l.name: dict((k, v) for k, v, _ in l.metadata) for l in t.layers()}
+    md = {l.name: {k: v for k, v, _ in l.metadata} for l in t.layers()}
     assert md["amp1"]["DETSEC"] == "[16:9,1:6]"
 
 
@@ -623,7 +622,8 @@ def test_export_image(viewer, tmp_path):
 def test_fft(viewer):
     s = viewer.fft(source="histogram")
     assert isinstance(s, fv.Spectrum)
-    assert (s.kind, s.form, s.window, s.subtract_mean, s.spacing, s.x_label) == ("1d", "polar", "none", True, 0.5, "value")
+    assert (s.kind, s.form, s.window) == ("1d", "polar", "none")
+    assert (s.subtract_mean, s.spacing, s.x_label) == (True, 0.5, "value")
     np.testing.assert_array_equal(s.values, [0, 2, 0, 2])
     np.testing.assert_array_equal(s.frequency, [-1.0, -0.5, 0.0, 0.5])
     np.testing.assert_array_equal(s.magnitude, [0, 2, 0, 2])
@@ -689,7 +689,7 @@ def test_overscan_from_reply():
     assert a.bias().shape == (3, 6) and a.bias()[2, 0] == 11.5
     assert not b.corrected and b.error and b.image.shape == (3, 6) and len(b.model) == 0
     try:
-        o.image
+        _ = o.image
         raise AssertionError("two layers: image is ambiguous")
     except ValueError:
         pass

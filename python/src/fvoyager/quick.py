@@ -90,7 +90,6 @@ def viewer(*, start: Union[bool, str] = False) -> Viewer:
     this machine if there is none yet (never a headless fvoyager-server by
     itself: connect() to one by name). start=True starts a viewer when none
     is running (see start())."""
-    global _current
     if _current is not None and not _current._closed:
         return _current
     running = list_viewers()
@@ -127,7 +126,8 @@ def start_viewer(executable: Optional[str] = None, *args: str, timeout: float = 
     `fvoyager` on PATH); `args` are passed to it. The viewer keeps running
     after Python exits."""
     exe = _executable(executable)
-    kwargs: Dict[str, Any] = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    kwargs: Dict[str, Any] = {
+        "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if sys.platform == "win32":
         kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:
@@ -260,7 +260,8 @@ def roi(roi_name: Optional[str] = None, name: Optional[str] = None, *, plane: Op
     return t.roi(roi_name).data(plane=plane)
 
 
-def levels(low: Union[float, str, None] = None, high: Optional[float] = None, name: Optional[str] = None, **kwargs: Any) -> None:
+def levels(low: Union[float, str, None] = None, high: Optional[float] = None, name: Optional[str] = None,
+           **kwargs: Any) -> None:
     """Sets the display levels of target `name` (default: the one shown):
     levels(0, 1000), or a mode: levels("zscale"), "minmax", "percentile",
     "sigma". Other keywords are Target.set_display()'s (stretch=,
