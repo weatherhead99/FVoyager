@@ -1,5 +1,10 @@
 // Parses a small TAN header, converts a pixel to sky and back, and checks
 // the round trip. Includes the headers the way src/core/Wcs.cpp does.
+
+// Hides the Windows C runtime's own wcsset(), as Wcs.cpp does (see there).
+#ifdef _MSC_VER
+#define _CRT_DECLARE_NONSTDC_NAMES 0
+#endif
 #include <wcslib/fitshdr.h>   // includes the recipe's wcsconfig.h
 #include <wcslib/wcs.h>
 #include <wcslib/wcserr.h>

@@ -1,3 +1,11 @@
+// The Windows C runtime declares its own extern "C" wcsset(), an old name of
+// _wcsset(), which clashes with wcslib's. This hides the CRT's old names; it
+// must come before every #include. Set here and not on the wcslib target,
+// because HDF5's and Ceres's headers need others of them (off_t, j0).
+#ifdef _MSC_VER
+#define _CRT_DECLARE_NONSTDC_NAMES 0
+#endif
+
 #include "fv/core/Wcs.h"
 
 #include "ParseNumber.h"
