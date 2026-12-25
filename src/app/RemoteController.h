@@ -57,7 +57,7 @@ public:
     /// and the file); see TargetStore::copyRoiToAll. Throws remote::RemoteError.
     remote::TargetStore::RoiCopy copyRoiToAll(const QString& name, bool dryRun);
     /// Adds regions to what the window shows (the displayed target, else
-    /// the file), as add_region does; `replace` drops the earlier added
+    /// the file), as add_regions does; `replace` drops the earlier added
     /// ones first. Throws remote::RemoteError if nothing is shown.
     void addRegions(std::vector<fv::Region> regions, bool replace);
 
