@@ -183,7 +183,7 @@ struct ProfileWorld {
 /// Throws as ProfileLayout does, or on a malformed `world`.
 FV_CORE_EXPORT ProfileWorld profileWorld(const Profile& profile);
 
-/// What File ▸ Save Current Settings as Profile writes: a profile's JSON
+/// What Image ▸ Profile ▸ Save Current Settings as Profile… writes: its JSON
 /// (Profile::toToml turns it into text).
 struct ProfileDraft {
     std::string id, name, description;

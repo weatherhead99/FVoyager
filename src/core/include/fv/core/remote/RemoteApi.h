@@ -118,7 +118,7 @@ struct ViewCommand {
 
 /// The window's view of a target.
 struct ViewState {
-    std::string target;              ///< "" for a file without a Python name
+    std::string target;              ///< its name
     bool shown = false;              ///< on screen; else a view kept for later (if any)
     static constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
     double centerX = kNaN;

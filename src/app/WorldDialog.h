@@ -1,5 +1,5 @@
 #pragma once
-// View ▸ World Coordinates… (docs/DESIGN.md §3, "World coordinates"):
+// Image ▸ World Coordinates… (docs/DESIGN.md §3, "World coordinates"):
 // choose the frame's world coordinates, automatic (instrument profile, then
 // header WCS) or set by hand, with a preview of where each layer lands.
 

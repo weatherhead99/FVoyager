@@ -1,8 +1,8 @@
 """Shows a test image that makes the resolution pyramid visible, then zooms
 out step by step.
 
-Run it with FVoyager open, then turn on View > Show Pyramid Tiles to see
-which level (L0 = full resolution) each tile comes from:
+Run it with FVoyager open, then turn on View > Diagnostics > Show
+Pyramid Tiles to see which level (L0 = full resolution) each tile comes from:
 
     python pyramid_demo.py            # show the image and tour the zoom levels
     python pyramid_demo.py --no-tour  # only show it; zoom with the wheel

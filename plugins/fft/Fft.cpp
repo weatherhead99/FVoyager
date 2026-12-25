@@ -216,7 +216,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget*
         if (!roiName(settings_.source).isEmpty()) onImageData(kDataDelayMs);
     });
     connect(&host_, &fv::ui::PluginHost::seriesListChanged, this, &Panel::refreshSources);
-    // The image views navigate like the main one (status bar ▸ Navigation).
+    // The image views navigate like the main one (status bar ▸ Right drag).
     if (fv::ui::CanvasView* main = host_.canvas()) {
         for (fv::ui::ImageView* v : images_) v->canvas()->setNavigationMode(main->navigationMode());
         connect(main, &fv::ui::CanvasView::navigationModeChanged, this, [this](fv::ui::NavigationMode mode) {

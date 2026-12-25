@@ -103,7 +103,7 @@ SaveProfileDialog::SaveProfileDialog(Input input, QWidget* parent) : QDialog(par
     hidden_ = box(tr("Hidden layers"), part([&](fv::ViewRecord& r) { r.visible = in_.record.visible; }),
                   tr("No layer is hidden"));
     world_ = box(tr("World coordinates set by hand"), in_.world.has_value(),
-                 tr("Only a map set by hand on the mosaic (View ▸ World Coordinates…) is saved"));
+                 tr("Only a map set by hand on the mosaic (Image ▸ World Coordinates…) is saved"));
     form->addRow(tr("Include:"), include);
 
     preview_ = new QPlainTextEdit;

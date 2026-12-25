@@ -227,7 +227,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         else if (multiLayer()) showOnlyLayers({layer});
     });
 
-    // Remote targets: arrays shown from Python (docs/DESIGN.md §8).
+    // Targets: opened files and arrays shown from Python (docs/DESIGN.md §8).
     targetList_ = new QListWidget(this);
     targetList_->setToolTip(tr("Opened files and images sent from Python; click one to show it, "
                                "right-click to close it"));
@@ -1673,7 +1673,7 @@ void MainWindow::addLayersToTargets(const std::vector<std::size_t>& layers) {
         remote::FileTarget from;
         QString name;
         if (!layer.source.path.empty() && layer.source.hdu >= 0) {
-            // A file's HDU: linked to it, as Add to Targets on that HDU would be.
+            // A file's HDU: linked to it, as Duplicate Target on that HDU would be.
             from.file = layer.source.path;
             from.hdu = layer.source.hdu;
             name = remote_->freeName(hduTargetName(layer.source.path, layer.source.hdu),
