@@ -1,5 +1,5 @@
 #pragma once
-// View ▸ Profile ▸ Save Current Settings as Profile… (docs/manual/profiles.md):
+// Image ▸ Profile ▸ Save Current Settings as Profile… (docs/manual/profiles.md):
 // writes a new profile to the user's profile folder from what is shown, with
 // a preview of the TOML it will write.
 

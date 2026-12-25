@@ -54,7 +54,7 @@ struct FileMemory {
     /// for none; unset: the best match (docs/DESIGN.md §3).
     std::optional<std::string> profile;
     /// The profile shows each output whole, spread apart, instead of
-    /// trimmed to its image area (View ▸ Profile ▸ Trim to Image Area).
+    /// trimmed to its image area (Image ▸ Profile ▸ Trim to Image Area).
     bool untrimmed = false;
 };
 

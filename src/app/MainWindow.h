@@ -118,8 +118,7 @@ private:
     /// Loads the plugins and connects them to the window and the remote API.
     void loadPlugins();
     void showPlugins();
-    /// What the window shows, as plugins name it: the target or the file's
-    /// Python name, else the file name.
+    /// What the window shows, as plugins name it: the target's name.
     QString shownName() const;
     QWidget* createNavigationSelector();
     void showOpenDialog(bool asMosaic);
@@ -151,10 +150,10 @@ private:
     /// The world coordinates' source and notes: pixel readout tooltip and,
     /// when there is something to say, the status bar.
     void showWorldStatus();
-    void editWorld();   ///< View ▸ World Coordinates…
-    void importRegions();        ///< File ▸ Import Regions…
-    void exportRegions();        ///< File ▸ Export Regions…
-    void removeAddedRegions();   ///< File ▸ Remove Added Regions
+    void editWorld();   ///< Image ▸ World Coordinates…
+    void importRegions();        ///< Region ▸ Import Regions…
+    void exportRegions();        ///< Region ▸ Export Regions…
+    void removeAddedRegions();   ///< Region ▸ Remove Added Regions
     /// How ds9 region files land on the frame shown: its world coordinates,
     /// and a single image's placement and LTM/LTV.
     fv::Ds9Coordinates ds9Coordinates() const;
@@ -242,7 +241,7 @@ private:
     /// new target, with its settings, view, ROIs and regions, and is shown.
     void addShownToTargets();
     /// Each of these layers of what is shown as its own target (Layers
-    /// panel ▸ Add to Targets).
+    /// panel ▸ Add Layers to Targets).
     void addLayersToTargets(const std::vector<std::size_t>& layers);
     /// What the window shows, as a new target starts with it.
     struct ShownLook {
@@ -490,9 +489,9 @@ private:
     /// Regions of what is shown (header sections, remote regions, ROIs) to
     /// the Regions dock and canvas; then the ROI statistics.
     void refreshRegions();
-    /// Flips or turns layers of what is shown (Layers dock, View ▸ Orientation).
+    /// Flips or turns layers of what is shown (Layers dock, Image ▸ Orientation).
     void orientLayers(const std::vector<std::size_t>& layers, fv::Orientation step);
-    /// What View ▸ Orientation acts on: the selected layers of a mosaic, else the image.
+    /// What Image ▸ Orientation acts on: the selected layers of a mosaic, else the image.
     std::vector<std::size_t> orientationTargets() const;
     /// Shows these layers of a mosaic and hides the rest, fitting the view.
     void showOnlyLayers(const std::vector<std::size_t>& layers);
@@ -611,8 +610,8 @@ private:
     class ImageMathPanel* imageMathPanel_ = nullptr;
     QDockWidget* imageMathDock_ = nullptr;
     QAction* roiToolAction_ = nullptr;
-    QAction* boxLevelsAction_ = nullptr;   // the canvas's one-shot levels from a box (View menu)
-    QAction* boxZoomAction_ = nullptr;   // the canvas's one-shot box zoom (status bar, View menu)
+    QAction* boxLevelsAction_ = nullptr;   // the canvas's one-shot levels from a box (Tools menu)
+    QAction* boxZoomAction_ = nullptr;   // the canvas's one-shot box zoom (status bar, Tools menu)
     QMenu* toolsMenu_ = nullptr;
     QToolBar* toolsBar_ = nullptr;
     QMenu* viewMenu_ = nullptr;
@@ -655,7 +654,7 @@ private:
     QAction* exposureAction_ = nullptr;
     QAction* addToTargetsAction_ = nullptr;   // Image ▸ Duplicate Target
     /// Said in the status bar instead of the usual message when the next
-    /// target shown arrives (after Add to Targets, which shows it later).
+    /// target shown arrives (after Duplicate Target, which shows it later).
     QString nextTargetNote_;
     // Loads running in the background (startLoad).
     QThreadPool* loadPool_ = nullptr;

@@ -86,7 +86,7 @@ private:
     /// `params` (JSON as for the remote API) applied to `base`; throws RemoteError.
     Settings parse(const QJsonObject& params, Settings base) const;
     static QJsonObject settingsJson(const Settings& settings);
-    /// Where the open file's settings are kept: the File scope, but the
+    /// Where the shown file's settings are kept: the File scope, but the
     /// Entry scope on a target made from an entry (an Archon split: its
     /// taps are other images than the frame).
     fv::ui::PluginMemory::Scope memoryScope() const;

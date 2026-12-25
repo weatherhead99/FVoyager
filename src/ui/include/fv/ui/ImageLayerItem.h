@@ -63,7 +63,7 @@ public:
     static std::size_t tileCacheBudget();
 
     /// Debugging aid: outline each drawn tile and label it with its level
-    /// and index (View ▸ Show Pyramid Tiles). Takes effect on the next paint.
+    /// and index (View ▸ Diagnostics ▸ Show Pyramid Tiles). Takes effect on the next paint.
     static void setShowTiles(bool show);
     static bool showTiles();
 

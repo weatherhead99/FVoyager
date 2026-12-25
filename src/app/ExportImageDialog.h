@@ -1,5 +1,5 @@
 #pragma once
-// File ▸ Export Image… and Copy Image (docs/DESIGN.md §12, "Exporting the
+// File ▸ Export ▸ Image… and Copy Image (docs/DESIGN.md §12, "Exporting the
 // rendered image"): what the canvas shows, re-rendered at a chosen size
 // (CanvasView::renderExport) and saved as PNG, JPEG, TIFF, WebP or PDF, or
 // put on the clipboard.

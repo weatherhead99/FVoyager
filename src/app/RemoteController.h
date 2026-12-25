@@ -134,7 +134,7 @@ public:
     /// clients get a Settings event if they changed. No-op for an unknown target.
     void storeTargetSettings(const std::string& target, const remote::FrameSettings& settings);
     /// Tells clients that the settings of what is shown changed in the
-    /// window (`target`: a target, or the file's Python name; "" sends nothing).
+    /// window (`target`: its name; "" sends nothing).
     void notifySettings(const std::string& target);
     /// A view a client set while the target was not on screen; cleared.
     std::optional<remote::ViewCommand> takePendingView(const std::string& target);

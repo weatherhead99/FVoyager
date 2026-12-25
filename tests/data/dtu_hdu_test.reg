@@ -3,7 +3,7 @@
 # pixels with the prescan and overscans). Image coordinates are that HDU's
 # own pixels, counted from 1; everything sits in the imaging area around
 # the middle of the HDU, x 150-950, y 1650-2450.
-# For trying File > Import Regions... by hand with one HDU shown: every
+# For trying Region > Import Regions... by hand with one HDU shown: every
 # shape FVoyager reads (17 regions), and two lines it does not (warnings).
 global color=green dashlist=8 3 width=1 font="helvetica 10 normal roman" select=1 highlite=1 dash=0 fixed=0 edit=1 move=1 delete=1 include=1 source=1
 image
