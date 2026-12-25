@@ -515,6 +515,15 @@ message OpenFileRequest {
   string hdu_name = 4;          // or that entry by name: EXTNAME, an HDF5 path ("/exposure/ccd5")
 }
 
+// Opens files in the viewer's window, as naming them on its command line does
+// (`fvoyager FILE...` sends this to a viewer already running). Reply: ack, at
+// once: it says the viewer took the files, not that they loaded. They load in
+// the background, and the window shows any error. Use open_file to wait for
+// the target. UNSUPPORTED by a server with no window.
+message OpenInWindowRequest {
+  repeated string files = 1;    // absolute paths, each with an optional [entry] suffix
+}
+
 // An entry's header (FITS cards; an HDF5 dataset's or group's attributes),
 // as the viewer's Header panel shows it. Reply: header.
 message ReadHeaderRequest {
@@ -680,6 +689,7 @@ message Request {
     MathRequest math = 37;                              // reply: math
     ReadHeaderRequest read_header = 38;                 // reply: header
     ViewsRequest views = 39;                            // reply: views
+    OpenInWindowRequest open_in_window = 40;            // reply: ack (before the files are loaded)
   }
 }
 

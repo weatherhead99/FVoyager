@@ -88,37 +88,40 @@ std::optional<fv::remote::ConnectionInfo> runningViewer(const std::string& name)
     return best;
 }
 
-/// Opens `files` in a running viewer. True if it took them; false if there
-/// is none (or it does not answer), so a new window should start. Errors
-/// about a file are printed and end the program with exit code 1.
+/// Hands `files` to a running viewer, which answers before it loads them.
+/// True if it took them; false if there is none (or it does not answer), so a
+/// new window should start. Files that do not exist are reported here, with
+/// exit code 1; the viewer's window shows any other problem.
 bool handToRunningViewer(const std::vector<std::string>& files, const std::string& name, int& exitCode) {
     const std::optional<fv::remote::ConnectionInfo> info = runningViewer(name);
     if (!info) return false;
-    using fv::remote::RemoteError;
-    try {
-        fv::remote::RemoteClient client(*info, std::chrono::milliseconds(3000));
-        client.hello();   // still alive? (a stale connection file times out here)
-        for (const std::string& f : files) {
-            const fv::io::EntrySpec spec = fv::io::parseEntrySpec(f);
-            fv::remote::OpenFileCommand command;
-            std::error_code ec;
-            const std::filesystem::path absolute = std::filesystem::absolute(spec.path, ec);
-            command.path = ec ? spec.path : absolute.string();
-            command.hdu = spec.hdu;
-            command.hduName = spec.name;
-            try {
-                const fv::remote::TargetSummary t = client.openFile(command);
-                std::cout << "opened " << f << " as " << t.name << " in the running viewer " << info->name << "\n";
-            } catch (const RemoteError& e) {
-                if (e.code() == RemoteError::Code::Internal) throw;
-                std::cerr << "fvoyager: " << e.what() << "\n";
-                exitCode = 1;
-            }
+    std::vector<std::string> given, absolute, problems;
+    for (const std::string& f : files) {
+        const fv::io::EntrySpec spec = fv::io::parseEntrySpec(f);
+        std::error_code ec;
+        const std::filesystem::path path = std::filesystem::absolute(spec.path, ec);
+        if (ec || !std::filesystem::exists(path, ec)) {
+            problems.push_back("no such file: " + spec.path);
+        } else if (!std::filesystem::is_regular_file(path, ec)) {
+            problems.push_back("not a file: " + spec.path);
+        } else {
+            given.push_back(f);
+            absolute.push_back(path.string() + f.substr(spec.path.size()));   // with its [entry]
         }
-        return true;
-    } catch (const RemoteError&) {
-        return false;   // no answer: start a window of our own
     }
+    try {
+        // Answered by the viewer's network thread, even while its window is
+        // busy: no answer in this time means it is gone (a stale connection
+        // file) or hung.
+        fv::remote::RemoteClient(*info, std::chrono::milliseconds(3000)).openInWindow(absolute);
+    } catch (const fv::remote::RemoteError&) {
+        return false;   // start a window of our own
+    }
+    for (const std::string& f : given)
+        std::cout << "opening " << f << " in the running viewer " << info->name << "\n";
+    for (const std::string& p : problems) std::cerr << "fvoyager: " << p << "\n";
+    if (!problems.empty()) exitCode = 1;
+    return true;
 }
 
 } // namespace

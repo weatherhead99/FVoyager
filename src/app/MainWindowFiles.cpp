@@ -98,16 +98,11 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
     LoadContext context = loadContext(paths);
     const QPointer<MainWindow> self(this);
     const std::uint64_t serial = ++openSerial_;
-    auto work = [context, paths, oneEntry, picked, fileName, self](LoadOutcome& out, LoadSink& sink) {
+    auto work = [context, paths, oneEntry, picked, self](LoadOutcome& out, LoadSink& sink) {
         std::optional<int> hdu;   // unset: the files as one mosaic
         if (oneEntry) {
-            // One file: its default image, else its first table (a catalogue).
             const auto file = io::FileCache::shared().open(QFile::encodeName(paths.front()).toStdString());
-            int entry = picked.picked() ? remote::TargetStore::entryOf(*file, picked.hdu, picked.name).value_or(-1)
-                                        : file->defaultImageHdu();
-            if (entry < 0 && !picked.picked()) entry = file->firstTableHdu();
-            if (entry < 0) throw std::runtime_error(tr("%1 contains no image or table data.").arg(fileName).toStdString());
-            hdu = entry;
+            hdu = remote::TargetStore::entryToOpen(*file, picked.hdu, picked.name, /*together=*/false);
         }
         out.loaded.push_back(loadTarget(context, paths, hdu, {}, out.notes, /*plan=*/true));
         deliverThenRead(out, sink, self);
@@ -119,6 +114,13 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
             QMessageBox::critical(this, tr("Could not open %1").arg(fileName), out.errors.front());
             return;
         }
+        // Opens of the same file share its target (two entries of it, say):
+        // one started later that is already there stays.
+        QStringList files;
+        for (const QString& p : paths) files << QFileInfo(p).canonicalFilePath();
+        std::uint64_t& landed = landedOpens_[files];
+        if (landed > serial) return;
+        landed = serial;
         LoadedTarget& loaded = out.loaded.front();
         QStringList& notes = out.notes;
         // Named after the file, as it stands for the file whichever entry it
@@ -395,40 +397,14 @@ void MainWindow::updateLoadingStatus() {
     }
 }
 
-std::string MainWindow::openFileForClient(const remote::OpenFileCommand& given) {
-    remote::OpenFileCommand command = given;
-    if (!command.hdu && command.hduName.empty()) {   // "flat.fits[1]", as ds9 takes it
-        const io::EntrySpec spec = io::parseEntrySpec(command.path);
-        command.path = spec.path;
-        command.hdu = spec.hdu;
-        command.hduName = spec.name;
-    }
-    QString path = QString::fromStdString(command.path);
-    if (path == QLatin1String("~") || path.startsWith(QLatin1String("~/")))
-        path = QDir::homePath() + path.mid(1);
-    const QFileInfo info(path);   // relative: from the viewer's working folder
-    if (!info.exists())
-        throw remote::RemoteError(remote::RemoteError::Code::NotFound, "no such file: " + command.path);
-    if (!info.isFile()) throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "not a file: " + command.path);
+std::string MainWindow::openFileForClient(const remote::OpenFileCommand& command) {
+    const QString path = decoded(command.path);
+    std::optional<int> hdu = command.hdu;
+    if (!command.hduName.empty())   // by name: which number that is
+        hdu = remote::TargetStore::entryOf(*io::FileCache::shared().open(command.path), std::nullopt, command.hduName);
     QStringList notes;
-    QString name;
-    try {
-        std::optional<int> hdu = command.hdu;
-        if (!command.hduName.empty()) {   // by name: which number that is
-            const auto file = io::FileCache::shared().open(QFile::encodeName(info.absoluteFilePath()).toStdString());
-            hdu = remote::TargetStore::entryOf(*file, std::nullopt, command.hduName);
-        }
-        name = addFileAsTarget(info.absoluteFilePath(), hdu, QString::fromStdString(command.target),
-                               /*display=*/true, notes);
-    } catch (const remote::RemoteError&) {
-        throw;
-    } catch (const std::exception& e) {
-        const std::string what = e.what();
-        throw remote::RemoteError(remote::RemoteError::Code::BadRequest,
-                                  what.find(command.path) != std::string::npos ? what
-                                                                                : "cannot open " + command.path + ": " + what);
-    }
-    nextTargetNote_ = tr("Python opened %1 as target %2").arg(info.fileName(), name) +
+    const QString name = addFileAsTarget(path, hdu, QString::fromStdString(command.target), /*display=*/true, notes);
+    nextTargetNote_ = tr("Python opened %1 as target %2").arg(QFileInfo(path).fileName(), name) +
                       (notes.isEmpty() ? QString() : QStringLiteral(" — ") + notes.join(QStringLiteral("; ")));
     return name.toStdString();
 }
@@ -593,44 +569,36 @@ MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, cons
     QString profileNote;
     const fv::Profile* profile = profileFor(context, main, paths.front(), &profileNote);
     if (!profileNote.isEmpty()) notes << profileNote;
-    const std::vector<int> mosaic = io::mosaicHdus(main);
     std::optional<fv::ProfileWorld> world;
     out.base = QString::fromStdString(io::fileStem(main.path()));
     if (files.size() > 1) out.from.mosaicFiles.reserve(files.size());
     for (std::size_t i = 0; files.size() > 1 && i < files.size(); ++i) out.from.mosaicFiles.push_back(files[i]->path());
+    const bool asked = hdu.has_value();
+    if (!asked && files.size() == 1) hdu = remote::TargetStore::entryToOpen(main, std::nullopt, {}, /*together=*/true);
     if (hdu) {   // that entry alone, of `entryFile` (one of the files) or the first
         io::FileCache::Lease other;
         io::ImageFile* file = &main;
-        if (!entryFile.isEmpty()) {
+        if (asked && !entryFile.isEmpty()) {
             const auto it = std::find_if(files.begin(), files.end(), [&](const auto& f) {
                 return samePath(decoded(f->path()), entryFile);
             });
             if (it != files.end()) file = it->get();
             else file = (other = io::FileCache::shared().open(QFile::encodeName(entryFile).toStdString())).get();
         }
-        const int n = static_cast<int>(file->hdus().size());
-        if (*hdu < 0 || *hdu >= n)
-            throw remote::RemoteError(remote::RemoteError::Code::BadRequest,
-                                      "no entry " + std::to_string(*hdu) + " (" + std::to_string(n) + " entries)");
+        remote::TargetStore::entryToOpen(*file, hdu, {}, /*together=*/false);   // throws unless it can be shown
         const io::ImageFileEntry& entry = file->hdus()[static_cast<std::size_t>(*hdu)];
         const fv::Profile* entryProfile =
             file == &main ? profile : profileFor(context, *file, decoded(file->path()), nullptr);
-        if (entry.hasImageData()) {
-            out.frame = entryFrame(*file, *hdu, entryProfile);
-        } else if (file->defaultImageHdu() < 0) {
-            // A file of tables only (a catalogue): no image; the HDU list,
-            // the header and the Table panel show it.
-        } else {
-            throw remote::RemoteError(remote::RemoteError::Code::BadRequest,
-                                      "entry " + std::to_string(*hdu) + " holds no image");
-        }
+        // Else a file of tables only (a catalogue): no image; the HDU list,
+        // the header and the Table panel show it.
+        if (entry.hasImageData()) out.frame = entryFrame(*file, *hdu, entryProfile);
         out.from.file = file->path();
         if (file != &main) out.base = QString::fromStdString(io::fileStem(file->path()));
         if (io::mosaicHdus(*file).size() > 1)
             out.base += QStringLiteral("[%1]").arg(entry.extName.empty() ? QString::number(*hdu)
                                                                          : QString::fromStdString(entry.extName));
         profile = entryProfile;
-    } else if (files.size() > 1 || mosaic.size() > 1) {   // as Ctrl+M would show it
+    } else {   // several images as one, as Ctrl+M would show them
         std::vector<io::ImageFile*> pointers;
         for (const auto& f : files) pointers.push_back(f.get());
         const auto untrimmed = context.untrimmed.find(main.path());
@@ -642,12 +610,6 @@ MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, cons
         if (!m.note.isEmpty()) notes << tr("%1: %2").arg(fileName, m.note);
         out.from.file = main.path();
         if (files.size() > 1) out.base += tr(" +%n file(s)", "", static_cast<int>(files.size() - 1));
-    } else {
-        const int h = main.defaultImageHdu();
-        if (h < 0) throw remote::RemoteError(remote::RemoteError::Code::BadRequest, "no image in " + main.path());
-        out.frame = entryFrame(main, h, profile);
-        out.from.file = main.path();
-        hdu = h;
     }
     out.from.hdu = hdu;
     if (profile && !out.frame.empty()) {   // what the profile's [defaults] say
@@ -1046,6 +1008,16 @@ void MainWindow::showFileWithoutImage() {
     leaving_.reset();
     clearView();
     shownKey_ = targetKey(t->name);
+    if (const Mirror* m = displayedMirror()) {   // a server's file: its entries and header come from there
+        setWindowTitle(tr("%1 — FVoyager").arg(QString::fromStdString(t->name)));
+        statusBar()->showMessage(tr("%1 has no images").arg(QString::fromStdString(t->name)), 10000);
+        showMirrorHdus();
+        updateModeActions();
+        checkPluginFile();
+        updateTargetList();
+        if (m->hdus && m->hdu) selectMirrorHdu(*m->hdu);   // else once fetchMirrorFile has them
+        return;
+    }
     const int hdu = t->fileHdu.value_or(-1);
     showMirrorHdus();
     hduDock_->show();

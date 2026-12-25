@@ -194,6 +194,7 @@ struct RemoteServer::Impl {
     ConnectionFile file;
     std::thread thread;
     std::atomic<bool> stopping{false};
+    std::function<void(const std::vector<std::string>&)> openInWindow;   // called on the host thread
 
     std::atomic<std::uint64_t> requests{0}, shows{0}, dropped{0}, rejected{0};
 
@@ -247,6 +248,7 @@ struct RemoteServer::Impl {
 RemoteServer::RemoteServer(RemoteApi& api, Dispatcher dispatcher, ServerOptions options)
     : impl_(std::make_unique<Impl>(api, std::move(dispatcher))) {
     Impl& d = *impl_;
+    d.openInWindow = std::move(options.openInWindow);
     if (!isLoopback(options.bindHost))
         throw std::runtime_error("binding to '" + options.bindHost +
                                  "' needs CURVE encryption, which is not implemented yet; "
@@ -435,6 +437,26 @@ void RemoteServer::Impl::handleCommand() {
             for (const std::string& name : ColorMap::presetNames()) list->add_presets(name);
             for (const std::string& name : library->ownNames()) list->add_own(name);
             sendNow(makeReply(env, reply));
+            break;
+        }
+        case fvpb::Request::kOpenInWindow: {
+            if (!openInWindow) {
+                sendNow(makeError(env, id, fvpb::Error::UNSUPPORTED, "this server has no window to open files in"));
+                break;
+            }
+            // Answered here, before the host thread hears of it: however busy
+            // that is, a viewer that is alive replies at once.
+            fvpb::Reply reply;
+            reply.set_id(id);
+            reply.mutable_ack();
+            sendNow(makeReply(env, reply));
+            std::vector<std::string> files(req.open_in_window().files().begin(), req.open_in_window().files().end());
+            if (files.empty()) break;
+            auto task = [shared = shared, open = openInWindow, files = std::move(files)] {
+                if (!shared->closed) open(files);
+            };
+            if (dispatcher) dispatcher(std::move(task));
+            else task();
             break;
         }
         case fvpb::Request::kShow: {

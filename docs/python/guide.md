@@ -137,7 +137,8 @@ for frame in camera:                       # live data: newer frames replace
   `hdu="AMPE"`, `hdu="/exposure/ccd5"`). Any file you can read works; `~` is expanded, but
   a relative path is taken from the viewer's working folder, not
   Python's, so pass absolute paths. The default name is the file's name
-  without extensions; opening the same file again reloads it. On a
+  without extensions; opening the same file again reloads it. A file with
+  no image, only tables, gives a target with no layers. On a
   `fvoyager-server`, `open_file` reads files under its `--root` folders
   instead.
 - `v.list_hdus(path)` lists a file's entries (`HduList` of `HduInfo`) in

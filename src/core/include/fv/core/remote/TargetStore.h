@@ -250,7 +250,9 @@ public:
     /// Most entries listFiles returns.
     static constexpr std::size_t kMaxFileEntries = 5000;
     FileListing listFiles(const std::string& path) override;
-    /// Reads on the calling thread (the server's: other requests wait).
+    // The same for the headless server and the viewer, which differ only in
+    // resolveFile() and loadFile(). They read on the calling thread (the
+    // server's: other requests wait).
     TargetSummary openFile(const OpenFileCommand& command) override;
     HduListing listHdus(const std::string& path) override;
     Metadata readHeader(const HeaderCommand& command) override;
@@ -258,6 +260,14 @@ public:
     /// nullopt if neither. Throws RemoteError(BadRequest).
     static std::optional<int> entryOf(const io::ImageFile& file, const std::optional<int>& hdu,
                                       const std::string& name);
+    /// What opening `file` shows, wherever it is opened: the entry named
+    /// (as entryOf); else, if `together` and it has several images, all of
+    /// them as one frame (nullopt); else its default image; else its first
+    /// table (a catalogue: a target with an empty frame). Throws
+    /// RemoteError(BadRequest) if there is nothing to show, or for an entry
+    /// without an image in a file that has images.
+    static std::optional<int> entryToOpen(const io::ImageFile& file, const std::optional<int>& hdu,
+                                          const std::string& name, bool together);
     /// Inputs resolve as pullFrame does (targets, or the window's file by
     /// its name for clients); the result copies the reference target's
     /// settings and ROIs. Computes on the calling thread.
@@ -290,6 +300,13 @@ public:
     void recomputeNow(const std::string& target);
 
 protected:
+    /// The regular file a client's path names, as an absolute path; throws
+    /// RemoteError. Here: one inside the file roots.
+    virtual std::string resolveFile(const std::string& path) const;
+    /// Loads a file for openFile() as a displayed target and returns the
+    /// target's name. The command's path comes from resolveFile(), any
+    /// [entry] suffix taken off. Here: without instrument profiles.
+    virtual std::string loadFile(const OpenFileCommand& command);
     /// A result was recomputed, or its mathNote or recompute changed, on
     /// the host thread (after showFrame for a new result).
     virtual void mathChanged(const std::string& /*target*/) {}

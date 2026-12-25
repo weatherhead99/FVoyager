@@ -871,6 +871,22 @@ FileListing TargetStore::listFiles(const std::string& path) {
     return out;
 }
 
+std::string TargetStore::resolveFile(const std::string& path) const {
+    const std::filesystem::path file = resolveInRoots(path);
+    if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + path);
+    return file.string();
+}
+
+namespace {
+
+/// A reader's error for the client's path `given` (most name the file themselves).
+RemoteError cannotOpen(const std::exception& e, const std::string& file, const std::string& given) {
+    const std::string what = e.what();
+    return badRequest(what.find(file) != std::string::npos ? what : "cannot open " + given + ": " + what);
+}
+
+} // namespace
+
 TargetSummary TargetStore::openFile(const OpenFileCommand& given) {
     OpenFileCommand command = given;
     if (!command.hdu && command.hduName.empty()) {   // "flat.fits[1]", as ds9 takes it
@@ -879,53 +895,49 @@ TargetSummary TargetStore::openFile(const OpenFileCommand& given) {
         command.hdu = spec.hdu;
         command.hduName = spec.name;
     }
-    const std::filesystem::path file = resolveInRoots(command.path);
-    if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + command.path);
-    Frame frame;
-    std::optional<int> shown;   // the entry shown; unset for several as one frame
+    const std::string asked = command.path;
+    command.path = resolveFile(asked);
+    std::string name;
     try {
-        io::FileCache::Lease f = io::FileCache::shared().open(file.string());
-        const std::vector<int> mosaic = io::mosaicHdus(*f);
-        if (const std::optional<int> entry = entryOf(*f, command.hdu, command.hduName)) {
-            const io::ImageFileEntry& e = f->hdus()[static_cast<std::size_t>(*entry)];
-            if (!e.hasImageData())
-                throw badRequest("entry " + std::to_string(*entry) + (e.extName.empty() ? "" : " (" + e.extName + ")") +
-                                 " holds no image");
-            frame = Frame::single(f->readImage(*entry));
-            shown = entry;
-        } else if (mosaic.size() > 1) {
-            frame = io::loadFitsMosaic(*f);   // its header sections come with regions()
-        } else {
-            const int hdu = f->defaultImageHdu();
-            if (hdu < 0) throw badRequest("no image in " + command.path);
-            frame = Frame::single(f->readImage(hdu));
-            shown = hdu;
-        }
+        name = loadFile(command);
     } catch (const RemoteError&) {
         throw;
     } catch (const std::exception& e) {
-        const std::string what = e.what();   // the readers name the file themselves
-        throw badRequest(what.find(file.string()) != std::string::npos ? what : "cannot open " + command.path + ": " + what);
+        throw cannotOpen(e, command.path, asked);
+    }
+    for (const TargetSummary& s : targets())
+        if (s.name == name) return s;
+    throw RemoteError(RemoteError::Code::Internal, "the opened target vanished");
+}
+
+std::string TargetStore::loadFile(const OpenFileCommand& command) {
+    Frame frame;
+    std::optional<int> shown;   // the entry shown; unset for several as one frame
+    {
+        io::FileCache::Lease f = io::FileCache::shared().open(command.path);
+        shown = entryToOpen(*f, command.hdu, command.hduName, /*together=*/true);
+        if (!shown)
+            frame = io::loadFitsMosaic(*f);   // its header sections come with regions()
+        else if (f->hdus()[static_cast<std::size_t>(*shown)].hasImageData())
+            frame = Frame::single(f->readImage(*shown));
     }
     // The file's name, unless another file (or a script's data) has it.
     std::string name = command.target;
     if (name.empty()) {
-        const std::string base = file.filename().string();
+        const std::string base = std::filesystem::path(command.path).filename().string();
         name = base;
         for (int k = 2; const Target* t = find(name); ++k) {
-            if (t->file == file.string()) break;   // reopened: reload it
+            if (t->file == command.path) break;   // reopened: reload it
             name = base + " (" + std::to_string(k) + ")";
         }
     }
     showFrame(name, std::move(frame), true, true, true);
     Target& t = *find(name);
-    t.file = file.string();
+    t.file = command.path;
     t.fileHdu = shown;
     t.mosaicFiles.clear();
     emitRegions(name);
-    for (const TargetSummary& s : targets())
-        if (s.name == name) return s;
-    throw RemoteError(RemoteError::Code::Internal, "the opened target vanished");
+    return name;
 }
 
 math::Resolver TargetStore::mathResolver() {
@@ -1185,17 +1197,32 @@ std::optional<int> TargetStore::entryOf(const io::ImageFile& file, const std::op
     return hdu;
 }
 
+std::optional<int> TargetStore::entryToOpen(const io::ImageFile& file, const std::optional<int>& hdu,
+                                            const std::string& name, bool together) {
+    const int image = file.defaultImageHdu();
+    if (const std::optional<int> entry = entryOf(file, hdu, name)) {
+        const io::ImageFileEntry& e = file.hdus()[static_cast<std::size_t>(*entry)];
+        if (!e.hasImageData() && image >= 0)
+            throw badRequest("entry " + std::to_string(*entry) + (e.extName.empty() ? "" : " (" + e.extName + ")") +
+                             " holds no image");
+        return entry;
+    }
+    if (together && io::mosaicHdus(file).size() > 1) return std::nullopt;
+    if (image >= 0) return image;
+    if (const int table = file.firstTableHdu(); table >= 0) return table;
+    throw badRequest(file.path() + " contains no image or table data");
+}
+
 Metadata TargetStore::readHeader(const HeaderCommand& command) {
-    const std::filesystem::path file = resolveInRoots(command.path);
-    if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + command.path);
+    const std::string file = resolveFile(command.path);
     io::FileCache::Lease f;
     try {
-        f = io::FileCache::shared().open(file.string());
+        f = io::FileCache::shared().open(file);
     } catch (const std::exception& e) {
-        throw badRequest("cannot open " + command.path + ": " + e.what());
+        throw cannotOpen(e, file, command.path);
     }
-    const int entry = entryOf(*f, command.hdu, command.hduName).value_or(0);
     if (f->hdus().empty()) throw badRequest(command.path + " has no entries");
+    const int entry = entryOf(*f, command.hdu, command.hduName).value_or(0);
     try {
         return f->readHeader(entry);
     } catch (const std::exception& e) {
@@ -1204,17 +1231,14 @@ Metadata TargetStore::readHeader(const HeaderCommand& command) {
 }
 
 HduListing TargetStore::listHdus(const std::string& path) {
-    const std::filesystem::path file = resolveInRoots(path);
-    if (!std::filesystem::is_regular_file(file)) throw badRequest("not a file: " + path);
     HduListing out;
-    out.path = file.string();
+    out.path = resolveFile(path);
     try {
-        io::FileCache::Lease f = io::FileCache::shared().open(file.string());
+        io::FileCache::Lease f = io::FileCache::shared().open(out.path);
         out.hdus = f->hdus();
         out.mosaic = io::mosaicHdus(*f);
     } catch (const std::exception& e) {
-        const std::string what = e.what();
-        throw badRequest(what.find(file.string()) != std::string::npos ? what : "cannot open " + path + ": " + what);
+        throw cannotOpen(e, out.path, path);
     }
     return out;
 }

@@ -261,3 +261,25 @@ def test_entries_by_name(viewer, files):
         viewer.open_file(path, hdu="AMPX")
     with pytest.raises(fv.FVoyagerError):
         viewer.read_header(path, 7)
+
+
+def test_table_only_file(viewer, files):
+    """A catalogue: a target with no layers, on its first table."""
+    def block(cards):
+        return ("".join(c.ljust(80) for c in cards + ["END"])).encode().ljust(2880)
+
+    def card(key, value):
+        return f"{key:<8}= " + (f"'{value:<8}'" if isinstance(value, str) else f"{value:>20}")
+
+    path = files / "cat.fits"
+    path.write_bytes(
+        block([f"{'SIMPLE':<8}= {'T':>20}", card("BITPIX", 8), card("NAXIS", 0)])
+        + block([card("XTENSION", "BINTABLE"), card("BITPIX", 8), card("NAXIS", 2), card("NAXIS1", 4),
+                 card("NAXIS2", 3), card("PCOUNT", 0), card("GCOUNT", 1), card("TFIELDS", 1),
+                 card("TFORM1", "1J"), card("TTYPE1", "N"), card("EXTNAME", "CAT")])
+        + np.arange(3, dtype=">i4").tobytes().ljust(2880, b"\0"))
+    t = viewer.open_file(path)
+    assert t.info().hdu == 1 and list(t.info().layers) == []
+    assert viewer.open_file(path, hdu="CAT").info().hdu == 1
+    header = dict((k, v) for k, v, _ in viewer.read_header(path, 1))
+    assert header["EXTNAME"] == "CAT"

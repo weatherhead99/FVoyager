@@ -96,8 +96,8 @@ public:
     /// targetRenamed. Throws remote::RemoteError (NotFound, or BadRequest
     /// for an empty or taken name).
     void renameTarget(const QString& from, const QString& to);
-    /// Opens a file for a client's open_file and returns its target's name
-    /// (throws RemoteError); unset, open_file is Unsupported. list_hdus
+    /// Loads a file for a client's open_file (an absolute path, checked to
+    /// be a file) and returns its target's name (may throw); unset, open_file is Unsupported. list_hdus
     /// then reads any file too (`~` expanded, relative to the working folder).
     void setFileOpener(std::function<std::string(const remote::OpenFileCommand&)> opener);
     /// Image Math from the window's panel, as a client's math request runs

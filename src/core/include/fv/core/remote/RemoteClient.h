@@ -86,6 +86,9 @@ public:
     // Files on the server's disk (fvoyager-server --root).
     FileListing listFiles(const std::string& path = {});
     TargetSummary openFile(const OpenFileCommand& command);
+    /// Has the viewer open files in its window (absolute paths, with an
+    /// optional [entry]). Returns once it has taken them, before they load.
+    void openInWindow(const std::vector<std::string>& files);
     HduListing listHdus(const std::string& path);
     Metadata readHeader(const HeaderCommand& command);
     MathOutcome math(const MathCommand& command);

@@ -1317,6 +1317,10 @@ void MainWindow::applyRemoteEnabled() {
     if (wanted && !remote_->running()) {
         remote::ServerOptions options;
         options.name = viewerName_.toStdString();
+        // Files from a later `fvoyager FILE...`, opened as main() opens its own.
+        options.openInWindow = [this](const std::vector<std::string>& files) {
+            for (const std::string& f : files) openFile(QString::fromStdString(f), /*asMosaic=*/false, /*replace=*/false);
+        };
         const QString error = remote_->start(options);
         if (!error.isEmpty()) statusBar()->showMessage(tr("Remote API not started: %1").arg(error), 15000);
     } else if (!wanted && remote_->running()) {
@@ -1750,7 +1754,7 @@ void MainWindow::showRemoteTarget(bool newTarget, bool resetView, bool resetLeve
     if (!t) return;
     if (t->frame.empty()) {   // a file of tables only
         reenterTarget_ = false;
-        if (!t->file.empty()) showFileWithoutImage();
+        if (!t->file.empty() || displayedMirror()) showFileWithoutImage();
         return;
     }
     const bool entering = newTarget || std::exchange(reenterTarget_, false) || shownKey_.isEmpty();
@@ -2501,10 +2505,6 @@ void MainWindow::openServerTarget(ServerConnection* connection, const QString& t
                                  .arg(target, connection->label(), QString::fromLocal8Bit(e.what())));
         return;
     }
-    if (frame.empty()) {
-        statusBar()->showMessage(tr("%1 has no image layers").arg(name), 8000);
-        return;
-    }
     Mirror& m = mirrors_[name];
     if (m.connection != connection || m.target != target.toStdString()) {
         m = Mirror{};
@@ -2558,7 +2558,7 @@ void MainWindow::refreshMirrors() {
             const std::uint64_t revision = serverRevision(it->second.connection, it->second.target);
             fv::Frame frame = it->second.connection->frame(it->second.target);
             it->second.revision = revision;
-            if (!frame.empty()) remote_->showFrame(name, std::move(frame), /*display=*/false);
+            remote_->showFrame(name, std::move(frame), /*display=*/false);
             fetchMirrorFile(name);   // which entry it shows now
         } catch (const remote::RemoteError& e) {
             if (e.code() != remote::RemoteError::Code::NotFound) {
@@ -2822,6 +2822,7 @@ void MainWindow::fetchMirrorFile(const QString& name) {
                 if (displayedMirror() == &mirror) {
                     showMirrorHdus();
                     updateModeActions();
+                    if (mirror.hdu && imageView_->frame().empty()) selectMirrorHdu(*mirror.hdu);   // tables only: its header
                 }
             };
         });
@@ -2864,7 +2865,7 @@ void MainWindow::showMirrorHdus() {
 void MainWindow::selectMirrorHdu(int hdu) {
     Mirror* m = displayedMirror();
     if (!m || !m->hdus || m->reopening) return;
-    if (m->hdu == hdu) {   // back from a header-only entry: the image's header again
+    if (m->hdu == hdu && !imageView_->frame().empty()) {   // back from a header-only entry: the image's header again
         if (imageView_->document()) header_->setMetadata(imageView_->document()->metadata());
         return;
     }
