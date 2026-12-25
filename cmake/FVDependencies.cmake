@@ -344,7 +344,8 @@ endif()
 #   FETCH  - always build the pinned version from source, ignoring any install
 # An installed DIPlib is located through its DIPlibConfig.cmake (target
 # DIPlib::DIP); use CMAKE_PREFIX_PATH or DIPlib_DIR for non-standard prefixes.
-# A Conan recipe for DIPlib is a planned follow-up.
+# Conan builds (Windows, macOS) get DIPlib from conan_dep_recipes/diplib, and
+# conanfile.py sets SYSTEM so that it is never built from source there.
 
 set(FV_DIPLIB_PROVIDER "AUTO" CACHE STRING "Where DIPlib comes from: AUTO, SYSTEM or FETCH")
 set_property(CACHE FV_DIPLIB_PROVIDER PROPERTY STRINGS AUTO SYSTEM FETCH)

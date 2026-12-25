@@ -74,28 +74,34 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Pinned: a new Conan can change how package IDs are computed.
       - name: Install Conan
-        run: |
-          pip install "conan>=2.0"
-          conan profile detect --force
+        run: pip install "conan==2.36.0"
+
+      # packaging/conan/windows-msvc names the runner's compiler, so the
+      # cached binaries match; this stops if the runner image moved on.
+      - name: Compiler matches the profile
+        shell: bash
+        run: packaging/conan/check-compiler.sh packaging/conan/windows-msvc
 
       # Restored and saved separately (not actions/cache), as on macOS.
       - name: Restore Conan cache
         uses: actions/cache/restore@v4
         with:
           path: C:\c\p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'packaging/conan/windows-msvc', 'packaging/conan/windows-msvc.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
           restore-keys: |
-            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-
+            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'packaging/conan/windows-msvc', 'packaging/conan/windows-msvc.lock', 'conan_dep_recipes/**') }}-
             conan-${{ runner.os }}-${{ runner.arch }}-
             conan-${{ runner.os }}-
 
       # The first run builds Qt from source and takes a long time; later runs
-      # hit the cache. -s:a: C++20 in the build context too, where Qt is also
-      # built (for its tools, such as moc); `conan profile detect` gives MSVC C++14,
-      # which Qt refuses.
+      # hit the cache. The profile and lockfile (packaging/conan/README.md)
+      # fix every setting and version, so the cached binaries keep matching.
       - name: Install dependencies
-        run: conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20
+        run: |
+          conan export conan_dep_recipes/diplib --version=3.6.1
+          conan install . --build=missing -pr:a packaging/conan/windows-msvc --lockfile=packaging/conan/windows-msvc.lock
 
       # Keep only the built packages: Qt's sources and build trees would
       # make each cache several GB, and GitHub keeps 10 GB per repository.
@@ -109,7 +115,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: C:\c\p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'packaging/conan/windows-msvc', 'packaging/conan/windows-msvc.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
 
       # One cache per platform and branch: drop this branch's older ones
       # once the new one is saved (other branches' caches are left alone).
@@ -118,7 +124,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NEW: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+          NEW: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'packaging/conan/windows-msvc', 'packaging/conan/windows-msvc.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
         run: |
           gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "conan-$RUNNER_OS-$RUNNER_ARCH-" \
               --limit 100 --json id,key --jq '.[] | select(.key != env.NEW) | .id' |
@@ -171,10 +177,17 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Pinned: a new Conan can change how package IDs are computed.
       - name: Install Conan and Ninja
-        run: |
-          pip install "conan>=2.0" ninja
-          conan profile detect --force
+        run: pip install "conan==2.36.0" ninja
+
+      # packaging/conan/macos-armv8 names Xcode 16.4's Apple Clang 17; the
+      # runner's default Xcode may change, so select it, and check.
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.4.app
+
+      - name: Compiler matches the profile
+        run: packaging/conan/check-compiler.sh packaging/conan/macos-armv8
 
       # Restored and saved separately (not actions/cache), so the packages
       # built so far are kept even when a later step, or Conan itself,
@@ -183,9 +196,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/../conan-home/p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'packaging/conan/macos-armv8', 'packaging/conan/macos-armv8.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
           restore-keys: |
-            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-
+            conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'packaging/conan/macos-armv8', 'packaging/conan/macos-armv8.lock', 'conan_dep_recipes/**') }}-
             conan-${{ runner.os }}-${{ runner.arch }}-
 
       # As on Windows, the first run builds Qt (and the rest) from source.
@@ -193,8 +206,8 @@ jobs:
       # of CMake's searches, and the check after the build makes sure.
       - name: Install dependencies
         run: |
-          conan install . --build=missing -s:a build_type=Release -s:a compiler.cppstd=20 \
-            -s:a os.version=14.0 -c tools.cmake.cmaketoolchain:generator=Ninja
+          conan export conan_dep_recipes/diplib --version=3.6.1
+          conan install . --build=missing -pr:a packaging/conan/macos-armv8 --lockfile=packaging/conan/macos-armv8.lock
 
       # Keep only the built packages: Qt's sources and build trees would
       # make each cache several GB, and GitHub keeps 10 GB per repository.
@@ -208,7 +221,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/../conan-home/p
-          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+          key: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'packaging/conan/macos-armv8', 'packaging/conan/macos-armv8.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
 
       # One cache per platform and branch: drop this branch's older ones
       # once the new one is saved (other branches' caches are left alone).
@@ -217,7 +230,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          NEW: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py') }}-${{ github.run_id }}
+          NEW: conan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('conanfile.py', 'packaging/conan/macos-armv8', 'packaging/conan/macos-armv8.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
         run: |
           gh cache list -R "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "conan-$RUNNER_OS-$RUNNER_ARCH-" \
               --limit 100 --json id,key --jq '.[] | select(.key != env.NEW) | .id' |
