@@ -114,7 +114,7 @@ jobs:
         if: always()
         run: |
           mkdir -p coverage
-          .venv/bin/gcovr --html-details coverage/index.html --txt coverage/summary.txt
+          .venv/bin/gcovr -f src/ -f plugins/ --html-details coverage/index.html --txt coverage/summary.txt
           {
             echo "### C++ coverage"; echo '```'; tail -n 4 coverage/summary.txt; echo '```'
             echo "### Python coverage"; echo '```'; grep -E '^(Name|src|python|TOTAL)' python-coverage.txt; echo '```'

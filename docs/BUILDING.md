@@ -252,7 +252,7 @@ Building DIPlib is most of the first build; an installed one can be used
 instead (above). The coverage report, after the tests (needs `gcovr`):
 
 ```bash
-mkdir -p coverage && gcovr --html-details coverage/index.html
+mkdir -p coverage && gcovr -f src/ -f plugins/ --html-details coverage/index.html
 ```
 
 CI shows the totals in the run's summary and keeps the report as the
