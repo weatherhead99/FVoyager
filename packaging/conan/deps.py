@@ -9,8 +9,10 @@ Qt and the rest from source. The archives are assets of one prerelease of
 the repository, tagged `conan-deps`; see packaging/conan/README.md and
 .github/workflows/conan-deps.yml.
 
+    deps.py export
+    deps.py lock    [PROFILE...] [--refresh PATTERN]... [--all]
     deps.py key     PROFILE [-- CONAN_ARGS...]
-    deps.py build   PROFILE --out DIR [-- CONAN_ARGS...]
+    deps.py build   PROFILE --out DIR [--repo OWNER/NAME] [-- CONAN_ARGS...]
     deps.py fetch   PROFILE --repo OWNER/NAME [-- CONAN_ARGS...]
 
 PROFILE is a name in packaging/conan (windows-msvc, macos-armv8,
@@ -18,10 +20,22 @@ linux-portable-server); its lockfile is PROFILE.lock. CONAN_ARGS are passed
 to every conan command that resolves the graph (e.g. `-s:a
 compiler.version=21` locally), and so take part in the key.
 
+export conan-exports FVoyager's own recipes (conan_dep_recipes/), every
+       version their conandata.yml lists. The other commands do this first.
+lock   updates the lockfiles (all of them, or the profiles named) after a
+       change to conanfile.py, a profile or one of our recipes: what is
+       already locked stays as it is, what changed is resolved afresh, and
+       entries nothing uses any more are dropped. --refresh PATTERN (e.g.
+       'qt/*') also moves those packages to ConanCenter's newest version and
+       recipe revision that conanfile.py allows; --all re-resolves
+       everything. Builds nothing.
+
 key    prints the key: a hash of every package reference (with its recipe
        revision) and package ID in the graph. It changes exactly when a
        binary would: compiler, settings, options, a recipe revision.
-build  builds the graph's packages (conan install --build=missing), runs
+build  restores the newest archive the release has for PROFILE, if --repo
+       is given, so only what changed since is built; then builds the
+       graph's packages (conan install --build=missing), runs
        the test packages of FVoyager's own recipes, prunes the Conan cache
        (sources, build trees, downloads, temporary files) and saves every
        recipe of the graph, the binaries it uses, and the host binaries it
@@ -85,6 +99,12 @@ def own_references():
     return refs
 
 
+def all_profiles():
+    """The profiles in packaging/conan that have a lockfile."""
+    return sorted(p.name for p in PROFILES.iterdir()
+                  if p.is_file() and not p.suffix and (PROFILES / f"{p.name}.lock").is_file())
+
+
 def graph_args(profile, extra):
     p = PROFILES / profile
     lock = PROFILES / f"{profile}.lock"
@@ -121,6 +141,78 @@ def asset_name(profile, key):
     return f"{profile}-{key}.tgz"
 
 
+def download(url, path, token=None):
+    request = urllib.request.Request(url)
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request) as r, open(path, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+
+
+def newest_asset(repo, profile):
+    """URL of the newest PROFILE-*.tgz on the release, or None."""
+    api = f"https://api.github.com/repos/{repo}/releases/tags/{TAG}"
+    request = urllib.request.Request(api, headers={"Accept": "application/vnd.github+json"})
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(request) as r:
+            assets = json.load(r).get("assets", [])
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return None
+        raise
+    mine = [a for a in assets if a["name"].startswith(f"{profile}-") and a["name"].endswith(".tgz")
+            and a["name"][len(profile) + 1:-4].isalnum()]
+    if not mine:
+        return None
+    return max(mine, key=lambda a: a["updated_at"])["browser_download_url"]
+
+
+def cmd_export(args):
+    export_recipes()
+
+
+def keep_timestamps(lock, before):
+    """Our recipes get a new timestamp at every export: where the recipe
+    revision is the same, keep the one the lockfile had, so an unchanged
+    recipe leaves the lockfile unchanged."""
+    old = {}
+    for entries in before.values():
+        if isinstance(entries, list):
+            for e in entries:
+                if isinstance(e, str) and "%" in e:
+                    old[e.split("%")[0]] = e
+    text = lock.read_text()
+    data = json.loads(text)
+    for key, entries in data.items():
+        if isinstance(entries, list):
+            data[key] = [old.get(e.split("%")[0], e) if isinstance(e, str) else e
+                         for e in entries]
+    lock.write_text(json.dumps(data, indent=4) + "\n")
+
+
+def cmd_lock(args):
+    export_recipes()
+    for profile in args.profiles or all_profiles():
+        p = PROFILES / profile
+        lock = PROFILES / f"{profile}.lock"
+        before = json.loads(lock.read_text()) if lock.is_file() else {}
+        # --update: look on ConanCenter for newer versions and revisions,
+        # not only in the local cache, for what is being re-resolved.
+        if args.all or not lock.is_file():
+            conan("lock", "create", ROOT, f"-pr:a={p}", "--update", f"--lockfile-out={lock}")
+        else:
+            for pattern in args.refresh:
+                conan("lock", "remove", f"--lockfile={lock}", f"--lockfile-out={lock}",
+                      f"--requires={pattern}", f"--build-requires={pattern}")
+            conan("lock", "create", ROOT, f"-pr:a={p}", f"--lockfile={lock}",
+                  *(f"--update={pattern.split('/')[0]}" for pattern in args.refresh),
+                  "--lockfile-partial", "--lockfile-clean", f"--lockfile-out={lock}")
+        keep_timestamps(lock, before)
+
+
 def cmd_key(args):
     export_recipes()
     key, _ = compute_key(args.profile, args.conan_args)
@@ -135,6 +227,17 @@ def cmd_build(args):
     asset = asset_name(args.profile, key)
 
     with tempfile.TemporaryDirectory() as tmp:
+        # Start from the newest published set for this profile: whatever
+        # has the same package ID is reused, and only what changed since
+        # (a bumped package and those that depend on it) is built.
+        seed = newest_asset(args.repo, args.profile) if args.repo else None
+        if seed:
+            print(f"Seeding the cache from {seed}", file=sys.stderr, flush=True)
+            path = Path(tmp) / "seed.tgz"
+            download(seed, path)
+            conan("cache", "restore", path)
+            path.unlink()
+
         graph = Path(tmp) / "graph.json"
         conan("install", ROOT, *graph_args(args.profile, args.conan_args),
               "--build=missing", "--format=json", f"--out-file={graph}")
@@ -203,8 +306,7 @@ def cmd_fetch(args):
         path = Path(tmp) / asset
         print(f"Downloading {url}", file=sys.stderr, flush=True)
         try:
-            with urllib.request.urlopen(url) as r, open(path, "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 20)
+            download(url, path)
         except urllib.error.HTTPError as e:
             if e.code != 404:
                 raise
@@ -227,12 +329,20 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("export")
+    p.set_defaults(func=cmd_export)
+    p = sub.add_parser("lock")
+    p.add_argument("profiles", nargs="*")
+    p.add_argument("--refresh", action="append", default=[], metavar="PATTERN")
+    p.add_argument("--all", action="store_true")
+    p.set_defaults(func=cmd_lock)
     p = sub.add_parser("key")
     p.add_argument("profile")
     p.set_defaults(func=cmd_key)
     p = sub.add_parser("build")
     p.add_argument("profile")
     p.add_argument("--out", required=True)
+    p.add_argument("--repo")
     p.set_defaults(func=cmd_build)
     p = sub.add_parser("fetch")
     p.add_argument("profile")

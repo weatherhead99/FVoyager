@@ -1,0 +1,5 @@
+# The Conan version every Conan build uses (CI, the dependency archives,
+# local builds): pinned, since a new Conan can change how package IDs are
+# computed, and with them every key in packaging/conan/deps.py.
+#   pip install -r packaging/conan/requirements.txt
+conan==2.36.0
