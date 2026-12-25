@@ -2884,7 +2884,7 @@ void MainWindow::selectMirrorHdu(int hdu) {
         if (!m->connection) return;
         const remote::HeaderCommand command{m->file, hdu, {}};
         m->connection->inBackground(this, std::chrono::seconds(30),
-                                    [this, command](remote::RemoteClient& client) -> std::function<void()> {
+                                    [this, command, table = e->isTable()](remote::RemoteClient& client) -> std::function<void()> {
                                         std::optional<fv::Metadata> header;
                                         QString error;
                                         try {
@@ -2892,11 +2892,12 @@ void MainWindow::selectMirrorHdu(int hdu) {
                                         } catch (const std::exception& ex) {
                                             error = QString::fromLocal8Bit(ex.what());
                                         }
-                                        return [this, header, error] {
+                                        return [this, header, error, table] {
                                             if (header) {
                                                 header_->setMetadata(*header);
                                                 headerDock_->show();
-                                                statusBar()->clearMessage();
+                                                // "Reading the header…" is done; what is said of a table stays.
+                                                if (!table) statusBar()->clearMessage();
                                             } else {
                                                 statusBar()->showMessage(error.section(QLatin1Char('\n'), 0, 0), 8000);
                                             }
