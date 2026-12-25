@@ -27,11 +27,18 @@ fvoyager a.fits b.fits             # one target each, the last shown
 fvoyager --mosaic *.fits           # all of them as one mosaic
 ```
 
-Files are read in the background: the status bar says *Loading …* and
-the window stays usable meanwhile, also while switching HDUs or to the
-mosaic of a large or gzipped file. Pressing Ctrl+PgDn several times
-quickly goes straight to the last HDU asked for, and of several files
-dropped one after another to replace the one shown, the last one stays.
+Files opened from the window (File ▸ Open, Open as Targets, dropped,
+or given on the command line) are read in the background, as are
+switching HDUs, to the mosaic (Ctrl+M), Add Files as Layers and Open
+Whole Exposure: the status bar says *Loading …* and the window stays
+usable meanwhile. Pressing Ctrl+PgDn several times quickly goes straight
+to the last HDU asked for; of several files dropped one after another to
+replace the one shown, the last one stays; and of several files given at
+once, the view ends on the last one. Some things still read while the
+window waits: a file opened from Python (`open_file()`), *Show in New
+View* from the HDU list, and Open Whole Exposure's search for the
+exposure's other files (it reads their first headers; the files
+themselves then load in the background).
 A large FITS mosaic (from 32 MB of pixels) is shown placed, with its
 outlines, as soon as its headers are read, and its layers are drawn one
 by one as their pixels arrive; the automatic levels follow until every
@@ -45,12 +52,14 @@ bar says so. Zoomed out, you first see a quick sample (every so many
 pixels), replaced by properly averaged tiles in the background; zoomed
 in, only the tiles on screen are read. Histograms, ROI statistics, ROI
 cut-outs and cut lines work by reading only what they need (the
-histogram of the whole image streams through the file). Whatever needs
-every pixel at once (Python's `data()`, Image Math, and plugins such as
-FFT and Overscan) reads the image whole, up to a second limit (50 % of
-memory by default); beyond it, it is refused with a message saying how
-big the image is. This works for plain and tile-compressed FITS and for
-HDF5 datasets; gzipped FITS, MAT-files, `.npy` and Archon frames are
+histogram of the whole image streams through the file), and so do
+Python's `tiles()` and `pyramid_level()`. The FFT plugin reads the area
+it transforms. Python's `data()` and Image Math need every pixel at once
+and read the image whole, up to a second limit (50 % of memory by
+default); beyond it, they are refused with a message saying how big the
+image is. The Overscan plugin leaves layers read in parts out of its
+correction. This works for plain and tile-compressed FITS and for
+HDF5 datasets, also in mosaics; gzipped FITS, MAT-files, `.npy` and Archon frames are
 always read whole.
 
 Quote names with brackets, as the shell would otherwise read them as a

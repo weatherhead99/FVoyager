@@ -103,8 +103,13 @@ std::size_t ReadLimits::partsAbove() const {
 std::size_t ReadLimits::wholeLimit() const { return share(wholePercent); }
 
 void ReadLimits::set(const ReadLimits& limits) {
+    // Shares of memory, 0-100 % (the settings check their own, narrower,
+    // ranges); not numbers: the defaults.
+    ReadLimits checked;
+    if (std::isfinite(limits.partsPercent)) checked.partsPercent = std::clamp(limits.partsPercent, 0.0, 100.0);
+    if (std::isfinite(limits.wholePercent)) checked.wholePercent = std::clamp(limits.wholePercent, 0.0, 100.0);
     const std::lock_guard lock(limitsMutex());
-    limitsValue() = limits;
+    limitsValue() = checked;
 }
 
 ReadLimits ReadLimits::current() {
@@ -514,6 +519,58 @@ std::shared_ptr<ImageDocument> FilePixels::readCutout(const PixelRect& wanted, s
                          static_cast<float*>(image.Origin()));
     }
     return std::make_shared<ImageDocument>(std::move(image), metadata_, Provenance{path_, hdu_, extName_});
+}
+
+dip::Image FilePixels::tile(std::size_t plane, const PixelRect& shown, std::size_t level, std::size_t tx,
+                            std::size_t ty, const Downsampler& method) const {
+    const PixelRect area = shown.intersected(tiledPixels());
+    if (area.empty()) throw std::out_of_range("no pixels shown");
+    const auto W = static_cast<std::size_t>(area.width()), H = static_cast<std::size_t>(area.height());
+    const auto sizes = TileSource::levelSizes(W, H);
+    if (level >= sizes.size()) throw std::out_of_range("level out of range");
+    constexpr std::size_t T = TileSource::kTileSize;
+    const std::size_t s = TileSource::scale(level);
+    if (tx * T >= sizes[level].first || ty * T >= sizes[level].second) throw std::out_of_range("tile out of range");
+    const std::size_t w = std::min(T, sizes[level].first - tx * T), h = std::min(T, sizes[level].second - ty * T);
+    // The level-0 pixels it covers.
+    const std::size_t x0 = static_cast<std::size_t>(area.x0) + tx * T * s;
+    const std::size_t y0 = static_cast<std::size_t>(area.y0) + ty * T * s;
+    const std::size_t w0 = std::min(w * s, W - tx * T * s), h0 = std::min(h * s, H - ty * T * s);
+    dip::Image out({w, h}, 1, dip::DT_SFLOAT);
+    auto* result = static_cast<float*>(out.Origin());
+    if (level == 0 || level > kExactLevels) {   // as it is, or every s-th pixel
+        const FileCache::Lease file = FileCache::shared().open(path_);
+        file->readRegion(hdu_, plane, x0, y0, w0, h0, s, result);
+        if (level == 0 && type_ != dip::DT_SFLOAT) out.Convert(type_);
+        return out;
+    }
+    // Full resolution, NaN beyond the image, halved `level` times.
+    std::size_t cw = w * s, ch = h * s;
+    std::vector<float> cur(cw * ch, kNaN);
+    {
+        std::vector<float> read(w0 * h0);
+        const FileCache::Lease file = FileCache::shared().open(path_);
+        file->readRegion(hdu_, plane, x0, y0, w0, h0, 1, read.data());
+        for (std::size_t y = 0; y < h0; ++y) std::copy_n(read.data() + y * w0, w0, cur.data() + y * cw);
+    }
+    const std::size_t m = method.margin();
+    for (std::size_t l = 1; l <= level; ++l) {
+        const std::size_t ow = cw / 2, oh = ch / 2;
+        std::vector<float> next(ow * oh);
+        if (m == 0) {
+            method.downsample(cur.data(), next.data(), ow, oh);
+        } else {   // no data around the tile's edges
+            const std::size_t pw = cw + 2 * m;
+            std::vector<float> padded(pw * (ch + 2 * m), kNaN);
+            for (std::size_t y = 0; y < ch; ++y) std::copy_n(cur.data() + y * cw, cw, padded.data() + (y + m) * pw + m);
+            method.downsample(padded.data(), next.data(), ow, oh);
+        }
+        cur = std::move(next);
+        cw = ow;
+        ch = oh;
+    }
+    std::copy_n(cur.data(), w * h, result);
+    return out;
 }
 
 std::shared_ptr<ImageDocument> FilePixels::readWhole() const {

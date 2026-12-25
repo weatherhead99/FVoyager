@@ -11,6 +11,7 @@
 #include "fv/core/FrameServer.h"
 #include "fv/core/ImageDocument.h"
 #include "fv/core/Metadata.h"
+#include "fv/core/Pyramid.h"
 #include "fv/core/TileSource.h"
 #include "fv/core/export.h"
 #include "fv/core/io/ImageFile.h"
@@ -77,6 +78,16 @@ public:
     /// The whole image in its own type, as ImageFile::readImage gives it.
     /// Throws std::runtime_error when larger than ReadLimits::wholeLimit().
     std::shared_ptr<ImageDocument> readWhole() const;
+
+    /// Tile (tx, ty) of `level` of the pyramid over `shown` (its pixels in
+    /// this image, e.g. a layer's shownPixels()) of `plane`, made by
+    /// `method`, as the remote API's tiles: level 0 in dataType(), coarser
+    /// levels float32 with NaN for no data. Up to kExactLevels each is made
+    /// from the file at full resolution, coarser ones from every 2^level-th
+    /// pixel. Read now, on the calling thread; throws std::out_of_range for
+    /// a level or tile outside the pyramid.
+    dip::Image tile(std::size_t plane, const PixelRect& shown, std::size_t level, std::size_t tx, std::size_t ty,
+                    const Downsampler& method) const;
 
     /// Highest level whose tiles are made exactly (each from the level
     /// below, down to the file): a tile of level 4 reads 4096² pixels.

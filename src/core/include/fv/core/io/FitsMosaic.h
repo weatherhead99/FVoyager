@@ -37,9 +37,12 @@ FV_CORE_EXPORT Frame loadFitsMosaic(const std::vector<ImageFile*>& files,
 /// The same placement from the headers alone, for showing a mosaic before
 /// its pixels are read (docs/DESIGN.md, milestone 7, step 3): each layer
 /// holds PendingPixels of the size its header gives. Only FITS files, whose
-/// sizes are known without reading: nullopt for others.
+/// sizes are known without reading: nullopt for others, unless
+/// `anyFormat` (for layers read in parts, step 4: then the listed size is
+/// the one used, and readPlannedLayers checks what it reads against it).
 FV_CORE_EXPORT std::optional<Frame> planFitsMosaic(const std::vector<ImageFile*>& files,
-                                                   const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
+                                                   const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {},
+                                                   bool anyFormat = false);
 
 /// Reads the pixels of a planned mosaic's pending layers (each layer's source, from
 /// `files`), one thread per file (up to `threads`). `onRead(i, document)`

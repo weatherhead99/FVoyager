@@ -5,6 +5,7 @@
 // targets and the files under its roots, pulling tiles as they view them.
 //
 //   fvoyager-server [--name NAME] [--root DIR]... [--runtime-dir DIR] ...
+//   fvoyager-server --version | --self-test
 //
 // Every option is also a key of server.toml and an environment variable
 // (docs/DESIGN.md §10, Configuration; fvoyager-server --help lists them).
@@ -75,7 +76,9 @@ int main(int argc, char** argv) {
                  "files under the roots, to viewers connecting over SSH (File > Connect to Server...). Stop it "
                  "with Ctrl+C or SIGTERM.",
                  "fvoyager-server"};
-    app.set_version_flag("--version", "fvoyager-server " + fv::version(), "print the version and exit");
+    bool showVersion = false, selfTest = false;
+    app.add_flag("--version", showVersion, "print the versions of the server and its libraries, and exit");
+    app.add_flag("--self-test", selfTest, "exercise each library once in memory, and exit");
     fv::config::CliOptions cli;
     fv::config::addKeyOption(app, cli, "--name", "name", "the name viewers and fv.connect(name=...) see", "NAME");
     std::vector<std::string> roots;
@@ -92,6 +95,24 @@ int main(int argc, char** argv) {
         app.parse(argc, argv);
     } catch (const CLI::ParseError& e) {
         return fv::config::handleParseError(app, e, config);
+    }
+    if (showVersion) {
+        std::cout << "fvoyager-server " << fv::version() << "\n";
+        for (const auto& [name, version] : fv::coreComponentVersions())
+            std::cout << "  " << name << ": " << version << "\n";
+        return 0;
+    }
+    if (selfTest) {
+        // Checks that every library is wired up, e.g. a portable build
+        // dropped on another distribution; needs no files, network or
+        // configuration.
+        const std::string failures = fv::selfTest();
+        if (!failures.empty()) {
+            std::cerr << "self-test FAILED:\n" << failures;
+            return 1;
+        }
+        std::cout << "self-test passed\n";
+        return 0;
     }
     if (!fv::config::loadConfig(config, cli)) return 2;
     if (rootOption->count()) config.setValue("roots", roots, fv::config::Source::CommandLine, "--root");

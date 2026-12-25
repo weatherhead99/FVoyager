@@ -3920,9 +3920,23 @@ Steps:
      the header, ROI data and statistics from the file, and `data()`
      through `readWhole` (refused as a bad request beyond the limit);
      Image Math reads such operands whole the same way.
+   - `FilePixels::tile` makes a pyramid tile for the remote API's
+     `tiles()` (and so Python's `pyramid_level()`) from the file, now, on
+     the request's thread: level 0 in the image's own type, levels up to
+     `kExactLevels` downsampled from full resolution by the requested
+     method over the layer's shown pixels, coarser ones strided samples.
+   - A mosaic with layers read in parts is planned from the listing for
+     any format (`planFitsMosaic(..., anyFormat)`), so HDF5 mosaics keep
+     to the limits too; `readPlannedLayers` refuses a layer whose read
+     size differs from the listed one rather than misplace it.
+   - Of `openFiles` calls running side by side (new targets, e.g.
+     `fvoyager a.fits b.fits`), only the one started last is shown when
+     it lands (`openSerial_`), whichever is read first.
    Limits: profiles read the line's bounding box, so a long diagonal may
-   hit the limit; plugins that need a layer's document (Overscan, FFT)
-   read it whole or skip it; while a mosaic's remaining layers are read
+   hit the limit; the FFT plugin reads the area it transforms (within the
+   limit) and Overscan leaves layers read in parts out; downsampling
+   methods with a margin see no data beyond each tile's edge in
+   `FilePixels::tile`; while a mosaic's remaining layers are read
    (step 3) the file is leased to that read, so tiles of the same file
    wait for it. Measured on an 8192² float32 image (256 MB) with the
    limits set low: opens at once, the first picture is the sample;
@@ -3930,7 +3944,8 @@ Steps:
    matched numpy exactly. Tested: `core.file_pixels` (region reads from
    FITS and HDF5 with stride, plane, blanks; tiles at levels 0 and 2,
    cut-outs, ROI statistics, histogram totals, whole reads and the
-   refusal); by hand in a virtual display and from Python (FITS, HDF5,
+   refusal, API tiles at levels 0 and 1 over a crop, an HDF5 mosaic
+   planned and read; `core.config` ranges of decimal keys); by hand in a virtual display and from Python (FITS, HDF5,
    a 16-HDU mosaic read in parts, the refusals).
    Next: the same for `fvoyager-server`, whose pyramid and tile path are
    shared, so most of this carries over.

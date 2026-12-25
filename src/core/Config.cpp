@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -359,13 +360,19 @@ std::optional<std::string> Config::checkValue(const Key& key, const Value& v) co
             return key.name + " must be one of " + all + ", not \"" + s + "\"";
         }
     }
-    if (key.type == Type::Int) {
-        const std::int64_t n = std::get<std::int64_t>(v);
+    if (key.type == Type::Int || key.type == Type::Double) {
+        const double n = key.type == Type::Int ? static_cast<double>(std::get<std::int64_t>(v)) : std::get<double>(v);
+        const auto text = [](double x) {
+            char b[32];
+            std::snprintf(b, sizeof b, "%.15g", x);
+            return std::string(b);
+        };
+        if (!std::isfinite(n)) return key.name + " must be a finite number, not " + text(n);
         if ((key.min && n < *key.min) || (key.max && n > *key.max)) {
-            std::string range = key.min && key.max ? std::to_string(*key.min) + " to " + std::to_string(*key.max)
-                                : key.min        ? "at least " + std::to_string(*key.min)
-                                                 : "at most " + std::to_string(*key.max);
-            return key.name + " must be " + range + ", not " + std::to_string(n);
+            std::string range = key.min && key.max ? text(*key.min) + " to " + text(*key.max)
+                                : key.min        ? "at least " + text(*key.min)
+                                                 : "at most " + text(*key.max);
+            return key.name + " must be " + range + ", not " + text(n);
         }
     }
     return std::nullopt;

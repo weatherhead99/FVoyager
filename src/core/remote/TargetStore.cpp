@@ -1352,7 +1352,7 @@ std::vector<TileData> TargetStore::tiles(const TilesCommand& command) {
     const Layer* layer = nullptr;
     std::size_t withData = 0;
     for (const Layer& l : frame.layers()) {
-        if (!l.document) continue;
+        if (!l.document && !io::filePixels(l)) continue;
         ++withData;
         if (command.layer.empty() ? !layer : l.name == command.layer) layer = &l;
     }
@@ -1360,7 +1360,9 @@ std::vector<TileData> TargetStore::tiles(const TilesCommand& command) {
         throw RemoteError(RemoteError::Code::NotFound,
                           command.layer.empty() ? std::string("name a layer: the frame has several")
                                                 : "no layer '" + command.layer + "'");
-    const std::size_t planes = std::max<std::size_t>(layer->document->planeCount(), 1);
+    const auto inParts = io::filePixels(*layer);
+    const std::size_t planes =
+        std::max<std::size_t>(inParts ? inParts->planeCount() : layer->document->planeCount(), 1);
     if (command.plane >= planes)
         throw badRequest("plane " + std::to_string(command.plane) + " out of range: layer '" + layer->name + "' has " +
                          std::to_string(planes) + " plane(s)");
@@ -1368,6 +1370,21 @@ std::vector<TileData> TargetStore::tiles(const TilesCommand& command) {
     std::shared_ptr<const Downsampler> method = findDownsampler(methodName);
     if (!method) throw badRequest("unknown downsampling method '" + methodName + "'");
     if (layer->shownPixels().empty()) throw badRequest("layer '" + layer->name + "' shows no pixels");
+    if (inParts) {   // read in parts: each tile from the file
+        const PixelRect shown = layer->shownPixels();
+        std::vector<TileData> out;
+        out.reserve(command.tiles.size());
+        for (const auto& [tx, ty] : command.tiles) {
+            try {
+                out.push_back(TileData{tx, ty, inParts->tile(command.plane, shown, command.level, tx, ty, *method)});
+            } catch (const std::out_of_range&) {
+                throw badRequest("tile (" + std::to_string(tx) + ", " + std::to_string(ty) + ") of level " +
+                                 std::to_string(command.level) + " is outside the pyramid of layer '" + layer->name +
+                                 "'");
+            }
+        }
+        return out;
+    }
 
     const std::shared_ptr<const Pyramid> pyramid = pyramidFor(*layer, command.plane, std::move(method));
     if (command.level >= pyramid->levelCount())
