@@ -67,6 +67,9 @@ jobs:
   windows:
     name: Windows (MSVC, Conan)
     needs: deps
+    # Also when another profile's dependencies failed: fetch falls back to
+    # building this profile's from source if its set is not published.
+    if: ${{ !cancelled() }}
     runs-on: windows-2022
     permissions:
       contents: read
@@ -147,6 +150,9 @@ jobs:
   macos:
     name: macOS (Apple silicon, Conan)
     needs: deps
+    # Also when another profile's dependencies failed: fetch falls back to
+    # building this profile's from source if its set is not published.
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     permissions:
       contents: read
