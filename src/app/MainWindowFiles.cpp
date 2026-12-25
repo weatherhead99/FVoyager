@@ -428,12 +428,15 @@ bool worthPlanning(const std::vector<io::ImageFile*>& files) {
 } // namespace
 
 MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*>& files, const fv::Profile* profile,
+                                                const std::vector<std::string>& ignoredSections,
                                                 bool untrimmed, bool plan) {
     LoadedMosaic out;
     QStringList notes;
     // The profile, if any, places the layers first; the DETSEC and grid
     // layouts remain for files it does not fit.
-    std::vector<std::shared_ptr<fv::ILayoutProvider>> providers;
+    const std::vector<std::shared_ptr<fv::ILayoutProvider>> fallback = {
+        std::make_shared<fv::DetsecLayout>(ignoredSections), std::make_shared<fv::GridLayout>()};
+    std::vector<std::shared_ptr<fv::ILayoutProvider>> providers = fallback;
     std::string profileLayout;
     if (profile) {
         try {
@@ -441,11 +444,11 @@ MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*
                 auto layout = std::make_shared<fv::ProfileLayout>(*profile);
                 layout->setTrimmed(!untrimmed);
                 profileLayout = layout->name();
-                providers = {layout, std::make_shared<fv::DetsecLayout>(), std::make_shared<fv::GridLayout>()};
+                providers.insert(providers.begin(), layout);
             }
             out.world = fv::profileWorld(*profile);
         } catch (const std::exception& e) {
-            providers.clear();
+            providers = fallback;
             out.world.reset();
             notes << tr("profile %1 not used: %2")
                          .arg(QString::fromStdString(profile->name()), QString::fromLocal8Bit(e.what()));
@@ -569,6 +572,16 @@ MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, cons
     QString profileNote;
     const fv::Profile* profile = profileFor(context, main, paths.front(), &profileNote);
     if (!profileNote.isEmpty()) notes << profileNote;
+    // Header sections the profile says are wrong in these files.
+    const auto ignoredBy = [&](const fv::Profile* p) -> std::vector<std::string> {
+        if (p) try {
+                if (auto sections = fv::ProfileSections::of(*p)) return std::move(sections->ignore);
+            } catch (const std::exception& e) {
+                notes << tr("%1: the profile's sections were not used: %2").arg(fileName, QString::fromUtf8(e.what()));
+            }
+        return {};
+    };
+    std::vector<std::string> ignoredSections;
     std::optional<fv::ProfileWorld> world;
     out.base = QString::fromStdString(io::fileStem(main.path()));
     if (files.size() > 1) out.from.mosaicFiles.reserve(files.size());
@@ -598,12 +611,14 @@ MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, cons
             out.base += QStringLiteral("[%1]").arg(entry.extName.empty() ? QString::number(*hdu)
                                                                          : QString::fromStdString(entry.extName));
         profile = entryProfile;
+        ignoredSections = ignoredBy(profile);
     } else {   // several images as one, as Ctrl+M would show them
         std::vector<io::ImageFile*> pointers;
         for (const auto& f : files) pointers.push_back(f.get());
         const auto untrimmed = context.untrimmed.find(main.path());
+        ignoredSections = ignoredBy(profile);
         LoadedMosaic m =
-            loadMosaic(pointers, profile, untrimmed != context.untrimmed.end() && untrimmed->second, plan);
+            loadMosaic(pointers, profile, ignoredSections, untrimmed != context.untrimmed.end() && untrimmed->second, plan);
         out.frame = std::move(m.frame);
         world = m.world;
         profile = m.profile;
@@ -612,6 +627,7 @@ MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, cons
         if (files.size() > 1) out.base += tr(" +%n file(s)", "", static_cast<int>(files.size() - 1));
     }
     out.from.hdu = hdu;
+    for (fv::Layer& l : out.frame.layers()) l.ignoredSections = ignoredSections;
     if (profile && !out.frame.empty()) {   // what the profile's [defaults] say
         try {
             if (const auto defaults = fv::ProfileDefaults::of(*profile)) {

@@ -65,7 +65,11 @@ FV_CORE_EXPORT std::string fileStem(const std::string& path);
 /// names that are all the same: empty strings.
 FV_CORE_EXPORT std::vector<std::string> distinctNameParts(const std::vector<std::string>& fileNames);
 
-/// Header section regions of every layer, in frame coordinates. Sections in
+/// headerSectionRegions of one layer, in its own pixels, without the
+/// keywords its profile says to ignore (Layer::ignoredSections).
+FV_CORE_EXPORT std::vector<Region> layerSectionRegions(const Layer& layer);
+
+/// layerSectionRegions of every layer, in frame coordinates. Sections in
 /// a layer's own pixels (DATASEC, BIASSEC, …) go through its placement;
 /// DETSEC is already in frame coordinates when the DETSEC layout placed the
 /// frame; other frames (CCDSEC, AMPSEC) are left out. Descriptions are
@@ -79,7 +83,8 @@ FV_CORE_EXPORT std::vector<Region> frameSectionRegions(const Frame& frame);
 /// label is centred. Hidden until shown from the Regions panel.
 FV_CORE_EXPORT std::vector<Region> layerOutlineRegions(const Frame& frame);
 
-/// unreadableHeaderSections of every layer, with the layer name set.
+/// unreadableHeaderSections of every layer, with the layer name set;
+/// sections the layer ignores are left out.
 FV_CORE_EXPORT std::vector<UnreadableSection> frameUnreadableSections(const Frame& frame);
 
 } // namespace fv::io

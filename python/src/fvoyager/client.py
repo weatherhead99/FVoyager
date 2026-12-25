@@ -2039,7 +2039,8 @@ class Viewer:
 
         region      "auto" (the header's BIASSEC, else the CCD Regions
                     panel's "BIASSEC (CCD)", else another overscan
-                    section), a header keyword ("BIASSEC" or
+                    section, without those the file's instrument
+                    profile ignores), a header keyword ("BIASSEC" or
                     "header:BIASSEC"), a plugin region ("BIASSEC (CCD)"
                     or "region:serial overscan"), or an ROI ("roi1" or
                     "roi:roi1")

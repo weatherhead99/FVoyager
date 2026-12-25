@@ -233,10 +233,17 @@ std::vector<UnreadableSection> frameUnreadableSections(const Frame& frame) {
     for (const Layer& layer : frame.layers()) {
         if (!layer.document) continue;
         for (UnreadableSection u : unreadableHeaderSections(layer.document->metadata())) {
+            if (layer.ignoresSection(u.keyword)) continue;
             u.layer = frame.layers().size() > 1 ? layer.name : std::string();
             out.push_back(std::move(u));
         }
     }
+    return out;
+}
+
+std::vector<Region> layerSectionRegions(const Layer& layer) {
+    std::vector<Region> out = headerSectionRegions(layer.metadata());
+    std::erase_if(out, [&](const Region& r) { return layer.ignoresSection(r.name); });
     return out;
 }
 
@@ -246,7 +253,7 @@ std::vector<Region> frameSectionRegions(const Frame& frame) {
     for (std::size_t i = 0; i < frame.layers().size(); ++i) {
         const Layer& layer = frame.layers()[i];
         if (!layer.document && !layer.pending()) continue;   // a layer still being read has its header
-        for (Region r : headerSectionRegions(layer.metadata())) {
+        for (Region r : layerSectionRegions(layer)) {
             r.description = layer.name + "  " + r.description;
             r.layer = static_cast<int>(i);
             if (isImageFrameSection(r.name)) {

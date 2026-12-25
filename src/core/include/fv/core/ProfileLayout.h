@@ -214,6 +214,19 @@ struct FV_CORE_EXPORT ProfileGroup {
         const std::function<std::optional<Metadata>(const std::filesystem::path&)>& readPrimary) const;
 };
 
+/// The `[sections]` part: header section keywords that are wrong in the
+/// instrument's files, to be left alone (Layer::ignoredSections).
+///
+///     [sections]
+///     ignore = ["DETSEC", "BIASSEC"]
+struct FV_CORE_EXPORT ProfileSections {
+    std::vector<std::string> ignore;   ///< upper case
+
+    /// Nullopt if the profile has no `[sections]`; throws std::runtime_error
+    /// ("<id>: sections: what") if it is malformed.
+    static std::optional<ProfileSections> of(const Profile& profile);
+};
+
 /// The `[labels]` part: short names for a mosaic's layers, drawn in each
 /// layer's outline (the Regions panel's "Layers" row) instead of the
 /// layer's name, which holds the file name when several files are shown.

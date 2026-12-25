@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fv {
@@ -43,10 +44,15 @@ public:
 /// Reversed ranges flip the axis; differing lengths scale it (binning).
 /// Only the DATASEC pixels are shown, so overscan/prescan do not overlap
 /// neighbouring outputs. Applies only if every input has a valid DETSEC.
+/// Keywords in `ignored` (a profile's `[sections]`) are taken as missing.
 class FV_CORE_EXPORT DetsecLayout : public ILayoutProvider {
 public:
+    explicit DetsecLayout(std::vector<std::string> ignored = {}) : ignored_(std::move(ignored)) {}
     std::string name() const override { return "DETSEC"; }
     std::optional<std::vector<Placement>> place(const std::vector<LayoutInput>& inputs) const override;
+
+private:
+    std::vector<std::string> ignored_;
 };
 
 /// Fallback: inputs side by side in a near-square grid, in input order

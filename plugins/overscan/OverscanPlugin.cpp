@@ -3,6 +3,7 @@
 #include "fv/core/ImageDocument.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Metadata.h"
+#include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/FitsSections.h"
 #include "fv/ui/PlotNavigator.h"
 #include "fv/ui/plugin/PluginHost.h"
@@ -271,7 +272,8 @@ QString Panel::resolvedRegion() const {
     std::vector<QString> found;
     for (const fv::Layer& layer : source_.layers()) {
         if (!layer.document) continue;
-        for (const fv::Region& r : fv::io::headerSectionRegions(layer.document->metadata()))
+        // Without those the instrument profile says are wrong in this file.
+        for (const fv::Region& r : fv::io::layerSectionRegions(layer))
             if (overscanCandidate(r.name)) found.push_back(QString::fromStdString(r.name));
     }
     if (std::find(found.begin(), found.end(), QStringLiteral("BIASSEC")) != found.end()) return "header:BIASSEC";
@@ -290,13 +292,16 @@ void Panel::refreshRegions() {
     const QString detected = headerKeyword(resolved).isEmpty() ? pluginRegionName(resolved) : headerKeyword(resolved);
     region_->addItem(detected.isEmpty() ? tr("Detected (none in the header)") : tr("Detected: %1").arg(detected),
                      QStringLiteral("auto"));
-    std::set<std::string> keywords;
+    std::set<std::string> keywords, ignored;   // ignored ones can still be picked
     for (const fv::Layer& layer : source_.layers())
         if (layer.document)
             for (const fv::Region& r : fv::io::headerSectionRegions(layer.document->metadata()))
-                if (overscanCandidate(r.name)) keywords.insert(r.name);
+                if (overscanCandidate(r.name)) {
+                    keywords.insert(r.name);
+                    if (layer.ignoresSection(r.name)) ignored.insert(r.name);
+                }
     for (const std::string& k : keywords)
-        region_->addItem(tr("%1 (header)").arg(QString::fromStdString(k)), "header:" + QString::fromStdString(k));
+        region_->addItem((ignored.count(k) ? tr("%1 (header; ignored by the profile)") : tr("%1 (header)")).arg(QString::fromStdString(k)), "header:" + QString::fromStdString(k));
     std::set<QString> regionNames;
     for (const fv::Region& r : sourceRegions_) {
         const QString name = QString::fromStdString(r.name);
@@ -373,10 +378,16 @@ void Panel::recompute() {
     try {
         if (source_.empty()) throw std::invalid_argument(tr("no image").toStdString());
         r.regionUsed = resolvedRegion();
-        if (r.regionUsed.isEmpty())
-            throw std::invalid_argument(tr("no overscan section (BIASSEC) in the header: set up CCD Regions, or "
-                                           "draw an ROI over the overscan and pick it here")
+        if (r.regionUsed.isEmpty()) {
+            const auto& layers = source_.layers();
+            const bool ignored = std::any_of(layers.begin(), layers.end(),
+                                             [](const fv::Layer& l) { return l.ignoresSection("BIASSEC"); });
+            throw std::invalid_argument((ignored ? tr("the instrument profile ignores this file's BIASSEC: set up CCD "
+                                                      "Regions, or draw an ROI over the overscan and pick it here")
+                                                 : tr("no overscan section (BIASSEC) in the header: set up CCD Regions, or "
+                                                      "draw an ROI over the overscan and pick it here"))
                                             .toStdString());
+        }
         const QString keyword = headerKeyword(r.regionUsed);
         const QString roi = roiName(r.regionUsed);
         const QString pluginRegion = pluginRegionName(r.regionUsed);
@@ -398,7 +409,10 @@ void Panel::recompute() {
             const fv::PlaneView view = fv::planeView(doc, plane);
             const fv::Metadata& header = doc.metadata();
             std::optional<fv::PixelRect> dataSection;
-            if (const auto ds = fv::io::parseFitsSection(header.value("DATASEC").value_or("")))
+            const auto ds = layer.ignoresSection("DATASEC")
+                                ? std::nullopt
+                                : fv::io::parseFitsSection(header.value("DATASEC").value_or(""));
+            if (ds)
                 dataSection = fv::regionPixels(fv::io::sectionRegion("DATASEC", *ds), view.width, view.height);
             else if (const fv::Region* d = findRegion(sourceRegions_, kCcdDatasec, i))
                 dataSection = fv::regionPixels(fv::transformed(*d, layer.toFrame.inverse()), view.width, view.height);
@@ -448,7 +462,7 @@ void Panel::recompute() {
                 header2.append({"BIASLVL", QString::number(lr.model.level, 'g', 10).toStdString(), "mean overscan level subtracted"});
             }
             r.output.push_back({layer.name.empty() ? "corrected" : layer.name, fv::subtractOverscan(view, applied), header2,
-                                layer.toFrame, layer.crop, layer.label});
+                                layer.toFrame, layer.crop, layer.label, layer.ignoredSections});
             r.layers.push_back(std::move(lr));
         }
         const bool any = std::any_of(r.layers.begin(), r.layers.end(), [](const LayerResult& l) { return l.corrected; });

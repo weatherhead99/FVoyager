@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fv {
@@ -88,6 +89,10 @@ struct FV_CORE_EXPORT Layer {
     /// A short label drawn in the layer's outline instead of its name (an
     /// instrument profile's `[labels]`, or a client's); empty: the name.
     std::string label = {};
+    /// Header section keywords (upper case) known to be wrong in this file,
+    /// from an instrument profile's `[sections]`: not used as regions, for
+    /// trimming or by tools that look for the overscan or data section.
+    std::vector<std::string> ignoredSections = {};
 
     std::size_t width() const { return document ? document->width() : remote ? remote->width() : 0; }
     std::size_t height() const { return document ? document->height() : remote ? remote->height() : 0; }
@@ -100,6 +105,8 @@ struct FV_CORE_EXPORT Layer {
     bool pending() const { return !document && dynamic_cast<const PendingPixels*>(remote.get()) != nullptr; }
     /// The header: the document's or the remote layer's.
     const Metadata& metadata() const;
+    /// Whether `keyword` is one of `ignoredSections`.
+    bool ignoresSection(std::string_view keyword) const;
     /// The pixels drawn: crop clipped to the image, or the whole image.
     PixelRect shownPixels() const;
     /// Frame-coordinate bounding box of the shown pixels.

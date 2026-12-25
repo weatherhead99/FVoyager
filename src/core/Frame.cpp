@@ -157,6 +157,10 @@ std::shared_ptr<FrameServer> frameServer(const Frame& frame) {
     return nullptr;
 }
 
+bool Layer::ignoresSection(std::string_view keyword) const {
+    return std::find(ignoredSections.begin(), ignoredSections.end(), keyword) != ignoredSections.end();
+}
+
 const Metadata& Layer::metadata() const {
     static const Metadata none;
     return document ? document->metadata() : remote ? remote->metadata() : none;

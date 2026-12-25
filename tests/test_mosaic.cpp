@@ -99,6 +99,11 @@ void testDetsecLayout() {
     // One input without DETSEC: the layout does not apply; autoLayout uses the grid.
     const Metadata none = header({{"DATASEC", "[1:10,1:10]"}});
     FV_CHECK(!DetsecLayout{}.place({{&a, 550, 2080}, {&none, 10, 10}}));
+
+    // Keywords a profile says are wrong count as missing.
+    FV_CHECK(!DetsecLayout{{"DETSEC"}}.place({{&a, 550, 2080}}));
+    const auto noData = DetsecLayout{{"DATASEC"}}.place({{&a, 550, 2080}});
+    FV_CHECK(noData && noData->front().crop == (PixelRect{0, 549, 0, 2079}));
     FV_CHECK(autoLayout({{&a, 550, 2080}, {&none, 10, 10}}).name == "grid");
     FV_CHECK(autoLayout({{&a, 550, 2080}, {&b, 550, 2080}}).name == "DETSEC");
 }
@@ -279,6 +284,17 @@ void testFitsMosaic() {
     }
     FV_CHECK(datasecs == 4);
     FV_CHECK(regions.front().description.rfind("Amp0", 0) == 0);
+
+    // Sections a layer's profile ignores are not regions; the others stay.
+    Frame ignoring = frame;
+    ignoring.layers()[0].ignoredSections = {"DATASEC", "DETSEC"};
+    const auto kept = io::frameSectionRegions(ignoring);
+    const auto count = [](const std::vector<Region>& all, const std::string& name, int layer) {
+        return std::count_if(all.begin(), all.end(), [&](const Region& r) { return r.name == name && r.layer == layer; });
+    };
+    FV_CHECK(count(regions, "DATASEC", 0) == 1 && count(regions, "DETSEC", 0) == 1);
+    FV_CHECK(count(kept, "DATASEC", 0) == 0 && count(kept, "DETSEC", 0) == 0);
+    FV_CHECK(count(kept, "DATASEC", 1) == 1 && count(kept, "DETSEC", 1) == 1);
 
     // Layer outlines: round each layer's pixels shown (its DATASEC here),
     // labelled by the label given or the layer's name, hidden at first.
