@@ -51,6 +51,7 @@ def remote_viewers(host: str, runtime_dir: Optional[Union[str, Path]] = None) ->
         capture_output=True,
         text=True,
         timeout=30,
+        check=False,   # reported below, with what ssh said
     )
     if proc.returncode != 0:
         raise ConnectionError(f"ssh {host} failed: {proc.stderr.strip() or proc.returncode}")

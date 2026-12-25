@@ -1,10 +1,9 @@
 """Image Math through the remote API (Viewer.math, check_math), against the
 headless test server's TargetStore."""
 
+import fvoyager as fv
 import numpy as np
 import pytest
-
-import fvoyager as fv
 
 
 @pytest.fixture

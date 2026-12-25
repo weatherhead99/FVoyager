@@ -4,13 +4,11 @@ import os
 import stat
 import sys
 
+import fvoyager as fv
 import numpy as np
 import pytest
-
-import fvoyager as fv
-from fvoyager import quick
-
 from conftest import _find_server
+from fvoyager import quick
 
 
 @pytest.fixture(autouse=True)

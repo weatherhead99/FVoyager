@@ -116,8 +116,9 @@ class Region:
     rectangle, a circle or an ellipse can be an ROI; the other shapes are
     drawn and listed, not measured. A pixel is inside a region when its
     centre is (see `contains`). For shapes other than a rectangle
-    x_min..y_max are the bounding box, as the viewer reports it. `cx`, `cy` are a centre, anchor or start; `rx`, `ry` a radius,
-    semi-axes or length; `points` a polygon's vertices or a line's ends;
+    x_min..y_max are the bounding box, as the viewer reports it. `cx`, `cy`
+    are a centre, anchor or start; `rx`, `ry` a radius, semi-axes or length;
+    `points` a polygon's vertices or a line's ends;
     `marker` and `marker_size` a point's look (screen pixels) or a text's
     font size (points, 0 = default); a text region writes its `name`.
 
@@ -2221,7 +2222,7 @@ class Viewer:
                     for callback in list(self._listeners.get(key, ())):
                         try:
                             callback(event)
-                        except Exception:  # noqa: BLE001 - a callback must not kill the thread
+                        except Exception:
                             traceback.print_exc()
         finally:
             sub.close(0)
@@ -2475,7 +2476,8 @@ class Target:
         Layers left out are not turned."""
         return self._set_frame_settings(turns=turns)
 
-    def orient(self, step: Union[str, Sequence[Sequence[int]]], layers: Optional[Sequence[str]] = None) -> FrameSettings:
+    def orient(self, step: Union[str, Sequence[Sequence[int]]],
+               layers: Optional[Sequence[str]] = None) -> FrameSettings:
         """Flips or turns layers (all if `layers` is None) one more `step`:
         "flip_h", "flip_v", "left" or "right"."""
         m = _turn(step)

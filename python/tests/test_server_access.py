@@ -3,10 +3,9 @@ disk: the requests a viewer uses to browse fvoyager-server, from Python."""
 
 from pathlib import Path
 
+import fvoyager as fv
 import numpy as np
 import pytest
-
-import fvoyager as fv
 
 
 @pytest.fixture
@@ -253,9 +252,9 @@ def test_entries_by_name(viewer, files):
     assert "AMPB" in str(hdus)
     t = viewer.open_file(path, name="b", hdu="AMPB")
     assert t.info().hdu == 2 and int(t.data()[0, 0]) == 2
-    header = dict((k, v) for k, v, _ in viewer.read_header(path, "AMPA"))
+    header = {k: v for k, v, _ in viewer.read_header(path, "AMPA")}
     assert header["EXTNAME"] == "AMPA" and header["NAXIS1"] == "5"
-    primary = dict((k, v) for k, v, _ in viewer.read_header(path))
+    primary = {k: v for k, v, _ in viewer.read_header(path)}
     assert primary["INSTRUME"] == "TESTCAM"
     with pytest.raises(fv.FVoyagerError, match="no entry named AMPX"):
         viewer.open_file(path, hdu="AMPX")
@@ -281,5 +280,5 @@ def test_table_only_file(viewer, files):
     t = viewer.open_file(path)
     assert t.info().hdu == 1 and list(t.info().layers) == []
     assert viewer.open_file(path, hdu="CAT").info().hdu == 1
-    header = dict((k, v) for k, v, _ in viewer.read_header(path, 1))
+    header = {k: v for k, v, _ in viewer.read_header(path, 1)}
     assert header["EXTNAME"] == "CAT"
