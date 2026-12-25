@@ -72,27 +72,25 @@ jobs:
       - name: Compiler matches the profile
         run: packaging/conan/check-compiler.sh packaging/conan/linux-portable-server
 
-      # The first run builds Qt (Core only) and the rest from source.
-      - name: Restore Conan cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CONAN_HOME }}/p
-          key: conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server', 'packaging/conan/linux-portable-server.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
-          restore-keys: |
-            conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server', 'packaging/conan/linux-portable-server.lock', 'conan_dep_recipes/**') }}-
-            conan-portable-server-
+      # Prebuilt dependencies from the conan-deps release, published by CI
+      # (conan-deps.yml) for every change on main. Missing only if this
+      # commit's dependencies never went through CI: then they are built
+      # from source here.
+      - name: Fetch prebuilt dependencies
+        id: deps
+        run: python packaging/conan/deps.py fetch linux-portable-server --repo "$GITHUB_REPOSITORY"
 
+      # --build=never with the prebuilt set: a binary that does not match
+      # fails here at once (conan graph explain says why), instead of
+      # quietly building Qt again.
       - name: Install dependencies
         run: |
-          conan export conan_dep_recipes/diplib --version=3.6.1
-          conan install . --build=missing -pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock
-
-      - name: Save Conan cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.CONAN_HOME }}/p
-          key: conan-portable-server-${{ hashFiles('conanfile.py', 'packaging/conan/linux-portable-server', 'packaging/conan/linux-portable-server.lock', 'conan_dep_recipes/**') }}-${{ github.run_id }}
+          lock="-pr:a packaging/conan/linux-portable-server --lockfile=packaging/conan/linux-portable-server.lock"
+          if [ "${{ steps.deps.outputs.found }}" = true ]; then
+            conan install . --build=never $lock || { conan graph explain . $lock; exit 1; }
+          else
+            conan install . --build=missing $lock
+          fi
 
       # DIPlib (from Conan) is built without OpenMP: see the profile.
       - name: Configure

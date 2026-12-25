@@ -8,10 +8,19 @@
 #
 # Every setting that picks a binary is written out, rather than taken from
 # `conan profile detect`, so the Conan cache matches from one run to the next.
-# compiler.version is Xcode 16.4's Apple Clang 17, which CI selects on its
-# macos-15 runner; CI checks that the detected compiler agrees. With another
-# Xcode locally, add e.g. -s:a compiler.version=21 (binaries then differ
+# compiler.version and os.sdk_version are Xcode 16.4's Apple Clang 17 and
+# macOS SDK 15.5, which CI selects on its macos-15 runner; CI checks that
+# both agree with the Xcode in use. With another Xcode locally, add e.g.
+# -s:a compiler.version=21 -s:a os.sdk_version=26.5 (binaries then differ
 # from CI's).
+#
+# The SDK is pinned because Conan's package ID does not otherwise record it,
+# and it changes binaries: configure scripts find what the SDK declares (say
+# pipe2, in SDK 27.2) and use it, so a package built with a newer SDK can
+# call functions an older macOS lacks, and crash there. Conan's CMake,
+# autotools and Meson builds still take the SDK of the selected Xcode (it
+# chooses by os.sdk, not os.sdk_version), so check-compiler.sh compares them.
+# Keep the SDK no newer than the macOS the build runs on.
 # Use with -pr:a: Qt is also built in the build context, for its tools (moc),
 # and needs C++20 there too.
 
@@ -19,6 +28,8 @@
 os=Macos
 # The deployment target: the oldest macOS the build runs on.
 os.version=14.0
+# The SDK built against (`xcrun --sdk macosx --show-sdk-version`).
+os.sdk_version=15.5
 arch=armv8
 compiler=apple-clang
 compiler.version=17
