@@ -4474,6 +4474,13 @@ Steps:
   BIASSEC; parallel and serial overscan together (2-D bias); sigma
   clipping within each row; spline models; running off the GUI thread for
   large mosaics; overscan as a processing-graph node.
+- FFT (asked for 2026-12-25, not designed yet): show the power spectral
+  density (PSD) as well as the spectrum, in 1-D and 2-D, normalised so
+  that it integrates to the variance (units² per frequency unit); and the
+  autocorrelation in the same panel, as the inverse Fourier transform of
+  the PSD, against lag. To decide: zero-padding (without it the
+  autocorrelation is circular) and dividing by the value at lag 0. Python
+  gets both. Welch's method, next, is a lower-noise PSD.
 - FFT: Welch's method (averaged periodograms of overlapping, windowed
   segments) for lower-noise power spectra. Computed on the server for a
   remote target, it sends only the averaged spectrum (one segment's size)
