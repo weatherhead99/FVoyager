@@ -4469,6 +4469,56 @@ Steps:
     across bins by area); and where the centre comes from (a click, a
     circle region, or a centroid near the click). The reply to Python
     would give radius, value and error (spread or counts per bin).
+  - **Editing keyboard shortcuts (asked for 2026-12-26):** a dialog that
+    lists every action, plugins' included, with its shortcut, to change,
+    clear or reset, and warns when two actions want the same keys. Today
+    each is set where its action is made, by `setShortcut`. Needs a list
+    of actions with stable names, which `PluginHost::addToolAction` would
+    take part in; only the changed ones are kept, in the config file. Keys
+    that canvas tools read themselves (Ctrl while drawing, Delete) are not
+    actions; whether they can be changed is to be decided.
+  - **1-D plots as objects of their own (asked for 2026-12-26, to be
+    discussed before it is designed).** Four wishes that belong together:
+    - *Several histograms in one panel,* to compare HDUs, targets or ROIs
+      side by side. The panel has one source and one curve now. To decide:
+      curves over one another, or small plots in a grid with linked axes,
+      or both; the same bins for all, so that counts compare; counts or
+      density; which one a fit applies to; whether a curve follows what is
+      shown or stays with the HDU it was made from.
+    - *Drawing many cut lines at once,* e.g. the same one across every
+      amplifier of a CCD. Several lines can already be drawn one by one
+      and are plotted together. To decide: how they are made (repeated
+      at a pitch, or one per amplifier, detector or layer from the readout
+      that CCD Regions knows, mirrored where the readout is); whether they
+      are then one object that moves and changes width together or separate
+      lines; what distance is measured from (each line's start, or the
+      amplifier's first pixel); and how dozens are told apart in the plot
+      and the list (offsets, a grid, their mean and spread).
+    - *One type for 1-D data and one plot panel for it,* in place of what
+      the histogram, cut-line, FFT and overscan panels each have. The start
+      is `DataSeries` (§7), which plugins already offer to each other, but
+      it is only a title, labels and equally spaced x and y. It would gain
+      units, x that is not equally spaced, errors, bins (edges rather than
+      points), a colour and where it came from. Values could be a
+      `dip::Image`, as frames are, so that filters, FFT and Image Math work
+      on them; x would be beside it, as DIPlib only has equal spacing.
+      **It must keep what the panels do now:** the point on the image that
+      follows the cursor over a cut line's plot, live updates while a line
+      is dragged, histogram fits and their range, levels. So a series needs
+      a way back to its source: from x to a place on the image, asked of
+      whoever made it.
+    - *Plotting 1-D data from files:* table columns, against the row or
+      another column (as in *Tables* below), 1-D FITS images and 1-D HDF5
+      datasets. The Table plugin offers one column as a series (up to a
+      row limit) for the FFT, but nothing plots it as it is. Long columns
+      need thinning for display that keeps the extremes, and a server to do
+      that for its own files.
+
+    Python would get the same: showing arrays as plots, and reading back
+    what is plotted. Suggested order: the type and the panel, tried first
+    on table columns, where there is nothing to lose; then the cut lines
+    and the histogram moved to it; then several histograms and many cut
+    lines.
   - **Compositing several images (big, future):** layers from different
     files or targets drawn over one another, each with its own levels,
     colour map, opacity and blend mode (over, add, screen, multiply,
@@ -4501,8 +4551,7 @@ Steps:
   profile's defaults and saves the current settings as one; the plugin
   parts, the server and Python are next), and their open questions: the
   DEIMOS DTU focus CCDs, display defaults, an
-  editor, tilted detectors. The `[sections]` part of a profile is not read
-  by any code.
+  editor, tilted detectors.
 - Several views in one window (§5, written): restoring the views between
   runs; `PluginHost::views()`.
 - Large files (§11, Milestone 7): partial reads on `fvoyager-server`;
