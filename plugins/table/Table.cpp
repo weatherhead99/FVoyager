@@ -36,6 +36,7 @@
 #include <cmath>
 #include <limits>
 #include <set>
+#include <stdexcept>
 
 namespace fv::plugins::table {
 
@@ -44,7 +45,7 @@ namespace {
 using fv::remote::RemoteError;
 
 const QString kSeriesId = QStringLiteral("table");
-/// Rows sent to the FFT at most.
+/// Rows sent to the FFT or plotted at most.
 constexpr std::uint64_t kMaxSeriesRows = std::uint64_t{1} << 24;
 /// Cells copied to the clipboard at most.
 constexpr std::size_t kMaxCopyCells = 1'000'000;
@@ -84,6 +85,17 @@ fv::ColumnBlock readRange(fv::TableReader& reader, std::size_t column, std::uint
     for (std::uint64_t r = first + kReadRows; r < last; r += kReadRows)
         append(all, reader.read(column, r, std::min(kReadRows, last - r)));
     return all;
+}
+
+/// A numeric column's first `rows` values; NaN where there is none.
+std::vector<double> numbers(fv::TableReader& reader, std::size_t column, std::uint64_t rows) {
+    const fv::ColumnBlock block = readRange(reader, column, 0, rows);
+    std::vector<double> values;
+    values.reserve(block.rowCount());
+    for (std::size_t r = 0; r < block.rowCount(); ++r)
+        values.push_back(block.offsets[r] < block.offsets[r + 1] ? block.number(block.offsets[r])
+                                                                  : std::numeric_limits<double>::quiet_NaN());
+    return values;
 }
 
 QString csvField(const QString& text) {
@@ -130,6 +142,9 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     copyButton_->setText(tr("Copy"));
     copyButton_->setToolTip(tr("Copy the selected cells as tab-separated text, with full precision (%1)")
                                 .arg(QKeySequence(QKeySequence::Copy).toString(QKeySequence::NativeText)));
+    plotButton_ = new QToolButton;
+    plotButton_->setText(tr("Plot…"));
+    plotButton_->setToolTip(tr("Plot a column against the row number or another column, with error bars if there are columns for them"));
     exportButton_ = new QToolButton;
     exportButton_->setText(tr("Export…"));
     exportButton_->setToolTip(tr("Save the table (the columns shown) as CSV"));
@@ -160,6 +175,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     controls->addWidget(title_, 1);
     controls->addWidget(filter_);
     controls->addWidget(goTo_);
+    controls->addWidget(plotButton_);
     controls->addWidget(copyButton_);
     controls->addWidget(exportButton_);
     auto* layout = new QVBoxLayout(this);
@@ -172,6 +188,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     connect(goTo_, &QSpinBox::valueChanged, this, &Panel::goToRow);
     connect(copyButton_, &QToolButton::clicked, this, &Panel::copySelection);
     connect(copy, &QAction::triggered, this, &Panel::copySelection);
+    connect(plotButton_, &QToolButton::clicked, this, [this] { plotColumns(seriesColumn_); });
     connect(exportButton_, &QToolButton::clicked, this, &Panel::exportCsv);
     connect(view_, &QWidget::customContextMenuRequested, this, [this](const QPoint& p) { showContextMenu(p, false); });
     connect(view_->horizontalHeader(), &QWidget::customContextMenuRequested, this,
@@ -189,7 +206,7 @@ void Panel::clear() {
     title_->setText(tr("No table: pick a table in the HDU list (%1)")
                         .arg(QKeySequence(Qt::CTRL | Qt::Key_E).toString(QKeySequence::NativeText)));
     info_->clear();
-    for (QWidget* w : std::initializer_list<QWidget*>{filter_, goTo_, copyButton_, exportButton_}) w->setEnabled(false);
+    for (QWidget* w : std::initializer_list<QWidget*>{filter_, goTo_, plotButton_, copyButton_, exportButton_}) w->setEnabled(false);
     if (seriesColumn_) {
         seriesColumn_.reset();
         host_.notifySeriesChanged(kSeriesId);
@@ -226,7 +243,7 @@ bool Panel::showEntry(int entry) {
     const int first = reader->firstRowNumber();
     goTo_->setRange(first, first + std::max(model_->rowCount() - 1, 0));
     goTo_->setValue(first);
-    for (QWidget* w : std::initializer_list<QWidget*>{filter_, goTo_, copyButton_, exportButton_}) w->setEnabled(true);
+    for (QWidget* w : std::initializer_list<QWidget*>{filter_, goTo_, plotButton_, copyButton_, exportButton_}) w->setEnabled(true);
     applyFilter();   // keeps the filter across tables
     info_->clear();
     if (seriesColumn_) {
@@ -316,18 +333,56 @@ fv::Series Panel::series() const {
     s.x = {tr("row").toStdString(), {}};
     s.y = {col.name, col.unit};
     try {
-        const fv::ColumnBlock block = readRange(*reader, *seriesColumn_, 0, rows);
-        std::vector<double> values;
-        values.reserve(block.rowCount());
-        for (std::size_t r = 0; r < block.rowCount(); ++r)
-            values.push_back(block.offsets[r] < block.offsets[r + 1] ? block.number(block.offsets[r])
-                                                                      : std::numeric_limits<double>::quiet_NaN());
+        s.values = numbers(*reader, *seriesColumn_, rows);
         s.position = fv::Series::Steps{static_cast<double>(reader->firstRowNumber()), 1.0};
-        s.values = std::move(values);
     } catch (const std::exception& e) {
         s.title = tr("%1: %2").arg(QString::fromStdString(col.name), QString::fromLocal8Bit(e.what())).toStdString();
     }
     return s;
+}
+
+fv::Series Panel::columnSeries(const PlotColumns& columns) const {
+    const std::shared_ptr<fv::TableReader> reader = model_->reader();
+    if (!reader) throw std::invalid_argument("no table is shown");
+    const auto quantity = [&](std::size_t c) { return fv::Quantity{reader->columns()[c].name, reader->columns()[c].unit}; };
+    const std::uint64_t rows = std::min(reader->rowCount(), kMaxSeriesRows);
+    fv::Series s;
+    s.y = quantity(columns.y);
+    s.values = numbers(*reader, columns.y, rows);
+    QString title = QString::fromStdString(reader->title()) + QStringLiteral(": ") + QString::fromStdString(s.y.name);
+    if (columns.x) {
+        s.x = quantity(*columns.x);
+        s.position = fv::Series::Points{numbers(*reader, *columns.x, rows)};
+        title = tr("%1 against %2").arg(title, QString::fromStdString(s.x.name));
+        if (columns.xError) s.xError = numbers(*reader, *columns.xError, rows);
+    } else {
+        s.x = {tr("row").toStdString(), {}};
+        s.position = fv::Series::Steps{static_cast<double>(reader->firstRowNumber()), 1.0};
+    }
+    if (columns.yError) s.error = numbers(*reader, *columns.yError, rows);
+    if (rows < reader->rowCount()) title += tr(" (first %L1 rows)").arg(static_cast<qint64>(rows));
+    s.title = title.toStdString();
+    return s;
+}
+
+void Panel::plotColumns(std::optional<std::size_t> y) {
+    const std::shared_ptr<fv::TableReader> reader = model_->reader();
+    if (!reader) return;
+    if (!PlotDialog::canPlot(reader->columns())) {
+        QMessageBox::information(this, tr("Plot"), tr("Only columns holding one number per row can be plotted."));
+        return;
+    }
+    PlotDialog dialog(reader->columns(), y, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QString problem;
+    try {
+        if (!host_.plotSeries(columnSeries(dialog.columns()), tr("Tables"))) problem = tr("The Plot plugin is not loaded.");
+    } catch (const std::exception& e) {
+        problem = tr("Cannot plot the columns: %1").arg(QString::fromLocal8Bit(e.what()));
+    }
+    QApplication::restoreOverrideCursor();
+    if (!problem.isEmpty()) QMessageBox::warning(this, tr("Plot"), problem);
 }
 
 void Panel::copySelection() {
@@ -457,6 +512,9 @@ void Panel::showContextMenu(const QPoint& pos, bool header) {
         menu.addAction(tr("Copy Column Name"), this, [name] { QApplication::clipboard()->setText(name); });
         QAction* fft = menu.addAction(tr("FFT of Column %1").arg(name), this, [this, column] { fftOfColumn(column); });
         fft->setEnabled(col.isNumeric() && col.isScalar());
+        const auto c = static_cast<std::size_t>(model_->readerColumn(column));
+        menu.addAction(tr("Plot Column %1…").arg(name), this, [this, c] { plotColumns(c); })
+            ->setEnabled(col.isNumeric() && col.isScalar());
         menu.addAction(tr("Show Only Column %1").arg(name), this, [this, name] { filter_->setText(name); });
     }
     if (!filter_->text().isEmpty()) menu.addAction(tr("Show All Columns"), filter_, &QLineEdit::clear);
@@ -686,7 +744,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     });
 
     // The current numeric column, for the FFT panel.
-    host.addSeries(kSeriesId, tr("Table column"), [this] { return panel_->series(); });
+    host.addSeries(kSeriesId, tr("Table column"), tr("Tables"), [this] { return panel_->series(); });
 
     // Python: viewer.table_info(entry=None), viewer.table(columns, start, stop, entry).
     host.addRemoteMethod("table", "info", [this](const QJsonObject& params) {

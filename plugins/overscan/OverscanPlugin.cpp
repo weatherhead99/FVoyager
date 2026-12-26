@@ -367,6 +367,11 @@ void Panel::invalidate(int delayMs) {
     }
     // Keep the target current even when the panel is hidden, once it exists.
     if (isVisible() || targetShown_) timer_->start(delayMs);
+    else host_.notifySeriesChanged(kSeries);   // computed when a consumer (Plot, FFT) asks
+}
+
+void Panel::bringUpToDate() {
+    if (dirty_ && settings_.autoUpdate) recompute();
 }
 
 void Panel::recompute() {
@@ -606,7 +611,9 @@ std::vector<double> Panel::profileValues() const {
 QString Panel::profileTitle() const {
     const int i = layer_->currentData().isValid() ? layer_->currentData().toInt() : -1;
     if (i < 0 || std::size_t(i) >= result_.layers.size()) return tr("Overscan profile");
-    return tr("Overscan profile (%1)").arg(result_.layers[std::size_t(i)].region);
+    const LayerResult& l = result_.layers[std::size_t(i)];
+    if (layer_->count() > 1) return tr("Overscan profile of %1 (%2)").arg(l.name, l.region);
+    return tr("Overscan profile (%1)").arg(l.region);
 }
 
 void Panel::applyJson(const QJsonObject& p) {
@@ -713,7 +720,8 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     host.addToolAction(action);
 
     // The overscan profile, e.g. for the FFT panel (periodic pickup noise).
-    host.addSeries(kSeries, tr("Overscan profile"), [this] {
+    host.addSeries(kSeries, tr("Overscan profile"), tr("Overscan"), [this] {
+        panel_->bringUpToDate();
         fv::Series s;
         s.title = panel_->profileTitle().toStdString();
         s.x = {tr("row or column").toStdString(), "px"};

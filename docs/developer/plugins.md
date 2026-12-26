@@ -69,7 +69,9 @@ id wins.
   `closeTarget` put a plugin's results in the same target store Python
   uses, so they get the viewer's levels, colour maps and ROIs.
 - **Data series:** `addSeries` publishes 1-D data other plugins can read
-  (the FFT panel transforms the cut lines' and histogram's series).
+  (the FFT panel transforms the cut lines' and histogram's series, the Plot
+  panel lists them all). Call `notifySeriesChanged` when the data changes,
+  also while your panel is hidden.
 - **Settings and memory:** `settings(plugin)` for settings kept between
   runs, and `memory(plugin)` for what is remembered per file.
 - **Work off the GUI thread:** `fv::ui::LatestTask` runs a job in the

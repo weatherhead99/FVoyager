@@ -76,7 +76,9 @@ public:
     QJsonObject resultJson();
     /// Puts the corrected image on screen (computing it first if needed).
     void showCorrected();
-    /// The overscan profile of the layer shown in the plot (for FFT).
+    /// Computes if needed, unless updates are only made by hand.
+    void bringUpToDate();
+    /// The overscan profile of the layer shown in the plot (for FFT, Plot).
     std::vector<double> profileLines() const;
     std::vector<double> profileValues() const;
     QString profileTitle() const;

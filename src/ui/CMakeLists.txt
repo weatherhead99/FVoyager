@@ -19,6 +19,7 @@ add_library(fvui SHARED
   include/fv/ui/RegionStyleMenu.h
   include/fv/ui/RoiPanel.h
   include/fv/ui/PlotNavigator.h
+  include/fv/ui/SeriesPlot.h
   include/fv/ui/plugin/CanvasTool.h
   include/fv/ui/plugin/LatestTask.h
   include/fv/ui/plugin/Plugin.h
@@ -41,6 +42,7 @@ add_library(fvui SHARED
   RegionStyleMenu.cpp
   RoiPanel.cpp
   PlotNavigator.cpp
+  SeriesPlot.cpp
   plugin/CanvasTool.cpp
   plugin/LatestTask.cpp
   plugin/PluginHost.cpp

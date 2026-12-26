@@ -33,8 +33,8 @@ src/core/     fvcore — data model, I/O, processing, API (no Qt Widgets)
 src/ui/       fvui — Qwt canvas and widgets
 src/app/      fvoyager executable
 src/server/   fvoyager-server, the headless server (no GUI)
-plugins/      bundled plugins (cut lines, histogram, FFT, tables, overscan,
-              SpaceNavigator, CCD regions, Archon), loaded at run time
+plugins/      bundled plugins (cut lines, histogram, FFT, tables, plot,
+              overscan, SpaceNavigator, CCD regions, Archon), loaded at run time
 python/       fvoyager Python client package (+ its tests)
 tests/        ctest tests
 data/         desktop entry and icons (sources in data/icons)

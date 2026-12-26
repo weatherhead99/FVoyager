@@ -10,7 +10,7 @@ Status (2026-12-25), by milestone (§11):
 
 - **Written:** milestones 1–4 (4 except CURVE); the HDF5 loader with
   MATLAB v7.3 files (9); the plugin SDK (10) with the histogram, cut
-  lines, FFT, tables, overscan, SpaceNavigator, CCD regions and Archon
+  lines, FFT, tables, plot, overscan, SpaceNavigator, CCD regions and Archon
   plugins.
 - **Mostly written:** milestone 5, the headless server. The resolution
   pyramid, remote tiles and geometry, analyses on the server, the
@@ -2075,7 +2075,7 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `ShowCommand::display = false` adds or updates a target without putting
   it on screen (the FFT plugin keeps `fft.*` current this way and only
   shows one when asked).
-- **Data series:** a plugin publishes 1-D data (`fv::Series` in the core) with `addSeries(id, title, fetch)` — fetched
+- **Data series:** a plugin publishes 1-D data (`fv::Series` in the core) with `addSeries(id, title, section, fetch)` — fetched
   lazily — and `notifySeriesChanged(id)`; others list them (`seriesList`,
   `seriesListChanged`), read them (`series(id)`) and follow them
   (`seriesChanged`). `requestSeries(id)` asks whichever plugin handles
@@ -2157,6 +2157,21 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   start, stop, entry)`, `table_info`, `show_table`; numeric columns come as
   arrays (rows × cell), with `mask/<name>` arrays where there are nulls
   (numpy masked arrays), strings and variable-length cells as JSON.
+- **Plot plugin** (`plugins/plot`, P): curves of 1-D data (`fv::Series`)
+  over one another in a `fv::ui::SeriesPlot`, with a list to show, rename,
+  colour, style and remove them. `PluginHost::plotSeries(series)` adds one
+  (`plotRequested`; false without the plugin): the Table panel's *Plot…*
+  sends columns this way. The series the others offer (`seriesList`) are
+  listed as well, unticked, under the `section` each was added with. One is
+  read when it is ticked, and again on `seriesChanged` while the panel is
+  visible; *Keep Copy* makes a curve that does not follow. A plugin whose own
+  panel is hidden must still announce changes and compute when asked.
+  `SeriesPlot` is in `fvui`, for the other panels to move to: lines, steps
+  and points with error bars, linear or logarithmic axes, the navigation of
+  `PlotNavigator`, `pointHovered` with a ring drawn over the canvas, and
+  `text()` for copying and CSV. Lines are thinned to the first, lowest,
+  highest and last point per column of pixels, points to one per pixel.
+  What cannot be shown is said (`note()`).
 - **SpaceNavigator plugin** (`plugins/spacenav`): a `Source` (motion /
   button signals in spacenavd's axis convention) feeds the panel. Unix:
   `Connection` reads
@@ -3677,7 +3692,7 @@ src/core/             fvcore: document, frame, pyramid, render, io, remote API
 src/ui/               fvui: canvas, histogram/LUT, gradient, plugin SDK
 src/app/              main window, server connections, application entry point
 src/server/           fvoyager-server (headless, fvcore only)
-plugins/              cutline, histogram, fft, table, overscan, spacenav, ccdregions, archon
+plugins/              cutline, histogram, fft, table, plot, overscan, spacenav, ccdregions, archon
 profiles/             shipped instrument profiles (TOML)
 python/src/fvoyager/  Python client package (tests, tools, examples beside it)
 tests/                ctest tests, fvoyager-test-server
@@ -4545,7 +4560,7 @@ Steps:
       the histogram, cut-line, FFT and overscan panels each have. The start
       is `fv::Series` (§7), which plugins offer to each other *(written:
       units, any x, errors, bins, points to leave out)*. It is still to
-      gain where it came from, and nothing plots it yet.
+      gain where it came from.
       **Uneven x is part of the type from the start** (2026-12-26), as
       photon transfer curves are to be kept and exchanged this way:
       variance against mean signal, at whatever levels were taken, with
@@ -4561,12 +4576,9 @@ Steps:
       is dragged, histogram fits and their range, levels. So a series needs
       a way back to its source: from x to a place on the image, asked of
       whoever made it.
-    - *Plotting 1-D data from files:* table columns, against the row or
-      another column (as in *Tables* below), 1-D FITS images and 1-D HDF5
-      datasets. The Table plugin offers one column as a series (up to a
-      row limit) for the FFT, but nothing plots it as it is. Long columns
-      need thinning for display that keeps the extremes, and a server to do
-      that for its own files.
+    - *Plotting 1-D data from files:* table columns *(written: the Plot
+      plugin)*, 1-D FITS images and 1-D HDF5 datasets. A server's tables
+      are still to do, thinned there.
 
     Python would get the same: showing arrays as plots, and reading back
     what is plotted. Suggested order: the type and the panel, tried first
@@ -4590,7 +4602,7 @@ Steps:
   mix them with local ones; `math` requests off the host thread; the node
   for the processing graph.
 - Tables: sorting (needs a whole column and a row permutation), row
-  filters (expressions), column-vs-column plots, structured NumPy `.npy`
+  filters (expressions), structured NumPy `.npy`
   arrays and `.npz`, HDF5 column-per-dataset groups (Vaex, pandas
   `fixed`), units from astropy's HDF5 metadata; `show_table` from Python
   does not move the HDU list selection.
