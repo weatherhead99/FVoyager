@@ -70,6 +70,8 @@ fit together.
 .. autoclass:: fvoyager.FitModel
 .. autoclass:: fvoyager.FitParameter
 .. autoclass:: fvoyager.Spectrum
+.. autoclass:: fvoyager.PowerSpectrum
+.. autoclass:: fvoyager.Autocorrelation
 .. autoclass:: fvoyager.Overscan
 .. autoclass:: fvoyager.OverscanLayer
 .. autoclass:: fvoyager.Profile

@@ -299,6 +299,15 @@ FrameRaster RemoteClient::raster(const FrameQuery& query, std::size_t maxPixels)
     return decodeRaster(r.raster(), buffers, 0);
 }
 
+SpectralEstimate RemoteClient::spectral(const FrameQuery& query, const SpectralSpec& spec) {
+    fvpb::Request req;
+    toPb(query, req.mutable_get_spectral()->mutable_query());
+    toPb(spec, req.mutable_get_spectral());
+    std::vector<zmq::message_t> buffers;
+    const fvpb::Reply r = impl_->call(req, {}, &buffers);
+    return decodeSpectral(r.spectral(), buffers, 0);
+}
+
 RoiStats RemoteClient::areaStats(const FrameQuery& query, const Region& roi) {
     fvpb::Request req;
     toPb(query, req.mutable_get_area_stats()->mutable_query());

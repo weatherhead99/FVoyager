@@ -150,6 +150,11 @@ std::shared_ptr<const TileSource> PendingPixels::tiles(std::size_t) const {
 
 FrameServer::~FrameServer() = default;
 
+std::optional<SpectralEstimate> FrameServer::spectral(const Frame&, std::size_t, const std::optional<Region>&,
+                                                      const SpectralSpec&) {
+    return std::nullopt;
+}
+
 std::shared_ptr<FrameServer> frameServer(const Frame& frame) {
     for (const Layer& layer : frame.layers())
         if (layer.remote)

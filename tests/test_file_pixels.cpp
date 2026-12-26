@@ -4,6 +4,7 @@
 
 #include "testing.h"
 
+#include "fv/core/Fourier.h"
 #include "fv/core/Analysis.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Roi.h"
@@ -195,6 +196,24 @@ void testFilePixels() {
     spec.bins.count = 10;
     const FrameHistogram h = frameHistogram(frame, 0, std::nullopt, spec);
     FV_CHECK(h.histogram.total == static_cast<std::uint64_t>(kW * kH - 1));   // all but the blank
+
+    // An averaged spectrum reads strips of the file; in memory it is the same.
+    SpectralSpec welch;
+    welch.method = SpectralMethod::Welch;
+    welch.segment = 64;
+    dip::Image held({static_cast<dip::uint>(kW), static_cast<dip::uint>(kH)}, 1, dip::DT_DFLOAT);
+    for (long y = 0; y < kH; ++y)
+        for (long x = 0; x < kW; ++x) held.At(dip::uint(x), dip::uint(y)) = double(value(x, y, 1));
+    const SpectralEstimate a = frameSpectral(frame, 1, std::nullopt, welch);
+    const SpectralEstimate b = frameSpectral(Frame::single(std::make_shared<ImageDocument>(held)), 0, std::nullopt, welch);
+    FV_CHECK(a.segments == b.segments && a.segments > 100 && a.valid == b.valid && a.values.Sizes() == b.values.Sizes());
+    double difference = 0, power = 0;
+    for (dip::uint y = 0; y < 64; ++y)
+        for (dip::uint x = 0; x < 64; ++x) {
+            power += b.values.At(x, y).As<double>();
+            difference += std::abs(a.values.At(x, y).As<double>() - b.values.At(x, y).As<double>());
+        }
+    FV_CHECK(power > 0 && difference < 1e-6 * power);
 
     // Tiles for the remote API, read now: level 0 in the file's type, a
     // coarser one the mean of its block, over the part shown (a crop).

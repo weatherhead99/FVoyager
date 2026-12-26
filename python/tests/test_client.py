@@ -632,6 +632,19 @@ def test_fft(viewer):
     assert s.fx.size == 0 and s.targets == []
 
 
+def test_psd_and_autocorrelation_of_the_panel(viewer):
+    p = viewer.psd(source="histogram", method="welch", average="median")
+    assert isinstance(p, fv.PowerSpectrum)
+    assert (p.kind, p.method, p.average, p.segments, p.overlap, p.window) == ("1d", "welch", "median", 3, 0.5, "hann")
+    np.testing.assert_array_equal(p.frequency, [-1.0, -0.5, 0.0, 0.5])
+    assert p.variance == 2.5   # the sum, 5, times the step, 0.5
+    a = viewer.autocorrelation(source="histogram")
+    assert isinstance(a, fv.Autocorrelation)
+    assert (a.variance, a.x_label) == (4.0, "value")
+    np.testing.assert_array_equal(a.correlation, [0.25, -0.5, 1.0, -0.5])
+    np.testing.assert_array_equal(a.lag, [-1.0, -0.5, 0.0, 0.5])
+
+
 def test_table_from_reply():
     """Decoding a "table" plugin reply (no viewer needed): numeric arrays
     reshaped to (rows, *cell shape), masks for nulls, strings, variable-length

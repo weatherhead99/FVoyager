@@ -1717,6 +1717,25 @@ void testRemoteAnalyses() {
             FV_CHECK(sameValues(std::vector<double>(x, x + n), std::vector<double>(y, y + n)));
         }
 
+        SpectralSpec welch;
+        welch.method = SpectralMethod::Welch;
+        welch.window = FftWindow::Hann;
+        welch.segment = 32;
+        welch.overlap = 0.25;
+        welch.quantity = SpectralQuantity::Autocovariance;
+        for (const SpectralSpec& s : {SpectralSpec{}, welch}) {
+            const SpectralEstimate er = frameSpectral(remote, 0, area, s);
+            const SpectralEstimate el = frameSpectral(local, 0, area, s);
+            FV_CHECK(er.segments == el.segments && er.valid == el.valid && er.x0 == el.x0 && er.y0 == el.y0);
+            FV_CHECK(er.width == el.width && er.height == el.height && er.values.Sizes() == el.values.Sizes());
+            if (er.values.IsForged() && er.values.Sizes() == el.values.Sizes()) {
+                const auto* x = static_cast<const double*>(er.values.Origin());
+                const auto* y = static_cast<const double*>(el.values.Origin());
+                const std::size_t n = er.values.NumberOfPixels();
+                FV_CHECK(sameValues(std::vector<double>(x, x + n), std::vector<double>(y, y + n)));
+            }
+        }
+
         const RoiStats sr = roiStats(remote, area, 0);
         const RoiStats sl = roiStats(local, area, 0);
         FV_CHECK(sr.count == sl.count && sr.pixels == sl.pixels && sr.mean == sl.mean && sr.median == sl.median);
@@ -1737,6 +1756,10 @@ void testRemoteAnalyses() {
     FrameQuery q = frameQuery("m", remote, 0);
     FV_CHECK(errorCode([&] { client.raster(q, 100); }) == RemoteError::Code::BadRequest);
     FV_CHECK(client.raster(q, 161 * 131).valid == 161 * 131);
+    SpectralSpec bad;
+    bad.method = SpectralMethod::Welch;
+    bad.segment = 1;
+    FV_CHECK(errorCode([&] { client.spectral(q, bad); }) == RemoteError::Code::BadRequest);
     q.layers[1].name = "x";
     FV_CHECK(errorCode([&] { client.histogram(q, {}); }) == RemoteError::Code::BadRequest);
     q.layers.pop_back();

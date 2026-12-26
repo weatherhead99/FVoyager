@@ -473,6 +473,33 @@ message RasterReply {
   ArrayHeader array = 4;        // "<f8", (rows, columns), origin lower; absent if empty
 }
 
+// Reply: spectral. The power spectral density or autocovariance of the raster
+// get_raster would send, computed where the pixels are: only the result (one
+// segment's size when averaging) is sent.
+message GetSpectralRequest {
+  FrameQuery query = 1;
+  string quantity = 2;          // "psd" (default) or "autocovariance"
+  string window = 3;            // "none" (default), "hann", "hamming"
+  bool keep_mean = 4;           // default: each segment's mean is removed
+  string method = 5;            // "periodogram" (default: one, of everything) or "welch" (overlapping segments)
+  uint32 segment = 6;           // pixels along each axis (at most the area's); 0 = 256
+  optional double overlap = 7;  // of neighbouring segments, for "welch": 0 to 0.95; unset = 0.5
+  string average = 8;           // of the segments: "mean" (default) or "median" (less moved by bright outliers)
+}
+
+message SpectralReply {
+  int64 x0 = 1;                 // frame coordinates of the first pixel used
+  int64 y0 = 2;
+  uint64 width = 3;             // of the area the segments cover
+  uint64 height = 4;
+  uint64 valid = 5;             // pixels with data in it
+  uint64 segments = 6;          // averaged
+  // "<f8", (rows, columns), origin lower; zero frequency or lag at n / 2 of
+  // each axis. PSD: data units² per (cycle/pixel)², two-sided. Autocovariance:
+  // data units², the variance at lag 0; NaN where no pair of pixels has data.
+  ArrayHeader array = 7;
+}
+
 // Reply: roi_stats. Like GetRoiStatsRequest for an ROI shape not stored on
 // the server.
 message GetAreaStatsRequest {
@@ -690,6 +717,7 @@ message Request {
     ReadHeaderRequest read_header = 38;                 // reply: header
     ViewsRequest views = 39;                            // reply: views
     OpenInWindowRequest open_in_window = 40;            // reply: ack (before the files are loaded)
+    GetSpectralRequest get_spectral = 41;               // reply: spectral
   }
 }
 
@@ -786,6 +814,7 @@ message Reply {
     MathReply math = 28;
     HeaderReply header = 29;
     ViewsReply views = 30;
+    SpectralReply spectral = 31;
   }
 }
 

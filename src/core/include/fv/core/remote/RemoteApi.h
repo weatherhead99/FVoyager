@@ -418,6 +418,9 @@ public:
     /// BadRequest if it would hold more than `maxPixels` (capped at
     /// kMaxRasterPixels; 0 = that).
     virtual FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0);
+    /// frameSpectral. BadRequest for a bad spec, or a result (one segment's
+    /// size) over kMaxRasterPixels.
+    virtual SpectralEstimate spectral(const FrameQuery& query, const SpectralSpec& spec);
     /// roiStats for a rectangle that need not be stored.
     virtual RoiStats areaStats(const FrameQuery& query, const Region& roi);
 

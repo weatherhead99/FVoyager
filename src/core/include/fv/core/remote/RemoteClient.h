@@ -82,6 +82,7 @@ public:
     LineProfile profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width = 1.0,
                         ProfileReduce reduce = ProfileReduce::Mean);
     FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0);
+    SpectralEstimate spectral(const FrameQuery& query, const SpectralSpec& spec);
     RoiStats areaStats(const FrameQuery& query, const Region& roi);
     // Files on the server's disk (fvoyager-server --root).
     FileListing listFiles(const std::string& path = {});

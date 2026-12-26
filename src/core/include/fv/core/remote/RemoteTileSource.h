@@ -95,6 +95,7 @@ public:
     LineProfile profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width,
                         ProfileReduce reduce);
     FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0);
+    SpectralEstimate spectral(const FrameQuery& query, const SpectralSpec& spec);
     RoiStats areaStats(const FrameQuery& query, const Region& roi);
 
 private:
@@ -120,6 +121,8 @@ public:
     LineProfile profile(const Frame& frame, std::size_t plane, double x0, double y0, double x1, double y1, double width,
                         ProfileReduce reduce) override;
     FrameRaster raster(const Frame& frame, std::size_t plane, const std::optional<Region>& area) override;
+    std::optional<SpectralEstimate> spectral(const Frame& frame, std::size_t plane, const std::optional<Region>& area,
+                                             const SpectralSpec& spec) override;
     RoiStats stats(const Frame& frame, const Region& roi, std::size_t plane) override;
 
 private:

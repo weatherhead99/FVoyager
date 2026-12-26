@@ -42,6 +42,10 @@ FrameRaster RemoteApi::raster(const FrameQuery&, std::size_t) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server does not send rasters");
 }
 
+SpectralEstimate RemoteApi::spectral(const FrameQuery&, const SpectralSpec&) {
+    throw RemoteError(RemoteError::Code::Unsupported, "this server does not compute power spectra");
+}
+
 RoiStats RemoteApi::areaStats(const FrameQuery&, const Region&) {
     throw RemoteError(RemoteError::Code::Unsupported, "this server does not compute area statistics");
 }
@@ -667,6 +671,11 @@ void RemoteServer::Impl::handleCommand() {
         case fvpb::Request::kGetRaster:
             hostCall(env, id, [a, g = req.get_raster()](fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
                 encodeRaster(a->raster(fromPb(g.query()), g.max_pixels()), r.mutable_raster(), buffers);
+            });
+            break;
+        case fvpb::Request::kGetSpectral:
+            hostCall(env, id, [a, g = req.get_spectral()](fvpb::Reply& r, std::vector<zmq::message_t>& buffers) {
+                encodeSpectral(a->spectral(fromPb(g.query()), spectralSpec(g)), r.mutable_spectral(), buffers);
             });
             break;
         case fvpb::Request::kGetAreaStats:

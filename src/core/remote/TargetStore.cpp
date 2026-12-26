@@ -1284,24 +1284,30 @@ LineProfile TargetStore::profile(const FrameQuery& query, double x0, double y0, 
 FrameRaster TargetStore::raster(const FrameQuery& query, std::size_t maxPixels) {
     const Frame frame = queryFrame(query);
     const std::size_t limit = maxPixels == 0 ? kMaxRasterPixels : std::min(maxPixels, kMaxRasterPixels);
-    // The raster's size, as frameRaster works it out, before making it.
-    const Bounds b = frame.bounds();
-    if (b.valid) {
-        double xMin = b.xMin, xMax = b.xMax, yMin = b.yMin, yMax = b.yMax;
-        if (query.area) {
-            xMin = std::max(xMin, query.area->xMin);
-            xMax = std::min(xMax, query.area->xMax);
-            yMin = std::max(yMin, query.area->yMin);
-            yMax = std::min(yMax, query.area->yMax);
-        }
-        const double w = std::floor(xMax + 1e-9) - std::ceil(xMin - 1e-9) + 1.0;
-        const double h = std::floor(yMax + 1e-9) - std::ceil(yMin - 1e-9) + 1.0;
-        if (w > 0.0 && h > 0.0 && w * h > static_cast<double>(limit))
-            throw badRequest("the area holds " + std::to_string(static_cast<long long>(w)) + " x " +
-                             std::to_string(static_cast<long long>(h)) + " pixels; at most " + std::to_string(limit) +
-                             " are sent");
-    }
+    const PixelRect box = rasterPixels(frame, query.area);
+    if (static_cast<double>(box.width()) * static_cast<double>(box.height()) > static_cast<double>(limit))
+        throw badRequest("the area holds " + std::to_string(box.width()) + " x " + std::to_string(box.height()) +
+                         " pixels; at most " + std::to_string(limit) + " are sent");
     return fv::frameRaster(frame, query.plane, query.area);
+}
+
+SpectralEstimate TargetStore::spectral(const FrameQuery& query, const SpectralSpec& spec) {
+    const Frame frame = queryFrame(query);
+    const PixelRect box = rasterPixels(frame, query.area);
+    double w = static_cast<double>(box.width()), h = static_cast<double>(box.height());
+    if (spec.method != SpectralMethod::Periodogram) {
+        w = std::min(w, static_cast<double>(spec.segment));
+        h = std::min(h, static_cast<double>(spec.segment));
+    }
+    if (w * h > static_cast<double>(kMaxRasterPixels))
+        throw badRequest("the result would hold " + std::to_string(static_cast<long long>(w)) + " x " +
+                         std::to_string(static_cast<long long>(h)) + " values; at most " +
+                         std::to_string(kMaxRasterPixels) + " are sent: average over segments or choose a smaller area");
+    try {
+        return fv::frameSpectral(frame, query.plane, query.area, spec);
+    } catch (const std::invalid_argument& e) {
+        throw badRequest(e.what());
+    }
 }
 
 RoiStats TargetStore::areaStats(const FrameQuery& query, const Region& roi) {
