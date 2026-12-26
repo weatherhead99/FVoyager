@@ -4495,6 +4495,68 @@ Steps:
     across bins by area); and where the centre comes from (a click, a
     circle region, or a centroid near the click). The reply to Python
     would give radius, value and error (spread or counts per bin).
+  - **Editing keyboard shortcuts (asked for 2026-12-26):** a dialog that
+    lists every action, plugins' included, with its shortcut, to change,
+    clear or reset, and warns when two actions want the same keys. Today
+    each is set where its action is made, by `setShortcut`. Needs a list
+    of actions with stable names, which `PluginHost::addToolAction` would
+    take part in; only the changed ones are kept, in the config file. Keys
+    that canvas tools read themselves (Ctrl while drawing, Delete) are not
+    actions; whether they can be changed is to be decided.
+  - **1-D plots as objects of their own (asked for 2026-12-26, to be
+    discussed before it is designed).** Four wishes that belong together:
+    - *Several histograms in one panel,* to compare HDUs, targets or ROIs
+      side by side. The panel has one source and one curve now. To decide:
+      curves over one another, or small plots in a grid with linked axes,
+      or both; the same bins for all, so that counts compare; counts or
+      density; which one a fit applies to; whether a curve follows what is
+      shown or stays with the HDU it was made from.
+    - *Drawing many cut lines at once,* e.g. the same one across every
+      amplifier of a CCD. Several lines can already be drawn one by one
+      and are plotted together. To decide: how they are made (repeated
+      at a pitch, or one per amplifier, detector or layer from the readout
+      that CCD Regions knows, mirrored where the readout is); whether they
+      are then one object that moves and changes width together or separate
+      lines; what distance is measured from (each line's start, or the
+      amplifier's first pixel); and how dozens are told apart in the plot
+      and the list (offsets, a grid, their mean and spread).
+    - *One type for 1-D data and one plot panel for it,* in place of what
+      the histogram, cut-line, FFT and overscan panels each have. The start
+      is `DataSeries` (§7), which plugins already offer to each other, but
+      it is only a title, labels and equally spaced x and y. It would gain
+      units, x that is not equally spaced, errors, bins (edges rather than
+      points), a colour and where it came from. Values could be a
+      `dip::Image`, as frames are, so that filters, FFT and Image Math work
+      on them; x would be beside it, as DIPlib only has equal spacing.
+      **Uneven x is part of the type from the start** (2026-12-26), as
+      photon transfer curves are to be kept and exchanged this way:
+      variance against mean signal, at whatever levels were taken, with
+      errors in both, in no particular order, with points to leave out
+      (saturated ones) and what each came from (which pair of exposures,
+      which amplifier). So x is either a start and a step or a list of values,
+      and says which. Whatever needs equal steps asks: the FFT panel takes
+      the average step today without checking, which is right for every
+      series there is now but would be silently wrong for these, so it
+      must refuse them (resampling only if asked). The plot needs points
+      with error bars beside lines, and logarithmic axes both ways; fits
+      need a model of y against x with errors, not only of binned counts.
+      **It must keep what the panels do now:** the point on the image that
+      follows the cursor over a cut line's plot, live updates while a line
+      is dragged, histogram fits and their range, levels. So a series needs
+      a way back to its source: from x to a place on the image, asked of
+      whoever made it.
+    - *Plotting 1-D data from files:* table columns, against the row or
+      another column (as in *Tables* below), 1-D FITS images and 1-D HDF5
+      datasets. The Table plugin offers one column as a series (up to a
+      row limit) for the FFT, but nothing plots it as it is. Long columns
+      need thinning for display that keeps the extremes, and a server to do
+      that for its own files.
+
+    Python would get the same: showing arrays as plots, and reading back
+    what is plotted. Suggested order: the type and the panel, tried first
+    on table columns, where there is nothing to lose; then the cut lines
+    and the histogram moved to it; then several histograms and many cut
+    lines.
   - **Compositing several images (big, future):** layers from different
     files or targets drawn over one another, each with its own levels,
     colour map, opacity and blend mode (over, add, screen, multiply,
@@ -4527,8 +4589,7 @@ Steps:
   profile's defaults and saves the current settings as one; the plugin
   parts, the server and Python are next), and their open questions: the
   DEIMOS DTU focus CCDs, display defaults, an
-  editor, tilted detectors. The `[sections]` part of a profile is not read
-  by any code.
+  editor, tilted detectors.
 - Several views in one window (§5, written): restoring the views between
   runs; `PluginHost::views()`.
 - Large files (§11, Milestone 7): partial reads on `fvoyager-server`;
@@ -4582,7 +4643,8 @@ Steps:
     believe, downloads the whole file). Costs: auth by tokens, Kerberos or
     X.509 rather than SSH keys; no Conan recipe known, so Linux and macOS
     first. Gain: data at HEP-style sites without running anything there.
-  - **Tiled** (Bluesky's HTTP data server): its tree of nodes maps to the
+  - **Tiled** (Bluesky's HTTP data server; **asked for 2026-12-26,** for
+    pixels and metadata): its tree of nodes maps to the
     HDU and dataset list (or the Servers dock's browser), array structure
     plus block reads to a `TiledPixels : RemotePixels` with its own
     `TileSource` beside `RemoteTileSource`, and tables, sent as Arrow, to
@@ -4597,9 +4659,133 @@ Steps:
     `viewer.show()` (worth a line in the Python guide). Gain: detector
     and beamline data already served by Tiled, over HTTPS through
     firewalls and facility logins.
-  - Order: Tiled first if there is data behind it to use (after checking
-    its Zarr endpoints); xrootd as a server-side reader, which wants
+    Checked 2026-12-26 (Tiled 0.2.25): `/api/v1/metadata`, `search`,
+    `array/block`, `array/full` with a slice, and `table/partition`; it
+    also serves arrays at `/zarr/v2` and `/zarr/v3`, and new data over a
+    WebSocket (`/api/v1/stream`), which could show frames as they are
+    taken. Metadata goes to the Header panel and to profile matching.
+  - **Similar services, suggested 2026-12-26** (none designed; most useful
+    here first):
+    - *SAMP,* the Virtual Observatory's messaging between desktop programs
+      (ds9, TOPCAT, Aladin, astropy): not a data server, but small and
+      expected of a ds9 successor. `image.load.fits` and
+      `table.load.votable` open what another program sends;
+      `coord.pointAt.sky` and `table.highlight.row` link a catalogue to the
+      image both ways. XML-RPC over HTTP through a hub on the same machine.
+    - *Plain HTTPS and S3 files,* read by byte range: public archives keep
+      FITS there (MAST has HST and JWST in the bucket `stpubdata`), and
+      astropy reads cut-outs from them this way. It is the byte-range layer
+      above, so it comes with reading files in parts, and it would serve
+      many archives with no code of their own.
+    - *Virtual Observatory archives:* TAP to search, SIA2 and DataLink to
+      find images, SODA to have the archive cut out the part wanted. The
+      Keck Observatory Archive has TAP (`koa.ipac.caltech.edu/TAP`, public
+      data only that way). Perhaps better from Python with PyVO or PyKOA
+      and `viewer.show()` first, before a search panel here.
+    - *EPICS areaDetector,* live detector images: NTNDArray over pvAccess,
+      through the PVXS library (its licence to be checked). A live source
+      rather than an archive: frames replace one another in a target.
+    - *ASCOM Alpaca,* cameras over HTTP with a binary image format
+      (ImageBytes): simple, but only for observatories that use it. INDI
+      is its counterpart on Linux; not looked into.
+    - *CARTA,* the radio-astronomy cube viewer's server: Protobuf over a
+      WebSocket, tiles of 256 pixels, a published interface. Close to what
+      `fvoyager-server` does, so little is gained unless a site already
+      runs one. Its backend is GPL; only the protocol could be used.
+    - *ParaView's `pvserver`: not suggested.* It sends rendered pictures or
+      geometry, not pixel values, and its client must be ParaView's own
+      code of a matching version.
+
+    All but SAMP want the same thing underneath: a `RemotePixels` source
+    that reads blocks and an HTTP client with credentials. Tiled would be
+    the first user of both.
+  - Order: Tiled first (try its Zarr endpoints against its own API); SAMP
+    at any time, as it needs none of this; HTTPS and S3 with partial
+    reads; xrootd as a server-side reader, which wants
     partial reads on the server; a direct viewer client later.
+- **Data sources as plugins (asked for 2026-12-26, not designed yet):** each
+  service above, and perhaps file formats, as a plugin that is built and
+  installed only where it is wanted, so that its libraries burden nobody
+  else. What is there: every format is already read through one interface
+  (`io::ImageFile`), blocks from elsewhere through another
+  (`RemotePixels`), and one function (`openImageFile`) picks the reader. A
+  registry in its place is the small part. To settle:
+  - *Sources go in the core, not the window.* Plugins today are Qt Widgets
+    code in `fvui`, but `fvoyager-server` needs the same formats and has no
+    GUI. So a source plugin would link `fvcore` only, and anything with a
+    panel (a service's browser, an archive's search form) would be a
+    second, ordinary plugin on top of it.
+  - *The portable server has the local file formats, all of them, and
+    nothing else* (decided 2026-12-26). It is for old cluster-like hosts
+    where a full build cannot be deployed, to get pixels from files stored
+    there to a viewer elsewhere. So FITS, HDF5 (with MAT-files), NumPy and
+    Archon are compiled in, as now, and any later reader of local files
+    must build statically too; services and other network sources (Tiled,
+    archives, S3, `root://`) are left out. It is static (`FV_CORE_STATIC`)
+    and loads no plugins. A `fvoyager-server` from a full build could load
+    source plugins as the viewer does.
+  - *What a source says about itself:* the files or addresses it takes
+    (magic bytes or a check, extensions, `tiled://…`), and the order when
+    two could; whether it reads in parts; whether it has metadata,
+    tables, a tree to browse, new data as it comes; how it signs in.
+    Credentials are the application's job, once, not each plugin's.
+  - *A shared HTTP layer in the core* (byte ranges, sign-in, a cache), so
+    that Tiled, HTTPS/S3 and archives do not each bring their own.
+  - *No format is special.* Mosaics and headers do not depend on FITS:
+    `loadFitsMosaic` takes any `ImageFile` (HDF5 mosaics work), and headers
+    are `Metadata` for every format. DETSEC, BIASSEC and the WCS keywords
+    are conventions read from `Metadata`, so an HDF5 file with those
+    attributes gets them too. What is left of FITS outside its reader:
+    names (`FitsHduInfo`, `FitsHduKind`, `loadFitsMosaic`, `FitsMosaic.h`,
+    `FitsSections.h`), to be renamed; includes of `FitsFile.h` in
+    `HduList.h`, `MainWindow.cpp` and `FitsMosaic.h`; CFITSIO's version
+    and check in `BuildInfo.cpp`; and one test of
+    `formatName() != "FITS"` in `planFitsMosaic`, which should ask the file
+    whether it knows its images' sizes without reading them. HDF5 does, so
+    that also lets its mosaics show before they are read (milestone 7,
+    step 3).
+  - *The local formats ship by default,* in every package, FITS and HDF5
+    included; a build may leave HDF5 out.
+  - *Missing plugins* must say so: opening a file or address that a known
+    plugin would read names it.
+  - *Building:* a CMake option for each source, off unless its library is
+    found or asked for; in the Conan recipes, optional too. Packages could
+    ship them separately. Plugins built elsewhere need the SDK package
+    (*Plugins* above) and a stable interface, so not before a release.
+  - *Python as well:* where a service has a good Python client (PyKOA,
+    PyVO, `tiled.client`), a plugin written in Python would need no C++
+    library at all. That waits for the embedded interpreter (§9); until
+    then a script with `viewer.show()` does it.
+
+  - *Writing (to be left possible, 2026-12-26; not wanted yet):* a format
+    may also write, so that histograms, cut lines, tables, spectra and
+    images made here (Image Math, overscan, trimming, processors) can be
+    saved as FITS or HDF5. Data can only be saved as CSV now, by the
+    histogram, its fits and the Table plugin, each with code of its own.
+    What that asks of the interface now:
+    - A writer beside the reader (`ImageFile` stays read-only), which a
+      format registers if it has one, saying what it can hold: images of
+      which pixel types, tables, several entries, metadata. Export dialogs
+      list what the installed formats offer for the data at hand. CSV
+      becomes one of them, for tables.
+    - One neutral thing to write: entries, each an image or a table (the
+      1-D plot type above is a table with units), with `Metadata`. The
+      format maps it: a histogram is a FITS binary table or an HDF5
+      dataset per column.
+    - Metadata that is still true: a processed image keeps the source's
+      header less what no longer holds (BSCALE, sections and WCS after a
+      trim or turn), plus HISTORY of what was done.
+    - New files only, at first: written beside the target name and renamed
+      when complete, never into a file that is open or was the source.
+      Adding to a file or changing one is a separate question.
+    - The viewer writes on its own machine. The servers stay read-only,
+      the portable one too, whatever its formats could do; data that is on
+      a server is fetched to be saved, with its size shown first.
+
+  Suggested order: the FITS names and the one FITS test out of the shared
+  code; the registry, with today's formats behind it; the HTTP layer;
+  Tiled as the first source plugin, which tests the interface with
+  something that is not a file.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; polygon ROIs; ship the Python client on PyPI.
   The SSH tunnel to a real host is in use (first tried 2026-12-17; in
