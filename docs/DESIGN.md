@@ -4617,7 +4617,8 @@ Steps:
     believe, downloads the whole file). Costs: auth by tokens, Kerberos or
     X.509 rather than SSH keys; no Conan recipe known, so Linux and macOS
     first. Gain: data at HEP-style sites without running anything there.
-  - **Tiled** (Bluesky's HTTP data server): its tree of nodes maps to the
+  - **Tiled** (Bluesky's HTTP data server; **asked for 2026-12-26,** for
+    pixels and metadata): its tree of nodes maps to the
     HDU and dataset list (or the Servers dock's browser), array structure
     plus block reads to a `TiledPixels : RemotePixels` with its own
     `TileSource` beside `RemoteTileSource`, and tables, sent as Arrow, to
@@ -4632,8 +4633,49 @@ Steps:
     `viewer.show()` (worth a line in the Python guide). Gain: detector
     and beamline data already served by Tiled, over HTTPS through
     firewalls and facility logins.
-  - Order: Tiled first if there is data behind it to use (after checking
-    its Zarr endpoints); xrootd as a server-side reader, which wants
+    Checked 2026-12-26 (Tiled 0.2.25): `/api/v1/metadata`, `search`,
+    `array/block`, `array/full` with a slice, and `table/partition`; it
+    also serves arrays at `/zarr/v2` and `/zarr/v3`, and new data over a
+    WebSocket (`/api/v1/stream`), which could show frames as they are
+    taken. Metadata goes to the Header panel and to profile matching.
+  - **Similar services, suggested 2026-12-26** (none designed; most useful
+    here first):
+    - *SAMP,* the Virtual Observatory's messaging between desktop programs
+      (ds9, TOPCAT, Aladin, astropy): not a data server, but small and
+      expected of a ds9 successor. `image.load.fits` and
+      `table.load.votable` open what another program sends;
+      `coord.pointAt.sky` and `table.highlight.row` link a catalogue to the
+      image both ways. XML-RPC over HTTP through a hub on the same machine.
+    - *Plain HTTPS and S3 files,* read by byte range: public archives keep
+      FITS there (MAST has HST and JWST in the bucket `stpubdata`), and
+      astropy reads cut-outs from them this way. It is the byte-range layer
+      above, so it comes with reading files in parts, and it would serve
+      many archives with no code of their own.
+    - *Virtual Observatory archives:* TAP to search, SIA2 and DataLink to
+      find images, SODA to have the archive cut out the part wanted. The
+      Keck Observatory Archive has TAP (`koa.ipac.caltech.edu/TAP`, public
+      data only that way). Perhaps better from Python with PyVO or PyKOA
+      and `viewer.show()` first, before a search panel here.
+    - *EPICS areaDetector,* live detector images: NTNDArray over pvAccess,
+      through the PVXS library (its licence to be checked). A live source
+      rather than an archive: frames replace one another in a target.
+    - *ASCOM Alpaca,* cameras over HTTP with a binary image format
+      (ImageBytes): simple, but only for observatories that use it. INDI
+      is its counterpart on Linux; not looked into.
+    - *CARTA,* the radio-astronomy cube viewer's server: Protobuf over a
+      WebSocket, tiles of 256 pixels, a published interface. Close to what
+      `fvoyager-server` does, so little is gained unless a site already
+      runs one. Its backend is GPL; only the protocol could be used.
+    - *ParaView's `pvserver`: not suggested.* It sends rendered pictures or
+      geometry, not pixel values, and its client must be ParaView's own
+      code of a matching version.
+
+    All but SAMP want the same thing underneath: a `RemotePixels` source
+    that reads blocks and an HTTP client with credentials. Tiled would be
+    the first user of both.
+  - Order: Tiled first (try its Zarr endpoints against its own API); SAMP
+    at any time, as it needs none of this; HTTPS and S3 with partial
+    reads; xrootd as a server-side reader, which wants
     partial reads on the server; a direct viewer client later.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; polygon ROIs; ship the Python client on PyPI.
