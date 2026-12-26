@@ -991,8 +991,17 @@ void testRois() {
     again = store.setRoiStyle("", "roi1", moved.style);
     FV_CHECK(again.style.line == LineStyle::Default && again.style.lineWidth == 0.0 && !again.style.filled());
     FV_CHECK_THROWS(store.setRoiStyle("", "nope", styled), RemoteError);
-    FV_CHECK(store.setRoi("", Region::pixelRect("", 0, 0, 0, 0)).name == "roi2");
-    FV_CHECK(store.rois("").size() == 3);
+    // A new one has the first colour the others do not: "edge" had the second, and roi1's was changed.
+    again = store.setRoi("", Region::pixelRect("", 0, 0, 0, 0));
+    FV_CHECK(again.name == "roi2" && again.style.color == roiColors()[0]);
+    FV_CHECK(store.rois("").size() == 3 && store.rois("")[1].style.color == roiColors()[1]);
+    std::vector<Region> many;
+    for (std::size_t i = 0; i < 2 * roiColors().size(); ++i) {
+        many.push_back(Region::pixelRect("", 0, 0, 0, 0));
+        many.back().style = roiStyle(many);   // not an ROI yet: not counted
+        many.back().source = kRoiSource;
+        FV_CHECK(many.back().style.color == roiColors()[i % roiColors().size()]);
+    }
     Region circle = Region::pixelRect("c", 0, 1, 0, 1);
     Region inf = circle;
     inf.xMax = std::numeric_limits<double>::infinity();

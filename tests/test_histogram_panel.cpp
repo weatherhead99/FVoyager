@@ -1,18 +1,22 @@
 // The Histogram plugin as a user meets it: what is counted, the bins, the
 // plot, fits, copying, the data series and the remote API. Offscreen.
 
+#include "fv/core/Roi.h"
 #include "testing.h"
 #include "panel_fixture.h"
 #include "Histogram.h"
 
 #include "fv/core/remote/RemoteServer.h"
 
+#include <QTimer>
+#include <QColorDialog>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QJsonArray>
 #include <QLabel>
 #include <QPen>
+#include <QTreeWidget>
 #include <QSpinBox>
 #include <QToolButton>
 #include <qwt_plot_marker.h>
@@ -68,6 +72,21 @@ struct Fixture : fv::test::PanelFixture<Plugin, Panel> {
         c->setCurrentIndex(c->findText(item));
         emit c->activated(c->currentIndex());
         settle();
+    }
+    QTreeWidget* list() const { return panel->findChild<QTreeWidget*>(); }
+    QTreeWidgetItem* item(const QString& name) const {
+        for (int i = 0; i < list()->topLevelItemCount(); ++i)
+            if (list()->topLevelItem(i)->text(0) == name) return list()->topLevelItem(i);
+        return nullptr;
+    }
+    void tick(const QString& name, bool on = true) {
+        item(name)->setCheckState(1, on ? Qt::Checked : Qt::Unchecked);
+        settle();
+    }
+    QToolButton* button(const QString& text) const {
+        for (auto* b : panel->findChildren<QToolButton*>())
+            if (b->text() == text) return b;
+        return nullptr;
     }
     bool labelHas(const QString& text) const {
         for (auto* l : panel->findChildren<QLabel*>())
@@ -162,7 +181,7 @@ int main(int argc, char** argv) {
         Fixture f;
         f.rois = {f.roi("left", -0.5, 4.5)};
         f.host->notifyRoisChanged();
-        FV_CHECK(f.combo("ROI left") != nullptr);
+        FV_CHECK(f.item("ROI left") != nullptr);
         QJsonObject j = f.json({{"source", "left"}, {"bins", "integer"}});
         FV_CHECK(j["source"] == "roi:left" && j["total"] == 500 && j["bins"] == 5);
         f.rois = {f.roi("left", -0.5, 1.5)};
@@ -173,7 +192,7 @@ int main(int argc, char** argv) {
         f.host->notifyRoisChanged();
         settle();
         FV_CHECK(f.json()["error"].toString().contains("left") && f.counts().empty());
-        FV_CHECK(f.combo("ROI left (gone)") != nullptr);
+        FV_CHECK(f.item("ROI left (gone)") != nullptr);
 
         FV_CHECK(f.json({{"source", "view"}})["total"] == 10000);
         f.view->canvas()->setViewRect(QRectF(QPointF(20, 20), QPointF(40, 40)));
@@ -181,6 +200,210 @@ int main(int argc, char** argv) {
         const QRectF seen = f.view->canvas()->viewRect();   // widened or cut to the window's shape
         FV_CHECK(seen.width() * seen.height() < 1000);
         FV_CHECK_NEAR(f.json()["total"].toDouble(), seen.width() * seen.height(), seen.width() + seen.height() + 1);
+    });
+
+    fv::test::run("several histograms in the list", [] {
+        Fixture f;
+        f.json({{"bins", "integer"}});
+        f.rois = {f.roi("left", -0.5, 4.5), f.roi("right", 4.5, 9.5)};
+        f.rois[1].style.color = Rgba{255, 80, 200, 255};
+        f.host->notifyRoisChanged();
+        settle();
+        FV_CHECK(f.list()->topLevelItemCount() == 4 && f.curves().size() == 1);
+        FV_CHECK(f.item("Whole image")->checkState(1) == Qt::Checked && f.item("ROI left")->checkState(1) == Qt::Unchecked);
+        f.tick("ROI left");
+        f.tick("ROI right");
+        FV_CHECK(f.curves().size() == 3 && f.curves()[1].series.values.vector() == std::vector<double>(5, 100));
+        FV_CHECK(f.curves()[1].series.at(0) == 0.0 && f.curves()[2].series.at(0) == 5.0);
+        FV_CHECK(f.curves()[0].color != f.curves()[1].color && f.curves()[1].color != f.curves()[2].color);
+        FV_CHECK(f.curves()[0].selected && f.json()["source"] == "image");
+
+        // Selecting one makes it the main one: described and fitted.
+        f.list()->setCurrentItem(f.item("ROI right"));
+        settle();
+        FV_CHECK(f.curves()[2].selected && !f.curves()[0].selected);
+        FV_CHECK(f.json()["source"] == "roi:right" && f.json()["total"] == 500 && f.labelHas("ROI right: 500 values"));
+        FV_CHECK(f.host->series("histogram")->at(0) == 5.0);
+
+        // Each is offered by itself, and follows its ROI.
+        FV_CHECK(f.host->series("histogram:roi:left")->at(0) == 0.0);
+        f.rois[0] = f.roi("left", -0.5, 1.5);
+        f.host->notifyRoisChanged();
+        settle();
+        FV_CHECK(f.curves()[1].series.size() == 2 && f.json()["source"] == "roi:right");
+
+        f.button("Copy")->click();
+        const QStringList rows = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
+        FV_CHECK(rows.size() == 3 + 1 + 10 + 2 + 5);
+        FV_CHECK(rows.value(3) == "source\tlow\thigh\tcount" && rows.value(14) == "roi:left\t-0.5\t0.5\t100");
+
+        // Both ROIs' histograms deleted at once: the ROIs, the image and the view stay.
+        f.list()->selectAll();
+        f.button("Delete")->click();
+        settle();
+        FV_CHECK(f.list()->topLevelItemCount() == 2 && f.curves().size() == 1 && f.rois.size() == 2);
+        FV_CHECK(f.json()["source"] == "image" && !f.button("Delete")->isEnabled());
+        FV_CHECK(!f.host->series("histogram:roi:left"));
+        f.host->notifyRoisChanged();   // and it stays off the list
+        FV_CHECK(!f.item("ROI left"));
+        f.json({{"source", "left"}});   // until it is asked for
+        FV_CHECK(f.item("ROI left") && f.item("ROI left")->checkState(1) == Qt::Checked);
+
+        f.tick("Whole image", false);
+        FV_CHECK(f.curves().size() == 1 && f.curves()[0].series.size() == 2);
+        f.tick("ROI left", false);
+        FV_CHECK(f.curves().empty() && f.labelHas("not plotted"));
+    });
+
+    fv::test::run("an ROI and its histogram have one colour", [] {
+        Fixture f;
+        f.json({{"bins", "integer"}});
+        f.rois = {f.roi("left", -0.5, 4.5), f.roi("right", 4.5, 9.5)};
+        f.rois[0].style.color = Rgba{10, 20, 30, 255};
+        f.rois[1].style.color = Rgba{40, 50, 60, 255};
+        f.host->notifyRoisChanged();
+        f.tick("ROI left");
+        f.tick("ROI right");
+        FV_CHECK(f.curves()[1].color == QColor(10, 20, 30) && f.curves()[2].color == QColor(40, 50, 60));
+
+        // Recoloured on the image: the histogram follows, and is not computed again.
+        int told = 0;
+        QObject::connect(f.host.get(), &ui::PluginHost::seriesChanged, f.panel,
+                         [&](const QString& id) { told += id == "histogram:roi:left"; });
+        f.host->setRoiColor("left", QColor(1, 2, 3));
+        settle();
+        FV_CHECK(f.curves()[1].color == QColor(1, 2, 3) && f.curves()[2].color == QColor(40, 50, 60));
+        FV_CHECK(told == 0);
+        f.rois[0].xMax = 1.5;   // moved: it is
+        f.host->notifyRoisChanged();
+        settle();
+        FV_CHECK(told > 0 && f.curves()[1].series.size() == 2);
+
+        // Recoloured in the list, with the whole image: both ROIs follow.
+        const QColor before = f.curves()[0].color;
+        f.tick("Visible area");
+        const QColor view = f.curves()[1].color;
+        f.tick("Visible area", false);
+        FV_CHECK(view != before);
+        for (const Rgba& c : roiColors()) FV_CHECK(QColor(c.r, c.g, c.b) != view && QColor(c.r, c.g, c.b) != before);
+        f.list()->selectAll();
+        QTimer::singleShot(0, f.panel, [] {
+            auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+            FV_CHECK(dialog != nullptr);
+            if (!dialog) return;
+            dialog->setCurrentColor(QColor(200, 100, 50));
+            dialog->accept();
+        });
+        emit f.list()->itemDoubleClicked(f.item("ROI left"), 0);
+        settle();
+        for (const ui::PlotCurve& c : f.curves()) FV_CHECK(c.color == QColor(200, 100, 50) && c.color != before);
+        for (const Region& r : f.rois) FV_CHECK((r.style.color == Rgba{200, 100, 50, 255}));
+    });
+
+    fv::test::run("Grey Others greys the other ROIs on the image", [] {
+        using Names = std::set<std::string>;
+        Fixture f;
+        f.rois = {f.roi("left", -0.5, 4.5), f.roi("middle", 1.5, 6.5), f.roi("right", 4.5, 9.5)};
+        for (Region& r : f.rois) r.source = kRoiSource;
+        f.host->notifyRoisChanged();
+        ui::CanvasView* canvas = f.view->canvas();
+        f.list()->setCurrentItem(f.item("ROI left"));
+        settle();
+        FV_CHECK(canvas->greyRois().empty());
+        f.button("Grey Others")->click();
+        FV_CHECK((canvas->greyRois() == Names{"middle", "right"}));
+        f.item("ROI right")->setSelected(true);
+        FV_CHECK((canvas->greyRois() == Names{"middle"}));
+        f.list()->setCurrentItem(f.item("Whole image"));   // no ROI stands out
+        settle();
+        FV_CHECK(canvas->greyRois().empty());
+        f.list()->setCurrentItem(f.item("ROI right"));
+        settle();
+        FV_CHECK((canvas->greyRois() == Names{"left", "middle"}));
+        FV_CHECK(f.rois[0].style.color == RegionStyle{}.color);   // it keeps its colour
+
+        // Only while the panel can be seen: docked in front, or in its own window.
+        f.hideBehindTab();
+        FV_CHECK(canvas->greyRois().empty());
+        f.dock->raise();
+        settle();
+        FV_CHECK(canvas->greyRois().size() == 2);
+        f.dock->setFloating(true);
+        settle();
+        FV_CHECK(canvas->greyRois().size() == 2);
+        f.dock->hide();
+        FV_CHECK(canvas->greyRois().empty());
+        f.dock->show();
+        settle();
+        FV_CHECK(canvas->greyRois().size() == 2);
+        f.button("Grey Others")->click();
+        FV_CHECK(canvas->greyRois().empty());
+    });
+
+    fv::test::run("densities compare areas of different sizes", [] {
+        Fixture f;   // the same values in the whole image and in a tenth of its rows
+        Region part = f.roi("part", -0.5, 99.5);
+        part.yMax = 9.5;
+        f.rois = {part};
+        f.host->notifyRoisChanged();
+        f.json({{"bins", "integer"}});
+        f.tick("ROI part");
+        FV_CHECK(f.curves()[0].series.values[3] == 1000 && f.curves()[1].series.values[3] == 100);
+        int told = 0;
+        QObject::connect(f.host.get(), &ui::PluginHost::seriesChanged, f.panel,
+                         [&](const QString& id) { told += id == "histogram:roi:part"; });
+        for (auto* box : f.panel->findChildren<QCheckBox*>())
+            if (box->text() == "Density") box->setChecked(true);
+        FV_CHECK(told == 1 && f.host->series("histogram:roi:part")->y.label() == "density");
+        for (const ui::PlotCurve& c : f.curves()) FV_CHECK_NEAR(c.series.values[3], 0.1, 1e-12);
+        const auto counts = f.counts();
+        FV_CHECK(f.json()["density"] == true && counts[3] == 1000);   // Python's stay counts
+        f.button("Copy")->click();
+        const QStringList rows = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
+        FV_CHECK(rows.value(2) == "source\tlow\thigh\tcount\tdensity");
+        FV_CHECK_NEAR(rows.value(3).section('\t', 4).toDouble(), 0.1, 1e-12);
+
+        f.json({{"bin_width", 3.0}});   // per unit of value, whatever the bins
+        settle();
+        FV_CHECK_NEAR(f.curves()[0].series.values[0], 0.1, 1e-12);
+        f.json({{"bins", "integer"}, {"low", 2.0}, {"high", 5.0}});   // and the range
+        settle();
+        FV_CHECK_NEAR(f.curves()[0].series.values[1], 0.1, 1e-12);
+        f.json({{"range", "data"}, {"cumulative", true}});
+        settle();
+        for (const ui::PlotCurve& c : f.curves()) FV_CHECK_NEAR(c.series.values[9], 1.0, 1e-12);
+        FV_CHECK_THROWS(f.call({{"density", 1}}), RemoteError);
+    });
+
+    fv::test::run("a fit is drawn to match densities", [] {
+        Fixture f(noise(100, 5));
+        const QJsonObject fit = f.json({{"bins", "integer"}, {"fit", "gauss"}})["fit"].toObject();
+        settle();
+        const auto peak = [](const ui::PlotCurve* c) {
+            return *std::max_element(c->series.values.vector().begin(), c->series.values.vector().end());
+        };
+        const double before = peak(f.curve(true));
+        const QJsonObject after = f.json({{"density", true}});
+        settle();
+        FV_CHECK_NEAR(peak(f.curve(true)), before / 10000, 1e-9);   // bins of 1
+        FV_CHECK(after["fit"].toObject() == fit);
+    });
+
+    fv::test::run("a fit belongs to the selected histogram", [] {
+        Fixture f(noise(100, 5));
+        f.rois = {f.roi("part", -0.5, 49.5)};
+        f.host->notifyRoisChanged();
+        f.json({{"bins", "integer"}, {"fit", "gauss"}});
+        settle();
+        FV_CHECK(f.curve(true) && f.curve(true)->alone);
+        const auto area = [&] { return f.json()["fit"].toObject()["values"].toObject().begin().value().toDouble(); };
+        const double whole = area();
+        f.tick("ROI part");
+        f.list()->setCurrentItem(f.item("ROI part"));
+        settle();
+        FV_CHECK(f.json()["total"] == 5000 && area() < 0.7 * whole);
+        f.tick("ROI part", false);   // its fit goes with it
+        FV_CHECK(!f.curve(true) && f.curve(false));
     });
 
     fv::test::run("the count axis and cumulative counts", [] {

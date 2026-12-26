@@ -13,6 +13,8 @@
 
 #include <vector>
 
+class QAction;
+
 namespace fv::ui {
 
 class PlotNavigator;
@@ -38,6 +40,8 @@ struct PlotCurve {
     bool smooth = false;             ///< antialiased
     double pointSize = 5.0;          ///< in pixels; long curves get smaller ones
     bool scalesAxes = true;          ///< false: drawn as far as it is in view
+    bool selected = false;           ///< stands out from the others (setGreyOthers)
+    bool alone = false;              ///< goes with no other (a fit): neither thickened nor greyed
 };
 
 /// Lines and points are thinned to what the screen can show, keeping the
@@ -55,6 +59,22 @@ public:
     /// view stays as it is.
     void setCurves(std::vector<PlotCurve> curves);
     const std::vector<PlotCurve>& curves() const { return curves_; }
+
+    /// Selects these curves (indices) and no others, without the cost of
+    /// setCurves().
+    void setSelected(const std::vector<std::size_t>& curves);
+
+    /// While a curve shown is selected, it is thicker and above the others.
+    /// With this on, for every plot (saved in the application settings), the
+    /// others are drawn in grey as well.
+    static bool greyOthers();
+    static void setGreyOthers(bool on);
+    /// For what the panels grey on the image to match: lighter than in the
+    /// plots, whose canvas is black.
+    static QColor greyOnImage() { return {150, 150, 150}; }
+    /// Switches it: in the right-click menu from the first call on, and for a
+    /// button.
+    QAction* greyOthersAction();
 
     /// Whether axis titles come from the visible curves (the default) or are
     /// the caller's, set with setAxisTitle().
@@ -81,6 +101,8 @@ public:
     PlotNavigator* navigator() const { return navigator_; }   ///< null without navigation
 
 signals:
+    /// Grey Others was switched, in this plot or another.
+    void greyOthersChanged(bool on);
     /// With setPointTracking: the point under or nearest the mouse; curve -1: none.
     void pointHovered(int curve, qsizetype point);
 
@@ -90,12 +112,15 @@ protected:
 private:
     class CurveItem;
     class Ring;
+    void updateStanding();
     void updateTitles();
     void hover(QPointF pos);
     void clearHover();
 
     std::vector<PlotCurve> curves_;
     std::vector<CurveItem*> items_;   // of curves_, owned by the plot while attached
+    bool standOut_ = false;           // some of the curves shown are selected, and others not
+    QAction* greyAction_ = nullptr;
     PlotNavigator* navigator_ = nullptr;
     QWidget* canvas_ = nullptr;
     Ring* ring_ = nullptr;            // round the point under the mouse

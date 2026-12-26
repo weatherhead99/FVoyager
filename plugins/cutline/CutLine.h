@@ -17,20 +17,22 @@
 #include <QString>
 #include <QWidget>
 
+#include <functional>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 class QAction;
 class QCheckBox;
 class QComboBox;
 class QLabel;
-class QTreeWidget;
 class QTreeWidgetItem;
 class QSpinBox;
 class QToolButton;
 
 namespace fv::ui {
+class CurveList;
 class SeriesPlot;
 }
 
@@ -57,6 +59,7 @@ struct CutLine {
     bool onImage = true;                             ///< drawn on the image (and editable there)
     bool inPlot = true;                              ///< its profile is plotted
     bool everyLayer = false;                         ///< repeated on the frame's other layers
+    bool layerColors = false;                        ///< the copies have colours of their own, not the line's
     std::set<QString> unplotted;                     ///< keys of the copies left out of the plot
     // Filled by the plugin:
     fv::LineProfile profile;
@@ -71,15 +74,20 @@ class Model : public QObject {
 public:
     const std::vector<CutLine>& lines() const { return lines_; }
     const CutLine* line(int index) const;
+    /// The selected line, or the main one of several: the one with handles,
+    /// which the controls show; -1: none.
     int selected() const { return selected_; }
+    const std::set<int>& selection() const { return selection_; }
 
     /// Adds a line (name "cutN" and a colour if unset); returns its index.
     int add(CutLine line);
     /// Replaces geometry and settings (not the profile).
     void set(int index, const CutLine& line);
-    void remove(int index);
+    void remove(int index) { remove(std::set<int>{index}); }
+    void remove(const std::set<int>& indices);
     void clear();
-    void select(int index);   ///< -1: none
+    void select(int index);   ///< it alone; -1: none
+    void select(std::set<int> indices, int main);
     void setProfile(int index, fv::LineProfile profile, QString error = {});
     /// Where line `index` is repeated; copies on the same layer keep their
     /// profiles until new ones arrive. True if other layers are listed now.
@@ -100,7 +108,8 @@ signals:
 
 private:
     std::vector<CutLine> lines_;
-    int selected_ = -1;
+    int selected_ = -1;         // in selection_
+    std::set<int> selection_;
     int nextNumber_ = 1;
 };
 
@@ -110,8 +119,19 @@ class Tool : public fv::ui::CanvasTool {
 public:
     explicit Tool(Model* model, QObject* parent = nullptr);
 
-    /// Points marked on the selected line and its copies (from hovering the plot).
-    void setMarkers(std::vector<QPointF> frame);
+    /// A point marked on a line, or on one of its copies, in its colour.
+    struct Marker {
+        QPointF at;   ///< in the frame
+        QColor color;
+    };
+    /// The points marked (from hovering the plot).
+    void setMarkers(std::vector<Marker> markers);
+    const std::vector<Marker>& markers() const { return markers_; }
+    /// A line (copy -1) or one of its copies, by index.
+    using Part = std::pair<int, int>;
+    /// Draws all but these in grey; nullopt: each in its colour.
+    void setStandOut(std::optional<std::set<Part>> parts);
+    const std::optional<std::set<Part>>& standOut() const { return standOut_; }
 
     bool mousePress(const fv::ui::CanvasMouseEvent& event) override;
     void mouseMove(const fv::ui::CanvasMouseEvent& event) override;
@@ -143,7 +163,8 @@ private:
         QPointF pressScreen;
     };
     std::optional<Drag> drag_;
-    std::vector<QPointF> markers_;
+    std::optional<std::set<Part>> standOut_;
+    std::vector<Marker> markers_;
 };
 
 /// A line's profile, or that of one of its copies, against the distance along it.
@@ -154,6 +175,11 @@ class Panel : public QWidget {
 
 public:
     Panel(Model* model, Tool* tool, QWidget* parent = nullptr);
+
+public slots:
+    /// Whether it can be seen: not closed, nor behind another tab. While it
+    /// can, Grey Others greys the lines on the image too.
+    void setOnScreen(bool on);
 
 signals:
     /// Right-click ▸ FFT of a line: show its profile's spectrum.
@@ -166,18 +192,27 @@ private:
     void rebuild();          ///< list and plot after lines changed
     void updatePlot();       ///< curves from the profiles
     void showSelected();     ///< controls for the selected line
-    void editSelected(int width, int reduce);
-    void chooseColor(int index);
+    /// Changes every selected line.
+    void editSelected(const std::function<void(CutLine&)>& change);
+    void chooseColor();      ///< for them
+    /// Whether copy `copy` of line `line` (-1: the line) stands out: selected,
+    /// or, a copy, its line is.
+    bool standsOut(int line, int copy) const;
+    void greyLines();        ///< on the image, as in the plot
+    void deleteSelected();   ///< a copy selected without its line is only left out of the plot
+    void listPicked();
+    std::set<int> pickedLines() const;   ///< those selected in the list, or with a copy that is
     void listItemChanged(QTreeWidgetItem* item, int column);
     int lineOf(const QTreeWidgetItem* item) const;   ///< its own or its copy's; -1: none
 
     Model* model_;
     Tool* tool_;
-    QTreeWidget* list_ = nullptr;
+    fv::ui::CurveList* list_ = nullptr;
     QSpinBox* width_ = nullptr;
     QComboBox* reduce_ = nullptr;
     QCheckBox* everyLayer_ = nullptr;
-    QString selectedCopy_;   ///< key of the selected line's copy picked in the list; empty: the line
+    QCheckBox* layerColors_ = nullptr;
+    bool onScreen_ = false;
     QToolButton* delete_ = nullptr;
     QToolButton* clear_ = nullptr;
     QToolButton* copy_ = nullptr;

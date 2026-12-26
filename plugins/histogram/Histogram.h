@@ -1,6 +1,6 @@
 #pragma once
-// Histogram plugin: a detailed value histogram of the whole image, the
-// visible area or an ROI, with bin, range, log and cumulative control,
+// Histogram plugin: detailed value histograms of the whole image, the
+// visible area and each ROI, with bin, range, log, cumulative and density control,
 // CSV export, model fits (FitDialog), and the plotted data available to
 // Python (viewer.histogram()).
 
@@ -9,10 +9,12 @@
 #include "fv/core/Analysis.h"
 #include "fv/core/Fit.h"
 #include "fv/core/Series.h"
+#include "fv/ui/CanvasView.h"
 #include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
 #include "fv/ui/plugin/PluginSettings.h"
 
+#include <QColor>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
@@ -21,7 +23,9 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <vector>
 
 class QCheckBox;
 class QComboBox;
@@ -30,9 +34,12 @@ class QLabel;
 class QLineEdit;
 class QSpinBox;
 class QTimer;
+class QToolButton;
+class QTreeWidgetItem;
 class QwtPlotMarker;
 
 namespace fv::ui {
+class CurveList;
 class PluginHost;
 class SeriesPlot;
 }
@@ -44,7 +51,7 @@ class FitDialog;
 enum class RangeMode { Data, Levels, Manual };
 
 struct Settings {
-    QString source = QStringLiteral("image");   ///< "image", "view" or "roi:<name>"
+    QString source = QStringLiteral("image");   ///< the main histogram: "image", "view" or "roi:<name>"
     fv::BinRule binRule = fv::BinRule::FreedmanDiaconis;
     int bins = 64;                               ///< for BinRule::Count
     double binWidth = 1.0;                       ///< for BinRule::Width
@@ -54,6 +61,7 @@ struct Settings {
     double high = 1.0;
     bool log = true;                             ///< logarithmic count axis
     bool cumulative = false;
+    bool density = false;                        ///< plotted per pixel counted and unit of value
 };
 
 /// What is plotted.
@@ -98,7 +106,9 @@ public:
     void applyJson(const QJsonObject& params);
     /// The histogram for the current settings, recomputed if out of date.
     const Result& result();
-    fv::Series series() const;   ///< the counts of shownResult()
+    /// The counts of one listed histogram, computed if out of date.
+    fv::Series series(const QString& source);
+    fv::Series series() { return series(settings_.source); }
     QJsonObject resultJson();   ///< with "fit" or "fit_error" while a fit is shown
     /// The histogram shown, as it is (not recomputed): for the Fit dialog.
     const Result& shownResult() const { return result_; }
@@ -134,6 +144,11 @@ signals:
     void fitChanged();
     void pickingChanged(bool picking);
 
+public slots:
+    /// Whether it can be seen: not closed, nor behind another tab. While it
+    /// can, Grey Others greys the ROIs on the image too.
+    void setOnScreen(bool on);
+
 protected:
     void showEvent(QShowEvent* event) override;
 
@@ -141,12 +156,34 @@ private:
     void setSettings(const Settings& settings);   ///< updates the controls, recomputes
     void readControls();
     void syncControls();
-    void refreshSources();
-    void invalidate(int delayMs = 0);
-    /// Recomputes now; for a server's target in the background (shown when
-    /// it arrives) unless `wait`.
-    void recompute(bool wait = false);
-    void apply(Result result);
+    void refreshSources();   ///< the list: the image, the view and the ROIs
+    QString sourceName(const QString& source) const;   ///< for the user
+    bool listed(const QString& source) const;
+    void listPicked();
+    void itemChanged(QTreeWidgetItem* item, int column);
+    void setPlotted(const QString& source, bool on);
+    std::vector<QString> picked() const;   ///< those selected in the list
+    void chooseColor();
+    void greyRois();   ///< on the image, those not selected
+    void deleteSelected();   ///< takes ROIs' histograms off the list
+    void showListMenu(const QPoint& pos);
+    void requestFft();       ///< of the main one
+    /// Marks these out of date (all of them: empty `source`), and has those
+    /// needed recomputed.
+    void invalidate(int delayMs = 0, const QString& source = {});
+    bool stale(const QString& source) const;
+    /// Those to keep up to date: the main one, and while visible those plotted.
+    std::vector<QString> needed() const;
+    /// Recomputes what is needed and out of date.
+    void recompute();
+    /// Computes these; for a server's target in the background (shown when
+    /// they arrive) unless `wait`.
+    void compute(std::vector<QString> sources, bool wait);
+    void apply(std::vector<Result> results);
+    /// Offers every histogram made as a data series ("histogram:<source>").
+    void publishSeries();
+    void mainChanged();   ///< another histogram, or another result, is the main one
+    std::vector<const Result*> plottedResults() const;
     void updatePlot();
     void updateLevelMarkers();
     QString csv(QChar separator) const;
@@ -165,12 +202,25 @@ private:
     bool fitStale_ = false;
     QPointer<FitDialog> fitDialog_;
     Settings settings_;
-    Result result_;
-    bool dirty_ = true;
+    Result result_;   ///< the main one's (settings_.source)
+    struct Computed {
+        Result result;
+        bool stale = true;
+    };
+    std::map<QString, Computed> results_;   ///< by source, once made
+    std::set<QString> computing_;           ///< on the worker thread
+    std::set<QString> plotted_{QStringLiteral("image")};
+    std::set<QString> deleted_;             ///< ROIs left off the list
+    std::map<QString, QColor> colors_;   ///< by source; an ROI's is the ROI's own
+    bool onScreen_ = false;
+    QPointer<fv::ui::CanvasView> greyedOn_;   ///< the canvas with ROIs greyed
+    std::map<QString, fv::Region> rois_;   ///< by source, as last told of
+    std::set<QString> offered_;             ///< to other plugins
     QTimer* timer_ = nullptr;
     fv::ui::LatestTask* task_ = nullptr;   ///< server targets: computed off the GUI thread
 
-    QComboBox* source_ = nullptr;
+    fv::ui::CurveList* list_ = nullptr;
+    QToolButton* delete_ = nullptr;
     QComboBox* binRule_ = nullptr;
     QSpinBox* bins_ = nullptr;
     QLineEdit* binWidth_ = nullptr;
@@ -180,6 +230,7 @@ private:
     QLineEdit* high_ = nullptr;
     QCheckBox* log_ = nullptr;
     QCheckBox* cumulative_ = nullptr;
+    QCheckBox* density_ = nullptr;
     QLabel* info_ = nullptr;
     QLabel* fitInfo_ = nullptr;
     fv::ui::SeriesPlot* plot_ = nullptr;

@@ -206,7 +206,8 @@ for frame in camera:                       # live data: newer frames replace
   `FVoyagerError("unsupported")`.
 - ROIs use the same 0-based, bottom-up pixel indices; `pixels` is
   inclusive. `Region.bounds` are pixel edges (`x0 - 0.5` … `x1 + 0.5`). Adding
-  an ROI with an existing name moves it. Drawing, moving or deleting an ROI
+  an ROI with an existing name moves it; a new one gets a colour of its own
+  unless you give one. Drawing, moving or deleting an ROI
   in the viewer sends a regions event for that target
   (`v.on("regions_changed", ...)`), as do changes made from Python.
 - Regions come in ds9's shapes: `Region.box` (turned by `angle` degrees),
@@ -263,12 +264,12 @@ for frame in camera:                       # live data: newer frames replace
   key-based login). Viewers only listen on 127.0.0.1, and every request
   carries a per-viewer key from a user-only file, so other users cannot
   drive your viewer.
-- `histogram(**settings)` returns what the Histogram panel plots for the
+- `histogram(**settings)` returns the histogram selected in the Histogram panel, for the
   window's current image and plane; settings given (`source` = "image",
   "view" or an ROI name, `bins` = a count or a rule: "auto"/"fd", "scott",
   "doane", "entropy", "sturges", "rice", "sqrt" or "integer"; `bin_width` = fixed-width
   bins; `entropy_m` = M of the entropy rule (1–10); `range` = "data", "levels" or "manual", `low`/`high`, `log`,
-  `cumulative`) change the panel first; `h.bin_rule`, `h.bin_width` and
+  `cumulative`, `density`) change the panel first; `h.counts` are always counts, `h.densities` the densities; `h.bin_rule`, `h.bin_width` and
   `h.widened` report the bins used. Fitting: `fit` = a model id (from
   `v.fit_models()`, e.g. "gauss", "poisson_gauss"; True refits, False/None
   removes the fit), `fit_range` = (low, high), "levels" or None, `params` =

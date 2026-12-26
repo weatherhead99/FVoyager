@@ -10,8 +10,12 @@ pixels across the line (shown as a dashed band) using the *Mean* or
 per line to hide it on the image or drop its profile from the plot
 (right-click for all at once); double-click a name or right-click ▸
 *Colour…* to recolour it on both. Click a line to select it, drag an end to move it or the line
-to shift it (Ctrl constrains these too), Delete removes it. Hovering the
-plot marks the matching point on the image. A line has a gap where the
+to shift it (Ctrl constrains these too), Delete removes it. Shift+click or
+Ctrl+click in the list selects several lines, to delete them or change their
+width, colour, *Every layer* and *Colour by layer* together (see
+[Selecting curves](index.md#selecting-curves)). Hovering the
+plot marks the matching point on every line plotted, in its colour, at the
+same distance along each; a shorter line has none past its end. A line has a gap where the
 image has no data. *Copy* puts the profiles plotted on the
 clipboard as text and *Export…* saves them as CSV. Lines stay when another
 image is shown and are re-measured on it.
@@ -22,6 +26,8 @@ Tick *Every layer* to repeat the selected line on every other visible layer
 of a mosaic, for example on each amplifier. Moving, widening or hiding the
 line does the same to its copies.
 
+- **Colour:** the copies have the line's colour. Tick *Colour by layer* to
+  give each layer a colour of its own.
 - **The same place** is counted from the first pixel each layer read out,
   so a copy is mirrored where the readout is, and prescans and overscans line
   up in the plot. The readout order comes from the
@@ -31,9 +37,11 @@ line does the same to its copies.
 - **Each line reads only its own layer.** Where it runs off that, its curve
   has a gap, also if another layer lies there.
 - **In the list,** a line opens to show its copies by layer. Untick *Plot* to
-  leave one out; pick one to draw its curve thicker and see its position. The
+  leave one out; pick one to have its curve stand out and see its position;
+  pick the line to have it stand out with all its copies.
+  *Delete* on copies alone only unticks them. The
   layer the line was drawn on is named below the plot.
 - **On the image,** drag the line you drew; clicking a copy selects it.
-  Hovering the plot marks the point on all of them.
+  Hovering the plot marks the point on all those plotted.
 - Right-click ▸ *Make Separate Lines* turns the copies into ordinary lines,
-  to move each by itself.
+  to move each by itself. They get different colours.

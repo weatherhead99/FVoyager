@@ -532,6 +532,16 @@ class Histogram:
     entropy_m: float = float("nan")  # M of the "entropy" rule (set even when another rule is used)
     fit: Optional["HistogramFit"] = None  # the fit shown on the panel, if any
     fit_error: str = ""  # why the fit shown failed, e.g. no bins in the range
+    density: bool = False  # the panel plots densities (`counts` are counts all the same)
+
+    @property
+    def densities(self) -> np.ndarray:
+        """The counts as fractions of `total` per unit of value, to compare
+        histograms of different numbers of pixels or bin widths; with
+        `cumulative`, the fractions."""
+        if self.cumulative:
+            return self.counts / max(self.total, 1)
+        return self.counts / (max(self.total, 1) * np.diff(self.edges))
 
     @property
     def centers(self) -> np.ndarray:
@@ -1893,11 +1903,12 @@ class Viewer:
         return [PluginInfo(p["id"], p.get("name", p["id"]), list(p.get("methods", []))) for p in result["plugins"]]
 
     def histogram(self, **settings: Any) -> Histogram:
-        """The histogram the viewer's Histogram panel plots. Settings, if
-        given, change the panel first:
+        """The histogram selected in the viewer's Histogram panel. Settings,
+        if given, change the panel first:
 
         source      "image" (all pixels shown), "view" (the visible area) or
-                    an ROI name
+                    an ROI name; selects it in the panel and plots it, beside
+                    those already plotted
         bins        a count, or a rule: "auto" / "fd" (Freedman-Diaconis),
                     "scott", "doane", "entropy" (width e^h/n^(1/M) from
                     the differential entropy h), "sturges", "rice",
@@ -1911,6 +1922,9 @@ class Viewer:
         low, high   the range binned (implies range="manual")
         log         logarithmic count axis in the plot
         cumulative  running totals
+        density     plot densities: each histogram divided by its number of
+                    pixels and bin width. `counts` in the reply stay counts;
+                    its `densities` are these
 
         Fitting (as the panel's Fit dialog; the fit is then shown there):
 
@@ -1953,6 +1967,7 @@ class Viewer:
             entropy_m=float(result.get("entropy_m", float("nan"))),
             fit=HistogramFit._from_reply(result["fit"], data) if "fit" in result else None,
             fit_error=result.get("fit_error", ""),
+            density=bool(result.get("density", False)),
         )
 
     _EXPORT_SUFFIXES = {".png": "png", ".jpg": "jpg", ".jpeg": "jpg", ".tif": "tiff", ".tiff": "tiff",
@@ -3000,7 +3015,8 @@ class Target:
     ) -> "Roi":
         """ROI over pixels [x0, x1] x [y0, y1] (0-based, inclusive; y = 0 is the
         bottom row as shown). Same name as an existing ROI: moves it, keeping
-        its colour and style unless given. Style as in Roi.set_style()."""
+        its colour and style unless given. A new one without a `color` gets
+        one the others do not have. Style as in Roi.set_style()."""
         region = Region.from_pixels(name, x0, x1, y0, y1, source="roi")
         if color is not None:
             region.color = _rgba(color)

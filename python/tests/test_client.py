@@ -356,7 +356,9 @@ def test_rois(viewer):
     assert free.pixels == (5, 6, 0, 0)  # edges snapped to the nearest pixel edges
     assert free.region().color == (0, 0, 255, 255)
     assert [x.name for x in t.rois()] == ["roi1", "free"]
-    assert t.add_roi(0, 1, 0, 1).name == "roi2"
+    second = t.add_roi(0, 1, 0, 1)
+    assert second.name == "roi2"
+    assert second.region().color not in ((0, 255, 0, 255), r.region().color)  # its own colour
 
     # NaNs are excluded from the statistics but counted as pixels.
     img2 = img.copy()
@@ -576,7 +578,8 @@ def test_histogram(viewer):
     assert (h.source, h.plane, h.low, h.high, h.below, h.above, h.total) == ("image", 0, 0.0, 2.0, 1, 0, 6)
     assert h.log and not h.cumulative and h.error == ""
     assert h.bin_rule == "" and not h.widened and np.isnan(h.entropy_m)  # fields a viewer may leave out
-    assert h.fit is None and h.fit_error == ""
+    assert h.fit is None and h.fit_error == "" and not h.density
+    np.testing.assert_allclose(h.densities, [3 / 6, 2 / 6])  # of all values, also those outside the bins
 
 
 def test_histogram_fit(viewer):

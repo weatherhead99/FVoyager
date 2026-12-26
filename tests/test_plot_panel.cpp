@@ -138,6 +138,20 @@ int main(int argc, char** argv) {
         FV_CHECK(f.curves().empty() && f.contents().isEmpty() && !f.button("Remove")->isEnabled());
     });
 
+    fv::test::run("selected curves stand out", [] {
+        Fixture f;
+        for (const char* name : {"one", "two", "three"}) f.host->plotSeries(series(name, {1, 2, 3}), "Tables");
+        FV_CHECK(f.curves()[2].selected && !f.curves()[0].selected);   // the one just added
+        f.list()->clearSelection();
+        f.item(0)->setSelected(true);
+        f.item(1)->setSelected(true);
+        FV_CHECK(f.curves()[0].selected && f.curves()[1].selected && !f.curves()[2].selected);
+        f.tick(2, false);   // still so once the curves are set again
+        FV_CHECK(f.curves()[0].selected && f.curves()[1].selected && !f.curves()[2].selected);
+        f.button("Remove")->click();
+        FV_CHECK(f.contents() == "Tables: three");
+    });
+
     fv::test::run("logarithmic axes and the readout", [] {
         Fixture f;
         Series s = series("ptc", {0, 25});

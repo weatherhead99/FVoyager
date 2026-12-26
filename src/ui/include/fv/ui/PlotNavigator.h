@@ -8,6 +8,9 @@
 // - Rubber-band zoom: left-drag a box to zoom into it (a thin box zooms one
 //   axis), right-drag scrolls, Zoom Back in the menu undoes a box.
 //
+// In both, the wheel zooms about the mouse, as on the image: both axes, with
+// Ctrl only the x axis, with Shift only the y axis.
+//
 // In both, a right-click without dragging opens the menu (Reset Zoom, the
 // mode) and a double-click resets. Works on linear and log axes. Used by
 // plugin plots (cut-line profiles, histogram).
@@ -61,6 +64,7 @@ protected:
 private:
     enum class Drag { None, Zoom, Pan, Band };
     void apply(QPointF pos);
+    void zoomAt(QPointF pos, double xFactor, double yFactor);
     void zoomToBand(const QRectF& band);
     void zoomBack();
     void setRange(double x1, double x2, double y1, double y2);

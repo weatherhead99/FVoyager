@@ -8,7 +8,11 @@
 
 #include <QApplication>
 #include <QImage>
+#include <QAction>
 #include <QMouseEvent>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QWheelEvent>
 #include <QStringList>
 #include <qwt_legend.h>
 #include <qwt_scale_div.h>
@@ -70,6 +74,11 @@ struct Shown {
                 if (image.valid(p + QPoint(dx, dy)) && image.pixelColor(p + QPoint(dx, dy)) == color) return true;
         return false;
     }
+    void wheel(QPointF pos, int notches, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QWheelEvent e(pos, plot.canvas()->mapToGlobal(pos), {}, QPoint(0, 120 * notches), Qt::NoButton, modifiers,
+                      Qt::NoScrollPhase, false);
+        QApplication::sendEvent(plot.canvas(), &e);
+    }
     void move(QPointF pos) {
         QMouseEvent e(QEvent::MouseMove, pos, plot.canvas()->mapToGlobal(pos), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(plot.canvas(), &e);
@@ -87,6 +96,83 @@ int count(const QImage& image, QColor color) {
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+
+    QTemporaryDir settings;   // not the user's
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
+
+    fv::test::run("the wheel zooms about the mouse", [] {
+        Shown s;
+        s.plot.setCurves({curve({0, 10, 0, 10, 0})});
+        s.image();
+        const auto x = [&] { return s.plot.axisScaleDiv(QwtAxis::XBottom); };
+        const auto y = [&] { return s.plot.axisScaleDiv(QwtAxis::YLeft); };
+        const QPointF at = s.at(3, 5);
+        const double dataX = s.plot.invTransform(QwtAxis::XBottom, at.x());
+        const double before = x().range(), beforeY = y().range();
+        const double share = (dataX - x().lowerBound()) / before;
+        s.wheel(at, 1);
+        FV_CHECK(s.plot.navigator()->zoomed());
+        FV_CHECK_NEAR(x().range(), 0.85 * before, 1e-9);
+        FV_CHECK_NEAR(y().range(), 0.85 * beforeY, 1e-9);
+        FV_CHECK_NEAR((dataX - x().lowerBound()) / x().range(), share, 1e-9);   // it stays where it was
+        s.wheel(at, 1, Qt::ControlModifier);   // one axis
+        FV_CHECK_NEAR(x().range(), 0.85 * 0.85 * before, 1e-9);
+        FV_CHECK_NEAR(y().range(), 0.85 * beforeY, 1e-9);
+        s.wheel(at, -1, Qt::ShiftModifier);
+        FV_CHECK_NEAR(x().range(), 0.85 * 0.85 * before, 1e-9);
+        FV_CHECK_NEAR(y().range(), beforeY, 1e-9);
+        s.plot.navigator()->reset();
+        FV_CHECK(!s.plot.navigator()->zoomed());
+
+        s.plot.setCurves({curve({1, 10, 100, 1000})});
+        s.plot.setLogarithmic(false, true);
+        s.image();
+        const double decades = std::log10(y().upperBound() / y().lowerBound());
+        s.wheel(s.at(1, 30), 1);
+        FV_CHECK_NEAR(std::log10(y().upperBound() / y().lowerBound()), 0.85 * decades, 1e-9);
+    });
+
+    fv::test::run("a selected curve stands out, the others grey if wished", [] {
+        Shown s;
+        const QColor grey(105, 105, 105);
+        s.plot.setCurves({curve({5, 5, 5}), curve({2, 2, 2}, kGreen), curve({8, 8, 8}, Qt::blue)});
+        s.plot.setSelected({0});
+        QImage image = s.image();
+        FV_CHECK(s.has(image, 0.5, 5, kRed) && s.has(image, 0.5, 2, kGreen));   // off by default
+        const auto rows = [&](double y, QColor color) {
+            int n = 0;
+            for (int d = -4; d <= 4; ++d) n += image.pixelColor(s.at(0.5, y) + QPoint(0, d)) == color;
+            return n;
+        };
+        FV_CHECK(rows(5, kRed) == 2 && rows(2, kGreen) == 1);
+
+        Shown other;   // the choice is every plot's
+        other.plot.greyOthersAction();
+        s.plot.greyOthersAction()->setChecked(true);
+        FV_CHECK(SeriesPlot::greyOthers() && other.plot.greyOthersAction()->isChecked());
+        image = s.image();
+        FV_CHECK(s.has(image, 0.5, 5, kRed) && s.has(image, 0.5, 2, grey) && s.has(image, 0.5, 8, grey));
+        FV_CHECK(!s.has(image, 0.5, 2, kGreen));
+        s.plot.setSelected({});   // none selected: all in their colours
+        image = s.image();
+        FV_CHECK(s.has(image, 0.5, 2, kGreen) && rows(5, kRed) == 1);
+
+        // One hidden does not count, and what goes with no other keeps its colour.
+        std::vector<PlotCurve> curves{curve({5, 5, 5}), curve({2, 2, 2}, kGreen), curve({8, 8, 8}, Qt::blue)};
+        curves[0].selected = true;
+        curves[0].visible = false;
+        s.plot.setCurves(curves);
+        image = s.image();
+        FV_CHECK(s.has(image, 0.5, 2, kGreen));
+        curves[0].visible = true;
+        curves[2].alone = true;
+        s.plot.setCurves(curves);
+        image = s.image();
+        FV_CHECK(s.has(image, 0.5, 2, grey) && s.has(image, 0.5, 8, Qt::blue) && rows(8, Qt::blue) == 1);
+        SeriesPlot::setGreyOthers(false);
+        FV_CHECK(!s.plot.greyOthersAction()->isChecked());
+    });
 
     fv::test::run("lines, points and bins", [] {
         Shown s;

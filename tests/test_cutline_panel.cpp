@@ -6,6 +6,8 @@
 #include "panel_fixture.h"
 #include "CutLine.h"
 
+#include "fv/ui/CurveList.h"
+
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -95,11 +97,11 @@ int main(int argc, char** argv) {
 
     fv::test::run("model: names, colours, widths and the selection", [] {
         Model m;
-        for (int i = 0; i < 7; ++i) m.add({});
-        FV_CHECK(m.line(0)->name == "cut1" && m.line(6)->name == "cut7");
+        for (int i = 0; i < 8; ++i) m.add({});
+        FV_CHECK(m.line(0)->name == "cut1" && m.line(7)->name == "cut8");
         FV_CHECK(m.line(0)->color != m.line(1)->color);
-        FV_CHECK(m.line(0)->color == m.line(6)->color);   // six colours, then again
-        FV_CHECK(!m.line(7) && !m.line(-1));
+        FV_CHECK(m.line(0)->color != m.line(6)->color && m.line(0)->color == m.line(7)->color);   // seven colours, then again
+        FV_CHECK(!m.line(8) && !m.line(-1));
 
         CutLine l = *m.line(2);
         l.width = 4;
@@ -120,7 +122,7 @@ int main(int argc, char** argv) {
         FV_CHECK(m.selected() == -1);
         m.clear();
         FV_CHECK(m.lines().empty());
-        FV_CHECK(m.line(m.add({}))->name == "cut8");   // names are not used again
+        FV_CHECK(m.line(m.add({}))->name == "cut9");   // names are not used again
     });
 
     fv::test::run("drawing a line plots its profile", [] {
@@ -219,10 +221,10 @@ int main(int argc, char** argv) {
         f.draw({10, 10}, {30, 10});
         f.draw({10, 30}, {30, 30});
         FV_CHECK(f.list()->topLevelItemCount() == 2 && f.list()->topLevelItem(1)->text(0) == "cut2");
-        FV_CHECK(f.curves()[1].width > f.curves()[0].width);   // the selected one
+        FV_CHECK(f.curves()[1].selected && !f.curves()[0].selected);
         f.list()->setCurrentItem(f.list()->topLevelItem(0));
         FV_CHECK(f.selected() == 0);
-        FV_CHECK(f.curves()[0].width > f.curves()[1].width);
+        FV_CHECK(f.curves()[0].selected && !f.curves()[1].selected);
 
         f.list()->topLevelItem(0)->setCheckState(2, Qt::Unchecked);
         FV_CHECK(!f.curves()[0].visible && f.curves()[1].visible);
@@ -250,6 +252,33 @@ int main(int argc, char** argv) {
         FV_CHECK(!width->isEnabled() && !f.button("Delete")->isEnabled() && f.button("Delete All")->isEnabled());
         f.button("Delete All")->click();
         FV_CHECK(f.lines().isEmpty() && f.curves().empty() && !f.button("Delete All")->isEnabled());
+    });
+
+    fv::test::run("several lines at once", [] {
+        Fixture f;
+        for (int y : {5, 10, 15, 20, 25}) f.draw({10, double(y)}, {30, double(y)});
+        const auto item = [&](int i) { return f.list()->topLevelItem(i); };
+        f.list()->setCurrentItem(item(1));
+        item(3)->setSelected(true);
+        FV_CHECK(f.curves()[1].selected && !f.curves()[2].selected && f.curves()[3].selected);
+        f.panel->findChild<QSpinBox*>()->setValue(5);   // for both
+        FV_CHECK(f.lines().at(1).toObject()["width"] == 5 && f.lines().at(3).toObject()["width"] == 5);
+        FV_CHECK(f.lines().at(2).toObject()["width"] == 1);
+        FV_CHECK(item(1)->isSelected() && item(3)->isSelected());
+        f.button("Delete")->click();
+        FV_CHECK(f.lines().size() == 3 && f.isLine(1, 10, 15, 30, 15) && f.selected() == -1);
+        FV_CHECK(f.list()->selectedItems().isEmpty());
+
+        // The same from the image, and with the list's own key.
+        f.list()->selectAll();
+        FV_CHECK(f.selected() >= 0);
+        item(0)->setSelected(false);
+        fv::test::key(f.canvas(), Qt::Key_Delete);
+        FV_CHECK(f.lines().size() == 1 && f.isLine(0, 10, 5, 30, 5));
+        f.draw({10, 40}, {30, 40});
+        f.list()->selectAll();
+        emit static_cast<ui::CurveList*>(f.list())->deleteRequested();
+        FV_CHECK(f.lines().isEmpty());
     });
 
     fv::test::run("mean and median across the band, and pixels without data", [] {
@@ -343,8 +372,9 @@ int main(int argc, char** argv) {
         f.view->setFrame(outputs());
         settle();
         f.draw({2, 3}, {12, 3});
-        auto* every = f.panel->findChild<QCheckBox*>();
-        FV_CHECK(every->isEnabled() && !every->isChecked() && f.curves().size() == 1);
+        auto* every = f.panel->findChildren<QCheckBox*>().at(0);
+        auto* colours = f.panel->findChildren<QCheckBox*>().at(1);
+        FV_CHECK(!colours->isEnabled() && every->isEnabled() && !every->isChecked() && f.curves().size() == 1);
         every->setChecked(true);
         settle();
 
@@ -353,7 +383,21 @@ int main(int argc, char** argv) {
         QJsonArray copies = line["copies"].toArray();
         FV_CHECK(line["layer"] == "left" && copies.size() == 1 && copies[0].toObject()["layer"] == "right");
         FV_CHECK(copies[0].toObject()["x0"] == 42 && copies[0].toObject()["y0"] == 6 && copies[0].toObject()["x1"] == 32);
-        FV_CHECK(f.curves().size() == 2 && f.curves()[1].visible && f.curves()[0].color != f.curves()[1].color);
+        FV_CHECK(f.curves().size() == 2 && f.curves()[1].visible);
+
+        // One colour, or one for each layer.
+        const auto swatch = [&](int copy) {
+            QTreeWidgetItem* row = f.list()->topLevelItem(0);
+            return (copy < 0 ? row : row->child(copy))->icon(0).pixmap(12, 12).toImage();
+        };
+        FV_CHECK(colours->isEnabled() && f.curves()[0].color == f.curves()[1].color && swatch(0) == swatch(-1));
+        colours->setChecked(true);
+        settle();
+        FV_CHECK(f.curves()[0].color != f.curves()[1].color && swatch(0) != swatch(-1));
+        FV_CHECK(f.lines().at(0).toObject()["color_by_layer"] == true);
+        colours->setChecked(false);
+        settle();
+        FV_CHECK(f.curves()[0].color == f.curves()[1].color && swatch(0) == swatch(-1));
         for (std::size_t i = 0; i < 11; ++i) {
             FV_CHECK(f.curves()[0].series.values[i] == 1000 + 2 + double(i) + 60);
             FV_CHECK(f.curves()[1].series.values[i] == f.curves()[0].series.values[i] + 1000);
@@ -373,7 +417,7 @@ int main(int argc, char** argv) {
         QTreeWidgetItem* item = f.list()->topLevelItem(0);
         FV_CHECK(item->childCount() == 1 && item->child(0)->text(0) == "right" && item->isExpanded());
         f.list()->setCurrentItem(item->child(0));
-        FV_CHECK(f.selected() == 0 && f.curves()[1].width > f.curves()[0].width && f.infoHas("cut1, right"));
+        FV_CHECK(f.selected() == 0 && f.curves()[1].selected && !f.curves()[0].selected && f.infoHas("cut1, right"));
         item->child(0)->setCheckState(2, Qt::Unchecked);
         settle();
         FV_CHECK(f.curves()[0].visible && !f.curves()[1].visible);
@@ -402,10 +446,60 @@ int main(int argc, char** argv) {
         FV_CHECK(f.curves().size() == 1 && f.lines().at(0).toObject()["copies"].toArray().isEmpty());
     });
 
+    fv::test::run("Grey Others greys the other lines on the image", [] {
+        using Parts = std::set<Tool::Part>;
+        Fixture f;
+        f.view->setFrame(outputs());
+        settle();
+        f.draw({2, 3}, {12, 3});
+        f.panel->findChildren<QCheckBox*>().at(0)->setChecked(true);
+        settle();
+        f.draw({2, 6}, {12, 6});
+        auto* tool = f.plugin.findChild<Tool*>();
+        FV_CHECK(f.lines().size() == 2 && !tool->standOut());
+        f.button("Grey Others")->click();
+        FV_CHECK(tool->standOut() == Parts({{1, -1}}));
+
+        // A line with its copies, on the image as in the plot; or one copy.
+        f.list()->setCurrentItem(f.list()->topLevelItem(0));
+        FV_CHECK(tool->standOut() == Parts({{0, -1}, {0, 0}}));
+        FV_CHECK(f.curves()[0].selected && f.curves()[1].selected && !f.curves()[2].selected);
+        f.list()->setCurrentItem(f.list()->topLevelItem(0)->child(0));
+        FV_CHECK(tool->standOut() == Parts({{0, 0}}));
+
+        f.hideBehindTab();
+        FV_CHECK(!tool->standOut());
+        f.dock->raise();
+        settle();
+        FV_CHECK(tool->standOut().has_value());
+        f.dock->setFloating(true);
+        settle();
+        FV_CHECK(tool->standOut().has_value());
+        f.dock->hide();
+        FV_CHECK(!tool->standOut());
+        f.dock->show();
+        settle();
+        f.list()->clearSelection();   // none: none greyed
+        settle();
+        FV_CHECK(!tool->standOut());
+        f.button("Grey Others")->click();
+    });
+
+    fv::test::run("closing the window while lines are greyed", [] {
+        ui::SeriesPlot::setGreyOthers(true);
+        {
+            Fixture f;
+            f.draw({2, 3}, {12, 3});
+            f.draw({2, 6}, {12, 6});
+            FV_CHECK(f.plugin.findChild<Tool*>()->standOut().has_value());
+        }
+        ui::SeriesPlot::setGreyOthers(false);
+    });
+
     fv::test::run("copies become lines of their own", [] {
         Model m;
         CutLine l;
-        l.everyLayer = true;
+        l.everyLayer = l.layerColors = true;
         l.width = 3;
         m.add(l);
         Copy c;
@@ -418,6 +512,13 @@ int main(int argc, char** argv) {
         m.separate(0);
         FV_CHECK(m.lines().size() == 2 && !m.line(0)->everyLayer && m.line(0)->copies.empty());
         FV_CHECK(m.line(1)->p1 == QPointF(3, 4) && m.line(1)->width == 3 && m.line(1)->color == QColor(Qt::red));
+
+        l.layerColors = false;   // all in one colour: apart now
+        m.add(l);
+        c.color = m.line(2)->color;
+        m.setCopies(2, "left", {c});
+        m.separate(2);
+        FV_CHECK(m.lines().size() == 4 && m.line(3)->color != m.line(2)->color);
     });
 
     fv::test::run("hovering the plot marks the place on the image", [] {
@@ -458,6 +559,31 @@ int main(int argc, char** argv) {
         QEvent leave(QEvent::Leave);
         QApplication::sendEvent(plot->canvas(), &leave);
         FV_CHECK(std::isnan(changedAt(plain, picture()).x()));
+
+        // Every line plotted is marked, at the same distance and in its colour, whichever is selected.
+        l.p0 = {10, 50};
+        l.p1 = {10, 100};   // half as long
+        model.add(l);
+        model.select(-1);
+        plot->setAxisScale(QwtAxis::XBottom, 0, 100);
+        plot->replot();
+        settle();
+        hover(25);
+        FV_CHECK(tool.markers().size() == 2);
+        FV_CHECK_NEAR(tool.markers()[0].at.x(), 45, 1);
+        FV_CHECK_NEAR(tool.markers()[1].at.y(), 75, 1);
+        FV_CHECK(tool.markers()[0].color == model.line(0)->color && tool.markers()[1].color == model.line(1)->color);
+        hover(75);   // past the end of the short one
+        FV_CHECK(tool.markers().size() == 1 && tool.markers()[0].at.y() == 30);
+        CutLine off = *model.line(0);
+        off.inPlot = false;
+        model.set(0, off);
+        plot->setAxisScale(QwtAxis::XBottom, 0, 100);
+        plot->replot();
+        hover(25);
+        FV_CHECK(tool.markers().size() == 1 && tool.markers()[0].at.x() == 10);
+        QApplication::sendEvent(plot->canvas(), &leave);
+        FV_CHECK(tool.markers().empty());
     });
 
     fv::test::run("the lines go with the current view, and stay drawn on the other", [] {

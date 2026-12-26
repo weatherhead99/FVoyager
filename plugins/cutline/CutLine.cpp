@@ -2,6 +2,7 @@
 
 #include "fv/core/FrameServer.h"
 #include "fv/ui/CanvasView.h"
+#include "fv/ui/CurveList.h"
 #include "fv/ui/PlotNavigator.h"
 #include "fv/ui/SeriesPlot.h"
 #include "fv/ui/plugin/PluginHost.h"
@@ -10,14 +11,10 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
-#include <QColorDialog>
 #include <QComboBox>
-#include <QHeaderView>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPixmap>
 #include <QSplitter>
-#include <QTreeWidget>
 #include <QDockWidget>
 #include <QEvent>
 #include <QHBoxLayout>
@@ -36,7 +33,6 @@
 #include <qwt_scale_map.h>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <utility>
 
@@ -47,10 +43,6 @@ namespace {
 constexpr double kGrabPixels = 7.0;      // how close to an end a press grabs it
 constexpr double kBodyPixels = 5.0;      // ... or to the line itself
 constexpr double kMinDragPixels = 3.0;   // shorter draws are clicks
-
-// Distinct from the amber ROIs and the green header sections.
-const std::array<QColor, 6> kColors{QColor(0, 220, 255),  QColor(255, 80, 200),  QColor(150, 255, 80),
-                                    QColor(255, 140, 0),  QColor(180, 140, 255), QColor(255, 255, 255)};
 
 QPointF snap(QPointF p) { return {std::round(p.x()), std::round(p.y())}; }
 
@@ -108,7 +100,8 @@ const CutLine* Model::line(int index) const {
 
 int Model::add(CutLine line) {
     if (line.name.isEmpty()) line.name = QStringLiteral("cut%1").arg(nextNumber_);
-    if (!line.color.isValid()) line.color = kColors[static_cast<std::size_t>(nextNumber_ - 1) % kColors.size()];
+    const std::vector<QColor>& colors = fv::ui::CurveList::colors();
+    if (!line.color.isValid()) line.color = colors[static_cast<std::size_t>(nextNumber_ - 1) % colors.size()];
     ++nextNumber_;
     lines_.push_back(std::move(line));
     emit changed();
@@ -127,15 +120,27 @@ void Model::set(int index, const CutLine& line) {
     l.onImage = line.onImage;
     l.inPlot = line.inPlot;
     l.everyLayer = line.everyLayer;
+    l.layerColors = line.layerColors;
     l.unplotted = line.unplotted;
     emit changed();
 }
 
-void Model::remove(int index) {
-    if (!line(index)) return;
-    lines_.erase(lines_.begin() + index);
-    if (selected_ == index) selected_ = -1;
-    else if (selected_ > index) --selected_;
+void Model::remove(const std::set<int>& indices) {
+    std::vector<CutLine> kept;
+    std::set<int> selection;
+    int main = -1;
+    for (int i = 0; i < static_cast<int>(lines_.size()); ++i) {
+        if (indices.count(i) > 0) continue;
+        const int now = static_cast<int>(kept.size());
+        if (i == selected_) main = now;
+        if (selection_.count(i) > 0) selection.insert(now);
+        kept.push_back(std::move(lines_[static_cast<std::size_t>(i)]));
+    }
+    const bool any = kept.size() < lines_.size();
+    lines_ = std::move(kept);
+    if (!any) return;
+    selection_ = std::move(selection);
+    selected_ = main < 0 && !selection_.empty() ? *selection_.rbegin() : main;
     emit changed();
     emit selectionChanged(selected_);
 }
@@ -143,15 +148,22 @@ void Model::remove(int index) {
 void Model::clear() {
     lines_.clear();
     selected_ = -1;
+    selection_.clear();
     emit changed();
     emit selectionChanged(-1);
 }
 
 void Model::select(int index) {
-    if (!line(index)) index = -1;
-    if (index == selected_) return;
-    selected_ = index;
-    emit selectionChanged(index);
+    select(std::set<int>{index}, index);
+}
+
+void Model::select(std::set<int> indices, int main) {
+    std::erase_if(indices, [this](int i) { return !line(i); });
+    if (indices.count(main) == 0) main = indices.empty() ? -1 : *indices.rbegin();
+    if (main == selected_ && indices == selection_) return;
+    selected_ = main;
+    selection_ = std::move(indices);
+    emit selectionChanged(main);
 }
 
 void Model::setProfile(int index, fv::LineProfile profile, QString error) {
@@ -170,6 +182,7 @@ bool Model::setCopies(int index, QString layer, std::vector<Copy> copies) {
             relisted = true;
             continue;
         }
+        relisted = relisted || old.color != copies[i].color;
         copies[i].profile = std::move(old.profile);
         copies[i].error = std::move(old.error);
     }
@@ -200,7 +213,7 @@ void Model::separate(int index) {
         own.p1 = c.p1;
         own.width = l.width;
         own.reduce = l.reduce;
-        own.color = c.color;
+        if (l.layerColors) own.color = c.color;   // else the next ones, to tell them apart
         own.onImage = l.onImage;
         own.inPlot = l.inPlot && l.unplotted.count(c.key) == 0;
         add(std::move(own));
@@ -215,8 +228,15 @@ Tool::Tool(Model* model, QObject* parent) : CanvasTool(parent), model_(model) {
     connect(model_, &Model::copiesChanged, this, &Tool::update);
 }
 
-void Tool::setMarkers(std::vector<QPointF> frame) {
-    markers_ = std::move(frame);
+void Tool::setStandOut(std::optional<std::set<Part>> parts) {
+    if (parts == standOut_) return;
+    standOut_ = std::move(parts);
+    update();
+}
+
+void Tool::setMarkers(std::vector<Marker> markers) {
+    if (markers.empty() && markers_.empty()) return;
+    markers_ = std::move(markers);
     update();
 }
 
@@ -308,7 +328,7 @@ std::optional<Qt::CursorShape> Tool::hoverCursor(const fv::ui::CanvasMouseEvent&
 bool Tool::keyPress(QKeyEvent* event) {
     if (model_->selected() < 0) return false;
     if (event->key() == Qt::Key_Delete || event->key() == Qt::Key_Backspace) {
-        model_->remove(model_->selected());
+        model_->remove(std::set<int>(model_->selection()));
         return true;
     }
     return false;
@@ -331,16 +351,21 @@ void Tool::canvasClicked(QPointF frame) {
 }
 
 namespace {
-// The lines, as the tool and its snapshots draw them; `selected` gets
-// handles (-1: none).
+// The lines, as the tool and its snapshots draw them; those in `selection`
+// thicker, and `main` with handles (-1: none); with `standOut`, all but those
+// in grey.
 void drawLines(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap, const std::vector<CutLine>& lines,
-               int selectedIndex) {
+               const std::set<int>& selection, int main, const std::optional<std::set<Tool::Part>>& standOut) {
     painter->setRenderHint(QPainter::Antialiasing);
     const auto map = [&](QPointF p) { return QPointF(xMap.transform(p.x()), yMap.transform(p.y())); };
     for (int i = 0; i < static_cast<int>(lines.size()); ++i) {
         const CutLine& l = lines[static_cast<std::size_t>(i)];
         if (!l.onImage) continue;
-        const bool selected = i == selectedIndex;
+        const bool selected = selection.count(i) > 0;
+        const auto shown = [&](int copy, const QColor& color) {
+            return standOut && standOut->count({i, copy}) == 0 ? fv::ui::SeriesPlot::greyOnImage() : color;
+        };
+        const QColor own = shown(-1, l.color);
         const QPointF a = map(l.p0);
         const QPointF b = map(l.p1);
         const auto drawLine = [&](QPointF p0, QPointF p1, const QColor& color) {
@@ -362,15 +387,16 @@ void drawLines(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yM
             painter->drawLine(a1, a2);
             painter->drawLine(b1, b2);
         };
-        for (const Copy& c : l.copies) drawLine(c.p0, c.p1, c.color);
-        drawLine(l.p0, l.p1, l.color);
-        if (selected) {
+        for (std::size_t c = 0; c < l.copies.size(); ++c)
+            drawLine(l.copies[c].p0, l.copies[c].p1, shown(static_cast<int>(c), l.copies[c].color));
+        drawLine(l.p0, l.p1, own);
+        if (i == main) {
             painter->setPen(QPen(Qt::black, 1.0));
-            painter->setBrush(l.color);
+            painter->setBrush(own);
             for (const QPointF& p : {a, b}) painter->drawRect(QRectF(p.x() - 3.5, p.y() - 3.5, 7.0, 7.0));
             painter->setBrush(Qt::NoBrush);
         }
-        painter->setPen(l.color);
+        painter->setPen(own);
         painter->drawText(a + QPointF(6.0, -6.0), l.name);
     }
 }
@@ -380,7 +406,7 @@ class Snapshot : public fv::ui::CanvasTool {
 public:
     explicit Snapshot(std::vector<CutLine> lines) : lines_(std::move(lines)) {}
     void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap) const override {
-        drawLines(painter, xMap, yMap, lines_, -1);
+        drawLines(painter, xMap, yMap, lines_, {}, -1, std::nullopt);
     }
 
 private:
@@ -394,13 +420,13 @@ fv::ui::CanvasTool* Tool::snapshot() const {
 }
 
 void Tool::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap) const {
-    drawLines(painter, xMap, yMap, model_->lines(), model_->selected());
+    drawLines(painter, xMap, yMap, model_->lines(), model_->selection(), model_->selected(), standOut_);
     const auto map = [&](QPointF p) { return QPointF(xMap.transform(p.x()), yMap.transform(p.y())); };
-    for (const QPointF& marker : markers_) {
-        const QPointF m = map(marker);
+    for (const Marker& marker : markers_) {
+        const QPointF m = map(marker.at);
         painter->setPen(QPen(Qt::black, 3.0));
         painter->drawEllipse(m, 5.0, 5.0);
-        painter->setPen(QPen(Qt::white, 1.5));
+        painter->setPen(QPen(marker.color, 1.5));
         painter->drawEllipse(m, 5.0, 5.0);
     }
 }
@@ -423,18 +449,14 @@ fv::Series profileSeries(const CutLine& line, const Copy* copy) {
 // --- Panel -----------------------------------------------------------------
 
 Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model_(model), tool_(tool) {
-    list_ = new QTreeWidget;
-    list_->setColumnCount(3);
-    list_->setHeaderLabels({tr("Line"), tr("Image"), tr("Plot")});
+    list_ = new fv::ui::CurveList({tr("Line"), tr("Image"), tr("Plot")});
     list_->headerItem()->setToolTip(1, tr("Draw the line on the image"));
     list_->headerItem()->setToolTip(2, tr("Plot its profile"));
     list_->setRootIsDecorated(false);
-    list_->setUniformRowHeights(true);
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
-    list_->header()->setStretchLastSection(false);
-    list_->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     list_->setToolTip(tr("Tick to show a line on the image or its profile in the plot; "
-                         "double-click a name (or right-click) to change its colour"));
+                         "double-click a name (or right-click) to change its colour. "
+                         "Shift and Ctrl select several lines"));
     width_ = new QSpinBox;
     width_->setRange(1, 999);
     width_->setSingleStep(2);
@@ -446,8 +468,11 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     everyLayer_ = new QCheckBox(tr("Every layer"));
     everyLayer_->setToolTip(tr("Repeat the line on every other visible layer (amplifier or detector), at the same place "
                                "counted from the first pixel read"));
+    layerColors_ = new QCheckBox(tr("Colour by layer"));
+    layerColors_->setToolTip(tr("Give each layer's copy of the line a colour of its own, instead of the line's"));
     delete_ = new QToolButton;
     delete_->setText(tr("Delete"));
+    delete_->setToolTip(tr("Delete the selected lines (Delete). A copy on another layer is only left out of the plot"));
     clear_ = new QToolButton;
     clear_->setText(tr("Delete All"));
     copy_ = new QToolButton;
@@ -470,14 +495,19 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
         if (const CutLine* l = model_->line(model_->selected())) emit fftRequested(l->name);
     });
     plot_->navigator()->addMenuActions({fftSelected});
+    auto* grey = new QToolButton;
+    grey->setDefaultAction(plot_->greyOthersAction());
+    connect(plot_, &fv::ui::SeriesPlot::greyOthersChanged, this, &Panel::greyLines);
 
     auto* controls = new QHBoxLayout;
     controls->addWidget(new QLabel(tr("Width:")));
     controls->addWidget(width_);
     controls->addWidget(reduce_);
     controls->addWidget(everyLayer_);
+    controls->addWidget(layerColors_);
     controls->addWidget(delete_);
     controls->addWidget(clear_);
+    controls->addWidget(grey);
     controls->addStretch(1);
     controls->addWidget(copy_);
     controls->addWidget(export_);
@@ -492,21 +522,17 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     layout->addWidget(splitter, 1);
     layout->addWidget(info_);
 
-    connect(list_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
-        selectedCopy_ = item && item->parent() ? item->data(0, Qt::UserRole).toString() : QString();
-        const int index = lineOf(item);
-        if (index == model_->selected()) updatePlot();
-        else model_->select(index);
-    });
+    connect(list_, &fv::ui::CurveList::picked, this, &Panel::listPicked);
+    connect(list_, &fv::ui::CurveList::deleteRequested, this, &Panel::deleteSelected);
     connect(list_, &QTreeWidget::itemChanged, this, &Panel::listItemChanged);
     connect(list_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
-        if (column == 0 && !item->parent()) chooseColor(list_->indexOfTopLevelItem(item));
+        if (column == 0 && !item->parent()) chooseColor();
     });
     connect(list_, &QWidget::customContextMenuRequested, this, [this](QPoint pos) {
-        const int index = lineOf(list_->itemAt(pos));
+        const int index = model_->selected();   // the right click selected what it is on
         QMenu menu(this);
-        QAction* colour = menu.addAction(tr("Colour…"), this, [this, index] { chooseColor(index); });
-        QAction* remove = menu.addAction(tr("Delete"), this, [this, index] { model_->remove(index); });
+        QAction* colour = menu.addAction(tr("Colour…"), this, &Panel::chooseColor);
+        QAction* remove = menu.addAction(tr("Delete"), this, &Panel::deleteSelected);
         const QString name = index >= 0 ? model_->line(index)->name : QString();
         QAction* fft = menu.addAction(name.isEmpty() ? tr("FFT of Line") : tr("FFT of %1").arg(name), this,
                                       [this, name] { emit fftRequested(name); });
@@ -535,17 +561,18 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
             width_->setValue(w + 1);
             return;
         }
-        editSelected(w, reduce_->currentIndex());
+        editSelected([w](CutLine& l) { l.width = w; });
     });
-    connect(reduce_, &QComboBox::currentIndexChanged, this, [this](int r) { editSelected(width_->value(), r); });
+    connect(reduce_, &QComboBox::currentIndexChanged, this, [this](int r) {
+        editSelected([r](CutLine& l) { l.reduce = r == 1 ? fv::ProfileReduce::Median : fv::ProfileReduce::Mean; });
+    });
     connect(everyLayer_, &QCheckBox::toggled, this, [this](bool on) {
-        const CutLine* l = model_->line(model_->selected());
-        if (!l) return;
-        CutLine edited = *l;
-        edited.everyLayer = on;
-        model_->set(model_->selected(), edited);
+        editSelected([on](CutLine& l) { l.everyLayer = on; });
     });
-    connect(delete_, &QToolButton::clicked, this, [this] { model_->remove(model_->selected()); });
+    connect(layerColors_, &QCheckBox::toggled, this, [this](bool on) {
+        editSelected([on](CutLine& l) { l.layerColors = on; });
+    });
+    connect(delete_, &QToolButton::clicked, this, &Panel::deleteSelected);
     connect(clear_, &QToolButton::clicked, model_, &Model::clear);
     connect(copy_, &QToolButton::clicked, this, [this] { QApplication::clipboard()->setText(plot_->text('\t')); });
     connect(export_, &QToolButton::clicked, this,
@@ -573,9 +600,7 @@ void Panel::rebuild() {
         for (int i = 0; i < n; ++i) {
             const CutLine& l = lines[static_cast<std::size_t>(i)];
             QTreeWidgetItem* item = list_->topLevelItem(i);
-            QPixmap swatch(14, 14);
-            swatch.fill(l.color);
-            item->setIcon(0, QIcon(swatch));
+            item->setIcon(0, fv::ui::CurveList::swatch(l.color));
             item->setText(0, l.name);
             item->setCheckState(1, l.onImage ? Qt::Checked : Qt::Unchecked);
             item->setCheckState(2, l.inPlot ? Qt::Checked : Qt::Unchecked);
@@ -589,8 +614,7 @@ void Panel::rebuild() {
             for (int c = 0; c < copies; ++c) {
                 const Copy& copy = l.copies[static_cast<std::size_t>(c)];
                 QTreeWidgetItem* child = item->child(c);
-                swatch.fill(copy.color);
-                child->setIcon(0, QIcon(swatch));
+                child->setIcon(0, fv::ui::CurveList::swatch(copy.color));
                 child->setText(0, copy.name);
                 child->setData(0, Qt::UserRole, copy.key);
                 child->setCheckState(2, l.unplotted.count(copy.key) > 0 ? Qt::Unchecked : Qt::Checked);
@@ -609,15 +633,31 @@ int Panel::lineOf(const QTreeWidgetItem* item) const {
     return list_->indexOfTopLevelItem(const_cast<QTreeWidgetItem*>(item));
 }
 
+std::set<int> Panel::pickedLines() const {
+    std::set<int> lines;
+    for (const QTreeWidgetItem* item : list_->selectedItems()) lines.insert(lineOf(item));
+    return lines;
+}
+
+void Panel::listPicked() {
+    const std::set<int> lines = pickedLines();
+    const int main = lineOf(list_->mainItem());
+    if (lines == model_->selection() && main == model_->selected()) updatePlot();   // another copy of the same line
+    else model_->select(lines, main);
+}
+
 void Panel::showSelected() {
     const int sel = model_->selected();
     const CutLine* l = model_->line(sel);
     {
-        const QSignalBlocker b1(list_), b2(width_), b3(reduce_), b4(everyLayer_);
-        if (sel < 0 || lineOf(list_->currentItem()) != sel) list_->setCurrentItem(sel >= 0 ? list_->topLevelItem(sel) : nullptr);
-        const QTreeWidgetItem* current = list_->currentItem();   // a copy of the line stays picked
-        selectedCopy_ = current && current->parent() ? current->data(0, Qt::UserRole).toString() : QString();
+        const QSignalBlocker b1(list_), b2(width_), b3(reduce_), b4(everyLayer_), b5(layerColors_);
+        if (pickedLines() != model_->selection()) {   // otherwise a line's copies stay picked
+            list_->setCurrentItem(sel >= 0 ? list_->topLevelItem(sel) : nullptr, 0, QItemSelectionModel::Clear);
+            for (int i : model_->selection())
+                if (QTreeWidgetItem* item = list_->topLevelItem(i)) item->setSelected(true);
+        }
         everyLayer_->setChecked(l && l->everyLayer);
+        layerColors_->setChecked(l && l->layerColors);
         if (l) {
             width_->setValue(l->width);
             reduce_->setCurrentIndex(l->reduce == fv::ProfileReduce::Median ? 1 : 0);
@@ -626,6 +666,7 @@ void Panel::showSelected() {
     width_->setEnabled(l);
     reduce_->setEnabled(l);
     everyLayer_->setEnabled(l);
+    layerColors_->setEnabled(l && l->everyLayer);
     delete_->setEnabled(l);
     clear_->setEnabled(!model_->lines().empty());
     updatePlot();
@@ -647,25 +688,59 @@ void Panel::listItemChanged(QTreeWidgetItem* item, int column) {
     model_->set(index, edited);
 }
 
-void Panel::chooseColor(int index) {
-    const CutLine* l = model_->line(index);
-    if (!l) return;
-    const QColor color = QColorDialog::getColor(l->color, this, tr("Colour of %1").arg(l->name));
-    if (!color.isValid()) return;
-    const CutLine* now = model_->line(index);   // the dialog ran an event loop
-    if (!now) return;
-    CutLine edited = *now;
-    edited.color = color;
-    model_->set(index, edited);
-}
-
-void Panel::editSelected(int width, int reduce) {
+void Panel::chooseColor() {
     const CutLine* l = model_->line(model_->selected());
     if (!l) return;
-    CutLine edited = *l;
-    edited.width = width;
-    edited.reduce = reduce == 1 ? fv::ProfileReduce::Median : fv::ProfileReduce::Mean;
-    model_->set(model_->selected(), edited);
+    const std::set<int> lines = model_->selection();
+    const auto color = fv::ui::CurveList::askColor(this, l->color,
+                                                   lines.size() == 1 ? tr("Colour of %1").arg(l->name) : tr("Colour of the Lines"));
+    // The dialog ran an event loop: the lines may be others now.
+    if (color && lines == model_->selection()) editSelected([&](CutLine& line) { line.color = *color; });
+}
+
+void Panel::editSelected(const std::function<void(CutLine&)>& change) {
+    for (int i : std::set<int>(model_->selection())) {
+        CutLine edited = *model_->line(i);
+        change(edited);
+        model_->set(i, edited);
+    }
+}
+
+void Panel::deleteSelected() {
+    std::set<int> lines;
+    for (const QTreeWidgetItem* item : list_->selectedItems())
+        if (!item->parent()) lines.insert(lineOf(item));
+    std::vector<std::pair<int, QString>> copies;
+    for (const QTreeWidgetItem* item : list_->selectedItems())
+        if (item->parent() && lines.count(lineOf(item)) == 0)
+            copies.emplace_back(lineOf(item), item->data(0, Qt::UserRole).toString());
+    for (const auto& [index, key] : copies) {
+        CutLine edited = *model_->line(index);
+        edited.unplotted.insert(key);
+        model_->set(index, edited);
+    }
+    if (!lines.empty()) model_->remove(lines);
+}
+
+bool Panel::standsOut(int line, int copy) const {
+    const QTreeWidgetItem* row = list_->topLevelItem(line);
+    if (!row) return false;
+    const QTreeWidgetItem* child = copy < 0 ? nullptr : row->child(copy);
+    return row->isSelected() || (child && child->isSelected());
+}
+
+void Panel::setOnScreen(bool on) {
+    onScreen_ = on;
+    greyLines();
+}
+
+void Panel::greyLines() {
+    std::set<Tool::Part> parts;
+    const auto& lines = model_->lines();
+    for (int i = 0; onScreen_ && fv::ui::SeriesPlot::greyOthers() && i < static_cast<int>(lines.size()); ++i)
+        for (int c = -1; c < static_cast<int>(lines[static_cast<std::size_t>(i)].copies.size()); ++c)
+            if (standsOut(i, c)) parts.emplace(i, c);
+    tool_->setStandOut(parts.empty() ? std::nullopt : std::optional(std::move(parts)));   // none selected: none greyed
 }
 
 void Panel::updatePlot() {
@@ -674,17 +749,19 @@ void Panel::updatePlot() {
     bool plotted = false;
     for (std::size_t i = 0; i < lines.size(); ++i) {
         const CutLine& l = lines[i];
-        const bool selected = static_cast<int>(i) == model_->selected();
-        const auto add = [&](const fv::Series& series, const QColor& color, bool shown, bool wide) {
-            curves.push_back({series, color, fv::ui::CurveStyle::Line, shown, wide ? 2.0 : 1.0});
+        const auto add = [&](const fv::Series& series, const QColor& color, bool shown, int copy) {
+            curves.push_back({series, color, fv::ui::CurveStyle::Line, shown, 1.0});
             curves.back().smooth = true;
+            curves.back().selected = standsOut(static_cast<int>(i), copy);
             plotted = plotted || (shown && series.size() > 0);
         };
-        add(profileSeries(l), l.color, l.inPlot, selected && selectedCopy_.isEmpty());
-        for (const Copy& c : l.copies)
-            add(profileSeries(l, &c), c.color, l.inPlot && l.unplotted.count(c.key) == 0, selected && selectedCopy_ == c.key);
+        add(profileSeries(l), l.color, l.inPlot, -1);
+        for (std::size_t c = 0; c < l.copies.size(); ++c)
+            add(profileSeries(l, &l.copies[c]), l.copies[c].color, l.inPlot && l.unplotted.count(l.copies[c].key) == 0,
+                static_cast<int>(c));
     }
     plot_->setCurves(std::move(curves));
+    greyLines();
     copy_->setEnabled(plotted);
     export_->setEnabled(plotted);
 
@@ -699,9 +776,11 @@ void Panel::updatePlot() {
         info_->setText(tr("%1: %2").arg(l->name, l->error));
         return;
     }
+    const QTreeWidgetItem* main = list_->mainItem();
+    const QString picked = main && main->parent() ? main->data(0, Qt::UserRole).toString() : QString();
     const Copy* copy = nullptr;   // the one picked in the list
     for (const Copy& c : l->copies) {
-        if (c.key == selectedCopy_) copy = &c;
+        if (c.key == picked) copy = &c;
         if (!c.error.isEmpty()) {
             info_->setText(tr("%1, %2: %3").arg(l->name, c.name, c.error));
             return;
@@ -732,17 +811,25 @@ void Panel::updatePlot() {
 bool Panel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == plot_->canvas()) {
         if (event->type() == QEvent::MouseMove && static_cast<QMouseEvent*>(event)->buttons() == Qt::NoButton) {
-            // Mark the point of the selected line (and of its copies plotted) under the plot cursor.
-            const CutLine* l = model_->line(model_->selected());
-            const double len = l ? length(*l) : 0.0;
-            if (l) {
-                const double d = plot_->invTransform(QwtAxis::XBottom, static_cast<QMouseEvent*>(event)->position().x());
-                const double t = len > 0.0 ? std::clamp(d / len, 0.0, 1.0) : 0.0;
-                std::vector<QPointF> markers{l->p0 + t * (l->p1 - l->p0)};
-                for (const Copy& c : l->copies)
-                    if (l->unplotted.count(c.key) == 0) markers.push_back(c.p0 + t * (c.p1 - c.p0));
-                tool_->setMarkers(std::move(markers));
+            // Mark the point under the plot cursor on every line plotted that is as long.
+            const double d =
+                std::max(0.0, plot_->invTransform(QwtAxis::XBottom, static_cast<QMouseEvent*>(event)->position().x()));
+            std::vector<Tool::Marker> markers;
+            const auto& lines = model_->lines();
+            for (std::size_t i = 0; i < lines.size(); ++i) {
+                const CutLine& l = lines[i];
+                const double len = length(l);
+                if (!l.inPlot || !l.onImage || len <= 0.0 || d > len) continue;
+                const auto mark = [&](QPointF p0, QPointF p1, int copy, const QColor& color) {
+                    const bool grey = tool_->standOut() && tool_->standOut()->count({static_cast<int>(i), copy}) == 0;
+                    markers.push_back({p0 + d / len * (p1 - p0), grey ? fv::ui::SeriesPlot::greyOnImage() : color});
+                };
+                mark(l.p0, l.p1, -1, l.color);
+                for (std::size_t c = 0; c < l.copies.size(); ++c)
+                    if (l.unplotted.count(l.copies[c].key) == 0)
+                        mark(l.copies[c].p0, l.copies[c].p1, static_cast<int>(c), l.copies[c].color);
             }
+            tool_->setMarkers(std::move(markers));
         } else if (event->type() == QEvent::Leave) {
             tool_->setMarkers({});
         }
@@ -777,6 +864,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
             QMessageBox::information(host_->window(), tr("FFT"), tr("The FFT plugin is not loaded."));
     });
     QDockWidget* dock = host.addDock(panel, tr("Cut Lines"), QStringLiteral("cutLineDock"), ui::PanelGroup::Regions);
+    connect(dock, &QDockWidget::visibilityChanged, panel, &Panel::setOnScreen);
     // The panel's own shortcut, beside L for drawing (as Ctrl+R / Ctrl+Shift+R
     // pair Regions and ROIs; Ctrl+L is Layers).
     dock->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
@@ -820,6 +908,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
                                      {"on_image", l.onImage},
                                      {"in_plot", l.inPlot},
                                      {"every_layer", l.everyLayer},
+                                     {"color_by_layer", l.layerColors},
                                      {"layer", l.layer},
                                      {"copies", copies}});
             const std::string n = l.name.toStdString();
@@ -873,7 +962,7 @@ void Plugin::placeCopies() {
             c.name = layerName(layers[j], j);
             c.p0 = moved(l.p0);
             c.p1 = moved(l.p1);
-            c.color = copyColor(l.color, j);
+            c.color = l.layerColors ? copyColor(l.color, j) : l.color;
             copies.push_back(std::move(c));
         }
         relisted = model_.setCopies(i, drawnOn ? layerName(layers[*drawnOn], *drawnOn) : QString(), std::move(copies)) || relisted;

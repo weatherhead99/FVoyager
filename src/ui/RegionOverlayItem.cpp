@@ -1,5 +1,8 @@
 #include "fv/ui/RegionOverlayItem.h"
 
+#include "fv/core/Roi.h"
+#include "fv/ui/SeriesPlot.h"
+
 #include "fv/ui/RegionStyleMenu.h"
 
 #include <QFontMetrics>
@@ -132,8 +135,20 @@ void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const Q
     painter->setFont(font);
     const QFontMetrics metrics(font);
 
+    fv::Region grey;   // the one being drawn, if it is
+    const auto asShown = [&](const fv::Region& r) {
+        if (r.source != fv::kRoiSource || greyRois_.count(r.name) == 0) return &r;
+        const QColor c = SeriesPlot::greyOnImage();
+        const auto part = [](int v) { return static_cast<std::uint8_t>(v); };
+        grey = r;
+        grey.style.color = {part(c.red()), part(c.green()), part(c.blue()), 255};
+        if (grey.style.filled()) grey.style.fill = {part(c.red()), part(c.green()), part(c.blue()), r.style.fill.a};
+        return static_cast<const fv::Region*>(&grey);
+    };
+
     // Fills first, so no shading covers another region's outline or label.
-    for (const fv::Region& region : regions_) {
+    for (const fv::Region& stored : regions_) {
+        const fv::Region& region = *asShown(stored);
         if (!region.visible || !closedShape(region.shape) || !region.style.filled()) continue;
         if (!region.isAxisRectangle()) {
             painter->fillPath(shapePath(region, xMap, yMap), regionBrush(region.style));
@@ -144,7 +159,8 @@ void RegionOverlayItem::draw(QPainter* painter, const QwtScaleMap& xMap, const Q
         if (!screen.isEmpty()) painter->fillRect(screen, regionBrush(region.style));
     }
 
-    for (const fv::Region& region : regions_) {
+    for (const fv::Region& stored : regions_) {
+        const fv::Region& region = *asShown(stored);
         if (!region.visible) continue;
         if (!region.isAxisRectangle()) {
             const bool isSelected = !selected_.empty() && region.name == selected_ && region.source == "roi";

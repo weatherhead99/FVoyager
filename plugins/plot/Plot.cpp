@@ -1,5 +1,6 @@
 #include "Plot.h"
 
+#include "fv/ui/CurveList.h"
 #include "fv/ui/PlotNavigator.h"
 #include "fv/ui/plugin/PluginHost.h"
 
@@ -7,22 +8,18 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
-#include <QColorDialog>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
-#include <QPixmap>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTimer>
 #include <QToolButton>
-#include <QTreeWidget>
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <exception>
 #include <optional>
@@ -30,23 +27,14 @@
 
 namespace fv::plugins::plot {
 
+using fv::ui::CurveList;
 using fv::ui::CurveStyle;
 using fv::ui::PlotCurve;
 
 namespace {
 
-// As the cut lines', on the same black canvas.
-const std::array<QColor, 6> kColors{QColor(0, 220, 255),  QColor(255, 80, 200),  QColor(150, 255, 80),
-                                    QColor(255, 140, 0),  QColor(180, 140, 255), QColor(255, 255, 255)};
-
 constexpr int kReadDelayMs = 30;     // several changes at once (a line dragged) are read together
 constexpr int kEntryRole = Qt::UserRole;   // an item's index in entries_
-
-QIcon colorIcon(const QColor& color) {   // no colour yet: an empty space
-    QPixmap pixmap(12, 12);
-    pixmap.fill(color.isValid() ? color : QColor(Qt::transparent));
-    return pixmap;
-}
 
 QString value(double v, double error) {
     QString out = QString::number(v, 'g', 8);
@@ -84,23 +72,19 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     logY_ = new QCheckBox(tr("Log y"));
     for (QCheckBox* box : {logX_, logY_}) box->setToolTip(tr("A logarithmic axis; points at or below zero are not shown"));
 
-    list_ = new QTreeWidget;
-    list_->setHeaderHidden(true);
+    list_ = new CurveList({tr("Curve")});
     list_->setIndentation(12);
     list_->setTextElideMode(Qt::ElideMiddle);   // the end tells copies and columns apart
-    list_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     list_->setToolTip(tr("Tick a curve to show it; double-click to rename it. Those in italics follow the panel they are from"));
     list_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
-    auto* remove = new QAction(tr("Remove"), list_);
-    remove->setShortcut(QKeySequence::Delete);
-    remove->setShortcutContext(Qt::WidgetShortcut);
-    list_->addAction(remove);
+    auto* grey = new QToolButton;
+    grey->setDefaultAction(plot_->greyOthersAction());
     info_ = new QLabel;
     info_->setTextFormat(Qt::PlainText);
     info_->setWordWrap(true);
 
     auto* controls = new QHBoxLayout;
-    for (QWidget* w : std::initializer_list<QWidget*>{keep_, remove_, color_, style_, logX_, logY_}) controls->addWidget(w);
+    for (QWidget* w : std::initializer_list<QWidget*>{keep_, remove_, color_, style_, grey, logX_, logY_}) controls->addWidget(w);
     controls->addStretch(1);
     controls->addWidget(copy_);
     controls->addWidget(export_);
@@ -123,13 +107,16 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     connect(&host_, &fv::ui::PluginHost::seriesChanged, this, &Panel::sourceChanged);
     connect(keep_, &QToolButton::clicked, this, &Panel::keepCopy);
     connect(remove_, &QToolButton::clicked, this, &Panel::removeSelected);
-    connect(remove, &QAction::triggered, this, &Panel::removeSelected);
+    connect(list_, &CurveList::deleteRequested, this, &Panel::removeSelected);
     connect(color_, &QToolButton::clicked, this, &Panel::chooseColor);
     connect(copy_, &QToolButton::clicked, this, &Panel::copy);
     connect(export_, &QToolButton::clicked, this, &Panel::exportCsv);
     connect(style_, &QComboBox::activated, this, &Panel::styleChosen);
     connect(list_, &QTreeWidget::itemChanged, this, &Panel::itemChanged);
-    connect(list_, &QTreeWidget::itemSelectionChanged, this, &Panel::updateControls);
+    connect(list_, &QTreeWidget::itemSelectionChanged, this, [this] {
+        plot_->setSelected(selected());
+        updateControls();
+    });
     connect(list_, &QTreeWidget::itemCollapsed, this, [this](QTreeWidgetItem* item) { collapsed_.insert(item->text(0)); });
     connect(list_, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem* item) { collapsed_.erase(item->text(0)); });
     for (QCheckBox* box : {logX_, logY_})
@@ -160,11 +147,10 @@ std::set<int> Panel::selectedKeys() const {
     return keys;
 }
 
-QColor Panel::freshColor() const {   // the first of those used least
-    const auto uses = [this](const QColor& c) {
-        return std::count_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.curve.color == c; });
-    };
-    return *std::min_element(kColors.begin(), kColors.end(), [&](const QColor& a, const QColor& b) { return uses(a) < uses(b); });
+QColor Panel::freshColor() const {
+    std::vector<QColor> used;
+    for (const Entry& e : entries_) used.push_back(e.curve.color);
+    return CurveList::freshColor(used);
 }
 
 // --- what other panels plot ----------------------------------------------------------
@@ -316,6 +302,7 @@ void Panel::updatePlot() {
         if (!e.curve.visible) curves.back().series = {};   // no time spent on it
     }
     plot_->setCurves(std::move(curves));
+    plot_->setSelected(selected());
 }
 
 // --- the list ------------------------------------------------------------------------
@@ -347,6 +334,7 @@ void Panel::rebuildList(const std::set<int>& keys) {
             item->setExpanded(collapsed_.count(item->text(0)) == 0);
         }
     }
+    plot_->setSelected(selected());
     syncList();
     updateControls();
 }
@@ -359,7 +347,7 @@ void Panel::syncList() {
             const Entry& e = entries_[item->data(0, kEntryRole).toULongLong()];
             item->setText(0, e.title());
             item->setToolTip(0, e.title());
-            item->setIcon(0, colorIcon(e.curve.color));
+            item->setIcon(0, CurveList::swatch(e.curve.color));
             item->setCheckState(0, e.curve.visible ? Qt::Checked : Qt::Unchecked);
         }
 }
@@ -389,10 +377,10 @@ void Panel::chooseColor() {
     const std::set<int> keys = selectedKeys();
     if (keys.empty()) return;
     const QColor before = entries_[selected().front()].curve.color;
-    const QColor color = QColorDialog::getColor(before.isValid() ? before : freshColor(), this, tr("Curve Colour"));
-    if (!color.isValid()) return;
+    const auto color = CurveList::askColor(this, before.isValid() ? before : freshColor(), tr("Curve Colour"));
+    if (!color) return;
     for (Entry& e : entries_)   // the list may have changed meanwhile
-        if (keys.count(e.key) > 0) e.curve.color = color;
+        if (keys.count(e.key) > 0) e.curve.color = *color;
     updatePlot();
     syncList();
     updateControls();

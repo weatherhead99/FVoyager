@@ -7,6 +7,7 @@
 
 class QFontMetrics;
 
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,6 +31,9 @@ public:
     /// Name of the selected ROI (source "roi"); empty for none.
     void setSelected(std::string name);
     const std::string& selected() const { return selected_; }
+    /// Draws these ROIs in grey; regions() keeps their colours.
+    void setGreyRois(std::set<std::string> names) { greyRois_ = std::move(names); }
+    const std::set<std::string>& greyRois() const { return greyRois_; }
 
     void draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap,
               const QRectF& canvasRect) const override;
@@ -47,6 +51,7 @@ private:
 
     std::vector<fv::Region> regions_;
     std::string selected_;
+    std::set<std::string> greyRois_;
 };
 
 } // namespace fv::ui
