@@ -4502,6 +4502,18 @@ Steps:
       points), a colour and where it came from. Values could be a
       `dip::Image`, as frames are, so that filters, FFT and Image Math work
       on them; x would be beside it, as DIPlib only has equal spacing.
+      **Uneven x is part of the type from the start** (2026-12-26), as
+      photon transfer curves are to be kept and exchanged this way:
+      variance against mean signal, at whatever levels were taken, with
+      errors in both, in no particular order, with points to leave out
+      (saturated ones) and what each came from (which pair of exposures,
+      which amplifier). So x is either a start and a step or a list of values,
+      and says which. Whatever needs equal steps asks: the FFT panel takes
+      the average step today without checking, which is right for every
+      series there is now but would be silently wrong for these, so it
+      must refuse them (resampling only if asked). The plot needs points
+      with error bars beside lines, and logarithmic axes both ways; fits
+      need a model of y against x with errors, not only of binned counts.
       **It must keep what the panels do now:** the point on the image that
       follows the cursor over a cut line's plot, live updates while a line
       is dragged, histogram fits and their range, levels. So a series needs
