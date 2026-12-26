@@ -11,11 +11,11 @@
 #include <QMouseEvent>
 #include <QStringList>
 #include <qwt_legend.h>
-#include <qwt_legend_label.h>
 #include <qwt_scale_div.h>
 #include <qwt_scale_map.h>
 #include <qwt_text.h>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -216,7 +216,12 @@ int main(int argc, char** argv) {
         s.plot.setLegendShown(true);
         s.plot.setCurves({bins, curve({1, 2})});
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);   // the entry before
-        FV_CHECK(s.plot.legend() && s.plot.legend()->findChildren<QwtLegendLabel*>().size() == 2);
+        FV_CHECK(s.plot.legend());
+        // By name: with a static Qwt (Windows), this program's QwtLegendLabel is not the library's.
+        const auto widgets = s.plot.legend()->findChildren<QWidget*>();
+        FV_CHECK(std::count_if(widgets.begin(), widgets.end(), [](const QWidget* w) {
+                     return QByteArray(w->metaObject()->className()) == "QwtLegendLabel";
+                 }) == 2);
         s.plot.setLegendShown(false);
         FV_CHECK(!s.plot.legend());
 
