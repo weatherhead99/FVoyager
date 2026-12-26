@@ -144,6 +144,7 @@ private:
     /// Every dock back to its place at start-up, keeping the open ones open.
     void resetPanelLayout();
     void addPanelsMenu(QMenu* view);
+    void addDownsamplingMenu(QMenu* view);
     /// Lists a panel's show/hide entry in View ▸ Panels, under its group.
     void addPanelEntry(QAction* toggle, ui::PanelGroup group);
     void showSettings();

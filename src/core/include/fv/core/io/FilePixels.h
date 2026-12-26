@@ -61,7 +61,9 @@ public:
     const Metadata& metadata() const override { return metadata_; }
     std::string displayName() const override;
     PixelRect tiledPixels() const override;
-    std::shared_ptr<const TileSource> tiles(std::size_t plane) const override;
+    using RemotePixels::tiles;
+    /// Throws std::invalid_argument for an unknown method.
+    std::shared_ptr<const TileSource> tiles(std::size_t plane, const std::string& downsample) const override;
     std::shared_ptr<FrameServer> server() const override;
 
     const std::string& path() const { return path_; }
@@ -84,7 +86,7 @@ public:
     /// `method`, as the remote API's tiles: level 0 in dataType(), coarser
     /// levels float32 with NaN for no data. Up to kExactLevels each is made
     /// from the file at full resolution, coarser ones from every 2^level-th
-    /// pixel. Read now, on the calling thread; throws std::out_of_range for
+    /// pixel (as all are for a strided() method). Read now, on the calling thread; throws std::out_of_range for
     /// a level or tile outside the pyramid.
     dip::Image tile(std::size_t plane, const PixelRect& shown, std::size_t level, std::size_t tx, std::size_t ty,
                     const Downsampler& method) const;

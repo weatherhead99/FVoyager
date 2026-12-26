@@ -234,6 +234,48 @@ void testFilePixels() {
     FV_CHECK(!io::readsInParts(*io::FileCache::shared().open(path), 0));   // 20 % of memory: a small file loads whole
 }
 
+/// Sources of one plane with different downsampling methods, at the same
+/// time: each gets its own coarser levels.
+void testDownsamplingMethods() {
+    const std::string path = writeFits();
+    io::ReadLimits::set({1e-9, 50.0});
+    std::shared_ptr<io::FilePixels> pixels;
+    {
+        const io::FileCache::Lease file = io::FileCache::shared().open(path);
+        pixels = io::FilePixels::open(*file, 0);
+    }
+    const auto brightest = pixels->tiles(1, "max");
+    const auto mean = pixels->tiles(1);
+    const auto nth = pixels->tiles(1, "decimate");
+    FV_CHECK_THROWS(pixels->tiles(1, "nope"), std::invalid_argument);
+    const TileIndex top{2, 0, 0};
+    std::shared_ptr<const void> keep;
+    // A sample comes first, the method's own tile after it.
+    const auto settles = [&](const TileSource& source, double expected) {
+        source.request({top}, [] {});
+        for (int i = 0; i < 1000; ++i) {
+            const PlaneView v = source.readyTile(top, keep);
+            if (v.valid() && sampleAt(v, 10, 10) && std::abs(*sampleAt(v, 10, 10) - expected) < 0.2) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    };
+    FV_CHECK(settles(*brightest, value(43, 43, 1)));
+    FV_CHECK(settles(*mean, (static_cast<double>(value(40, 40, 1)) + value(43, 43, 1)) / 2.0));
+    FV_CHECK(settles(*nth, value(40, 40, 1)));
+    FV_CHECK(settles(*brightest, value(43, 43, 1)));   // still its own
+
+    // The same through the server's way of making them.
+    const PixelRect all{0, kW - 1, 0, kH - 1};
+    const auto at = [&](const char* method) {
+        const dip::Image t = pixels->tile(1, all, 2, 0, 0, *findDownsampler(method));
+        return static_cast<const float*>(t.Origin())[10 * t.Stride(1) + 10];
+    };
+    FV_CHECK(at("max") == value(43, 43, 1));
+    FV_CHECK(at("decimate") == value(40, 40, 1));
+    io::ReadLimits::set({});
+}
+
 /// An HDF5 file of two image datasets, both read in parts, plans as a
 /// mosaic like FITS (it did not: the layers were read whole).
 void testHdf5Mosaic() {
@@ -271,6 +313,7 @@ void testHdf5Mosaic() {
 int main() {
     test::run("regions of FITS and HDF5 images", testRegions);
     test::run("an image read in parts", testFilePixels);
+    test::run("downsampling methods", testDownsamplingMethods);
     test::run("an HDF5 mosaic planned", testHdf5Mosaic);
     std::error_code ec;
     fs::remove_all(tempDir(), ec);

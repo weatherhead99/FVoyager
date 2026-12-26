@@ -4,6 +4,7 @@
 #include "TileCache.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <condition_variable>
@@ -24,6 +25,61 @@ TileSource::~TileSource() = default;
 namespace {
 
 constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+
+/// A method that makes each output pixel from the valid pixels of its 2×2
+/// block: `Reduce` gets them (1 to 4, may be reordered) and their number.
+template <typename Reduce>
+void reduceBlocks(const float* in, float* out, std::size_t w, std::size_t h, Reduce reduce) {
+    const std::size_t inW = 2 * w;
+    for (std::size_t y = 0; y < h; ++y) {
+        const float* r0 = in + 2 * y * inW;
+        const float* r1 = r0 + inW;
+        float* dst = out + y * w;
+        for (std::size_t x = 0; x < w; ++x) {
+            std::array<float, 4> v{};
+            std::size_t n = 0;
+            for (float s : {r0[2 * x], r0[2 * x + 1], r1[2 * x], r1[2 * x + 1]})
+                if (!std::isnan(s)) v[n++] = s;
+            dst[x] = n ? reduce(v, n) : kNaN;
+        }
+    }
+}
+
+class MedianDownsampler final : public Downsampler {
+public:
+    std::string name() const override { return "median"; }
+
+    void downsample(const float* in, float* out, std::size_t w, std::size_t h) const override {
+        reduceBlocks(in, out, w, h, [](std::array<float, 4>& v, std::size_t n) {
+            std::sort(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n));
+            return n % 2 ? v[n / 2] : static_cast<float>((static_cast<double>(v[n / 2 - 1]) + v[n / 2]) / 2.0);
+        });
+    }
+};
+
+class MaxDownsampler final : public Downsampler {
+public:
+    std::string name() const override { return "max"; }
+
+    void downsample(const float* in, float* out, std::size_t w, std::size_t h) const override {
+        reduceBlocks(in, out, w, h, [](const std::array<float, 4>& v, std::size_t n) {
+            return *std::max_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n));
+        });
+    }
+};
+
+/// The top-left pixel of each block, blank if it is: exactly what a strided
+/// read of level 0 gives.
+class DecimateDownsampler final : public Downsampler {
+public:
+    std::string name() const override { return "decimate"; }
+    bool strided() const override { return true; }
+
+    void downsample(const float* in, float* out, std::size_t w, std::size_t h) const override {
+        for (std::size_t y = 0; y < h; ++y)
+            for (std::size_t x = 0; x < w; ++x) out[y * w + x] = in[2 * y * 2 * w + 2 * x];
+    }
+};
 
 class MeanDownsampler final : public Downsampler {
 public:
@@ -62,10 +118,13 @@ struct Registry {
 
 private:
     Registry() {
-        // Planned: median, max, decimate, wavelet (docs/DESIGN.md §4).
-        auto mean = std::make_shared<MeanDownsampler>();
-        methods[mean->name()] = mean;
+        // Planned: wavelet (docs/DESIGN.md §4).
+        add(std::make_shared<MeanDownsampler>());
+        add(std::make_shared<MedianDownsampler>());
+        add(std::make_shared<MaxDownsampler>());
+        add(std::make_shared<DecimateDownsampler>());
     }
+    void add(std::shared_ptr<const Downsampler> method) { methods[method->name()] = std::move(method); }
 };
 
 } // namespace
@@ -195,13 +254,28 @@ std::shared_ptr<const PyramidTile> Pyramid::tile(std::size_t level, std::size_t 
     const std::size_t y0 = ty * kTileSize;
     t->width = std::min(kTileSize, width(level) - x0);
     t->height = std::min(kTileSize, height(level) - y0);
+    t->data.resize(t->width * t->height);
+    if (method_->strided()) {   // straight from the image: no finer level needed
+        const std::size_t step = scale(level);
+        std::fill(t->data.begin(), t->data.end(), kNaN);
+        detail::visitPlane(base_, [&](const auto* data) {
+            float* d = t->data.data();
+            for (std::size_t y = 0; y < t->height; ++y) {
+                const auto* row = data + static_cast<std::ptrdiff_t>((y0 + y) * step) * base_.strideY;
+                for (std::size_t x = 0; x < t->width; ++x, ++d) {
+                    const auto v = row[static_cast<std::ptrdiff_t>((x0 + x) * step) * base_.strideX];
+                    if (detail::isValidSample(v, base_.blank)) *d = static_cast<float>(v);
+                }
+            }
+        });
+        return cache.insert(key, std::move(t));
+    }
     const auto m = static_cast<std::ptrdiff_t>(method_->margin());
     const std::size_t inW = 2 * t->width + 2 * static_cast<std::size_t>(m);
     const std::size_t inH = 2 * t->height + 2 * static_cast<std::size_t>(m);
     std::vector<float> in(inW * inH);
     read(level - 1, 2 * static_cast<std::ptrdiff_t>(x0) - m, 2 * static_cast<std::ptrdiff_t>(y0) - m, inW, inH,
          in.data());
-    t->data.resize(t->width * t->height);
     method_->downsample(in.data(), t->data.data(), t->width, t->height);
     return cache.insert(key, std::move(t));
 }

@@ -51,6 +51,9 @@ constexpr bool isColorDragMode(NavigationMode mode) {
 /// tiles cover the layer's pixels from `origin` on (its shown part).
 struct CanvasLayer {
     std::shared_ptr<const fv::TileSource> source;
+    /// Set once, when `source` replaces another of the same pixels: drawn
+    /// until its tiles are ready (ImageLayerItem::setStandIn).
+    std::shared_ptr<const fv::TileSource> standIn;
     QPoint origin;
     fv::DisplaySettings settings;
     QTransform toFrame;

@@ -69,6 +69,8 @@ void MainWindow::connectView(ui::ImageView* view) {
             saved.value(QStringLiteral("roi/shape"), QStringLiteral("rectangle")).toString().toStdString()))
         canvas->setRoiShape(*shape);
     view->setWorldAxes(saved.value(QStringLiteral("view/worldAxes"), true).toBool());
+    view->setDownsampling(
+        saved.value(QStringLiteral("view/downsampling"), QStringLiteral("mean")).toString().toStdString());
     connect(canvas, &ui::CanvasView::navigationModeChanged, this, [this, canvas](ui::NavigationMode mode) {
         for (ViewPane* pane : viewArea_->views())
             if (pane->imageView()->canvas() != canvas) pane->imageView()->canvas()->setNavigationMode(mode);

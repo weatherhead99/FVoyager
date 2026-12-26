@@ -44,8 +44,11 @@ public:
     /// (0, 0) of level 0 starts at its corner.
     virtual PixelRect tiledPixels() const = 0;
     /// A new tile source for a plane, over tiledPixels() (each caller gets
-    /// its own, so their requests do not replace each other's).
-    virtual std::shared_ptr<const TileSource> tiles(std::size_t plane) const = 0;
+    /// its own, so their requests do not replace each other's). Coarser
+    /// levels are made by the Downsampler named `downsample` (Pyramid.h;
+    /// empty: the default, "mean").
+    virtual std::shared_ptr<const TileSource> tiles(std::size_t plane, const std::string& downsample) const = 0;
+    std::shared_ptr<const TileSource> tiles(std::size_t plane) const { return tiles(plane, {}); }
     /// Computes analyses of frames of these pixels where they live
     /// (fv/core/FrameServer.h); null if nothing does.
     virtual std::shared_ptr<FrameServer> server() const { return nullptr; }
@@ -65,7 +68,8 @@ public:
     const Metadata& metadata() const override { return metadata_; }
     std::string displayName() const override { return displayName_; }
     PixelRect tiledPixels() const override;
-    std::shared_ptr<const TileSource> tiles(std::size_t plane) const override;
+    using RemotePixels::tiles;
+    std::shared_ptr<const TileSource> tiles(std::size_t plane, const std::string& downsample) const override;
 
 private:
     std::size_t width_, height_, planes_;

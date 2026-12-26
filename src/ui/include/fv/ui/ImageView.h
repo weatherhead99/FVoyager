@@ -67,6 +67,12 @@ public:
     static bool pyramidEnabled();
     static void setPyramidEnabled(bool enabled);
 
+    /// How zoomed-out views are made: the name of a fv::Downsampler ("mean"
+    /// by default). Affects only what is drawn, not levels, histograms or
+    /// statistics. An unknown name is ignored.
+    const std::string& downsampling() const { return downsampling_; }
+    void setDownsampling(const std::string& method);
+
     /// Simple mode: shows one document (first plane, auto levels). The view
     /// is fitted unless resetView is false (e.g. when switching between
     /// same-sized HDUs, to keep the zoom and pan). Null clears the view.
@@ -258,8 +264,12 @@ private:
         // keeps them (another layer filled in) keeps the pyramid too.
         std::shared_ptr<const fv::ImageDocument> document;
         std::uint64_t version = 0;
+        // The source before the downsampling method changed, for the next
+        // render to draw until the new one's tiles are ready.
+        std::shared_ptr<const fv::TileSource> standIn;
     };
     std::vector<LayerPyramid> pyramids_;
+    std::string downsampling_ = "mean";
     // Remote layers: the coarsest pyramid level, standing in for the pixels
     // in histograms and auto levels (views_ points into it once it is there).
     struct Overview {

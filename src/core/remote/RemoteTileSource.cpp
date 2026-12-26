@@ -325,9 +325,9 @@ RoiStats RemoteFrameServer::stats(const Frame& frame, const Region& roi, std::si
 }
 
 RemoteLayerPixels::RemoteLayerPixels(std::shared_ptr<TileFetcher> fetcher, std::string server, std::string target,
-                                     LayerInfo layer, std::string downsample, std::shared_ptr<FrameServer> frameServer)
+                                     LayerInfo layer, std::shared_ptr<FrameServer> frameServer)
     : fetcher_(std::move(fetcher)), server_(std::move(server)), target_(std::move(target)), layer_(std::move(layer)),
-      downsample_(std::move(downsample)), frameServer_(std::move(frameServer)) {}
+      frameServer_(std::move(frameServer)) {}
 
 std::string RemoteLayerPixels::displayName() const {
     std::string name = server_ + ":" + target_;
@@ -335,8 +335,8 @@ std::string RemoteLayerPixels::displayName() const {
     return name;
 }
 
-std::shared_ptr<const TileSource> RemoteLayerPixels::tiles(std::size_t plane) const {
-    return std::make_shared<const RemoteTileSource>(fetcher_, target_, layer_, plane, downsample_);
+std::shared_ptr<const TileSource> RemoteLayerPixels::tiles(std::size_t plane, const std::string& downsample) const {
+    return std::make_shared<const RemoteTileSource>(fetcher_, target_, layer_, plane, downsample);
 }
 
 Layer RemoteLayerPixels::makeLayer(std::shared_ptr<TileFetcher> fetcher, const std::string& server,
@@ -347,7 +347,7 @@ Layer RemoteLayerPixels::makeLayer(std::shared_ptr<TileFetcher> fetcher, const s
     out.label = layer.label;
     out.toFrame = layer.toFrame;
     out.crop = layer.crop;
-    out.remote = std::make_shared<const RemoteLayerPixels>(std::move(fetcher), server, target, layer, std::string{},
+    out.remote = std::make_shared<const RemoteLayerPixels>(std::move(fetcher), server, target, layer,
                                                            std::move(frameServer));
     return out;
 }
