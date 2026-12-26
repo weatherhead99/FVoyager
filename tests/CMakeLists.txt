@@ -171,6 +171,21 @@ if(FV_BUILD_VIEWER)
   add_test(NAME ui.image_math_panel COMMAND test_image_math_panel)
   set_tests_properties(ui.image_math_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # The Cut Lines and Histogram plugins' panels, built from the plugins'
+  # sources, in a small window with a PluginHost (panel_fixture.h), offscreen.
+  function(fv_panel_test name plugin)
+    set(dir "${PROJECT_SOURCE_DIR}/plugins/${plugin}")
+    list(TRANSFORM ARGN PREPEND "${dir}/")
+    add_executable(test_${name} test_${name}.cpp testing.h panel_fixture.h ${ARGN})
+    set_target_properties(test_${name} PROPERTIES AUTOMOC ON)
+    target_include_directories(test_${name} PRIVATE "${dir}")
+    target_link_libraries(test_${name} PRIVATE fv::ui fv::core fv::warnings)
+    add_test(NAME plugins.${name} COMMAND test_${name})
+    set_tests_properties(plugins.${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endfunction()
+  fv_panel_test(cutline_panel cutline CutLine.h CutLine.cpp)
+  fv_panel_test(histogram_panel histogram Histogram.h Histogram.cpp FitDialog.h FitDialog.cpp FitRange.h FitRange.cpp)
+
   # The view area (several views in one window), built from the app's source, offscreen.
   add_executable(test_view_area test_view_area.cpp testing.h
                  ${PROJECT_SOURCE_DIR}/src/app/ViewArea.h ${PROJECT_SOURCE_DIR}/src/app/ViewArea.cpp)
