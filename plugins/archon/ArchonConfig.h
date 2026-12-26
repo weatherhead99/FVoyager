@@ -27,8 +27,8 @@
 // Taps sit side by side in TAPLINE order, PIXELCOUNT wide each; in split
 // mode the first half forms the row of blocks from FITS row 1 and the
 // second half the row above it (archongui saveFITS writes the buffer from
-// its start as row 1; on DEIMOS, TAPLINE0, AM37L, is at the top left in the
-// Archon GUI, which is the bottom left in FITS). The [MODE_*] sections
+// its start as row 1, so TAPLINE0 is at the top left in the Archon GUI,
+// which is the bottom left in FITS). The [MODE_*] sections
 // (camerad's) are read but not used: the Archon GUI always uses [CONFIG].
 
 #include <cstddef>

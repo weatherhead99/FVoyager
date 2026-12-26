@@ -18,12 +18,12 @@ layers each get a corner in the table, which gives it as it appears on
 the canvas, so a layer flipped or turned shows it moved (and choosing
 one there means the corner as shown).
 Whatever is left of each layer is the serial and parallel overscan.
-Layers placed by an instrument profile take their corner, prescans and
-image area from the profile instead (their corner can't be changed in
+Layers placed by an instrument profile take their corner, serial axis,
+prescans and image area from the profile instead (their corner can't be changed in
 the table; binning still comes from the panel). An HDU shown on its own
 gets its readout from the file's profile too. While every layer shown
 takes its readout from a profile, the panel shows the profile's
-prescans, image area and corner greyed out, and *Enable CCD regions*
+prescans, image area, serial axis and corner greyed out, and *Enable CCD regions*
 ticked. Untick *Use the
 instrument profile's readout* to set them by hand (then *Enable CCD
 regions* adds yours) or to have none; the choice is

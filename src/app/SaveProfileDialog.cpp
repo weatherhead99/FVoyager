@@ -23,7 +23,7 @@ namespace fv::app {
 
 namespace {
 
-/// "DEIMOS DTU (mine)" -> "deimos-dtu-mine": what profile ids may hold.
+/// "My Camera (red)" -> "my-camera-red": what profile ids may hold.
 QString slug(const QString& name) {
     QString out;
     for (const QChar c : name.toLower()) {

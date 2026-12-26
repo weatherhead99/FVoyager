@@ -1344,11 +1344,12 @@ Result evaluate(const Request& request, const Resolver& resolve) {
         layer.name = ref.name;
         layer.document = std::move(document);
         layer.toFrame = ref.toFrame;
-        // The crop and readout describe the reference's pixels: they hold
+        // These describe the reference's pixels: they hold
         // when the result has its size (not when a reduction shrank it).
         if (s.w == ref.width() && s.h == ref.height()) {
             layer.crop = ref.crop;
-            layer.readout = ref.readout;
+            layer.scan = ref.scan;
+            layer.ccd = ref.ccd;
         }
         layer.label = ref.label;
         layer.ignoredSections = ref.ignoredSections;

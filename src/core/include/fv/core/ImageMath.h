@@ -154,7 +154,7 @@ FV_CORE_EXPORT Plan plan(const Request& request, const Resolver& resolve);
 
 struct Result {
     /// One layer per matched layer of the reference image, placed as it is
-    /// (as given, with its crop, readout and label), with its header.
+    /// (as given, with its crop, scan order and label), with its header.
     Frame frame;
     Plan plan;
 };

@@ -72,10 +72,14 @@ private:
 ///   once turned (quarter turns, anticlockwise).
 /// - `[detector_types.<name>]`: `size = [w, h]`, `pitch_um`, and
 ///   `outputs.<name> = { corner, columns, rows, serial_prescan,
-///   parallel_prescan, columns_reversed, rows_reversed }`. An output's
+///   parallel_prescan, columns_reversed, rows_reversed, fast_axis }`. An output's
 ///   HDU is in readout order unless reversed: its first pixel after the
 ///   prescans is the one at `corner` of the columns and rows it covers.
 ///   A type without outputs is one HDU covering the whole detector.
+/// - `fast_axis` (in a detector type for its outputs, or per output): "x"
+///   (the default) or "y", the axis of the HDU along which successive
+///   pixels were read. The serial prescan is along it, the parallel
+///   prescan along the other.
 /// - `columns_reversed` / `rows_reversed` (in `[layout]` for every output,
 ///   or per output): whether the HDU stores that axis against readout
 ///   order (prescan last): true or false, or a boolean header keyword,
@@ -118,9 +122,10 @@ public:
     /// Which detector and output a source is; nullopt if unknown.
     std::optional<Slot> slot(const LayoutInput& input) const;
     bool excluded(const LayoutInput& input) const;
-    /// How one source was read out, as a mosaic would record it, for a
-    /// source shown on its own; nullopt if the profile does not know it.
-    std::optional<Readout> readout(const LayoutInput& input) const;
+    /// Where a mosaic would put one source, for the scan order and CCD
+    /// sections of a source shown on its own; nullopt if the profile does
+    /// not know it.
+    std::optional<Placement> placement(const LayoutInput& input) const;
 
 private:
     /// A yes/no that may come from a header keyword.
@@ -134,6 +139,10 @@ private:
         long long c0 = 0, c1 = -1, r0 = 0, r1 = -1;
         bool right = false, top = false;
         long long serialPrescan = 0, parallelPrescan = 0;
+        bool fastAlongY = false;
+        /// Pixels before the image area along the HDU's x and y.
+        long long prescanX() const { return fastAlongY ? parallelPrescan : serialPrescan; }
+        long long prescanY() const { return fastAlongY ? serialPrescan : parallelPrescan; }
         std::optional<Flag> columnsReversed, rowsReversed;   ///< unset: the layout's
     };
     struct Type {
