@@ -431,7 +431,8 @@ int main(int argc, char** argv) {
         l.p1 = {120, 30};
         model.add(l);
         model.select(0);
-        auto* plot = panel.findChild<QwtPlot*>();
+        // Not QwtPlot: with a static Qwt (Windows), this program's is not the library's.
+        auto* plot = panel.findChild<ui::SeriesPlot*>();
         plot->setAxisScale(QwtAxis::XBottom, 0, 100);
         plot->replot();
         settle();
