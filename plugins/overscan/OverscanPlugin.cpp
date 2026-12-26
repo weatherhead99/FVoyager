@@ -204,6 +204,7 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     connect(autoUpdate_, &QCheckBox::toggled, this, &Panel::readControls);
     connect(layer_, &QComboBox::activated, this, [this] {
         updateDisplay();
+        host_.setSeriesMade(kSeries, !profileValues().empty());
         host_.notifySeriesChanged(kSeries);
     });
     connect(update_, &QPushButton::clicked, this, [this] {
@@ -341,6 +342,7 @@ void Panel::setSettings(const Settings& settings) {
 
 void Panel::invalidate(int delayMs) {
     dirty_ = true;
+    if (source_.empty()) host_.setSeriesMade(kSeries, false);
     if (!settings_.autoUpdate) {
         info_->setText(tr("The image or settings changed; press Update."));
         return;
@@ -462,6 +464,7 @@ void Panel::recompute() {
     result_ = std::move(r);
     updateDisplay();
     if (result_.error.isEmpty() && targetShown_) updateTarget();
+    host_.setSeriesMade(kSeries, !profileValues().empty());
     host_.notifySeriesChanged(kSeries);
 }
 
@@ -724,7 +727,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
             s.position = fv::Series::Steps{lines.front(), 1.0};
         s.values = panel_->profileValues();
         return s;
-    });
+    }, false);
 
     const auto reply = [this, dock](const QJsonObject& params, bool display) {
         panel_->applyJson(params);

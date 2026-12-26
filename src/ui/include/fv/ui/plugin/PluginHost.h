@@ -181,11 +181,17 @@ public:
         QString id;
         QString title;
         QString section;
+        bool made = true;   ///< see setSeriesMade()
     };
     /// Offers a series under `id` (e.g. "cutline:cut1"); `fetch` returns it
     /// up to date when asked. Lists group series by `section`, a heading for
     /// the user ("Cut lines"). Re-adding an id replaces it.
-    void addSeries(const QString& id, const QString& title, const QString& section, SeriesSource fetch);
+    /// `made`: see setSeriesMade().
+    void addSeries(const QString& id, const QString& title, const QString& section, SeriesSource fetch, bool made = true);
+    /// Whether `id` exists already, or `fetch` would have to make it first
+    /// (a histogram nobody has asked for yet). The Plot panel lists only
+    /// those made; FFT offers all.
+    void setSeriesMade(const QString& id, bool made);
     void removeSeries(const QString& id);
     /// The data of `id` changed (consumers fetch it again).
     void notifySeriesChanged(const QString& id) { emit seriesChanged(id); }

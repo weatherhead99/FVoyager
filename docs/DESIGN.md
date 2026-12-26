@@ -2162,7 +2162,10 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   colour, style and remove them. `PluginHost::plotSeries(series)` adds one
   (`plotRequested`; false without the plugin): the Table panel's *Plot…*
   sends columns this way. The series the others offer (`seriesList`) are
-  listed as well, unticked, under the `section` each was added with. One is
+  listed as well, unticked, under the `section` each was added with, but
+  only those their own panel has made (`setSeriesMade`): Histogram and
+  Overscan compute when asked, which FFT and Python use, and ticking a curve
+  must not be what creates it. One ticked stays listed while it has no data. One is
   read when it is ticked, and again on `seriesChanged` while the panel is
   visible; *Keep Copy* makes a curve that does not follow. A plugin whose own
   panel is hidden must still announce changes and compute when asked.

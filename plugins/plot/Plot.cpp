@@ -170,18 +170,27 @@ QColor Panel::freshColor() const {   // the first of those used least
 // --- what other panels plot ----------------------------------------------------------
 
 void Panel::refreshOffered() {
+    if (!reading_.isEmpty()) {   // read() is using an entry
+        QMetaObject::invokeMethod(this, &Panel::refreshOffered, Qt::QueuedConnection);
+        return;
+    }
     const std::vector<fv::ui::PluginHost::SeriesInfo> offered = host_.seriesList();
     const std::set<int> keys = selectedKeys();   // before the indices change
     std::erase_if(entries_, [&](const Entry& e) {
-        return e.follows() && std::none_of(offered.begin(), offered.end(), [&](const auto& o) { return o.id == e.id; });
+        // One not made (any more) stays while it is ticked: it may come back.
+        return e.follows() && std::none_of(offered.begin(), offered.end(), [&](const auto& o) {
+            return o.id == e.id && (o.made || e.curve.visible);
+        });
     });
     for (const auto& o : offered) {
         const auto it = std::find_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.id == o.id; });
         if (it != entries_.end()) {
             it->offered = o.title;
             it->section = o.section;
+            it->made = o.made;
             continue;
         }
+        if (!o.made) continue;   // ticking it would have its panel make it
         Entry e;
         e.id = o.id;
         e.offered = o.title;
@@ -363,6 +372,8 @@ void Panel::itemChanged(QTreeWidgetItem* item) {   // a tick or a name
     if (e.curve.visible) {
         if (!e.curve.color.isValid()) e.curve.color = freshColor();
         if (e.follows() && e.stale) read(e);
+    } else if (e.follows() && !e.made) {
+        QMetaObject::invokeMethod(this, &Panel::refreshOffered, Qt::QueuedConnection);   // it goes; not from within the list's signal
     }
     updatePlot();
     syncList();
@@ -407,7 +418,9 @@ void Panel::showPoint(int curve, qsizetype point) {
             ticked = ticked || e.curve.visible;
             if (e.curve.visible && !e.problem.isEmpty()) notes << tr("%1: %2").arg(e.title(), e.problem);
         }
-        if (!ticked) notes << tr("Nothing plotted. Tick a curve in the list, or use Plot… in the Table panel.");
+        if (entries_.empty())
+            notes << tr("Nothing to plot yet. Draw a cut line, open the Histogram or Overscan panel, or use Plot… in the Table panel.");
+        else if (!ticked) notes << tr("Nothing plotted. Tick a curve in the list, or use Plot… in the Table panel.");
         if (const QString note = plot_->note(); !note.isEmpty()) notes << note;
         info_->setText(notes.join(QStringLiteral("; ")));
         return;

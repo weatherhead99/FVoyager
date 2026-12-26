@@ -88,11 +88,22 @@ int main(int argc, char** argv) {
         view->setDocument(image(100));
         window->show();
         QDockWidget* dock = docks.at("plotDock");
+        docks.at("overscanDock")->hide();
+        docks.at("histogramDock")->hide();
         dock->show();
         settle();
         auto* list = dock->findChild<QTreeWidget*>();
         auto* plot = dock->findChild<ui::SeriesPlot*>();
-        FV_CHECK(list->topLevelItemCount() == 2 && section(list, "Histogram") && section(list, "Overscan"));
+        FV_CHECK(list->topLevelItemCount() == 0);   // nothing to tick until the panels have made something
+        view->setDocument(image(100));
+        settle();
+        FV_CHECK(list->topLevelItemCount() == 0);
+        docks.at("histogramDock")->show();
+        settle();
+        FV_CHECK(list->topLevelItemCount() == 1 && section(list, "Histogram"));
+        docks.at("overscanDock")->show();
+        settle();
+        FV_CHECK(list->topLevelItemCount() == 2 && section(list, "Overscan"));
 
         // Draw a cut line along row 5 of the data.
         tools.at("L")->trigger();

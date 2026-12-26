@@ -5,7 +5,9 @@ tables, several curves over one another. The list beside the plot has a
 section for each kind; tick a curve to show it.
 
 **What the other panels plot** is listed by itself, in italics and not
-ticked:
+ticked, once it exists. The Plot panel never makes any of it: draw the cut
+line, or open the Histogram or Overscan panel, first. Until then the list is
+empty.
 
 - *Cut lines:* each line's profile.
 - *Histogram:* the counts, with the panel's bins and range.

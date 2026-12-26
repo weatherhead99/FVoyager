@@ -498,6 +498,7 @@ void Panel::setSettings(const Settings& settings) {
 
 void Panel::invalidate(int delayMs) {
     dirty_ = true;
+    if (host_.frame().empty()) host_.setSeriesMade(QStringLiteral("histogram"), false);
     if (isVisible()) timer_->start(delayMs);
     else host_.notifySeriesChanged(QStringLiteral("histogram"));   // a consumer (FFT) recomputes it when it asks
 }
@@ -557,6 +558,7 @@ void Panel::apply(Result r) {
     result_ = std::move(r);
     syncControls();
     updatePlot();
+    host_.setSeriesMade(QStringLiteral("histogram"), !result_.histogram.counts.empty());
     host_.notifySeriesChanged(QStringLiteral("histogram"));
     emit histogramChanged();
     if (!fitShown_) return;
@@ -977,7 +979,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     host.addSeries(QStringLiteral("histogram"), tr("Histogram"), tr("Histogram"), [this] {
         panel_->result();   // computes if needed
         return panel_->series();
-    });
+    }, false);
 
     // Python: viewer.histogram(**settings) -> the plotted data. Settings, if
     // given, change the panel first.
