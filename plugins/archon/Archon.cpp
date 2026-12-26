@@ -367,6 +367,7 @@ void Panel::split(bool resetView) {
         BlockPlacement p = placement(block, readoutOrder_);
         if (archonOrientation_) p = flipFrameY(p, layout.height);
         layer.toFrame = fv::Affine2D{p.a, 0.0, 0.0, p.d, p.tx, p.ty};
+        layer.scan = fv::ScanOrder{};   // extractTap: the first pixel read is (0, 0), lines along x
         fv::Metadata& m = layer.metadata;
         m.append({"ARCHTAP", tap.name, "Archon tap (TAPLINE" + std::to_string(block.tap) + ")"});
         m.append({"TAPINDEX", std::to_string(block.tap), "index in the configuration's tap list"});
