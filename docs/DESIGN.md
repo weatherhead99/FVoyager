@@ -1927,13 +1927,23 @@ to the image it was drawn on.
   it shows the target; `TargetChanged.view` (field 3) names the current
   view on DISPLAYED (`RemoteController::setCurrentViewSource`), and
   Python's `Event.view` carries it.
-- **Plugin overlays on every view:** `CanvasTool::snapshot()` gives a
-  copy that only draws; `PluginHost::setImageView` leaves one on the
-  view it leaves (`CanvasView::addOverlay`, owned and drawn by the canvas,
-  no input) and clears the new view's. Views of the same target as the
-  current one get fresh snapshots whenever a tool redraws
-  (`CanvasTool::redrawn`, `Backend::viewsLikeCurrent`). The cut-line
-  plugin implements it; its lines are drawn without handles there.
+- **Plugin overlays on every view:** `CanvasTool::snapshot(target)` gives a
+  copy that only draws what belongs to that target
+  (`CanvasView::addOverlay`, owned and drawn by the canvas, no input).
+  Every view but the current one gets a fresh one when the current view
+  changes and whenever a tool redraws (`CanvasTool::redrawn`,
+  `Backend::otherViews`). The cut-line plugin implements it; its lines
+  are drawn without handles there.
+- **Plugins and targets that are not shown** *(2026-12-26)*:
+  `PluginHost::targets()`, `shownTarget()` and `target(name)` give any open
+  target as it would be shown (`TargetStore::frameAsShown`: trims and turns
+  applied) with its plane and ROIs. `targetStamp(name)` changes with the
+  content, so a plugin measures again only what changed on
+  `targetsChanged()`. Cut lines and histograms can be kept to chosen
+  targets this way (`fv::ui::TargetPicker`), at the same pixel coordinates
+  in each: no matching by detector pixel, decided for consistency. A closed
+  target keeps its last curve. Following the view is the default. Python
+  cannot choose the targets yet.
 - **Not yet:** restoring views between runs (which targets they showed
   would mean reopening files: a session, left for a decision), and
   `PluginHost::views()` for plugins that want every view.
@@ -4577,8 +4587,8 @@ Steps:
       side by side. The panel has one source and one curve now. To decide:
       curves over one another, or small plots in a grid with linked axes,
       or both; the same bins for all, so that counts compare; counts or
-      density; which one a fit applies to; whether a curve follows what is
-      shown or stays with the HDU it was made from.
+      density; which one a fit applies to. *(Written, 2026-12-26: whether a
+      curve follows what is shown or stays with a target.)*
     - *Drawing many cut lines at once:* *(one on every layer written,
       2026-12-26.)* A line with `everyLayer` is one object: its copies are
       placed anew from it whenever it or the frame changes

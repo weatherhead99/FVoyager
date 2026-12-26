@@ -10,6 +10,7 @@
 #include <QPixmap>
 
 #include <algorithm>
+#include <cmath>
 
 namespace fv::ui {
 
@@ -65,6 +66,11 @@ const std::vector<QColor>& CurveList::colors() {
 
 QColor CurveList::freshColor(const std::vector<QColor>& used) {
     return fv::leastUsedColor(colors(), used);
+}
+
+QColor CurveList::companionColor(const QColor& color, std::size_t n) {
+    const double hue = std::max(color.hsvHueF(), 0.0F) + 0.618034 * static_cast<double>(n + 1);
+    return QColor::fromHsvF(static_cast<float>(hue - std::floor(hue)), n % 2 == 0 ? 0.8F : 0.5F, 1.0F);
 }
 
 std::optional<QColor> CurveList::askColor(QWidget* parent, const QColor& initial, const QString& title) {

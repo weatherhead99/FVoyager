@@ -578,6 +578,39 @@ const std::vector<ui::PluginInfo>& MainWindow::plugins() const {
     return pluginManager_ ? pluginManager_->plugins() : none;
 }
 
+std::optional<ui::PluginHost::TargetView> MainWindow::targetView(const std::string& name) const {
+    const remote::Target* t = remote_->store().find(name);
+    if (!t || t->frame.empty()) return std::nullopt;
+    ui::PluginHost::TargetView out;
+    out.rois = t->rois;
+    out.revision = t->revision;
+    const ui::ImageView* view = nullptr;   // one that shows it: the current one before others
+    if (t == remote_->displayedTarget()) view = imageView_;
+    else
+        for (const auto& [pane, state] : viewStates_)
+            if (state.target == name) {
+                view = pane->imageView();
+                break;
+            }
+    if (view && !view->frame().empty()) {
+        out.frame = view->frame();
+        out.plane = view->plane();
+        return out;
+    }
+    out.frame = remote::TargetStore::frameAsShown(*t);
+    const auto record = records_.find(targetKey(name));
+    if (record == records_.end()) return out;
+    if (record->second.visible)
+        for (std::size_t i = 0; i < out.frame.layers().size(); ++i) {
+            fv::Layer& layer = out.frame.layers()[i];
+            const auto it = record->second.visible->find(fv::turnKey(layer, i));
+            if (it != record->second.visible->end()) layer.visible = it->second;
+        }
+    const std::size_t planes = std::max<std::size_t>(out.frame.planeCount(), 1);
+    out.plane = std::min(record->second.plane.value_or(0), planes - 1);
+    return out;
+}
+
 void MainWindow::loadPlugins() {
     ui::PluginHost::Backend backend;
     backend.addDock = [this](QDockWidget* dock, Qt::DockWidgetArea area, ui::PanelGroup group) {
@@ -593,14 +626,23 @@ void MainWindow::loadPlugins() {
     };
     backend.rois = [this] { return remote_->currentRois(); };
     backend.setRoiColor = [this](const QString& name, const QColor& color) { setRoiColor(name, color); };
-    backend.viewsLikeCurrent = [this] {
-        std::vector<ui::ImageView*> out;
-        const remote::Target* shown = remote_->displayedTarget();
-        if (!shown) return out;
+    backend.otherViews = [this] {
+        std::vector<std::pair<ui::ImageView*, QString>> out;
         for (const auto& [pane, state] : viewStates_)
-            if (state.target == shown->name) out.push_back(pane->imageView());
+            out.emplace_back(pane->imageView(), QString::fromStdString(state.target));
         return out;
     };
+    backend.shownTarget = [this] {
+        const remote::Target* t = remote_->displayedTarget();
+        return t ? QString::fromStdString(t->name) : QString();
+    };
+    backend.targets = [this] {
+        std::vector<QString> out;
+        for (const remote::Target& t : remote_->store().all())
+            if (!t.frame.empty()) out.push_back(QString::fromStdString(t.name));
+        return out;
+    };
+    backend.target = [this](const QString& name) { return targetView(name.toStdString()); };
     backend.setPluginRegions = [this](const QString& owner, std::vector<fv::Region> regions) {
         if (regions.empty()) pluginRegions_.erase(owner);
         else pluginRegions_[owner] = std::move(regions);
@@ -648,6 +690,10 @@ void MainWindow::loadPlugins() {
         return slot && fileState(slot->path).changed;
     };
     pluginHost_ = new ui::PluginHost(imageView_, std::move(backend), this);
+    // After the window's own connections: the views are up to date then.
+    connect(remote_, &RemoteController::targetsChanged, pluginHost_, &ui::PluginHost::notifyTargetsChanged);
+    connect(remote_, &RemoteController::targetSettingsChanged, pluginHost_, &ui::PluginHost::notifyTargetsChanged);
+    connect(remote_, &RemoteController::targetRenamed, pluginHost_, &ui::PluginHost::notifyTargetRenamed);
     pluginManager_ = std::make_unique<ui::PluginManager>(*pluginHost_);
     pluginManager_->loadAll(ui::PluginManager::defaultSearchPaths());
     // Python: viewer.call_plugin(...), viewer.histogram(...).

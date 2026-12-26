@@ -21,6 +21,7 @@ add_library(fvui SHARED
   include/fv/ui/CurveList.h
   include/fv/ui/PlotNavigator.h
   include/fv/ui/SeriesPlot.h
+  include/fv/ui/TargetPicker.h
   include/fv/ui/plugin/CanvasTool.h
   include/fv/ui/plugin/LatestTask.h
   include/fv/ui/plugin/Plugin.h
@@ -45,6 +46,7 @@ add_library(fvui SHARED
   CurveList.cpp
   PlotNavigator.cpp
   SeriesPlot.cpp
+  TargetPicker.cpp
   plugin/CanvasTool.cpp
   plugin/LatestTask.cpp
   plugin/PluginHost.cpp

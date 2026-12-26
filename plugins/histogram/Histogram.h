@@ -1,6 +1,6 @@
 #pragma once
 // Histogram plugin: detailed value histograms of the whole image, the
-// visible area and each ROI, with bin, range, log, cumulative and density control,
+// visible area and each ROI, of what the view shows or of chosen targets, with bin, range, log, cumulative and density control,
 // CSV export, model fits (FitDialog), and the plotted data available to
 // Python (viewer.histogram()).
 
@@ -14,6 +14,7 @@
 #include "fv/ui/plugin/Plugin.h"
 #include "fv/ui/plugin/PluginSettings.h"
 
+#include <QByteArray>
 #include <QColor>
 #include <QJsonObject>
 #include <QObject>
@@ -21,10 +22,12 @@
 #include <QString>
 #include <QWidget>
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 class QCheckBox;
@@ -42,6 +45,7 @@ namespace fv::ui {
 class CurveList;
 class PluginHost;
 class SeriesPlot;
+class TargetPicker;
 }
 
 namespace fv::plugins::histogram {
@@ -51,7 +55,9 @@ class FitDialog;
 enum class RangeMode { Data, Levels, Manual };
 
 struct Settings {
-    QString source = QStringLiteral("image");   ///< the main histogram: "image", "view" or "roi:<name>"
+    /// The main histogram: "image", "view" or "roi:<name>", or the key of one
+    /// kept to a target (Kept).
+    QString source = QStringLiteral("image");
     fv::BinRule binRule = fv::BinRule::FreedmanDiaconis;
     int bins = 64;                               ///< for BinRule::Count
     double binWidth = 1.0;                       ///< for BinRule::Width
@@ -66,6 +72,7 @@ struct Settings {
 
 /// What is plotted.
 struct Result {
+    QString key;      ///< of the list's entry: `source`, or that of a kept one
     QString source;
     QString target;
     std::size_t plane = 0;
@@ -74,6 +81,15 @@ struct Result {
     fv::ValueHistogram histogram;
     bool widened = false;   ///< integer/width bins merged to stay within kMaxHistogramBins
     QString error;   ///< why it is empty, e.g. "no ROI named ..."
+};
+
+/// A histogram kept to a target, whatever the view shows.
+struct Kept {
+    QString source;   ///< "image", "view" or "roi:<name>"
+    QString owner;    ///< the target whose ROI it is; empty: no ROI
+    QString target;   ///< whose pixels are counted, at the same coordinates
+    std::optional<fv::Region> area;   ///< the ROI as last seen, should it or its target go
+    QString key() const;
 };
 
 /// How the histogram is fitted (the Fit dialog): kept in the plugin's
@@ -157,7 +173,16 @@ private:
     void readControls();
     void syncControls();
     void refreshSources();   ///< the list: the image, the view and the ROIs
-    QString sourceName(const QString& source) const;   ///< for the user
+    QString sourceName(const QString& source) const;   ///< for the user, with the target of a kept one
+    QString areaName(const QString& source) const;     ///< without
+    const Kept* kept(const QString& key) const;        ///< null: it follows the view
+    bool closed(const QString& key) const;             ///< kept to a target that is
+    /// The source a list entry is of, and the target whose ROI that is.
+    std::pair<QString, QString> sourceOf(const QString& key) const;
+    std::vector<QString> keptTo(const QString& source, const QString& owner) const;
+    void setKeptTo(const std::vector<QString>& targets);   ///< those selected
+    void targetsChanged();
+    void renameTarget(const QString& from, const QString& to);
     bool listed(const QString& source) const;
     void listPicked();
     void itemChanged(QTreeWidgetItem* item, int column);
@@ -171,6 +196,7 @@ private:
     /// Marks these out of date (all of them: empty `source`), and has those
     /// needed recomputed.
     void invalidate(int delayMs = 0, const QString& source = {});
+    void invalidate(int delayMs, const std::function<bool(const QString& key)>& which);
     bool stale(const QString& source) const;
     /// Those to keep up to date: the main one, and while visible those plotted.
     std::vector<QString> needed() const;
@@ -211,6 +237,8 @@ private:
     std::set<QString> computing_;           ///< on the worker thread
     std::set<QString> plotted_{QStringLiteral("image")};
     std::set<QString> deleted_;             ///< ROIs left off the list
+    std::vector<Kept> kept_;
+    std::map<QString, QByteArray> stamps_;  ///< of the targets they are kept to, when last counted
     std::map<QString, QColor> colors_;   ///< by source; an ROI's is the ROI's own
     bool onScreen_ = false;
     QPointer<fv::ui::CanvasView> greyedOn_;   ///< the canvas with ROIs greyed
@@ -231,6 +259,7 @@ private:
     QCheckBox* log_ = nullptr;
     QCheckBox* cumulative_ = nullptr;
     QCheckBox* density_ = nullptr;
+    fv::ui::TargetPicker* targets_ = nullptr;
     QLabel* info_ = nullptr;
     QLabel* fitInfo_ = nullptr;
     fv::ui::SeriesPlot* plot_ = nullptr;
