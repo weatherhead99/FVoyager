@@ -65,6 +65,9 @@ instrument profiles. It needs only Qt Core.
 ```{doxygenfile} Overscan.h
 ```
 
+```{doxygenfile} Series.h
+```
+
 ```{doxygenfile} Table.h
 ```
 

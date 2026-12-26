@@ -6,6 +6,7 @@
 // column sent to the FFT panel, and any table read from Python
 // (viewer.table()).
 
+#include "fv/core/Series.h"
 #include "fv/core/Table.h"
 #include "fv/ui/plugin/Plugin.h"
 
@@ -31,7 +32,6 @@ struct PluginResult;
 
 namespace fv::ui {
 class PluginHost;
-struct DataSeries;
 }
 
 namespace fv::plugins::table {
@@ -57,7 +57,7 @@ public:
     /// The numeric column the FFT gets (the current cell's), for the
     /// "table" series; nullopt if the current column is not numeric.
     std::optional<std::size_t> seriesColumn() const;
-    fv::ui::DataSeries series() const;
+    fv::Series series() const;
 
     // Remote API (viewer.table(), viewer.table_info()).
     QJsonObject infoJson(const std::shared_ptr<fv::TableReader>& reader, int entry) const;

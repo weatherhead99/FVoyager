@@ -714,12 +714,13 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
 
     // The overscan profile, e.g. for the FFT panel (periodic pickup noise).
     host.addSeries(kSeries, tr("Overscan profile"), [this] {
-        fv::ui::DataSeries s;
-        s.title = panel_->profileTitle();
-        s.x = panel_->profileLines();
-        s.y = panel_->profileValues();
-        s.xLabel = tr("row or column [px]");
-        s.yLabel = tr("overscan level");
+        fv::Series s;
+        s.title = panel_->profileTitle().toStdString();
+        s.x = {tr("row or column").toStdString(), "px"};
+        s.y = {tr("overscan level").toStdString(), {}};
+        if (const std::vector<double> lines = panel_->profileLines(); !lines.empty())   // one after another
+            s.position = fv::Series::Steps{lines.front(), 1.0};
+        s.values = panel_->profileValues();
         return s;
     });
 
