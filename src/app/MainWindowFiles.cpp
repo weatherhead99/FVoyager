@@ -5,6 +5,7 @@
 // targets made from it and remembered between runs.
 
 #include "MainWindow.h"
+#include "ViewArea.h"
 
 #include "RemoteController.h"
 #include "SaveProfileDialog.h"
@@ -167,7 +168,7 @@ bool MainWindow::openFiles(const QStringList& given, bool asMosaic, bool replace
     // Opened to replace: a later open supersedes this one (only the last
     // dropped or chosen file lands). Added as a new target: each lands.
     startLoad(replace ? QStringLiteral("open") : QString(),
-              paths.size() > 1 ? tr("%n file(s)", "", static_cast<int>(paths.size())) : fileName, std::move(work),
+              paths.size() > 1 ? tr("%n file(s)", "", static_cast<int>(paths.size())) : fileName, imageView_, std::move(work),
               std::move(done));
     return true;
 }
@@ -223,7 +224,7 @@ void MainWindow::addFilesAsTargets(const QStringList& paths, bool showLast, cons
     };
     startLoad({}, paths.size() > 1 ? tr("%n file(s)", "", static_cast<int>(paths.size()))
                                    : QFileInfo(paths.front()).fileName(),
-              std::move(work), std::move(done));
+              showLast ? imageView_ : nullptr, std::move(work), std::move(done));
 }
 
 QString MainWindow::addFileAsTarget(const QString& path, std::optional<int> hdu, const QString& wanted,
@@ -279,19 +280,22 @@ private:
 };
 
 
-void MainWindow::startLoad(const QString& key, const QString& what, std::function<void(LoadOutcome&, LoadSink&)> work,
+void MainWindow::startLoad(const QString& key, const QString& what, ui::ImageView* view,
+                           std::function<void(LoadOutcome&, LoadSink&)> work,
                            std::function<void(LoadOutcome&)> done) {
     if (!loadPool_) {
         loadPool_ = new QThreadPool(this);   // waits for its loads when the window goes
         loadPool_->setMaxThreadCount(2);
     }
+    const std::uint64_t id = ++loadSerial_;
     // The entries of the files read come first: showing the image needs them.
-    done = [this, done = std::move(done)](LoadOutcome& out) {
+    done = [this, id, done = std::move(done)](LoadOutcome& out) {
+        runningViews_.erase(id);   // about to show; its layers may still be awaited
         for (const LoadedTarget& t : out.loaded)
             for (const auto& listing : t.listings) fileListings_[listing->path] = listing;
         done(out);
+        updateLoadingStatus();
     };
-    const std::uint64_t id = ++loadSerial_;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
     if (!key.isEmpty()) {
         latestLoad_[key] = id;
@@ -299,6 +303,7 @@ void MainWindow::startLoad(const QString& key, const QString& what, std::functio
         loadCancels_[key] = cancelled;
     }
     runningLoads_[id] = what;
+    if (view) runningViews_[id] = view;
     runningCancels_[id] = cancelled;
     updateLoadingStatus();
     const QPointer<MainWindow> self(this);
@@ -324,6 +329,7 @@ void MainWindow::startLoad(const QString& key, const QString& what, std::functio
             [self, id, key, wanted, out, delivered, done = std::move(done)]() {
                 if (!self) return;
                 self->runningLoads_.erase(id);
+                self->runningViews_.erase(id);
                 self->runningCancels_.erase(id);
                 self->updateLoadingStatus();
                 const bool current = wanted();
@@ -393,6 +399,14 @@ void MainWindow::updateLoadingStatus() {
         if (now) QApplication::setOverrideCursor(Qt::BusyCursor);   // busy, but the window still answers
         else QApplication::restoreOverrideCursor();
         busy = now;
+    }
+    for (const ViewPane* pane : viewArea_->views()) {
+        ui::ImageView* view = pane->imageView();
+        const bool forIt = std::any_of(runningViews_.begin(), runningViews_.end(),
+                                       [&](const auto& running) { return running.second == view; });
+        view->setReading(forIt ? ui::ImageView::Reading::ForThisView
+                         : now ? ui::ImageView::Reading::Something
+                               : ui::ImageView::Reading::Nothing);
     }
     if (now) {
         QStringList names;
@@ -904,7 +918,9 @@ void MainWindow::reloadFileTarget(const QString& name, const QStringList& paths,
     // Stepping through HDUs quickly: only the last one asked for lands.
     const QString what = hdu ? tr("HDU %1 of %2").arg(*hdu).arg(QFileInfo(entryFile.isEmpty() ? paths.front() : entryFile).fileName())
                              : tr("%1 (mosaic)").arg(QFileInfo(paths.front()).fileName());
-    startLoad(QStringLiteral("target:") + name, what, std::move(work), std::move(done));
+    const remote::Target* shown = remote_->displayedTarget();
+    startLoad(QStringLiteral("target:") + name, what, shown && shown->name == n ? imageView_ : nullptr, std::move(work),
+              std::move(done));
 }
 
 void MainWindow::finishReload(const QString& name, const QStringList& paths, std::optional<int> hdu, bool forgetView,

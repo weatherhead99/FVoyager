@@ -7,6 +7,7 @@
 #include "fv/core/Display.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/HistogramLUTWidget.h"
+#include "fv/ui/LoadingRing.h"
 
 #include <QHBoxLayout>
 #include <QImage>
@@ -111,6 +112,7 @@ ImageView::ImageView(QWidget* parent) : QWidget(parent) {
     lut_ = new HistogramLUTWidget(this);
     lut_->setColorMap(settings_.colorMap);
     lut_->setStretch(settings_.stretch);
+    loadingRing_ = new LoadingRing(canvas_->canvas());
     instances().append(this);
     applyBackground();
 
@@ -286,9 +288,36 @@ fv::Affine2D ImageView::layerTurn(std::size_t layer) const {
     return frame_.layers()[layer].toFrame * givenToFrame_[layer].inverse();
 }
 
+void ImageView::setReading(Reading reading) {
+    if (reading == reading_) return;
+    // The ring stands where "No image loaded" would, which is no longer so.
+    if ((reading == Reading::ForThisView) != (reading_ == Reading::ForThisView))
+        canvas_->setPlaceholderText(reading == Reading::ForThisView ? QStringLiteral(" ") : QString());
+    reading_ = reading;
+    updateLoadingRing();
+}
+
+void ImageView::updateLoadingRing() {
+    const auto& layers = frame_.layers();
+    const auto pending = std::count_if(layers.begin(), layers.end(), [](const fv::Layer& l) { return l.pending(); });
+    // Of a read given up part way, layers stay pending: none is awaited then.
+    awaited_ = reading_ == Reading::Nothing ? 0 : static_cast<int>(pending);
+    const int total = static_cast<int>(layers.size());
+    loadingRing_->setProgress(awaited_ ? total - awaited_ : 0, awaited_ ? total : 0);
+    loadingRing_->setInCorner(!awaited_ && !frame_.empty());
+    loadingRing_->setWanted(awaited_ > 0 || reading_ == Reading::ForThisView);
+    loadingRing_->setReading(reading_ != Reading::Nothing);
+    if (awaited_ == 0 && histogramSampled_ && !frame_.empty()) {   // the coarse ones made meanwhile
+        updateHistogram();
+        updateStretchedHistogram();
+    }
+}
+
 void ImageView::setFrame(fv::Frame frame, bool resetView) {
     applyTurns(frame, /*update=*/false);
     frame_ = std::move(frame);
+    histogramSampled_ = false;   // made anew below
+    updateLoadingRing();
     updateWorld();
     plane_ = 0;
     views_.clear();
@@ -320,6 +349,8 @@ void ImageView::updateFrame(fv::Frame frame, bool resetLevels) {
     }
     applyTurns(frame, /*update=*/true);
     frame_ = std::move(frame);
+    histogramSampled_ = false;   // made anew below
+    updateLoadingRing();
     updateWorld();
     const std::size_t planes = frame_.planeCount();
     if (plane_ >= planes) plane_ = 0;
@@ -661,10 +692,14 @@ std::vector<fv::PlaneView> ImageView::visibleViews() const {
 }
 
 std::vector<fv::PlaneView> ImageView::histogramViews() const {
+    // Few while layers are still arriving: made again for each batch, they
+    // would hold up the window (and the loading ring).
+    if (awaited_ > 0) return fv::sampledViews(visibleViews(), kStretchedSamples);
     return fv::sampledViews(visibleViews(), usePyramid ? kHistogramSamples : 0);   // 0: every pixel
 }
 
 void ImageView::updateHistogram() {
+    histogramSampled_ = awaited_ > 0;
     const std::vector<fv::PlaneView> views = histogramViews();
     const fv::PlaneStats stats = fv::planeStats(views);
     if (stats.validCount == 0) {
@@ -688,6 +723,7 @@ void ImageView::updateDetailHistogram() {
 
 void ImageView::updateStretchedHistogram(bool sampled) {
     if (frame_.empty() || !lut_->stretchedHistogramVisible()) return;   // dirty state is kept for later
+    sampled = sampled || awaited_ > 0;
     if (!stretchedDirty_ && settings_.levels == stretchedLevels_ && settings_.stretch == stretchedStretch_ &&
         (sampled || !stretchedSampled_))
         return;

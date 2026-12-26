@@ -326,8 +326,10 @@ private:
     /// Runs `work` on the loading threads and `done` back on the window's
     /// thread. A later load with the same non-empty `key` supersedes this
     /// one: its result is dropped. `what` is shown in the status bar
-    /// meanwhile, with the busy cursor.
-    void startLoad(const QString& key, const QString& what, std::function<void(LoadOutcome&, LoadSink&)> work,
+    /// meanwhile, with the busy cursor; `view`, where the result will show
+    /// (null if nowhere yet), gets the loading ring.
+    void startLoad(const QString& key, const QString& what, ui::ImageView* view,
+                   std::function<void(LoadOutcome&, LoadSink&)> work,
                    std::function<void(LoadOutcome&)> done);
     /// After deliver(): reads the pixels of the placed layers of `planned`
     /// and puts them in place a batch at a time (RemoteController::
@@ -664,6 +666,7 @@ private:
     std::map<QString, std::uint64_t> latestLoad_;   // by key: the load that counts
     std::map<QString, std::shared_ptr<std::atomic<bool>>> loadCancels_;   // by key: to stop the one superseded
     std::map<std::uint64_t, QString> runningLoads_;   // what each is loading, for the status bar
+    std::map<std::uint64_t, QPointer<ui::ImageView>> runningViews_;   // where each will show, until it has
     std::map<std::uint64_t, std::shared_ptr<std::atomic<bool>>> runningCancels_;   // all, to stop them on quitting
     /// Counts openFiles() calls: of opens that run side by side (as new
     /// targets), only the one started last is shown when it lands, so

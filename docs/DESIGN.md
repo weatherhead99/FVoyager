@@ -3966,6 +3966,14 @@ Steps:
    (`LoadedTarget::listings`): the reader holds each file until its last
    layer is read, so a window that opened it again for its HDU list
    would wait for all of them.
+   A ring (`fv::ui::LoadingRing`, a child widget of the canvas, so its
+   turning never redraws the image) shows that something is read.
+   `ImageView` counts its own frame's pending layers; the window only
+   tells each view whether anything is read and whether it is for that
+   view (`ImageView::setReading`), which also ends the ring when a read
+   fails part way and leaves layers pending. While layers are awaited the
+   sidebar histograms use 250,000 samples instead of 4 million, because
+   they are made again for every batch on the GUI thread.
 4. **Partial reads (viewer done; the server next).** Images too large
    to hold comfortably are read in parts from disk as they are looked
    at. Decided with the user: read in parts above 20 % of physical

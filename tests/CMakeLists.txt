@@ -146,6 +146,12 @@ if(FV_BUILD_VIEWER)
   add_test(NAME ui.expression_edit COMMAND test_expression_edit)
   set_tests_properties(ui.expression_edit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # fv::ui::LoadingRing and when an ImageView shows it, offscreen.
+  add_executable(test_loading_ring test_loading_ring.cpp testing.h)
+  target_link_libraries(test_loading_ring PRIVATE fv::ui fv::core fv::warnings)
+  add_test(NAME ui.loading_ring COMMAND test_loading_ring)
+  set_tests_properties(ui.loading_ring PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   # fv::ui::HduList: the HDU panel's tree, offscreen.
   add_executable(test_hdu_list test_hdu_list.cpp testing.h)
   target_link_libraries(test_hdu_list PRIVATE fv::ui fv::warnings)
