@@ -483,6 +483,30 @@ b1 = { type = "b", x_mm = 0.1 }
         FV_CHECK(!ProfileLayout::hasLayout(Profile::parse("version = 1\n", "plain.toml")));
     });
 
+    fv::test::run("the fast axis", [] {
+        // 40 x 20 pixels read along y: the serial prescan of 3 is below the
+        // image area as stored, the parallel prescan of 2 beside it.
+        const std::string text = "version = 1\nid = \"f\"\n[detector_types.t]\nsize = [40, 20]\npitch_um = 10\n"
+                                 "fast_axis = \"y\"\n"
+                                 "outputs.A = { columns = [0, 19], serial_prescan = 3, parallel_prescan = 2 }\n"
+                                 "outputs.B = { columns = [20, 39], corner = \"top-right\", fast_axis = \"x\", "
+                                 "serial_prescan = 3, columns_reversed = true }\n"
+                                 "[layout]\ndetector = \"{X}\"\noutput = \"{EXTNAME}\"\n"
+                                 "[layout.detectors]\n1 = { type = \"t\" }\n";
+        const ProfileLayout layout(Profile::parse(text));
+        const Metadata a = header({{"X", "1"}, {"EXTNAME", "A"}}), b = header({{"X", "1"}, {"EXTNAME", "B"}});
+        const auto placed = layout.place({{&a, 25, 30}, {&b, 25, 30}});
+        FV_CHECK(placed && placed->size() == 2);
+        if (!placed) return;
+        FV_CHECK(((*placed)[0].scan == ScanOrder{false, false, true}) && ((*placed)[0].ccd == CcdSections{3, 2, 20, 20}));
+        FV_CHECK(((*placed)[0].crop == PixelRect{2, 21, 3, 22}) && maps((*placed)[0].toFrame, 2, 3, 0, 0));
+        FV_CHECK(((*placed)[1].scan == ScanOrder{true, false, false}) && ((*placed)[1].ccd == CcdSections{3, 0, 20, 20}));
+        FV_CHECK(((*placed)[1].crop == PixelRect{2, 21, 0, 19}) && maps((*placed)[1].toFrame, 21, 0, 39, 19));
+        std::string wrong = text;
+        wrong.replace(wrong.find("fast_axis = \"y\""), 15, "fast_axis = \"z\"");
+        FV_CHECK(layoutThrows(wrong, "fast_axis must be"));
+    });
+
     fv::test::run("DEIMOS DTU profile", [] {
         const Profile dtu = Profile::read(fs::path(FV_PROFILES_DIR) / "deimos-dtu.toml");
         FV_CHECK(dtu.id() == "deimos-dtu");
@@ -515,8 +539,9 @@ b1 = { type = "b", x_mm = 0.1 }
             // The raw readout goes to the right of the CCD, at its bottom.
             FV_CHECK(maps(result.placements[2].toFrame, 0, 0, 4319, -4120) && !result.placements[2].crop);
             // Read from the bottom left, as stored; the raw readout has no readout geometry.
-            FV_CHECK((e.readout == Readout{false, false, 50, 0, 1024, 4104}) && (f.readout == e.readout));
-            FV_CHECK(!result.placements[2].readout);
+            FV_CHECK(e.scan == ScanOrder{} && f.scan == e.scan);
+            FV_CHECK((e.ccd == CcdSections{50, 0, 1024, 4104}) && f.ccd == e.ccd);
+            FV_CHECK(!result.placements[2].scan && !result.placements[2].ccd);
         }
 
         // CCD 1 (top row, half a turn): E's first pixel is its top-left corner.
@@ -543,18 +568,19 @@ b1 = { type = "b", x_mm = 0.1 }
             FV_CHECK(maps((*real)[0].toFrame, 1043, 4123, 4254, -4120) && maps((*real)[0].toFrame, 20, 20, 3231, -17));
             FV_CHECK(maps((*real)[1].toFrame, 50, 4123, 2207, -4120) && maps((*real)[1].toFrame, 1073, 20, 3230, -17));
             // The first pixel read: E's at the top right as stored, F's at the top left.
-            FV_CHECK(((*real)[0].readout == Readout{true, true, 50, 0, 1024, 4104}));
-            FV_CHECK(((*real)[1].readout == Readout{false, true, 50, 0, 1024, 4104}));
+            FV_CHECK(((*real)[0].scan == ScanOrder{true, true, false}));
+            FV_CHECK(((*real)[1].scan == ScanOrder{false, true, false}));
+            FV_CHECK(((*real)[0].ccd == CcdSections{50, 0, 1024, 4104}));
         }
         const Metadata noLr = header({{"EXTNAME", "AMPE"}, {"TOP_UP", "T"}});
         FV_CHECK(!layout->place({{&noLr, 1094, 4124, &primary5}}));   // no TAPLR: the profile does not apply
 
         // One HDU shown on its own gets the readout a mosaic would give it.
-        FV_CHECK((layout->readout({&realE, 1094, 4124, &primary5}) == Readout{true, true, 50, 0, 1024, 4104}));
-        FV_CHECK((layout->readout({&realF, 1094, 4124, &primary5}) == Readout{false, true, 50, 0, 1024, 4104}));
-        FV_CHECK(!layout->readout({&raw, 2200, 4110, &primary5}));    // excluded
-        FV_CHECK(!layout->readout({&noLr, 1094, 4124, &primary5}));   // not known
-        FV_CHECK(!layout->readout({&realE, 1094, 4124, &pos9}));
+        const auto alone = layout->placement({&realE, 1094, 4124, &primary5});
+        FV_CHECK(alone && (alone->scan == ScanOrder{true, true, false}) && (alone->ccd == CcdSections{50, 0, 1024, 4104}));
+        FV_CHECK(!layout->placement({&raw, 2200, 4110, &primary5}));    // excluded
+        FV_CHECK(!layout->placement({&noLr, 1094, 4124, &primary5}));   // not known
+        FV_CHECK(!layout->placement({&realE, 1094, 4124, &pos9}));
 
         // Not trimmed: each output whole, F then E side by side, and CCD 6
         // (left of 5 on the focal plane) moved nothing, CCD 5 along by what
@@ -579,7 +605,7 @@ b1 = { type = "b", x_mm = 0.1 }
                 }
                 return b;
             };
-            for (const Placement& p : *spread) FV_CHECK(!p.crop && p.readout);
+            for (const Placement& p : *spread) FV_CHECK(!p.crop && p.scan && p.ccd);
             const Bounds e5 = box((*spread)[0]), f5 = box((*spread)[1]), e6 = box((*spread)[2]), f6 = box((*spread)[3]);
             FV_CHECK(near(f6.xMin, 53) && near(f6.xMax, 53 + 1093) && near(e6.xMin, 53 + 1094) && near(e6.xMax, 53 + 2187));
             FV_CHECK(near(f5.xMin, 2207 + 140) && near(e5.xMin, 2207 + 140 + 1094) && near(e5.xMax, 2207 + 140 + 2187));

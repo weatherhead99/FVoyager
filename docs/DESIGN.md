@@ -748,15 +748,20 @@ As written (step 3):
   The status bar says "placed by profile <name>", and adds a note on a
   tie or a profile that is gone.
 - Readout (ahead of step 4): `ProfileLayout` records each output's
-  readout on its `Placement` and `loadMosaic` copies it to the layer
-  (`fv::Readout` in `Geometry.h`: the stored corner holding the first
-  pixel read, from the storage-direction flags, and the output's
-  prescans and image area). CCD Regions uses it for that layer in place
+  readout on its `Placement` and `loadMosaic` copies it to the layer, in
+  two parts (`Geometry.h`). `fv::ScanOrder` applies to any detector: the
+  stored corner holding the first pixel read, from the storage-direction
+  flags, and the fast axis (`fast_axis` in the profile, x by default).
+  `fv::CcdSections` is for CCDs only: the prescans and image area. A layer
+  can have the first without the second, as Archon's taps do. Both carry
+  over to Overscan's corrected image and, when the size is unchanged, to
+  Image Math's result; like `ignoredSections`, they are not sent over the
+  remote API. CCD Regions uses them for that layer in place
   of its own corner and sizes, so DTU outputs stored in different
   directions get their regions right, and lists them whether or not CCD
   regions are enabled (that switch is for the panel's own settings); the corner box for those rows is
   disabled. An HDU shown alone gets the same readout
-  (`ProfileLayout::readout`, set by `MainWindow::entryFrame`), shown
+  (from `ProfileLayout::placement`, set by `MainWindow::entryFrame`), shown
   as stored. *Use the instrument profile's readout* (`use_profile`, on by
   default, saved with the other settings) turns this off to set them by
   hand. This is the geometry part of step 4 without

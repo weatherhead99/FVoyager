@@ -55,18 +55,26 @@ struct PixelRect {
     friend bool operator==(const PixelRect&, const PixelRect&) = default;
 };
 
-/// How a CCD output's image was read out, in the image's own pixels (y up):
-/// the corner holding the first pixel read, and, counting from it, the
-/// prescans and the image area. Set by an instrument profile; CCD Regions
-/// uses it instead of its own corner and sizes.
-struct Readout {
-    bool fromRight = false;          ///< the first pixel read is in the last column
-    bool fromTop = false;            ///< ... in the top row
-    long long serialPrescan = 0;     ///< pixels before the image, along x
-    long long parallelPrescan = 0;   ///< rows before the image, along y
-    long long columns = 0;           ///< image columns (along x)
-    long long rows = 0;              ///< image rows
-    friend bool operator==(const Readout&, const Readout&) = default;
+/// The order in which an output's pixels were read, in the image's own
+/// pixels (y up): the corner holding the first pixel read, and the fast
+/// axis, along which successive pixels are read. On a CCD that is the
+/// serial register's direction; on a CMOS detector it is along the selected
+/// row. Rows (or columns) follow one another along the other, slow, axis.
+struct ScanOrder {
+    bool fromRight = false;    ///< the first pixel read is in the last column
+    bool fromTop = false;      ///< ... in the top row
+    bool fastAlongY = false;   ///< the fast axis is y, not x
+    friend bool operator==(const ScanOrder&, const ScanOrder&) = default;
+};
+
+/// The parts of a CCD output's image, counted from its first pixel read
+/// (ScanOrder): the prescans, then the image area; what is left is overscan.
+struct CcdSections {
+    long long serialPrescan = 0;     ///< pixels before the image, along the fast axis
+    long long parallelPrescan = 0;   ///< lines before the image, along the slow axis
+    long long columns = 0;           ///< image pixels along the fast axis
+    long long rows = 0;              ///< image pixels along the slow axis
+    friend bool operator==(const CcdSections&, const CcdSections&) = default;
 };
 
 /// Axis-aligned bounding box in (edge) data coordinates.

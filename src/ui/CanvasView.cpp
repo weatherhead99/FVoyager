@@ -151,11 +151,7 @@ void CanvasView::setLayers(const std::vector<CanvasLayer>& layers, bool resetVie
         item->setVisible(layers[i].visible);
     }
 
-    if (layers.empty()) {
-        placeholder_->attach(this);
-    } else {
-        placeholder_->detach();
-    }
+    placeholder_->setVisible(layers.empty());   // stays attached: the plot deletes it
     if (resetView) {
         zoomToFit();
     } else {
@@ -449,7 +445,7 @@ void CanvasView::setPlaceholderText(const QString& text) {
                                  : text);
     label.setColor(Qt::gray);
     placeholder_->setText(label);
-    if (placeholder_->plot()) replot();
+    if (placeholder_->isVisible()) replot();
 }
 
 namespace {

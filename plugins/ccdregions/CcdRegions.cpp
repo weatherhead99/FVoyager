@@ -213,7 +213,7 @@ void Panel::setSettings(const Settings& settings) {
 void Panel::recompute() {
     layers_.clear();
     bool anyReadout = false;
-    for (const fv::Layer& layer : host_.frame().layers()) anyReadout = anyReadout || layer.readout.has_value();
+    for (const fv::Layer& layer : host_.frame().layers()) anyReadout = anyReadout || (layer.scan && layer.ccd);
     useProfile_->setEnabled(anyReadout);
     std::vector<fv::Region> regions;
     const fv::Frame& frame = host_.frame();
@@ -227,16 +227,17 @@ void Panel::recompute() {
         // A profile that placed the layer knows how it was read out: its
         // corner and sizes win over the panel's (binning stays the panel's).
         Geometry geometry = settings_.geometry;
-        if (layer.readout && settings_.useProfile) {
-            const fv::Readout& r = *layer.readout;
+        if (layer.scan && layer.ccd && settings_.useProfile) {
+            const fv::ScanOrder& scan = *layer.scan;
+            const fv::CcdSections& r = *layer.ccd;
             l.fromProfile = true;
-            l.corner = r.fromTop ? (r.fromRight ? Corner::TopRight : Corner::TopLeft)
-                                 : (r.fromRight ? Corner::BottomRight : Corner::BottomLeft);
+            l.corner = scan.fromTop ? (scan.fromRight ? Corner::TopRight : Corner::TopLeft)
+                                    : (scan.fromRight ? Corner::BottomRight : Corner::BottomLeft);
             geometry.serialPrescan = r.serialPrescan;
             geometry.parallelPrescan = r.parallelPrescan;
             geometry.columns = r.columns;
             geometry.rows = r.rows;
-            geometry.serialAlongY = false;
+            geometry.serialAlongY = scan.fastAlongY;
         } else {
             l.corner = cornerFor(l.name);
         }
@@ -281,7 +282,8 @@ void Panel::updateProfileControls() {
         syncControls();   // the panel's own, in case the profile's were shown
         return;
     }
-    const fv::Readout& r = *host_.frame().layers().front().readout;
+    const fv::Layer& first = host_.frame().layers().front();
+    const fv::CcdSections& r = *first.ccd;
     const QSignalBlocker b1(serialPrescan_), b2(parallelPrescan_), b3(columns_), b4(rows_), b5(serialAxis_),
         b6(corner_), b7(enabled_);
     enabled_->setChecked(true);
@@ -289,7 +291,7 @@ void Panel::updateProfileControls() {
     parallelPrescan_->setValue(int(r.parallelPrescan));
     columns_->setValue(int(r.columns));
     rows_->setValue(int(r.rows));
-    serialAxis_->setCurrentIndex(0);
+    serialAxis_->setCurrentIndex(first.scan->fastAlongY ? 1 : 0);
     corner_->setCurrentIndex(corner_->findData(int(layers_.front().shown)));
 }
 
