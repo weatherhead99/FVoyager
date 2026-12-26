@@ -69,6 +69,9 @@ public:
     /// others are drawn in grey as well.
     static bool greyOthers();
     static void setGreyOthers(bool on);
+    /// For what the panels grey on the image to match: lighter than in the
+    /// plots, whose canvas is black.
+    static QColor greyOnImage() { return {150, 150, 150}; }
     /// Switches it: in the right-click menu from the first call on, and for a
     /// button.
     QAction* greyOthersAction();
@@ -98,6 +101,8 @@ public:
     PlotNavigator* navigator() const { return navigator_; }   ///< null without navigation
 
 signals:
+    /// Grey Others was switched, in this plot or another.
+    void greyOthersChanged(bool on);
     /// With setPointTracking: the point under or nearest the mouse; curve -1: none.
     void pointHovered(int curve, qsizetype point);
 

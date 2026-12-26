@@ -300,6 +300,46 @@ int main(int argc, char** argv) {
         for (const Region& r : f.rois) FV_CHECK((r.style.color == Rgba{200, 100, 50, 255}));
     });
 
+    fv::test::run("Grey Others greys the other ROIs on the image", [] {
+        using Names = std::set<std::string>;
+        Fixture f;
+        f.rois = {f.roi("left", -0.5, 4.5), f.roi("middle", 1.5, 6.5), f.roi("right", 4.5, 9.5)};
+        for (Region& r : f.rois) r.source = kRoiSource;
+        f.host->notifyRoisChanged();
+        ui::CanvasView* canvas = f.view->canvas();
+        f.list()->setCurrentItem(f.item("ROI left"));
+        settle();
+        FV_CHECK(canvas->greyRois().empty());
+        f.button("Grey Others")->click();
+        FV_CHECK((canvas->greyRois() == Names{"middle", "right"}));
+        f.item("ROI right")->setSelected(true);
+        FV_CHECK((canvas->greyRois() == Names{"middle"}));
+        f.list()->setCurrentItem(f.item("Whole image"));   // no ROI stands out
+        settle();
+        FV_CHECK(canvas->greyRois().empty());
+        f.list()->setCurrentItem(f.item("ROI right"));
+        settle();
+        FV_CHECK((canvas->greyRois() == Names{"left", "middle"}));
+        FV_CHECK(f.rois[0].style.color == RegionStyle{}.color);   // it keeps its colour
+
+        // Only while the panel can be seen: docked in front, or in its own window.
+        f.hideBehindTab();
+        FV_CHECK(canvas->greyRois().empty());
+        f.dock->raise();
+        settle();
+        FV_CHECK(canvas->greyRois().size() == 2);
+        f.dock->setFloating(true);
+        settle();
+        FV_CHECK(canvas->greyRois().size() == 2);
+        f.dock->hide();
+        FV_CHECK(canvas->greyRois().empty());
+        f.dock->show();
+        settle();
+        FV_CHECK(canvas->greyRois().size() == 2);
+        f.button("Grey Others")->click();
+        FV_CHECK(canvas->greyRois().empty());
+    });
+
     fv::test::run("densities compare areas of different sizes", [] {
         Fixture f;   // the same values in the whole image and in a tenth of its rows
         Region part = f.roi("part", -0.5, 99.5);

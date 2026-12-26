@@ -9,6 +9,7 @@
 #include "fv/core/Analysis.h"
 #include "fv/core/Fit.h"
 #include "fv/core/Series.h"
+#include "fv/ui/CanvasView.h"
 #include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
 #include "fv/ui/plugin/PluginSettings.h"
@@ -143,6 +144,11 @@ signals:
     void fitChanged();
     void pickingChanged(bool picking);
 
+public slots:
+    /// Whether it can be seen: not closed, nor behind another tab. While it
+    /// can, Grey Others greys the ROIs on the image too.
+    void setOnScreen(bool on);
+
 protected:
     void showEvent(QShowEvent* event) override;
 
@@ -158,6 +164,7 @@ private:
     void setPlotted(const QString& source, bool on);
     std::vector<QString> picked() const;   ///< those selected in the list
     void chooseColor();
+    void greyRois();   ///< on the image, those not selected
     void deleteSelected();   ///< takes ROIs' histograms off the list
     void showListMenu(const QPoint& pos);
     void requestFft();       ///< of the main one
@@ -205,6 +212,8 @@ private:
     std::set<QString> plotted_{QStringLiteral("image")};
     std::set<QString> deleted_;             ///< ROIs left off the list
     std::map<QString, QColor> colors_;   ///< by source; an ROI's is the ROI's own
+    bool onScreen_ = false;
+    QPointer<fv::ui::CanvasView> greyedOn_;   ///< the canvas with ROIs greyed
     std::map<QString, fv::Region> rois_;   ///< by source, as last told of
     std::set<QString> offered_;             ///< to other plugins
     QTimer* timer_ = nullptr;

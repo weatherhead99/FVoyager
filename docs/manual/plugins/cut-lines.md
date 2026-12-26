@@ -36,7 +36,8 @@ line does the same to its copies.
 - **Each line reads only its own layer.** Where it runs off that, its curve
   has a gap, also if another layer lies there.
 - **In the list,** a line opens to show its copies by layer. Untick *Plot* to
-  leave one out; pick one to have its curve stand out and see its position.
+  leave one out; pick one to have its curve stand out and see its position;
+  pick the line to have it stand out with all its copies.
   *Delete* on copies alone only unticks them. The
   layer the line was drawn on is named below the plot.
 - **On the image,** drag the line you drew; clicking a copy selects it.

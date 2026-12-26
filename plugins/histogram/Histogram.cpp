@@ -376,6 +376,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     plot_->navigator()->addMenuActions({fft});
     auto* grey = new QToolButton;
     grey->setDefaultAction(plot_->greyOthersAction());
+    connect(plot_, &fv::ui::SeriesPlot::greyOthersChanged, this, &Panel::greyRois);
     rangeOverlay_ = new RangeOverlay(plot_);   // after the navigator: picks and edge drags come first
     connect(rangeOverlay_, &RangeOverlay::rangeChosen, this, [this](double lo, double hi) {
         setPicking(false);
@@ -471,6 +472,29 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
         publishSeries();
         updateFitPlot();   // without those gone
     });
+}
+
+void Panel::setOnScreen(bool on) {
+    onScreen_ = on;
+    if (on) greyRois();
+    else if (greyedOn_) greyedOn_->setGreyRois({});   // the canvas may have gone first, with the window
+}
+
+void Panel::greyRois() {
+    std::set<std::string> grey;
+    if (onScreen_ && fv::ui::SeriesPlot::greyOthers()) {
+        std::set<QString> selected;
+        for (const QString& source : picked()) selected.insert(roiName(source));
+        bool any = false;   // with none of them selected, none stands out
+        for (const fv::Region& roi : host_.rois()) {
+            if (selected.count(QString::fromStdString(roi.name)) > 0) any = true;
+            else grey.insert(roi.name);
+        }
+        if (!any) grey.clear();
+    }
+    if (greyedOn_ && greyedOn_ != host_.canvas()) greyedOn_->setGreyRois({});   // another view is current now
+    greyedOn_ = host_.canvas();
+    greyedOn_->setGreyRois(std::move(grey));
 }
 
 void Panel::showEvent(QShowEvent* event) {
@@ -1092,6 +1116,7 @@ void Panel::updateFitPlot() {
         curves.back().alone = true;
     }
     plot_->setCurves(std::move(curves));
+    greyRois();
     fitInfo_->setVisible(fitShown_);
     if (!fitShown_) return;
     if (!fitError_.isEmpty() || !fitResult_) {
@@ -1346,6 +1371,7 @@ QJsonObject Panel::resultJson() {
 void Plugin::initialize(fv::ui::PluginHost& host) {
     panel_ = new Panel(host, host.settings(*this), host.memory(*this));
     QDockWidget* dock = host.addDock(panel_, tr("Histogram"), QStringLiteral("histogramDock"));
+    connect(dock, &QDockWidget::visibilityChanged, panel_, &Panel::setOnScreen);
     auto* action = dock->toggleViewAction();
     action->setText(tr("&Histogram"));
     action->setShortcut(QKeySequence(Qt::Key_H));

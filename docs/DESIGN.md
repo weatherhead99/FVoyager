@@ -2186,7 +2186,11 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   thicker and on top while others are shown; *Grey Others*
   (`greyOthersAction()`, one choice for every plot, saved as
   `plots/greyOthers`) draws the rest in grey, except those marked `alone`,
-  such as a fit.
+  such as a fit. While their dock can be seen (`visibilityChanged`: a
+  floating one can, one behind another tab cannot), Histogram and Cut Lines
+  grey the same ROIs and lines on the image
+  (`CanvasView::setGreyRois`, `Tool::setStandOut`); only the drawing
+  changes, not their colours.
 - **One list of curves:** `fv::ui::CurveList` (swatches, colours, selecting
   several, Delete) is the list in Plot, Cut Lines and Histogram; each fills
   it with its own entries. Of several selected lines or histograms one is the

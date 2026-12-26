@@ -446,6 +446,56 @@ int main(int argc, char** argv) {
         FV_CHECK(f.curves().size() == 1 && f.lines().at(0).toObject()["copies"].toArray().isEmpty());
     });
 
+    fv::test::run("Grey Others greys the other lines on the image", [] {
+        using Parts = std::set<Tool::Part>;
+        Fixture f;
+        f.view->setFrame(outputs());
+        settle();
+        f.draw({2, 3}, {12, 3});
+        f.panel->findChildren<QCheckBox*>().at(0)->setChecked(true);
+        settle();
+        f.draw({2, 6}, {12, 6});
+        auto* tool = f.plugin.findChild<Tool*>();
+        FV_CHECK(f.lines().size() == 2 && !tool->standOut());
+        f.button("Grey Others")->click();
+        FV_CHECK(tool->standOut() == Parts({{1, -1}}));
+
+        // A line with its copies, on the image as in the plot; or one copy.
+        f.list()->setCurrentItem(f.list()->topLevelItem(0));
+        FV_CHECK(tool->standOut() == Parts({{0, -1}, {0, 0}}));
+        FV_CHECK(f.curves()[0].selected && f.curves()[1].selected && !f.curves()[2].selected);
+        f.list()->setCurrentItem(f.list()->topLevelItem(0)->child(0));
+        FV_CHECK(tool->standOut() == Parts({{0, 0}}));
+
+        f.hideBehindTab();
+        FV_CHECK(!tool->standOut());
+        f.dock->raise();
+        settle();
+        FV_CHECK(tool->standOut().has_value());
+        f.dock->setFloating(true);
+        settle();
+        FV_CHECK(tool->standOut().has_value());
+        f.dock->hide();
+        FV_CHECK(!tool->standOut());
+        f.dock->show();
+        settle();
+        f.list()->clearSelection();   // none: none greyed
+        settle();
+        FV_CHECK(!tool->standOut());
+        f.button("Grey Others")->click();
+    });
+
+    fv::test::run("closing the window while lines are greyed", [] {
+        ui::SeriesPlot::setGreyOthers(true);
+        {
+            Fixture f;
+            f.draw({2, 3}, {12, 3});
+            f.draw({2, 6}, {12, 6});
+            FV_CHECK(f.plugin.findChild<Tool*>()->standOut().has_value());
+        }
+        ui::SeriesPlot::setGreyOthers(false);
+    });
+
     fv::test::run("copies become lines of their own", [] {
         Model m;
         CutLine l;

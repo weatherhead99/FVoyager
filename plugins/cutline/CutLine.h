@@ -20,6 +20,7 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <utility>
 #include <vector>
 
 class QAction;
@@ -120,6 +121,11 @@ public:
 
     /// Points marked on the selected line and its copies (from hovering the plot).
     void setMarkers(std::vector<QPointF> frame);
+    /// A line (copy -1) or one of its copies, by index.
+    using Part = std::pair<int, int>;
+    /// Draws all but these in grey; nullopt: each in its colour.
+    void setStandOut(std::optional<std::set<Part>> parts);
+    const std::optional<std::set<Part>>& standOut() const { return standOut_; }
 
     bool mousePress(const fv::ui::CanvasMouseEvent& event) override;
     void mouseMove(const fv::ui::CanvasMouseEvent& event) override;
@@ -151,6 +157,7 @@ private:
         QPointF pressScreen;
     };
     std::optional<Drag> drag_;
+    std::optional<std::set<Part>> standOut_;
     std::vector<QPointF> markers_;
 };
 
@@ -162,6 +169,11 @@ class Panel : public QWidget {
 
 public:
     Panel(Model* model, Tool* tool, QWidget* parent = nullptr);
+
+public slots:
+    /// Whether it can be seen: not closed, nor behind another tab. While it
+    /// can, Grey Others greys the lines on the image too.
+    void setOnScreen(bool on);
 
 signals:
     /// Right-click ▸ FFT of a line: show its profile's spectrum.
@@ -177,6 +189,10 @@ private:
     /// Changes every selected line.
     void editSelected(const std::function<void(CutLine&)>& change);
     void chooseColor();      ///< for them
+    /// Whether copy `copy` of line `line` (-1: the line) stands out: selected,
+    /// or, a copy, its line is.
+    bool standsOut(int line, int copy) const;
+    void greyLines();        ///< on the image, as in the plot
     void deleteSelected();   ///< a copy selected without its line is only left out of the plot
     void listPicked();
     std::set<int> pickedLines() const;   ///< those selected in the list, or with a copy that is
@@ -190,6 +206,7 @@ private:
     QComboBox* reduce_ = nullptr;
     QCheckBox* everyLayer_ = nullptr;
     QCheckBox* layerColors_ = nullptr;
+    bool onScreen_ = false;
     QToolButton* delete_ = nullptr;
     QToolButton* clear_ = nullptr;
     QToolButton* copy_ = nullptr;

@@ -29,6 +29,12 @@ thicker and above the others. To make it plainer still, press *Grey Others*
 (also in the plot's right-click menu): every curve that is not selected is
 then grey. The choice applies to all three panels and is saved.
 
+*Grey Others* works on the image too: while the Histogram panel can be seen,
+the ROIs not selected in its list are drawn in grey, and while the Cut Lines
+panel can be seen, the lines not selected are. A panel floating in a window of
+its own counts; one that is closed or behind another tab does not. The ROIs
+and lines keep their colours for when it is switched off.
+
 ```{toctree}
 :maxdepth: 1
 

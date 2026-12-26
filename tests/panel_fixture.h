@@ -125,6 +125,15 @@ struct PanelFixture {
         window->show();
         settle();
     }
+    /// Puts the panel behind another one's tab, as the user can.
+    void hideBehindTab() {
+        auto* other = new QDockWidget(QStringLiteral("other"), window.get());
+        window->addDockWidget(window->dockWidgetArea(dock), other);
+        window->tabifyDockWidget(dock, other);
+        other->show();
+        other->raise();
+        settle();
+    }
     ~PanelFixture() { window.reset(); }   // the canvas and panel before the host and plugin
 
     remote::PluginResult call(const QJsonObject& params = {}) {

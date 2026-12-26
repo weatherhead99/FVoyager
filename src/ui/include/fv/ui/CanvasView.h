@@ -18,6 +18,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <vector>
 #include <qwt_plot.h>
 #include <qwt_scale_map.h>
@@ -65,6 +67,7 @@ class FV_UI_EXPORT CanvasView : public QwtPlot {
 
 public:
     explicit CanvasView(QWidget* parent = nullptr);
+    ~CanvasView() override;
 
     /// Shows the layers, in drawing order (later ones on top). resetView
     /// zooms to fit them; otherwise the view is kept (e.g. after a level
@@ -180,6 +183,10 @@ public:
     /// Selects an ROI by name (empty: none); emits nothing.
     void selectRoi(const QString& name);
     QString selectedRoi() const;
+    /// Draws these ROIs in grey, so the others stand out; they keep their
+    /// colours, and are drawn in them again when no longer named.
+    void setGreyRois(std::set<std::string> names);
+    const std::set<std::string>& greyRois() const;
 
     // Plugin tools (see CanvasTool for the event order). The canvas does not
     // own them. At most one is active; turning on the ROI tool deactivates

@@ -454,6 +454,7 @@ void SeriesPlot::setGreyOthers(bool on) {
     for (SeriesPlot* plot : plots()) {
         if (plot->greyAction_) plot->greyAction_->setChecked(on);
         if (plot->standOut_) plot->replot();
+        emit plot->greyOthersChanged(on);
     }
 }
 
