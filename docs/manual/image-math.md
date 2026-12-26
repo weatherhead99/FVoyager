@@ -28,6 +28,17 @@ The syntax is numpy's, with a few differences listed below.
   `== != < <= > >=` give 1 or 0; `&`, `|` and `~` (or `and`, `or`,
   `not`) are logical. Unlike numpy, `&` and `|` bind more loosely than
   comparisons, so `A > 1 & B < 2` needs no brackets.
+- **Bitwise:** `raw << 2` and `raw >> 2` shift by that many bits, with
+  Python's precedence (after `+` and `-`, before comparisons). The others
+  are functions, as `&`, `|` and `~` are logical: `bitwise_and(x, y)`,
+  `bitwise_or`, `bitwise_xor` and `bitwise_not(x)`. So `bitwise_and(dq, 4)`
+  is 4 where that flag is set. They work on whole numbers, also in
+  floating-point images; a pixel that is not one gives NaN, as does a
+  negative shift (round first: `trunc(x) >> 2`). Unlike numpy, `<<` does not
+  drop bits at the width of the pixel type, and `bitwise_not` is always
+  signed (`bitwise_not(0)` is -1). A float32 result holds whole numbers
+  exactly up to 24 bits; choose float64 for longer ones, such as two 16-bit
+  words joined by `bitwise_or(high << 16, low)`.
 - **Functions:** `sqrt`, `log`, `exp`, `abs`, `where(cond, a, b)`,
   `clip(x, lo, hi)`, `minimum`, `maximum`, `isnan` and more; F1 lists
   them all with what they do.
