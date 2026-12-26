@@ -4,9 +4,9 @@
 // down to a single tile. Levels hold data values, not colours, so changing
 // levels, stretch or colour map never rebuilds them.
 //
-// How a level is made from the one below is a Downsampler. Only `mean`
-// exists so far; `median`, `max`, `decimate` and `wavelet` are planned
-// (§4 lists what each is for), as further Downsamplers in the registry.
+// How a level is made from the one below is a Downsampler: `mean` (the
+// default), `median`, `max` or `decimate`, or one added to the registry
+// (`wavelet` is planned). §4 lists what each is for.
 
 #include "fv/core/ImagePlane.h"
 #include "fv/core/TileSource.h"
@@ -38,12 +38,19 @@ public:
     /// `in` is no data: blank, NaN/Inf, or outside the image. NaN in `out`
     /// marks an output pixel with no data.
     virtual void downsample(const float* in, float* out, std::size_t w, std::size_t h) const = 0;
+
+    /// True if an output pixel is just the top-left pixel of its block, so
+    /// level n is every 2^n-th pixel of level 0 and can be read directly.
+    virtual bool strided() const { return false; }
 };
 
 /// The default method: the mean of each 2×2 block's valid pixels.
 FV_CORE_EXPORT std::shared_ptr<const Downsampler> meanDownsampler();
 
-/// Looks up a method by name (nullptr if unknown); `registerDownsampler`
+/// Looks up a method by name (nullptr if unknown). Built in: "mean",
+/// "median" (of each block's valid pixels, the middle two averaged; from
+/// level to level, so an approximation of the whole block's median), "max"
+/// and "decimate" (every 2^n-th pixel). `registerDownsampler`
 /// adds one (e.g. from a plugin), replacing any of the same name.
 FV_CORE_EXPORT std::shared_ptr<const Downsampler> findDownsampler(const std::string& name);
 FV_CORE_EXPORT void registerDownsampler(std::shared_ptr<const Downsampler> method);

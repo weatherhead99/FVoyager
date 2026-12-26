@@ -900,18 +900,25 @@ Pipeline per layer: 2-D slice → levels (min/max, percentile, z-scale, manual)
   cached per (layer, plane, method + parameters); switching method builds
   a new one in the background while the old one stays on screen. Level 0
   is always the exact data, so the choice changes only zoomed-out views.
-  The default is a setting, overridden per frame (View menu, and
-  `set_view(downsample=...)` from Python). **So far only `mean` exists**
-  (the `Downsampler` interface and registry are in place, with no choice
-  in the UI or API yet); the other methods are wanted and are added as
-  further registry entries:
+  **As written (2026-12-26):** `mean`, `median`, `max` and `decimate`,
+  chosen in View ▸ Downsampling for all views and remembered
+  (`view/downsampling`; `ImageView::setDownsampling` is per view).
+  `RemotePixels::tiles(plane, method)` passes the choice to images read in
+  parts (coarser tiles cached per method, level 0 and the samples shared)
+  and to servers (`get_tiles`' `downsample`). While a new method's tiles
+  are computed, the old source's are drawn in their place
+  (`ImageLayerItem::setStandIn`). Histograms, auto levels and remote
+  overviews do not follow the choice: they stay on samples and `mean`.
+  Files read in parts still show samples above `kExactLevels`, whatever
+  the method. Not yet: a choice per frame, and `set_view(downsample=...)`
+  from Python. The methods:
 
   | Method | Status | Cost | Good for |
   |---|---|---|---|
   | `mean` (default) | written | cheap; exact from level n | faithful look and statistics zoomed out; ignores NaN/BLANK |
-  | `median` | planned | 2×2 median of level n is cheap but only approximates the median of the 2ⁿ×2ⁿ block; the exact block median is computed from level 0 at O(N) per level | robust to hot pixels and cosmic rays |
-  | `decimate` | planned | cheapest | speed; aliases on noisy data |
-  | `max` | planned | cheap; exact from level n | keeping single bright pixels (stars, cosmic rays) visible; brightens noise |
+  | `median` | written (level by level) | 2×2 median of level n is cheap but only approximates the median of the 2ⁿ×2ⁿ block; the exact block median is computed from level 0 at O(N) per level | robust to hot pixels and cosmic rays |
+  | `decimate` | written | cheapest; read straight from level 0 (`Downsampler::strided`) | speed; aliases on noisy data |
+  | `max` | written | cheap; exact from level n | keeping single bright pixels (stars, cosmic rays) visible; brightens noise |
   | `wavelet` | planned | lifting DWT, a few operations per pixel per level | see below |
 
 - **Wavelets** (as in JPEG 2000: LeGall 5/3, lossless on integers, or
@@ -4597,13 +4604,14 @@ Steps:
 - Pyramid: building the first overview of a very large image could be
   spread over the workers further (one coarse tile is still built by one
   worker); an exact (every-pixel) histogram on
-  demand, and doing the same sampling in the Histogram plugin; the `median`,
-  `decimate`, `max` and `wavelet` downsamplers and the choice of method in
-  the View menu and `set_view(downsample=...)`.
+  demand, and doing the same sampling in the Histogram plugin; the
+  `wavelet` downsampler; the choice of method from Python
+  (`set_view(downsample=...)`).
 - Pyramid downsampling (§4): which wavelet first (5/3 or 9/7); window
   size for `median` beyond the 2ⁿ block (a 3×3-overlap median is more
-  robust but larger); whether the histogram should use the chosen method's
-  level or always `mean`; per-layer rather than per-frame choice.
+  robust but larger), and an exact block median; whether remote layers'
+  histograms should use the chosen method's level (now always `mean`); a
+  choice per frame or per layer rather than for all views.
 - Python node execution model in graphs (GIL contention with the console).
 - PyDIP (milestone 8) adds DIPlib's bundled copy of pybind11 via
   `add_subdirectory`, which would clash with a separate pybind11 for the

@@ -147,6 +147,7 @@ void CanvasView::setLayers(const std::vector<CanvasLayer>& layers, bool resetVie
         ImageLayerItem* item = layers_[i];
         item->setZ(static_cast<double>(i) * 1e-3);   // below the regions (z = 10), in order
         item->setSource(layers[i].source, layers[i].origin, layers[i].settings);
+        if (layers[i].standIn) item->setStandIn(layers[i].standIn);
         item->setPlacement(layers[i].toFrame, layers[i].clip);
         item->setVisible(layers[i].visible);
     }

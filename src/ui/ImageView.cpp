@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <utility>
 
 namespace fv::ui {
@@ -72,6 +73,20 @@ void ImageView::setPyramidEnabled(bool enabled) {
         v->updateStretchedHistogram();
         v->canvas_->replot();
     }
+}
+
+void ImageView::setDownsampling(const std::string& method) {
+    if (method == downsampling_ || !fv::findDownsampler(method)) return;
+    downsampling_ = method;
+    // New sources for every layer (render makes them); the old ones stay
+    // on screen until those have their tiles.
+    for (LayerPyramid& lp : pyramids_) {
+        LayerPyramid fresh;
+        fresh.standIn = lp.source ? std::move(lp.source) : std::move(lp.standIn);
+        fresh.shown = lp.shown;
+        lp = std::move(fresh);
+    }
+    scheduleRender();
 }
 
 void ImageView::setCanvasBackground(const CanvasBackground& background) {
@@ -743,7 +758,9 @@ void ImageView::render(bool resetView) {
             if (remote) {
                 // The server's tiles cover its shown pixels; a local crop
                 // (trims) only clips them.
-                if (!lp.source) lp = {layer.remote->tiles(plane_), {}, layer.remote, plane_, nullptr, 0};
+                if (!lp.source)
+                    lp = {layer.remote->tiles(plane_, downsampling_), {}, layer.remote, plane_, nullptr, 0,
+                          std::move(lp.standIn)};
                 const fv::PixelRect tiled = layer.remote->tiledPixels();
                 out.origin = QPoint(static_cast<int>(tiled.x0), static_cast<int>(tiled.y0));
             } else {
@@ -751,12 +768,14 @@ void ImageView::render(bool resetView) {
                     const fv::PlaneView part = fv::cropView(
                         views_[i], static_cast<std::size_t>(shown.x0), static_cast<std::size_t>(shown.y0),
                         static_cast<std::size_t>(shown.width()), static_cast<std::size_t>(shown.height()));
-                    lp = {std::make_shared<const fv::Pyramid>(part, layer.document), shown, nullptr, plane_,
-                          layer.document, layer.document->version()};
+                    auto standIn = lp.shown == shown ? std::move(lp.standIn) : nullptr;
+                    lp = {std::make_shared<const fv::Pyramid>(part, layer.document, fv::findDownsampler(downsampling_)),
+                          shown, nullptr, plane_, layer.document, layer.document->version(), std::move(standIn)};
                 }
                 out.origin = QPoint(static_cast<int>(shown.x0), static_cast<int>(shown.y0));
             }
             out.source = lp.source;
+            out.standIn = std::exchange(lp.standIn, nullptr);
             out.settings = settings_;
             if (perLayerLevels_ && i < layerLevels_.size()) out.settings.levels = layerLevels_[i];
         }
@@ -923,8 +942,9 @@ QString ImageView::remoteValue(std::size_t layer, long long x, long long y) cons
     std::shared_ptr<const void> keep;
     const fv::TileSource& source = *pyramids_[layer].source;
     // Full-resolution values come with level-0 tiles (zoomed in). Until then
-    // the finest level at hand gives the mean of the block the pixel is in
-    // (no request per mouse move), marked as such.
+    // the finest level at hand gives the mean (or what the downsampling
+    // method makes) of the block the pixel is in (no request per mouse
+    // move), marked as such.
     for (std::size_t level = 0; level < source.levelCount(); ++level) {
         const std::size_t px = lx >> level, py = ly >> level;
         const fv::PlaneView tile = source.readyTile({level, px / n, py / n}, keep);
@@ -934,6 +954,12 @@ QString ImageView::remoteValue(std::size_t layer, long long x, long long y) cons
         const QString number = QString::number(*value, 'g', 7);
         if (level == 0) return number;
         const int block = 1 << level;
+        if (downsampling_ == "median")
+            return tr("≈%1 (median of %2×%2 pixels; zoom in for the pixel's own)").arg(number).arg(block);
+        if (downsampling_ == "max")
+            return tr("≈%1 (maximum of %2×%2 pixels; zoom in for the pixel's own)").arg(number).arg(block);
+        if (downsampling_ == "decimate")
+            return tr("≈%1 (one of %2×%2 pixels; zoom in for the pixel's own)").arg(number).arg(block);
         return tr("≈%1 (mean of %2×%2 pixels; zoom in for the pixel's own)").arg(number).arg(block);
     }
     return tr("… (zoom in for values)");

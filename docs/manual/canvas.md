@@ -30,7 +30,31 @@ the tighter side fits), or click to zoom in 2×; it then turns itself off,
 so dragging pans again. Esc cancels it. Over an image from a [server](opening-data.md#servers), a value
 the full-resolution pixels have not arrived for yet is shown as the
 mean of the block it lies in, e.g. `≈1234.5 (mean of 4×4 pixels; zoom
-in for the pixel's own)`; zoomed in, it is the pixel's own.
+in for the pixel's own)`; zoomed in, it is the pixel's own. (With another
+[downsampling](#downsampling) method, it is what that makes of the block.)
+
+## Downsampling
+
+Zoomed out, one screen pixel stands for many image pixels. View ▸
+*Downsampling* chooses what it shows:
+
+- **Mean** (the default): their mean. Faithful to the overall look, but it
+  smooths noise and dims single bright pixels.
+- **Median**: hides hot pixels and cosmic rays. It is taken in steps, the
+  median of 2×2 pixels, then of 2×2 of those, and so on, so it is close to
+  the median of the whole block but not exactly that.
+- **Maximum**: the brightest pixel, so stars, hot pixels and cosmic rays
+  stay visible however far you zoom out. Noise looks brighter than it is.
+- **Every nth Pixel**: one of the pixels, unchanged. The quickest, and it
+  shows the noise at its full strength, but it skips the pixels between,
+  and fine regular patterns can show up as false coarse ones.
+
+The choice applies to all views and is kept between runs. It changes only
+the zoomed-out picture (and exports of it): levels, histograms, statistics
+and the pixels seen at 1:1 or closer stay the same. For very large files
+[read in parts](opening-data.md), the coarsest views (each pixel standing
+for 32×32 or more) always show every nth pixel. It has no effect when the
+resolution pyramid is turned off in the [settings](settings.md).
 
 ## Exporting the image
 

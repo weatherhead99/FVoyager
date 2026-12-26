@@ -1633,6 +1633,17 @@ void testRemoteFrame() {
     // Each tiles() call is its own source; level 0 starts at the crop.
     auto source = la.remote->tiles(0);
     FV_CHECK(source != la.remote->tiles(0) && source->width(0) == 280);
+    // ... and has its own downsampling method: the layer's pixels are x + 10 y.
+    for (const auto& [method, expected] : {std::pair{"", 15.5}, std::pair{"max", 21.0}, std::pair{"decimate", 10.0}}) {
+        const auto coarse = la.remote->tiles(0, method);
+        coarse->request({{1, 0, 0}}, [] {});
+        std::shared_ptr<const void> held;
+        PlaneView c;
+        for (int i = 0; i < 500 && !(c = coarse->readyTile({1, 0, 0}, held)).valid(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        FV_CHECK(c.valid());
+        if (c.valid()) FV_CHECK_NEAR(static_cast<const float*>(c.data)[0], expected, 1e-4);
+    }
     std::mutex m;
     std::condition_variable cv;
     bool ready = false;

@@ -832,6 +832,7 @@ void MainWindow::createMenus() {
         for (ViewPane* pane : viewArea_->views()) pane->imageView()->setWorldAxes(on);
         QSettings().setValue(QStringLiteral("view/worldAxes"), on);
     });
+    addDownsamplingMenu(view);
     view->addSeparator();
     keepViewAction_ = view->addAction(tr("&Keep View"));
     keepViewAction_->setCheckable(true);
@@ -1283,6 +1284,36 @@ void MainWindow::showSettings() {
                              tr("The settings apply to this run but were not saved: %1").arg(error));
     applySettings();
     if (pluginHost_ && settings_.rememberFiles != remembered) pluginHost_->notifyShownEntryChanged();
+}
+
+void MainWindow::addDownsamplingMenu(QMenu* view) {
+    QMenu* menu = view->addMenu(tr("&Downsampling"));
+    menu->setToolTipsVisible(true);
+    auto* group = new QActionGroup(menu);
+    const QString saved = QSettings().value(QStringLiteral("view/downsampling"), QStringLiteral("mean")).toString();
+    const auto add = [&](const QString& method, const QString& label, const QString& tip) {
+        QAction* action = menu->addAction(label);
+        action->setToolTip(tip);
+        action->setCheckable(true);
+        group->addAction(action);
+        if (method == saved) {
+            action->setChecked(true);
+            imageView_->setDownsampling(method.toStdString());   // new views read the setting (connectView)
+        }
+        connect(action, &QAction::triggered, this, [this, method] {
+            for (ViewPane* pane : viewArea_->views()) pane->imageView()->setDownsampling(method.toStdString());
+            QSettings().setValue(QStringLiteral("view/downsampling"), method);
+        });
+    };
+    add(QStringLiteral("mean"), tr("&Mean"),
+        tr("Zoomed out, each screen pixel shows the mean of the image pixels under it"));
+    add(QStringLiteral("median"), tr("Me&dian"),
+        tr("The median, level by level: hides hot pixels and cosmic rays"));
+    add(QStringLiteral("max"), tr("Ma&ximum"),
+        tr("The brightest pixel: keeps stars, hot pixels and cosmic rays visible, but brightens noise"));
+    add(QStringLiteral("decimate"), tr("&Every nth Pixel"),
+        tr("One of the pixels, unchanged: the quickest, and shows the noise as it is, but skips the others"));
+    if (!group->checkedAction()) group->actions().front()->setChecked(true);
 }
 
 void MainWindow::applySettings() {

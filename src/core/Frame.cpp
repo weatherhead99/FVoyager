@@ -144,7 +144,7 @@ PixelRect PendingPixels::tiledPixels() const {
     return PixelRect{0, static_cast<long long>(width_) - 1, 0, static_cast<long long>(height_) - 1};
 }
 
-std::shared_ptr<const TileSource> PendingPixels::tiles(std::size_t) const {
+std::shared_ptr<const TileSource> PendingPixels::tiles(std::size_t, const std::string&) const {
     return std::make_shared<NoTiles>(width_, height_);
 }
 

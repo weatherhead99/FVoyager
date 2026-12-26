@@ -7,6 +7,7 @@
 #include "fv/core/Display.h"
 #include "fv/core/Pyramid.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -340,6 +341,54 @@ void testRegistry() {
     FV_CHECK_NEAR(pixel(p, 1, 3, 5), 6.0 + 1000.0 * 10.0, 0.0);
 }
 
+void testMethods() {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    for (const char* name : {"mean", "median", "max", "decimate"}) {
+        const auto m = findDownsampler(name);
+        FV_CHECK(m && m->name() == name && m->margin() == 0);
+    }
+    // One block each: an outlier, one blank pixel (the top-left), two
+    // valid pixels, none.
+    const std::vector<float> in = {1, 2,   nan, 5, 7,   nan, nan, nan,
+                                   3, 900, 6,   1, nan, -9,  nan, nan};
+    const auto check = [&](const char* name, std::vector<float> expected) {
+        std::vector<float> out(4);
+        findDownsampler(name)->downsample(in.data(), out.data(), 4, 1);
+        for (std::size_t i = 0; i < 4; ++i)
+            FV_CHECK(std::isnan(expected[i]) ? std::isnan(out[i]) : out[i] == expected[i]);
+    };
+    check("mean", {226.5f, 4, -1, nan});
+    check("median", {2.5f, 5, -1, nan});
+    check("max", {900, 6, 7, nan});
+    check("decimate", {1, nan, 7, nan});
+
+    // Over levels and tile edges, odd sizes and an integer blank value.
+    const std::size_t w = 1101, h = 1035;
+    TestPlane<std::int16_t> a(w, h);
+    a.view.blank = -1;
+    for (std::size_t y = 0; y < h; ++y)
+        for (std::size_t x = 0; x < w; ++x)
+            a.at(x, y) = (x + y) % 11 == 0 ? std::int16_t{-1} : static_cast<std::int16_t>((x * 7 + y * 13) % 1000);
+    const Pyramid brightest = a.pyramid(findDownsampler("max"));
+    const Pyramid nth = a.pyramid(findDownsampler("decimate"));
+    FV_CHECK(brightest.levelCount() == 4);
+    for (std::size_t level = 1; level < 4; ++level) {
+        const std::size_t s = Pyramid::scale(level);
+        for (std::size_t x : {std::size_t{0}, std::size_t{255}, std::size_t{256}, nth.width(level) - 1})
+            for (std::size_t y : {std::size_t{0}, std::size_t{255}, std::size_t{256}, nth.height(level) - 1}) {
+                if (x >= nth.width(level) || y >= nth.height(level)) continue;
+                int best = -1;
+                for (std::size_t j = y * s; j < std::min(h, (y + 1) * s); ++j)
+                    for (std::size_t i = x * s; i < std::min(w, (x + 1) * s); ++i) best = std::max<int>(best, a.at(i, j));
+                const double gotMax = pixel(brightest, level, x, y);
+                FV_CHECK(best < 0 ? std::isnan(gotMax) : gotMax == best);
+                const int first = a.at(x * s, y * s);
+                const double gotFirst = pixel(nth, level, x, y);
+                FV_CHECK(first < 0 ? std::isnan(gotFirst) : gotFirst == first);
+            }
+    }
+}
+
 } // namespace
 
 int main() {
@@ -354,5 +403,6 @@ int main() {
     fv::test::run("concurrent requests", testConcurrentRequests);
     fv::test::run("sampled histogram keeps the distribution", testSampledHistogramKeepsDistribution);
     fv::test::run("registry", testRegistry);
+    fv::test::run("median, max and decimate", testMethods);
     return fv::test::report();
 }

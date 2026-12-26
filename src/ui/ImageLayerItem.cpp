@@ -91,12 +91,21 @@ int ImageLayerItem::rtti() const {
 
 void ImageLayerItem::setSource(std::shared_ptr<const fv::TileSource> source, QPoint origin,
                                const fv::DisplaySettings& settings) {
-    if (source_ && source_ != source) source_->request({}, {});   // drop what the old one still computes
+    if (source_ != source) {
+        if (source_) source_->request({}, {});   // drop what the old one still computes
+        standIn_.reset();
+    }
     source_ = std::move(source);
     origin_ = origin;
     settings_ = settings;
     ++generation_;   // this item's coloured tiles are stale; they age out of the cache
     itemChanged();
+}
+
+void ImageLayerItem::setStandIn(std::shared_ptr<const fv::TileSource> standIn) {
+    const bool same = standIn && source_ && standIn->levelCount() == source_->levelCount() &&
+                      standIn->width(0) == source_->width(0) && standIn->height(0) == source_->height(0);
+    standIn_ = same ? std::move(standIn) : nullptr;
 }
 
 bool ImageLayerItem::hasImage() const {
@@ -128,6 +137,18 @@ std::size_t ImageLayerItem::levelFor(double screenPerPixel, std::size_t levelCou
     return std::min(static_cast<std::size_t>(level), levelCount - 1);
 }
 
+namespace {
+
+QImage colouredTile(const fv::PlaneView& view, const fv::DisplaySettings& settings) {
+    QImage image(static_cast<int>(view.width), static_cast<int>(view.height), QImage::Format_ARGB32);
+    // Row y = data row y: the layer transform puts y = 0 at the bottom.
+    fv::renderPlane(view, settings, reinterpret_cast<std::uint32_t*>(image.bits()),
+                    static_cast<std::size_t>(image.bytesPerLine() / 4), /*flipY=*/false);
+    return image;
+}
+
+} // namespace
+
 std::optional<QImage> ImageLayerItem::tileImage(const fv::TileIndex& index) const {
     const TileKey key{serial_, generation_, index.level, index.tx, index.ty};
     QCache<TileKey, QImage>& cache = tileCache();
@@ -135,12 +156,8 @@ std::optional<QImage> ImageLayerItem::tileImage(const fv::TileIndex& index) cons
     std::shared_ptr<const void> keep;
     const fv::PlaneView view = source_->readyTile(index, keep);
     if (!view.valid()) return std::nullopt;
-    auto* image = new QImage(static_cast<int>(view.width), static_cast<int>(view.height), QImage::Format_ARGB32);
-    // Row y = data row y: the layer transform puts y = 0 at the bottom.
-    fv::renderPlane(view, settings_, reinterpret_cast<std::uint32_t*>(image->bits()),
-                    static_cast<std::size_t>(image->bytesPerLine() / 4), /*flipY=*/false);
-    const QImage result = *image;
-    cache.insert(key, image, std::max<qsizetype>(1, image->sizeInBytes() / 1024));
+    const QImage result = colouredTile(view, settings_);
+    cache.insert(key, new QImage(result), std::max<qsizetype>(1, result.sizeInBytes() / 1024));
     return result;
 }
 
@@ -198,8 +215,9 @@ void ImageLayerItem::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtS
                       image.height() * s);
     };
 
-    // Tiles of the wanted level that are ready; for the others, the nearest
-    // coarser tile that is (drawn underneath until they arrive).
+    // Tiles of the wanted level that are ready; for the others, the
+    // stand-in's, or the nearest coarser tile that is (drawn underneath
+    // until they arrive).
     std::vector<std::pair<fv::TileIndex, QImage>> ready;
     std::vector<std::pair<fv::TileIndex, QImage>> fallbacks;
     std::vector<fv::TileIndex> missing;
@@ -211,6 +229,13 @@ void ImageLayerItem::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtS
                 continue;
             }
             missing.push_back(index);
+            if (standIn_) {
+                std::shared_ptr<const void> keep;
+                if (const fv::PlaneView view = standIn_->readyTile(index, keep); view.valid()) {
+                    fallbacks.emplace_back(index, colouredTile(view, settings_));
+                    continue;
+                }
+            }
             for (std::size_t coarser = level + 1; coarser < src.levelCount(); ++coarser) {
                 const std::size_t shift = coarser - level;
                 const fv::TileIndex up{coarser, index.tx >> shift, index.ty >> shift};
@@ -236,6 +261,7 @@ void ImageLayerItem::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtS
         return d(a) < d(b);
     });
     lastDrawComplete_ = missing.empty();
+    if (lastDrawComplete_) standIn_.reset();
     if (!missing.empty() || requested_) {
         requested_ = !missing.empty();
         source_->request(std::move(missing), [alive = alive_, this] {

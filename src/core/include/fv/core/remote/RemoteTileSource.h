@@ -133,7 +133,7 @@ class FV_CORE_EXPORT RemoteLayerPixels : public RemotePixels {
 public:
     /// `server` names the server in displayName(), e.g. "cluster".
     RemoteLayerPixels(std::shared_ptr<TileFetcher> fetcher, std::string server, std::string target, LayerInfo layer,
-                      std::string downsample = {}, std::shared_ptr<FrameServer> frameServer = nullptr);
+                      std::shared_ptr<FrameServer> frameServer = nullptr);
 
     std::size_t width() const override { return layer_.width; }
     std::size_t height() const override { return layer_.height; }
@@ -141,7 +141,8 @@ public:
     const Metadata& metadata() const override { return layer_.metadata; }
     std::string displayName() const override;
     PixelRect tiledPixels() const override { return layer_.shown; }
-    std::shared_ptr<const TileSource> tiles(std::size_t plane) const override;
+    using RemotePixels::tiles;
+    std::shared_ptr<const TileSource> tiles(std::size_t plane, const std::string& downsample) const override;
     std::shared_ptr<FrameServer> server() const override { return frameServer_; }
 
     const LayerInfo& layer() const { return layer_; }
@@ -156,7 +157,6 @@ private:
     std::shared_ptr<TileFetcher> fetcher_;
     std::string server_, target_;
     LayerInfo layer_;
-    std::string downsample_;
     std::shared_ptr<FrameServer> frameServer_;
 };
 

@@ -40,6 +40,11 @@ public:
     /// shown part keeps coarse pixels at a crop edge from averaging in what
     /// is cut off (e.g. overscan).
     void setSource(std::shared_ptr<const fv::TileSource> source, QPoint origin, const fv::DisplaySettings& settings);
+    /// Another source of the same pixels (the one shown before the
+    /// downsampling method changed), whose tiles are drawn while the
+    /// source's own are not ready. Let go once a draw is complete or
+    /// another source is set.
+    void setStandIn(std::shared_ptr<const fv::TileSource> standIn);
     bool hasImage() const;
 
     /// Layer -> frame transform and the drawn area in layer coordinates.
@@ -79,6 +84,7 @@ private:
     void tileArrived() const;   // GUI thread
 
     std::shared_ptr<const fv::TileSource> source_;
+    mutable std::shared_ptr<const fv::TileSource> standIn_;
     QPoint origin_;
     fv::DisplaySettings settings_;
     mutable bool lastDrawComplete_ = true;
