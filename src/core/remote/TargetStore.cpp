@@ -340,8 +340,8 @@ Region TargetStore::setRoi(const std::string& target, Region roi) {
     roi = snappedToPixels(std::move(roi));
     roi.source = kRoiSource;
     const auto it = std::find_if(list.begin(), list.end(), [&](const Region& r) { return r.name == roi.name; });
-    // The default region colour means "not chosen": keep the ROI's, or use the ROI default.
-    if (roi.style.color == RegionStyle{}.color) roi.style.color = it != list.end() ? it->style.color : roiStyle().color;
+    // The default region colour means "not chosen": keep the ROI's, or give a new one its own.
+    if (roi.style.color == RegionStyle{}.color) roi.style.color = it != list.end() ? it->style.color : roiStyle(list).color;
     // Likewise the default line style and width and no fill (a move, or a
     // client that does not set them), unless setRoiStyle replaces the style.
     if (it != list.end() && !replaceStyle_) {

@@ -1001,7 +1001,7 @@ bool CanvasView::eventFilter(QObject* watched, QEvent* event) {
             if (roiDrawing_ && (roiTool_ || (mouse->modifiers() & Qt::ShiftModifier))) {
                 hit.handle = RoiHandle::New;
                 hit.roi.source = fv::kRoiSource;
-                hit.roi.style = fv::roiStyle();
+                hit.roi.style = fv::roiStyle(regions_->regions());
                 const QPointF p = toFrame(pos);
                 hit.roi.shape = roiShape_;
                 hit.roi.cx = p.x();

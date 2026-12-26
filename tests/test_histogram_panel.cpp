@@ -1,12 +1,15 @@
 // The Histogram plugin as a user meets it: what is counted, the bins, the
 // plot, fits, copying, the data series and the remote API. Offscreen.
 
+#include "fv/core/Roi.h"
 #include "testing.h"
 #include "panel_fixture.h"
 #include "Histogram.h"
 
 #include "fv/core/remote/RemoteServer.h"
 
+#include <QTimer>
+#include <QColorDialog>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -203,6 +206,7 @@ int main(int argc, char** argv) {
         Fixture f;
         f.json({{"bins", "integer"}});
         f.rois = {f.roi("left", -0.5, 4.5), f.roi("right", 4.5, 9.5)};
+        f.rois[1].style.color = Rgba{255, 80, 200, 255};
         f.host->notifyRoisChanged();
         settle();
         FV_CHECK(f.list()->topLevelItemCount() == 4 && f.curves().size() == 1);
@@ -249,6 +253,51 @@ int main(int argc, char** argv) {
         FV_CHECK(f.curves().size() == 1 && f.curves()[0].series.size() == 2);
         f.tick("ROI left", false);
         FV_CHECK(f.curves().empty() && f.labelHas("not plotted"));
+    });
+
+    fv::test::run("an ROI and its histogram have one colour", [] {
+        Fixture f;
+        f.json({{"bins", "integer"}});
+        f.rois = {f.roi("left", -0.5, 4.5), f.roi("right", 4.5, 9.5)};
+        f.rois[0].style.color = Rgba{10, 20, 30, 255};
+        f.rois[1].style.color = Rgba{40, 50, 60, 255};
+        f.host->notifyRoisChanged();
+        f.tick("ROI left");
+        f.tick("ROI right");
+        FV_CHECK(f.curves()[1].color == QColor(10, 20, 30) && f.curves()[2].color == QColor(40, 50, 60));
+
+        // Recoloured on the image: the histogram follows, and is not computed again.
+        int told = 0;
+        QObject::connect(f.host.get(), &ui::PluginHost::seriesChanged, f.panel,
+                         [&](const QString& id) { told += id == "histogram:roi:left"; });
+        f.host->setRoiColor("left", QColor(1, 2, 3));
+        settle();
+        FV_CHECK(f.curves()[1].color == QColor(1, 2, 3) && f.curves()[2].color == QColor(40, 50, 60));
+        FV_CHECK(told == 0);
+        f.rois[0].xMax = 1.5;   // moved: it is
+        f.host->notifyRoisChanged();
+        settle();
+        FV_CHECK(told > 0 && f.curves()[1].series.size() == 2);
+
+        // Recoloured in the list, with the whole image: both ROIs follow.
+        const QColor before = f.curves()[0].color;
+        f.tick("Visible area");
+        const QColor view = f.curves()[1].color;
+        f.tick("Visible area", false);
+        FV_CHECK(view != before);
+        for (const Rgba& c : roiColors()) FV_CHECK(QColor(c.r, c.g, c.b) != view && QColor(c.r, c.g, c.b) != before);
+        f.list()->selectAll();
+        QTimer::singleShot(0, f.panel, [] {
+            auto* dialog = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+            FV_CHECK(dialog != nullptr);
+            if (!dialog) return;
+            dialog->setCurrentColor(QColor(200, 100, 50));
+            dialog->accept();
+        });
+        emit f.list()->itemDoubleClicked(f.item("ROI left"), 0);
+        settle();
+        for (const ui::PlotCurve& c : f.curves()) FV_CHECK(c.color == QColor(200, 100, 50) && c.color != before);
+        for (const Region& r : f.rois) FV_CHECK((r.style.color == Rgba{200, 100, 50, 255}));
     });
 
     fv::test::run("densities compare areas of different sizes", [] {

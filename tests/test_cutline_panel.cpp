@@ -97,11 +97,11 @@ int main(int argc, char** argv) {
 
     fv::test::run("model: names, colours, widths and the selection", [] {
         Model m;
-        for (int i = 0; i < 7; ++i) m.add({});
-        FV_CHECK(m.line(0)->name == "cut1" && m.line(6)->name == "cut7");
+        for (int i = 0; i < 8; ++i) m.add({});
+        FV_CHECK(m.line(0)->name == "cut1" && m.line(7)->name == "cut8");
         FV_CHECK(m.line(0)->color != m.line(1)->color);
-        FV_CHECK(m.line(0)->color == m.line(6)->color);   // six colours, then again
-        FV_CHECK(!m.line(7) && !m.line(-1));
+        FV_CHECK(m.line(0)->color != m.line(6)->color && m.line(0)->color == m.line(7)->color);   // seven colours, then again
+        FV_CHECK(!m.line(8) && !m.line(-1));
 
         CutLine l = *m.line(2);
         l.width = 4;
@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
         FV_CHECK(m.selected() == -1);
         m.clear();
         FV_CHECK(m.lines().empty());
-        FV_CHECK(m.line(m.add({}))->name == "cut8");   // names are not used again
+        FV_CHECK(m.line(m.add({}))->name == "cut9");   // names are not used again
     });
 
     fv::test::run("drawing a line plots its profile", [] {
@@ -372,8 +372,9 @@ int main(int argc, char** argv) {
         f.view->setFrame(outputs());
         settle();
         f.draw({2, 3}, {12, 3});
-        auto* every = f.panel->findChild<QCheckBox*>();
-        FV_CHECK(every->isEnabled() && !every->isChecked() && f.curves().size() == 1);
+        auto* every = f.panel->findChildren<QCheckBox*>().at(0);
+        auto* colours = f.panel->findChildren<QCheckBox*>().at(1);
+        FV_CHECK(!colours->isEnabled() && every->isEnabled() && !every->isChecked() && f.curves().size() == 1);
         every->setChecked(true);
         settle();
 
@@ -382,7 +383,21 @@ int main(int argc, char** argv) {
         QJsonArray copies = line["copies"].toArray();
         FV_CHECK(line["layer"] == "left" && copies.size() == 1 && copies[0].toObject()["layer"] == "right");
         FV_CHECK(copies[0].toObject()["x0"] == 42 && copies[0].toObject()["y0"] == 6 && copies[0].toObject()["x1"] == 32);
-        FV_CHECK(f.curves().size() == 2 && f.curves()[1].visible && f.curves()[0].color != f.curves()[1].color);
+        FV_CHECK(f.curves().size() == 2 && f.curves()[1].visible);
+
+        // One colour, or one for each layer.
+        const auto swatch = [&](int copy) {
+            QTreeWidgetItem* row = f.list()->topLevelItem(0);
+            return (copy < 0 ? row : row->child(copy))->icon(0).pixmap(12, 12).toImage();
+        };
+        FV_CHECK(colours->isEnabled() && f.curves()[0].color == f.curves()[1].color && swatch(0) == swatch(-1));
+        colours->setChecked(true);
+        settle();
+        FV_CHECK(f.curves()[0].color != f.curves()[1].color && swatch(0) != swatch(-1));
+        FV_CHECK(f.lines().at(0).toObject()["color_by_layer"] == true);
+        colours->setChecked(false);
+        settle();
+        FV_CHECK(f.curves()[0].color == f.curves()[1].color && swatch(0) == swatch(-1));
         for (std::size_t i = 0; i < 11; ++i) {
             FV_CHECK(f.curves()[0].series.values[i] == 1000 + 2 + double(i) + 60);
             FV_CHECK(f.curves()[1].series.values[i] == f.curves()[0].series.values[i] + 1000);
@@ -434,7 +449,7 @@ int main(int argc, char** argv) {
     fv::test::run("copies become lines of their own", [] {
         Model m;
         CutLine l;
-        l.everyLayer = true;
+        l.everyLayer = l.layerColors = true;
         l.width = 3;
         m.add(l);
         Copy c;
@@ -447,6 +462,13 @@ int main(int argc, char** argv) {
         m.separate(0);
         FV_CHECK(m.lines().size() == 2 && !m.line(0)->everyLayer && m.line(0)->copies.empty());
         FV_CHECK(m.line(1)->p1 == QPointF(3, 4) && m.line(1)->width == 3 && m.line(1)->color == QColor(Qt::red));
+
+        l.layerColors = false;   // all in one colour: apart now
+        m.add(l);
+        c.color = m.line(2)->color;
+        m.setCopies(2, "left", {c});
+        m.separate(2);
+        FV_CHECK(m.lines().size() == 4 && m.line(3)->color != m.line(2)->color);
     });
 
     fv::test::run("hovering the plot marks the place on the image", [] {

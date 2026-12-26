@@ -23,7 +23,9 @@ follow the image, plane, levels, view and ROIs as they change.
   the FFT's *Selected histogram* use it too. One that is selected but not
   ticked is described, but not plotted. For several at once and *Grey Others*,
   see [Selecting curves](index.md#selecting-curves).
-- **Colour:** double-click a name, or right-click ▸ *Colour…*.
+- **Colour:** an ROI's histogram has the colour the ROI is drawn in.
+  Double-click a name, or right-click ▸ *Colour…*, to change both. The whole
+  image and the visible area have colours of their own.
 - **Delete** takes the selected ROIs' histograms off the list. The ROIs
   themselves stay; right-click ▸ *List Deleted ROIs* brings their histograms
   back. The whole image and the visible area are always listed.

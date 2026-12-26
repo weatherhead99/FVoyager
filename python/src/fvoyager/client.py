@@ -3015,7 +3015,8 @@ class Target:
     ) -> "Roi":
         """ROI over pixels [x0, x1] x [y0, y1] (0-based, inclusive; y = 0 is the
         bottom row as shown). Same name as an existing ROI: moves it, keeping
-        its colour and style unless given. Style as in Roi.set_style()."""
+        its colour and style unless given. A new one without a `color` gets
+        one the others do not have. Style as in Roi.set_style()."""
         region = Region.from_pixels(name, x0, x1, y0, y1, source="roi")
         if color is not None:
             region.color = _rgba(color)

@@ -1,5 +1,7 @@
 #include "fv/ui/CurveList.h"
 
+#include "fv/core/Roi.h"
+
 #include <QAction>
 #include <QColorDialog>
 #include <QHeaderView>
@@ -48,16 +50,21 @@ QIcon CurveList::swatch(const QColor& color) {
 }
 
 const std::vector<QColor>& CurveList::colors() {
-    // Distinct from the amber ROIs and the green header sections on the image.
-    static const std::vector<QColor> list{QColor(0, 220, 255), QColor(255, 80, 200),  QColor(150, 255, 80),
-                                          QColor(255, 140, 0), QColor(180, 140, 255), QColor(255, 255, 255)};
+    // The ROIs' after the first, amber, between two they do not have.
+    static const std::vector<QColor> list = [] {
+        std::vector<QColor> l{QColor(0, 220, 255)};
+        for (std::size_t i = 1; i < fv::roiColors().size(); ++i) {
+            const fv::Rgba c = fv::roiColors()[i];
+            l.emplace_back(c.r, c.g, c.b);
+        }
+        l.emplace_back(255, 255, 255);
+        return l;
+    }();
     return list;
 }
 
 QColor CurveList::freshColor(const std::vector<QColor>& used) {
-    const auto uses = [&](const QColor& c) { return std::count(used.begin(), used.end(), c); };
-    return *std::min_element(colors().begin(), colors().end(),
-                             [&](const QColor& a, const QColor& b) { return uses(a) < uses(b); });
+    return fv::leastUsedColor(colors(), used);
 }
 
 std::optional<QColor> CurveList::askColor(QWidget* parent, const QColor& initial, const QString& title) {

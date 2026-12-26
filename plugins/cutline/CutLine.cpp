@@ -120,6 +120,7 @@ void Model::set(int index, const CutLine& line) {
     l.onImage = line.onImage;
     l.inPlot = line.inPlot;
     l.everyLayer = line.everyLayer;
+    l.layerColors = line.layerColors;
     l.unplotted = line.unplotted;
     emit changed();
 }
@@ -181,6 +182,7 @@ bool Model::setCopies(int index, QString layer, std::vector<Copy> copies) {
             relisted = true;
             continue;
         }
+        relisted = relisted || old.color != copies[i].color;
         copies[i].profile = std::move(old.profile);
         copies[i].error = std::move(old.error);
     }
@@ -211,7 +213,7 @@ void Model::separate(int index) {
         own.p1 = c.p1;
         own.width = l.width;
         own.reduce = l.reduce;
-        own.color = c.color;
+        if (l.layerColors) own.color = c.color;   // else the next ones, to tell them apart
         own.onImage = l.onImage;
         own.inPlot = l.inPlot && l.unplotted.count(c.key) == 0;
         add(std::move(own));
@@ -453,6 +455,8 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     everyLayer_ = new QCheckBox(tr("Every layer"));
     everyLayer_->setToolTip(tr("Repeat the line on every other visible layer (amplifier or detector), at the same place "
                                "counted from the first pixel read"));
+    layerColors_ = new QCheckBox(tr("Colour by layer"));
+    layerColors_->setToolTip(tr("Give each layer's copy of the line a colour of its own, instead of the line's"));
     delete_ = new QToolButton;
     delete_->setText(tr("Delete"));
     delete_->setToolTip(tr("Delete the selected lines (Delete). A copy on another layer is only left out of the plot"));
@@ -486,6 +490,7 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     controls->addWidget(width_);
     controls->addWidget(reduce_);
     controls->addWidget(everyLayer_);
+    controls->addWidget(layerColors_);
     controls->addWidget(delete_);
     controls->addWidget(clear_);
     controls->addWidget(grey);
@@ -549,6 +554,9 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     });
     connect(everyLayer_, &QCheckBox::toggled, this, [this](bool on) {
         editSelected([on](CutLine& l) { l.everyLayer = on; });
+    });
+    connect(layerColors_, &QCheckBox::toggled, this, [this](bool on) {
+        editSelected([on](CutLine& l) { l.layerColors = on; });
     });
     connect(delete_, &QToolButton::clicked, this, &Panel::deleteSelected);
     connect(clear_, &QToolButton::clicked, model_, &Model::clear);
@@ -628,13 +636,14 @@ void Panel::showSelected() {
     const int sel = model_->selected();
     const CutLine* l = model_->line(sel);
     {
-        const QSignalBlocker b1(list_), b2(width_), b3(reduce_), b4(everyLayer_);
+        const QSignalBlocker b1(list_), b2(width_), b3(reduce_), b4(everyLayer_), b5(layerColors_);
         if (pickedLines() != model_->selection()) {   // otherwise a line's copies stay picked
             list_->setCurrentItem(sel >= 0 ? list_->topLevelItem(sel) : nullptr, 0, QItemSelectionModel::Clear);
             for (int i : model_->selection())
                 if (QTreeWidgetItem* item = list_->topLevelItem(i)) item->setSelected(true);
         }
         everyLayer_->setChecked(l && l->everyLayer);
+        layerColors_->setChecked(l && l->layerColors);
         if (l) {
             width_->setValue(l->width);
             reduce_->setCurrentIndex(l->reduce == fv::ProfileReduce::Median ? 1 : 0);
@@ -643,6 +652,7 @@ void Panel::showSelected() {
     width_->setEnabled(l);
     reduce_->setEnabled(l);
     everyLayer_->setEnabled(l);
+    layerColors_->setEnabled(l && l->everyLayer);
     delete_->setEnabled(l);
     clear_->setEnabled(!model_->lines().empty());
     updatePlot();
@@ -854,6 +864,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
                                      {"on_image", l.onImage},
                                      {"in_plot", l.inPlot},
                                      {"every_layer", l.everyLayer},
+                                     {"color_by_layer", l.layerColors},
                                      {"layer", l.layer},
                                      {"copies", copies}});
             const std::string n = l.name.toStdString();
@@ -907,7 +918,7 @@ void Plugin::placeCopies() {
             c.name = layerName(layers[j], j);
             c.p0 = moved(l.p0);
             c.p1 = moved(l.p1);
-            c.color = copyColor(l.color, j);
+            c.color = l.layerColors ? copyColor(l.color, j) : l.color;
             copies.push_back(std::move(c));
         }
         relisted = model_.setCopies(i, drawnOn ? layerName(layers[*drawnOn], *drawnOn) : QString(), std::move(copies)) || relisted;

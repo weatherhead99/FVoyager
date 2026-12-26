@@ -592,6 +592,7 @@ void MainWindow::loadPlugins() {
         toolsBar_->addAction(action);
     };
     backend.rois = [this] { return remote_->currentRois(); };
+    backend.setRoiColor = [this](const QString& name, const QColor& color) { setRoiColor(name, color); };
     backend.viewsLikeCurrent = [this] {
         std::vector<ui::ImageView*> out;
         const remote::Target* shown = remote_->displayedTarget();
@@ -2346,7 +2347,7 @@ void MainWindow::convertToRois(const std::vector<fv::Region>& regions) {
             // One region keeps its name (DATASEC); a mosaic's DATASECs become DATASEC_1, DATASEC_2, …
             roi.name = unique(regions.size() == 1 ? roi.name : roi.name + "_" + std::to_string(i + 1));
             roi.source = fv::kRoiSource;
-            roi.style = fv::roiStyle();
+            roi.style = {};   // the store gives it the next colour
             roi.visible = true;
             last = remote_->setRoi(roi).name;
         }

@@ -451,10 +451,22 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
         invalidate(kViewDelayMs, QStringLiteral("view"));
     });
     connect(&host_, &fv::ui::PluginHost::roisChanged, this, [this] {
-        std::vector<QString> rois;   // all: any may have moved
-        for (const auto& [source, computed] : results_)
-            if (!roiName(source).isEmpty()) rois.push_back(source);
-        for (const QString& source : rois) invalidate(0, source);
+        std::map<QString, fv::Region> rois;
+        for (fv::Region& roi : host_.rois())
+            rois[QStringLiteral("roi:") + QString::fromStdString(roi.name)] = std::move(roi);
+        const auto same = [](const fv::Region& a, const fv::Region& b) {   // but for its look
+            return a.shape == b.shape && a.xMin == b.xMin && a.xMax == b.xMax && a.yMin == b.yMin && a.yMax == b.yMax &&
+                   a.rx == b.rx && a.ry == b.ry && a.angle == b.angle;
+        };
+        std::set<QString> moved;   // or new, or gone
+        for (const auto& [source, roi] : rois) {
+            const auto before = rois_.find(source);
+            if (before == rois_.end() || !same(before->second, roi)) moved.insert(source);
+        }
+        for (const auto& [source, roi] : rois_)
+            if (rois.count(source) == 0) moved.insert(source);
+        rois_ = std::move(rois);
+        for (const QString& source : moved) invalidate(0, source);
         refreshSources();
         publishSeries();
         updateFitPlot();   // without those gone
@@ -490,6 +502,8 @@ void Panel::refreshSources() {
     for (const fv::Region& roi : host_.rois()) {
         const QString source = QStringLiteral("roi:") + QString::fromStdString(roi.name);
         rois.insert(source);
+        const fv::Rgba c = roi.style.color;
+        colors_[source] = QColor(c.r, c.g, c.b);
         if (deleted_.count(source) == 0) sources.push_back(source);
     }
     std::erase_if(deleted_, [&](const QString& source) { return rois.count(source) == 0; });   // a new one of the name is listed
@@ -499,7 +513,10 @@ void Panel::refreshSources() {
         if (colors_.count(source) > 0) continue;
         std::vector<QColor> used;
         for (const auto& [other, color] : colors_) used.push_back(color);
-        colors_[source] = source == "image" ? kCountColour : fv::ui::CurveList::freshColor(used);
+        // The first two are colours no ROI is given (fv::roiColors).
+        colors_[source] = source == "image"  ? kCountColour
+                          : source == "view" ? QColor(Qt::white)
+                                             : fv::ui::CurveList::freshColor(used);
     }
 
     // In place: this also runs inside the list's own signals.
@@ -569,7 +586,10 @@ void Panel::chooseColor() {
                                                    sources.size() == 1 ? tr("Colour of %1").arg(sourceName(sources[0]))
                                                                        : tr("Colour of the Histograms"));
     if (!color) return;
-    for (const QString& source : sources) colors_[source] = *color;
+    for (const QString& source : sources) {
+        colors_[source] = *color;
+        if (!roiName(source).isEmpty()) host_.setRoiColor(roiName(source), *color);
+    }
     refreshSources();
     updateFitPlot();
 }

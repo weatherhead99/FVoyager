@@ -72,6 +72,9 @@ std::vector<fv::Region> PluginHost::rois() const { return backend_.rois ? backen
 std::vector<fv::Region> PluginHost::pluginRegions() const {
     return backend_.pluginRegions ? backend_.pluginRegions() : std::vector<fv::Region>{};
 }
+void PluginHost::setRoiColor(const QString& name, const QColor& color) {
+    if (backend_.setRoiColor) backend_.setRoiColor(name, color);
+}
 QString PluginHost::displayName() const { return backend_.displayName ? backend_.displayName() : QString(); }
 QWidget* PluginHost::window() const { return view_->window(); }
 io::ImageFile* PluginHost::file() const { return backend_.file ? backend_.file() : nullptr; }

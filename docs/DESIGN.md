@@ -1018,7 +1018,10 @@ Modelled on `pg.ImageView` / `pg.show()`:
   panel. ROI styles live with the ROI in the store
   (`TargetStore::setRoiStyle` replaces one; `setRoi` — moves, Python —
   keeps the colour, line style, width and fill where it is given the
-  defaults). ROI panel ▸ Copy to All Images: `TargetStore::copyRoiToAll`
+  defaults; a new ROI without a colour gets the one of `roiColors()` the
+  others use least). An ROI's histogram has no colour of its own: the
+  Histogram panel reads the ROI's and changes it with
+  `PluginHost::setRoiColor`. ROI panel ▸ Copy to All Images: `TargetStore::copyRoiToAll`
   copies one ROI, unchanged in frame coordinates, to every other
   target, replacing ROIs of that name; a dry run first
   lists those that were elsewhere so the window can ask. On the wire: `Region.line_style`, `line_width`, `fill_rgba`.
@@ -4578,7 +4581,8 @@ Steps:
       (`sameScanPlace`, `scanMap` in `Frame.h`), counted from the first
       pixel read where the layer has a `ScanOrder`, else from its pixel
       (0, 0). Each is sampled on its own layer alone, the others hidden, so
-      it cannot read a neighbour. Still to do: offsets between the curves,
+      it cannot read a neighbour. The copies have the line's colour, or
+      one each with `layerColors`. Still to do: offsets between the curves,
       their mean and spread; copies at a pitch on one image; the scan order
       of layers on a server, which the protocol does not carry.
     - *One type for 1-D data and one plot panel for it,* in place of what

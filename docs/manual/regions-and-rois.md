@@ -92,7 +92,8 @@ Press **R** (Region ▸ Draw ROI, or the toolbar button) and drag,
 or Shift+left-drag at any time, to draw an ROI. It is a rectangle, a
 circle or an ellipse, as chosen in Region ▸ ROI Shape (or the arrow next
 to the toolbar button; choosing a shape there also starts drawing, and
-the choice is remembered):
+the choice is remembered). Each new ROI gets a colour of its own, which its
+histogram has too; after six the colours repeat:
 
 - a **rectangle** is dragged corner to corner, and its edges snap to whole
   pixels;
@@ -124,7 +125,7 @@ tab-separated text), or to delete all. Right-click ▸ *Set Levels from
 ROI* sets the levels from only that ROI's pixels with the *Auto*
 button's method (once: moving the ROI later leaves them; with per-layer
 levels only the layers it covers change). Double-click its name to change
-its colour (also from the Regions panel). Python sees the colour and
+its colour (also from the Regions and Histogram panels). Python sees the colour and
 style (`roi.set_style(line_style="dotted", fill=True, opacity=0.3)`;
 moving an ROI keeps them). ROIs belong to the target or file
 shown and are dropped when another file is opened. Right-click ▸ *Copy

@@ -58,6 +58,7 @@ struct CutLine {
     bool onImage = true;                             ///< drawn on the image (and editable there)
     bool inPlot = true;                              ///< its profile is plotted
     bool everyLayer = false;                         ///< repeated on the frame's other layers
+    bool layerColors = false;                        ///< the copies have colours of their own, not the line's
     std::set<QString> unplotted;                     ///< keys of the copies left out of the plot
     // Filled by the plugin:
     fv::LineProfile profile;
@@ -188,6 +189,7 @@ private:
     QSpinBox* width_ = nullptr;
     QComboBox* reduce_ = nullptr;
     QCheckBox* everyLayer_ = nullptr;
+    QCheckBox* layerColors_ = nullptr;
     QToolButton* delete_ = nullptr;
     QToolButton* clear_ = nullptr;
     QToolButton* copy_ = nullptr;

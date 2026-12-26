@@ -12,7 +12,7 @@ per line to hide it on the image or drop its profile from the plot
 *Colour…* to recolour it on both. Click a line to select it, drag an end to move it or the line
 to shift it (Ctrl constrains these too), Delete removes it. Shift+click or
 Ctrl+click in the list selects several lines, to delete them or change their
-width, colour and *Every layer* together (see
+width, colour, *Every layer* and *Colour by layer* together (see
 [Selecting curves](index.md#selecting-curves)). Hovering the
 plot marks the matching point on the image. A line has a gap where the
 image has no data. *Copy* puts the profiles plotted on the
@@ -25,6 +25,8 @@ Tick *Every layer* to repeat the selected line on every other visible layer
 of a mosaic, for example on each amplifier. Moving, widening or hiding the
 line does the same to its copies.
 
+- **Colour:** the copies have the line's colour. Tick *Colour by layer* to
+  give each layer a colour of its own.
 - **The same place** is counted from the first pixel each layer read out,
   so a copy is mirrored where the readout is, and prescans and overscans line
   up in the plot. The readout order comes from the
@@ -40,4 +42,4 @@ line does the same to its copies.
 - **On the image,** drag the line you drew; clicking a copy selects it.
   Hovering the plot marks the point on all of them.
 - Right-click ▸ *Make Separate Lines* turns the copies into ordinary lines,
-  to move each by itself.
+  to move each by itself. They get different colours.

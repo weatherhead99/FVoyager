@@ -106,6 +106,13 @@ struct PanelFixture {
         };
         b.addToolAction = [this](QAction* a) { toolActions.append(a); };
         b.rois = [this] { return rois; };
+        b.setRoiColor = [this](const QString& name, const QColor& color) {
+            for (Region& r : rois)
+                if (QString::fromStdString(r.name) == name)
+                    r.style.color = Rgba{static_cast<std::uint8_t>(color.red()), static_cast<std::uint8_t>(color.green()),
+                                         static_cast<std::uint8_t>(color.blue()), 255};
+            host->notifyRoisChanged();
+        };
         b.displayName = [] { return QStringLiteral("test.fits"); };
         b.memoryEntry = [this] { return entry; };
         b.pluginMemory = [this](const QString& name) { return memory[name]; };

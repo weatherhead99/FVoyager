@@ -206,7 +206,8 @@ for frame in camera:                       # live data: newer frames replace
   `FVoyagerError("unsupported")`.
 - ROIs use the same 0-based, bottom-up pixel indices; `pixels` is
   inclusive. `Region.bounds` are pixel edges (`x0 - 0.5` … `x1 + 0.5`). Adding
-  an ROI with an existing name moves it. Drawing, moving or deleting an ROI
+  an ROI with an existing name moves it; a new one gets a colour of its own
+  unless you give one. Drawing, moving or deleting an ROI
   in the viewer sends a regions event for that target
   (`v.on("regions_changed", ...)`), as do changes made from Python.
 - Regions come in ds9's shapes: `Region.box` (turned by `angle` degrees),

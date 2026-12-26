@@ -9,9 +9,18 @@
 
 namespace fv {
 
-RegionStyle roiStyle() {
+const std::vector<Rgba>& roiColors() {
+    static const std::vector<Rgba> list{{255, 200, 0, 255},   {255, 80, 200, 255},  {150, 255, 80, 255},
+                                        {180, 140, 255, 255}, {90, 150, 255, 255},  {255, 140, 0, 255}};
+    return list;
+}
+
+RegionStyle roiStyle(const std::vector<Region>& others) {
+    std::vector<Rgba> used;
+    for (const Region& r : others)
+        if (r.source == kRoiSource) used.push_back(r.style.color);
     RegionStyle style;
-    style.color = Rgba{255, 200, 0, 255};   // amber, like the level lines
+    style.color = leastUsedColor(roiColors(), used);
     return style;
 }
 

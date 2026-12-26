@@ -8,6 +8,7 @@
 #include "fv/core/Region.h"
 #include "fv/core/export.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
 #include <string>
@@ -18,8 +19,21 @@ namespace fv {
 /// Region::source of ROIs.
 inline constexpr const char* kRoiSource = "roi";
 
-/// Default look of an ROI (header sections are green).
-FV_CORE_EXPORT RegionStyle roiStyle();
+/// The colours ROIs are given in turn, the first one amber. Without the
+/// green of header sections, and the cyan of the whole image's histogram.
+FV_CORE_EXPORT const std::vector<Rgba>& roiColors();
+
+/// The first of `colors` among those used least in `used`.
+template <class Color>
+const Color& leastUsedColor(const std::vector<Color>& colors, const std::vector<Color>& used) {
+    const auto uses = [&](const Color& c) { return std::count(used.begin(), used.end(), c); };
+    return *std::min_element(colors.begin(), colors.end(),
+                             [&](const Color& a, const Color& b) { return uses(a) < uses(b); });
+}
+
+/// The look of the next ROI beside `others` (regions that are not ROIs do
+/// not count): the colour of roiColors() they use least.
+FV_CORE_EXPORT RegionStyle roiStyle(const std::vector<Region>& others = {});
 
 /// `region` with its edges ordered and rounded to pixel edges (half
 /// integers), at least one pixel wide and high, so it covers whole pixels.

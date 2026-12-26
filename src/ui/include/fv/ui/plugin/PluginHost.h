@@ -10,6 +10,7 @@
 #include "fv/ui/export.h"
 #include "fv/ui/plugin/PluginSettings.h"
 
+#include <QColor>
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QObject>
@@ -63,6 +64,7 @@ public:
         std::function<void(QDockWidget*, Qt::DockWidgetArea, PanelGroup)> addDock;
         std::function<void(QAction*)> addToolAction;                      ///< Tools menu + toolbar
         std::function<std::vector<fv::Region>()> rois;                    ///< ROIs of what is shown
+        std::function<void(const QString& name, const QColor& color)> setRoiColor;
         /// The other views showing the same target as the current one: they
         /// draw the plugin tools' overlays as they change.
         std::function<std::vector<ImageView*>()> viewsLikeCurrent;
@@ -114,6 +116,9 @@ public:
     /// The visible area of the canvas in frame coordinates.
     QRectF viewRect() const;
     std::vector<fv::Region> rois() const;
+    /// Recolours an ROI of what is shown, as the ROIs panel does;
+    /// roisChanged() follows.
+    void setRoiColor(const QString& name, const QColor& color);
     /// Regions plugins added (setPluginRegions), all owners.
     std::vector<fv::Region> pluginRegions() const;
     QString displayName() const;

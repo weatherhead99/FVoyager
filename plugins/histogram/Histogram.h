@@ -204,7 +204,8 @@ private:
     std::set<QString> computing_;           ///< on the worker thread
     std::set<QString> plotted_{QStringLiteral("image")};
     std::set<QString> deleted_;             ///< ROIs left off the list
-    std::map<QString, QColor> colors_;
+    std::map<QString, QColor> colors_;   ///< by source; an ROI's is the ROI's own
+    std::map<QString, fv::Region> rois_;   ///< by source, as last told of
     std::set<QString> offered_;             ///< to other plugins
     QTimer* timer_ = nullptr;
     fv::ui::LatestTask* task_ = nullptr;   ///< server targets: computed off the GUI thread
