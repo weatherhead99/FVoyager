@@ -210,6 +210,24 @@ bool isOrientation(const Affine2D& m) {
            m.tx == 0.0 && m.ty == 0.0;
 }
 
+Affine2D scanMap(const Layer& layer) {
+    const ScanOrder scan = layer.scan.value_or(ScanOrder{});
+    Affine2D m;   // corner first, then the axes
+    if (scan.fromRight) {
+        m.a = -1.0;
+        m.tx = static_cast<double>(layer.width()) - 1.0;
+    }
+    if (scan.fromTop) {
+        m.d = -1.0;
+        m.ty = static_cast<double>(layer.height()) - 1.0;
+    }
+    return scan.fastAlongY ? Affine2D{0.0, 1.0, 1.0, 0.0, 0.0, 0.0} * m : m;
+}
+
+Affine2D sameScanPlace(const Layer& from, const Layer& to) {
+    return to.toFrame * scanMap(to).inverse() * scanMap(from) * from.toFrame.inverse();
+}
+
 std::string turnKey(const Layer& layer, std::size_t index) {
     return layer.name.empty() ? "#" + std::to_string(index) : layer.name;
 }

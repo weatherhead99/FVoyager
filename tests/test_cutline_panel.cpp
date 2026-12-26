@@ -6,6 +6,7 @@
 #include "panel_fixture.h"
 #include "CutLine.h"
 
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QImage>
@@ -57,6 +58,24 @@ struct Fixture : fv::test::PanelFixture<Plugin, Panel> {
         return false;
     }
 };
+
+/// Two outputs side by side, 20 x 10 each, with a gap between. Both hold
+/// 1000 x (the output's number) + the pixel's place in the order read: the
+/// left from its lower left corner, the right from its upper right one.
+Frame outputs() {
+    Frame frame;
+    for (int i = 0; i < 2; ++i) {
+        Layer l;
+        l.name = i == 0 ? "left" : "right";
+        l.document = fv::test::makeImage(20, 10, [i](int x, int y) {
+            return 1000.0 * (i + 1) + (i == 0 ? x + 20 * y : (19 - x) + 20 * (9 - y));
+        });
+        l.toFrame = Affine2D::translation(i * 25.0, 0.0);
+        l.scan = ScanOrder{i == 1, i == 1, false};
+        frame.layers().push_back(std::move(l));
+    }
+    return frame;
+}
 
 /// The centre of what differs between two pictures; NaN if nothing does.
 QPointF changedAt(const QImage& a, const QImage& b) {
@@ -298,6 +317,107 @@ int main(int argc, char** argv) {
         FV_CHECK(rows.size() == 6 && rows.value(0) == "distance along line [px]\tvalue");
         f.list()->topLevelItem(1)->setCheckState(2, Qt::Unchecked);
         FV_CHECK(!f.button("Copy")->isEnabled());
+    });
+
+    fv::test::run("the same place in another layer's scan order", [] {
+        Layer a, b;
+        a.document = fv::test::makeImage(20, 10, pixel);
+        b.document = fv::test::makeImage(10, 20, pixel);
+        b.toFrame = Affine2D::translation(100, 0);
+        const auto at = [&](double x, double y) { return sameScanPlace(a, b).apply(x, y); };
+        FV_CHECK(at(3, 2) == std::pair(103.0, 2.0));   // unknown: from pixel (0, 0)
+        b.scan = ScanOrder{true, false, false};
+        FV_CHECK(at(3, 2) == std::pair(106.0, 2.0));
+        b.scan = ScanOrder{true, true, true};   // along y, from the top right
+        FV_CHECK(at(3, 2) == std::pair(107.0, 16.0));
+        a.scan = b.scan;
+        a.toFrame = Affine2D{-1, 0, 0, 1, 50, 0};   // drawn mirrored: x = 50 - pixel
+        const auto [x, y] = sameScanPlace(a, a).apply(33, 4);
+        FV_CHECK(x == 33 && y == 4);
+        FV_CHECK(sameScanPlace(b, a).apply(at(33, 4).first, at(33, 4).second) == std::pair(33.0, 4.0));
+        FV_CHECK(scanMap(a).apply(19, 9) == std::pair(0.0, 0.0) && scanMap(a).apply(19, 8) == std::pair(1.0, 0.0));
+    });
+
+    fv::test::run("a line on every layer", [] {
+        Fixture f;
+        f.view->setFrame(outputs());
+        settle();
+        f.draw({2, 3}, {12, 3});
+        auto* every = f.panel->findChild<QCheckBox*>();
+        FV_CHECK(every->isEnabled() && !every->isChecked() && f.curves().size() == 1);
+        every->setChecked(true);
+        settle();
+
+        // Mirrored to the other corner, and so the same pixels in the order read.
+        QJsonObject line = f.lines().at(0).toObject();
+        QJsonArray copies = line["copies"].toArray();
+        FV_CHECK(line["layer"] == "left" && copies.size() == 1 && copies[0].toObject()["layer"] == "right");
+        FV_CHECK(copies[0].toObject()["x0"] == 42 && copies[0].toObject()["y0"] == 6 && copies[0].toObject()["x1"] == 32);
+        FV_CHECK(f.curves().size() == 2 && f.curves()[1].visible && f.curves()[0].color != f.curves()[1].color);
+        for (std::size_t i = 0; i < 11; ++i) {
+            FV_CHECK(f.curves()[0].series.values[i] == 1000 + 2 + double(i) + 60);
+            FV_CHECK(f.curves()[1].series.values[i] == f.curves()[0].series.values[i] + 1000);
+        }
+        FV_CHECK(f.curves()[0].series.title == "Cut line cut1, left" && f.curves()[1].series.title == "Cut line cut1, right");
+        FV_CHECK(fv::test::array(f.call(), "cut1.copy0.value").size() == 11);
+        FV_CHECK(f.infoHas("drawn on left"));
+        FV_CHECK(f.host->seriesList().size() == 2 && f.host->series("cutline:cut1:right")->values[0] == 2062);
+
+        // Drawn from the other side; a line running off its layer reads no neighbour.
+        f.drag({12, 3}, {30, 3});
+        settle();
+        FV_CHECK(f.curves()[0].series.size() == 29 && std::isnan(f.curves()[0].series.values[28]));
+        FV_CHECK(f.curves()[1].series.values[17] == 2079 && std::isnan(f.curves()[1].series.values[28]));
+
+        // The list: a copy can be left out, and stays so on another image.
+        QTreeWidgetItem* item = f.list()->topLevelItem(0);
+        FV_CHECK(item->childCount() == 1 && item->child(0)->text(0) == "right" && item->isExpanded());
+        f.list()->setCurrentItem(item->child(0));
+        FV_CHECK(f.selected() == 0 && f.curves()[1].width > f.curves()[0].width && f.infoHas("cut1, right"));
+        item->child(0)->setCheckState(2, Qt::Unchecked);
+        settle();
+        FV_CHECK(f.curves()[0].visible && !f.curves()[1].visible);
+        f.view->setFrame(outputs());
+        settle();
+        FV_CHECK(!f.curves()[1].visible && f.curves()[1].series.size() == 29);
+        item->child(0)->setCheckState(2, Qt::Checked);
+        settle();
+
+        // Hidden layers have none; on one image there is nothing to repeat.
+        f.view->setLayerVisible(1, false);
+        settle();
+        FV_CHECK(f.curves().size() == 1 && item->childCount() == 0 && f.host->seriesList().size() == 1);
+        FV_CHECK(f.infoHas("no other layer"));
+        f.view->setLayerVisible(1, true);
+        settle();
+        FV_CHECK(f.curves().size() == 2);
+
+        // On the image: a click on a copy selects its line.
+        f.drag({50, 9}, {50, 9});
+        FV_CHECK(f.selected() == -1);
+        f.drag({35, 6}, {35, 6});
+        FV_CHECK(f.selected() == 0);
+        every->setChecked(false);
+        settle();
+        FV_CHECK(f.curves().size() == 1 && f.lines().at(0).toObject()["copies"].toArray().isEmpty());
+    });
+
+    fv::test::run("copies become lines of their own", [] {
+        Model m;
+        CutLine l;
+        l.everyLayer = true;
+        l.width = 3;
+        m.add(l);
+        Copy c;
+        c.key = c.name = "right";
+        c.p0 = {1, 2};
+        c.p1 = {3, 4};
+        c.color = Qt::red;
+        FV_CHECK(m.setCopies(0, "left", {c}));
+        FV_CHECK(!m.setCopies(0, "left", {c}));   // the same layers
+        m.separate(0);
+        FV_CHECK(m.lines().size() == 2 && !m.line(0)->everyLayer && m.line(0)->copies.empty());
+        FV_CHECK(m.line(1)->p1 == QPointF(3, 4) && m.line(1)->width == 3 && m.line(1)->color == QColor(Qt::red));
     });
 
     fv::test::run("hovering the plot marks the place on the image", [] {

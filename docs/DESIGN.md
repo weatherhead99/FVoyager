@@ -4554,15 +4554,15 @@ Steps:
       or both; the same bins for all, so that counts compare; counts or
       density; which one a fit applies to; whether a curve follows what is
       shown or stays with the HDU it was made from.
-    - *Drawing many cut lines at once,* e.g. the same one across every
-      amplifier of a CCD. Several lines can already be drawn one by one
-      and are plotted together. To decide: how they are made (repeated
-      at a pitch, or one per amplifier, detector or layer from the readout
-      that CCD Regions knows, mirrored where the readout is); whether they
-      are then one object that moves and changes width together or separate
-      lines; what distance is measured from (each line's start, or the
-      amplifier's first pixel); and how dozens are told apart in the plot
-      and the list (offsets, a grid, their mean and spread).
+    - *Drawing many cut lines at once:* *(one on every layer written,
+      2026-12-26.)* A line with `everyLayer` is one object: its copies are
+      placed anew from it whenever it or the frame changes
+      (`sameScanPlace`, `scanMap` in `Frame.h`), counted from the first
+      pixel read where the layer has a `ScanOrder`, else from its pixel
+      (0, 0). Each is sampled on its own layer alone, the others hidden, so
+      it cannot read a neighbour. Still to do: offsets between the curves,
+      their mean and spread; copies at a pitch on one image; the scan order
+      of layers on a server, which the protocol does not carry.
     - *One type for 1-D data and one plot panel for it,* in place of what
       the histogram, cut-line, FFT and overscan panels each have. The start
       is `fv::Series` (§7), which plugins offer to each other *(written:

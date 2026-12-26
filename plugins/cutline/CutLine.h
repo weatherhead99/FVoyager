@@ -2,6 +2,8 @@
 // Cut-line plugin: draw lines on the image and plot the pixel values along
 // them (optionally averaged over a width). Lines are in frame coordinates
 // with their ends on pixel centres; they stay when another image is shown.
+// A line drawn on one layer can be repeated on every other, at the same place
+// in the order its pixels were read (one line for each amplifier).
 
 #include "fv/core/Analysis.h"
 #include "fv/core/Series.h"
@@ -16,9 +18,11 @@
 #include <QWidget>
 
 #include <optional>
+#include <set>
 #include <vector>
 
 class QAction;
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QTreeWidget;
@@ -32,6 +36,17 @@ class SeriesPlot;
 
 namespace fv::plugins::cutline {
 
+/// A line repeated on another layer.
+struct Copy {
+    std::size_t layer = 0;   ///< index in the frame
+    QString key;             ///< the layer's turnKey(): the same one in another image
+    QString name;            ///< for the user
+    QPointF p0, p1;
+    QColor color;
+    fv::LineProfile profile;
+    QString error;
+};
+
 struct CutLine {
     QString name;
     QPointF p0;
@@ -41,7 +56,12 @@ struct CutLine {
     QColor color;
     bool onImage = true;                             ///< drawn on the image (and editable there)
     bool inPlot = true;                              ///< its profile is plotted
-    fv::LineProfile profile;                         ///< filled by the plugin
+    bool everyLayer = false;                         ///< repeated on the frame's other layers
+    std::set<QString> unplotted;                     ///< keys of the copies left out of the plot
+    // Filled by the plugin:
+    fv::LineProfile profile;
+    QString layer;                                   ///< with everyLayer: the layer it was drawn on; empty: none there
+    std::vector<Copy> copies;                        ///< one on each other visible layer
     QString error;                                   ///< why the profile is empty (e.g. a server's error)
 };
 
@@ -61,11 +81,20 @@ public:
     void clear();
     void select(int index);   ///< -1: none
     void setProfile(int index, fv::LineProfile profile, QString error = {});
+    /// Where line `index` is repeated; copies on the same layer keep their
+    /// profiles until new ones arrive. True if other layers are listed now.
+    bool setCopies(int index, QString layer, std::vector<Copy> copies);
+    /// Of line `index`'s copy on layer `layer`, if it (still) has one.
+    void setCopyProfile(int index, std::size_t layer, fv::LineProfile profile, QString error);
+    /// Makes the copies lines of their own.
+    void separate(int index);
 
 signals:
     /// Lines were added, removed or edited (profiles need recomputing).
     void changed();
     void selectionChanged(int index);
+    /// Copies moved, came or went.
+    void copiesChanged(bool relisted);
     /// Profiles were recomputed.
     void profilesChanged();
 
@@ -81,8 +110,8 @@ class Tool : public fv::ui::CanvasTool {
 public:
     explicit Tool(Model* model, QObject* parent = nullptr);
 
-    /// A point marked on the selected line (from hovering the plot).
-    void setMarker(std::optional<QPointF> frame);
+    /// Points marked on the selected line and its copies (from hovering the plot).
+    void setMarkers(std::vector<QPointF> frame);
 
     bool mousePress(const fv::ui::CanvasMouseEvent& event) override;
     void mouseMove(const fv::ui::CanvasMouseEvent& event) override;
@@ -114,11 +143,11 @@ private:
         QPointF pressScreen;
     };
     std::optional<Drag> drag_;
-    std::optional<QPointF> marker_;
+    std::vector<QPointF> markers_;
 };
 
-/// A line's profile against the distance along it.
-fv::Series profileSeries(const CutLine& line);
+/// A line's profile, or that of one of its copies, against the distance along it.
+fv::Series profileSeries(const CutLine& line, const Copy* copy = nullptr);
 
 class Panel : public QWidget {
     Q_OBJECT
@@ -140,12 +169,15 @@ private:
     void editSelected(int width, int reduce);
     void chooseColor(int index);
     void listItemChanged(QTreeWidgetItem* item, int column);
+    int lineOf(const QTreeWidgetItem* item) const;   ///< its own or its copy's; -1: none
 
     Model* model_;
     Tool* tool_;
     QTreeWidget* list_ = nullptr;
     QSpinBox* width_ = nullptr;
     QComboBox* reduce_ = nullptr;
+    QCheckBox* everyLayer_ = nullptr;
+    QString selectedCopy_;   ///< key of the selected line's copy picked in the list; empty: the line
     QToolButton* delete_ = nullptr;
     QToolButton* clear_ = nullptr;
     QToolButton* copy_ = nullptr;
@@ -164,12 +196,14 @@ public:
 
 private:
     void scheduleProfiles();
+    void placeCopies();   ///< of the lines repeated on every layer, on the frame shown
     /// For a server's target in the background (applied when they arrive)
     /// unless `wait`.
     void computeProfiles(bool wait = false);
     /// Profiles are needed now (remote API, data series).
     void ensureProfiles();
-    /// Offers each line's profile as a data series ("cutline:<name>").
+    /// Offers each line's profile as a data series ("cutline:<name>"), a
+    /// copy's as "cutline:<name>:<layer>".
     void publishSeries();
 
     fv::ui::PluginHost* host_ = nullptr;
