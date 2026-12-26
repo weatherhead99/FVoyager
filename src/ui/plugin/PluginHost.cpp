@@ -164,11 +164,12 @@ std::vector<std::pair<QString, QString>> PluginHost::seriesList() const {
     return out;
 }
 
-std::optional<DataSeries> PluginHost::series(const QString& id) const {
+std::optional<fv::Series> PluginHost::series(const QString& id) const {
     for (const SeriesEntry& e : series_)
         if (e.id == id && e.fetch) {
-            DataSeries s = e.fetch();
-            if (s.title.isEmpty()) s.title = e.title;
+            fv::Series s = e.fetch();
+            if (s.title.empty()) s.title = e.title.toStdString();
+            s.check();
             return s;
         }
     return std::nullopt;

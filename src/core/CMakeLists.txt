@@ -31,6 +31,7 @@ add_library(fvcore ${_fv_core_type}
   include/fv/core/Region.h
   include/fv/core/Render.h
   include/fv/core/Roi.h
+  include/fv/core/Series.h
   include/fv/core/Table.h
   include/fv/core/Trim.h
   include/fv/core/Wcs.h
@@ -90,6 +91,7 @@ add_library(fvcore ${_fv_core_type}
   Analysis.cpp
   Fit.cpp
   Fourier.cpp
+  Series.cpp
   Overscan.cpp
   Pyramid.cpp
   io/ArchonRawFile.cpp

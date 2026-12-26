@@ -553,17 +553,16 @@ void Panel::recompute(bool wait) {
             }
             transform(r);
         } else {
-            const std::optional<fv::ui::DataSeries> s = host_.series(settings_.source);
+            const std::optional<fv::Series> s = host_.series(settings_.source);
             if (!s) throw std::invalid_argument(tr("%1 is not available").arg(settings_.source).toStdString());
-            r.title = s->title;
-            r.xLabel = s->xLabel;
-            if (s->y.size() < 2) throw std::invalid_argument(tr("%1 has too few samples").arg(s->title).toStdString());
-            r.spacing = s->x.size() >= 2 ? (s->x.back() - s->x.front()) / double(s->x.size() - 1) : 1.0;
-            if (!(r.spacing > 0.0)) r.spacing = 1.0;
-            if (r.spec) r.spectral = fv::seriesSpectral(s->y, r.spacing, *r.spec);
-            else r.series = fv::fft1D(s->y, r.spacing, {settings_.subtractMean, settings_.window});
+            r.title = QString::fromStdString(s->title);
+            r.x = s->x;
+            const fv::EqualSamples samples = fv::equalSamples(*s);   // refuses uneven spacing
+            r.spacing = samples.spacing;
+            if (r.spec) r.spectral = fv::seriesSpectral(samples.values, r.spacing, *r.spec);
+            else r.series = fv::fft1D(samples.values, r.spacing, {settings_.subtractMean, settings_.window});
             if (r.series.frequency.empty() && r.spectral.values.empty())
-                throw std::invalid_argument(tr("%1 has no valid samples").arg(s->title).toStdString());
+                throw std::invalid_argument(tr("%1 has no valid samples").arg(r.title).toStdString());
         }
     } catch (const std::exception& e) {
         r.error = QString::fromStdString(e.what());
@@ -730,10 +729,9 @@ void Panel::showCurves() {
         for (QPointF& p : points[0]) p.setY(std::max(p.y(), minPositive / 2.0));
     // "distance along line [px]" -> "frequency [cycles / px]", "lag [px]"
     const bool lags = form == Form::Autocorrelation;
-    QString axisTitle = (lags ? tr("lag [units of %1]") : tr("frequency [cycles per unit of %1]")).arg(r.xLabel);
-    if (const qsizetype open = r.xLabel.lastIndexOf('['); open >= 0 && r.xLabel.endsWith(']'))
-        axisTitle = (lags ? tr("lag [%1]") : tr("frequency [cycles / %1]"))
-                        .arg(r.xLabel.mid(open + 1, r.xLabel.size() - open - 2));
+    const QString axisTitle =
+        r.x.unit.empty() ? (lags ? tr("lag [units of %1]") : tr("frequency [cycles per unit of %1]")).arg(QString::fromStdString(r.x.name))
+                         : (lags ? tr("lag [%1]") : tr("frequency [cycles / %1]")).arg(QString::fromStdString(r.x.unit));
     for (std::size_t i = 0; i < 2; ++i) {
         curves_[i]->setSamples(points[i]);
         plots_[i]->setAxisTitle(QwtAxis::XBottom, axisTitle);
@@ -890,7 +888,7 @@ QJsonObject Panel::resultJson() {
         o["targets"] = QJsonArray::fromStringList(targetNames());
     } else if (!r.twoD) {
         o["spacing"] = r.spacing;
-        o["x_label"] = r.xLabel;
+        o["x_label"] = QString::fromStdString(r.x.label());
     }
     return o;
 }

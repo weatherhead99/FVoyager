@@ -1006,16 +1006,16 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     action->setToolTip(tr("Show the value histogram (H)"));
     host.addToolAction(action);
 
-    // The counts for other plugins (FFT), against bin centres.
+    // The counts for other plugins (FFT), with its bins.
     host.addSeries(QStringLiteral("histogram"), tr("Histogram"), [this] {
         const Result& r = panel_->result();
         const fv::ValueHistogram& h = r.histogram;
-        fv::ui::DataSeries s;
-        s.title = tr("Histogram (%1)").arg(r.source);
-        s.xLabel = tr("value");
-        s.yLabel = h.cumulative ? tr("cumulative count") : tr("count");
-        for (std::size_t i = 0; i < h.counts.size(); ++i) s.x.push_back(0.5 * (h.edges[i] + h.edges[i + 1]));
-        s.y = h.counts;
+        fv::Series s;
+        s.title = tr("Histogram (%1)").arg(r.source).toStdString();
+        s.x = {tr("value").toStdString(), {}};
+        s.y = {(h.cumulative ? tr("cumulative count") : tr("count")).toStdString(), {}};
+        if (!h.counts.empty()) s.position = fv::Series::Bins{h.edges};
+        s.values = h.counts;
         return s;
     });
 
