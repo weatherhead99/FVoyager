@@ -1,0 +1,343 @@
+// The Cut Lines plugin as a user meets it: drawing and editing lines on the
+// image, the panel's list and plot, the marker, the data series and the
+// remote API. Offscreen.
+
+#include "testing.h"
+#include "panel_fixture.h"
+#include "CutLine.h"
+
+#include <QComboBox>
+#include <QImage>
+#include <QJsonArray>
+#include <QLabel>
+#include <QPen>
+#include <QPainter>
+#include <QSpinBox>
+#include <QToolButton>
+#include <QTreeWidget>
+#include <qwt_scale_map.h>
+
+#include <cmath>
+#include <limits>
+
+using namespace fv;
+using namespace fv::plugins::cutline;
+using fv::test::settle;
+
+namespace {
+
+constexpr int kWidth = 64, kHeight = 48;
+double pixel(int x, int y) { return x + 100.0 * y; }
+
+struct Fixture : fv::test::PanelFixture<Plugin, Panel> {
+    Fixture() : PanelFixture("cutline", fv::test::makeImage(kWidth, kHeight, pixel)) {}
+
+    /// Turns the tool on and draws a line.
+    void draw(QPointF from, QPointF to, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        toolActions[0]->setChecked(true);
+        drag(from, to, modifiers);
+    }
+    QJsonArray lines() { return json().value("lines").toArray(); }
+    bool isLine(int i, double x0, double y0, double x1, double y1) {
+        const QJsonObject l = lines().at(i).toObject();
+        return l["x0"].toDouble() == x0 && l["y0"].toDouble() == y0 && l["x1"].toDouble() == x1 &&
+               l["y1"].toDouble() == y1;
+    }
+    int selected() { return json().value("selected").toInt(-99); }
+    QTreeWidget* list() const { return panel->findChild<QTreeWidget*>(); }
+    QToolButton* button(const QString& text) const {
+        for (auto* b : panel->findChildren<QToolButton*>())
+            if (b->text() == text) return b;
+        return nullptr;
+    }
+    bool infoHas(const QString& text) const {
+        for (auto* l : panel->findChildren<QLabel*>())
+            if (l->text().contains(text)) return true;
+        return false;
+    }
+};
+
+/// The centre of what differs between two pictures; NaN if nothing does.
+QPointF changedAt(const QImage& a, const QImage& b) {
+    double sx = 0, sy = 0, n = 0;
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x)
+            if (a.pixel(x, y) != b.pixel(x, y)) sx += x, sy += y, ++n;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    return n > 0 ? QPointF(sx / n, sy / n) : QPointF(nan, nan);
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    const fv::test::IsolatedSettings settings;
+
+    fv::test::run("model: names, colours, widths and the selection", [] {
+        Model m;
+        for (int i = 0; i < 7; ++i) m.add({});
+        FV_CHECK(m.line(0)->name == "cut1" && m.line(6)->name == "cut7");
+        FV_CHECK(m.line(0)->color != m.line(1)->color);
+        FV_CHECK(m.line(0)->color == m.line(6)->color);   // six colours, then again
+        FV_CHECK(!m.line(7) && !m.line(-1));
+
+        CutLine l = *m.line(2);
+        l.width = 4;
+        m.set(2, l);
+        FV_CHECK(m.line(2)->width == 5);   // odd: centred on a pixel
+        l.width = 0;
+        m.set(2, l);
+        FV_CHECK(m.line(2)->width == 1);
+
+        m.select(3);
+        m.remove(1);   // one before it: the same line stays selected
+        FV_CHECK(m.selected() == 2 && m.line(2)->name == "cut4");
+        m.remove(4);   // one after it
+        FV_CHECK(m.selected() == 2);
+        m.remove(2);
+        FV_CHECK(m.selected() == -1);
+        m.select(99);
+        FV_CHECK(m.selected() == -1);
+        m.clear();
+        FV_CHECK(m.lines().empty());
+        FV_CHECK(m.line(m.add({}))->name == "cut8");   // names are not used again
+    });
+
+    fv::test::run("drawing a line plots its profile", [] {
+        Fixture f;
+        FV_CHECK(!f.dock->isVisible());
+        FV_CHECK(f.toolActions.size() == 1 && f.toolActions[0]->shortcut() == QKeySequence(Qt::Key_L));
+        FV_CHECK(f.dock->toggleViewAction()->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
+        f.draw({10.2, 5.3}, {19.8, 4.9});
+        FV_CHECK(f.isLine(0, 10, 5, 20, 5));   // ends on pixel centres
+        FV_CHECK(f.dock->isVisible());         // the first line shows the panel
+        FV_CHECK(!f.toolActions[0]->isChecked());   // one line per activation
+        FV_CHECK(f.selected() == 0);
+
+        const auto r = f.call();
+        const auto d = fv::test::array(r, "cut1.distance"), v = fv::test::array(r, "cut1.value"),
+                   x = fv::test::array(r, "cut1.x"), y = fv::test::array(r, "cut1.y");
+        FV_CHECK(d.size() == 11 && v.size() == 11 && x.size() == 11 && y.size() == 11);
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            FV_CHECK_NEAR(d[i], double(i), 1e-9);
+            FV_CHECK_NEAR(v[i], pixel(10 + int(i), 5), 1e-6);
+            FV_CHECK_NEAR(x[i], 10.0 + double(i), 1e-9);
+            FV_CHECK_NEAR(y[i], 5.0, 1e-9);
+        }
+        const auto curves = f.curves();
+        FV_CHECK(curves.size() == 1);
+        FV_CHECK(curves[0]->dataSize() == 11 && curves[0]->sample(3) == QPointF(3, pixel(13, 5)));
+        FV_CHECK(f.infoHas("cut1: (10, 5)") && f.infoHas("11 samples (11 with data)"));
+
+        // Closed by the user, it comes back for a new line only.
+        f.dock->hide();
+        f.drag({15, 5}, {15, 9});   // moves it
+        FV_CHECK(!f.dock->isVisible());
+        f.draw({30, 20}, {40, 20});
+        FV_CHECK(f.dock->isVisible());
+    });
+
+    fv::test::run("Ctrl keeps a line straight; a click draws none", [] {
+        Fixture f;
+        f.draw({10, 10}, {30, 13}, Qt::ControlModifier);
+        FV_CHECK(f.isLine(0, 10, 10, 30, 10));
+        f.draw({40, 10}, {42, 30}, Qt::ControlModifier);
+        FV_CHECK(f.isLine(1, 40, 10, 40, 30));
+        f.draw({20, 30}, {20, 30});
+        FV_CHECK(f.lines().size() == 2);
+        FV_CHECK(f.toolActions[0]->isChecked());   // still to draw one
+    });
+
+    fv::test::run("editing a line on the image", [] {
+        Fixture f;
+        f.draw({10, 10}, {30, 10});
+        f.drag({30, 10}, {35, 20});   // an end
+        FV_CHECK(f.isLine(0, 10, 10, 35, 20));
+        f.drag({10, 10}, {5, 8});     // the start
+        FV_CHECK(f.isLine(0, 5, 8, 35, 20));
+        f.drag({20, 14}, {25, 24});   // the line itself: moved as it is
+        FV_CHECK(f.isLine(0, 10, 18, 40, 30));
+        FV_CHECK_NEAR(fv::test::array(f.call(), "cut1.value").front(), pixel(10, 18), 1e-6);
+
+        // Escape puts it back, and drops one being drawn.
+        using fv::test::mouse;
+        mouse(f.canvas(), QEvent::MouseButtonPress, f.screen({40, 30}));
+        mouse(f.canvas(), QEvent::MouseMove, f.screen({50, 40}));
+        FV_CHECK(f.isLine(0, 10, 18, 50, 40));
+        fv::test::key(f.canvas(), Qt::Key_Escape);
+        mouse(f.canvas(), QEvent::MouseButtonRelease, f.screen({50, 40}));
+        FV_CHECK(f.isLine(0, 10, 18, 40, 30));
+        f.toolActions[0]->setChecked(true);
+        mouse(f.canvas(), QEvent::MouseButtonPress, f.screen({5, 40}));
+        mouse(f.canvas(), QEvent::MouseMove, f.screen({15, 40}));
+        FV_CHECK(f.lines().size() == 2);
+        fv::test::key(f.canvas(), Qt::Key_Escape);
+        mouse(f.canvas(), QEvent::MouseButtonRelease, f.screen({15, 40}));
+        FV_CHECK(f.lines().size() == 1);
+        f.toolActions[0]->setChecked(false);
+    });
+
+    fv::test::run("selecting and deleting on the image", [] {
+        Fixture f;
+        f.draw({10, 10}, {30, 10});
+        f.draw({10, 30}, {30, 30});
+        FV_CHECK(f.selected() == 1);
+        f.drag({20, 10}, {20, 10});   // a click on the other
+        FV_CHECK(f.selected() == 0 && f.isLine(0, 10, 10, 30, 10));
+        f.drag({50, 20}, {50, 20});   // and on nothing
+        FV_CHECK(f.selected() == -1);
+        fv::test::key(f.canvas(), Qt::Key_Delete);
+        FV_CHECK(f.lines().size() == 2);   // nothing selected
+        f.drag({20, 10}, {20, 10});
+        fv::test::key(f.canvas(), Qt::Key_Delete);
+        FV_CHECK(f.lines().size() == 1 && f.lines()[0].toObject()["name"] == "cut2");
+        FV_CHECK(f.curves().size() == 1);
+    });
+
+    fv::test::run("the panel's list and controls", [] {
+        Fixture f;
+        f.draw({10, 10}, {30, 10});
+        f.draw({10, 30}, {30, 30});
+        FV_CHECK(f.list()->topLevelItemCount() == 2 && f.list()->topLevelItem(1)->text(0) == "cut2");
+        FV_CHECK(f.curves()[1]->pen().widthF() > f.curves()[0]->pen().widthF());   // the selected one
+        f.list()->setCurrentItem(f.list()->topLevelItem(0));
+        FV_CHECK(f.selected() == 0);
+        FV_CHECK(f.curves()[0]->pen().widthF() > f.curves()[1]->pen().widthF());
+
+        f.list()->topLevelItem(0)->setCheckState(2, Qt::Unchecked);
+        FV_CHECK(!f.curves()[0]->isVisible() && f.curves()[1]->isVisible());
+        FV_CHECK(f.lines()[0].toObject()["in_plot"] == false && f.lines()[0].toObject()["on_image"] == true);
+        f.list()->topLevelItem(0)->setCheckState(1, Qt::Unchecked);
+        FV_CHECK(f.lines()[0].toObject()["on_image"] == false);
+        f.drag({50, 20}, {50, 20});
+        f.drag({20, 10}, {20, 10});
+        FV_CHECK(f.selected() == -1);   // hidden on the image: not to be grabbed there
+
+        // Width and how the band is combined: rows 29 to 31, then the median
+        // of five, whose values are symmetric about the line.
+        f.list()->setCurrentItem(f.list()->topLevelItem(1));
+        auto* width = f.panel->findChild<QSpinBox*>();
+        auto* reduce = f.panel->findChild<QComboBox*>();
+        width->setValue(2);
+        FV_CHECK(width->value() == 3 && f.lines()[1].toObject()["width"] == 3);
+        FV_CHECK_NEAR(fv::test::array(f.call(), "cut2.value")[0], pixel(10, 30), 1e-3);
+        reduce->setCurrentIndex(1);
+        FV_CHECK(f.lines()[1].toObject()["reduce"] == "median");
+        FV_CHECK(f.lines()[0].toObject()["width"] == 1);
+
+        f.button("Delete")->click();
+        FV_CHECK(f.lines().size() == 1);
+        FV_CHECK(!width->isEnabled() && !f.button("Delete")->isEnabled() && f.button("Delete All")->isEnabled());
+        f.button("Delete All")->click();
+        FV_CHECK(f.lines().isEmpty() && f.curves().empty() && !f.button("Delete All")->isEnabled());
+    });
+
+    fv::test::run("mean and median across the band, and pixels without data", [] {
+        Fixture f;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        f.view->setDocument(fv::test::makeImage(kWidth, kHeight, [&](int x, int y) {
+            return x == 15 ? nan : y == 11 ? 90.0 : 0.0;
+        }));
+        f.draw({10, 10}, {20, 10});
+        auto* width = f.panel->findChild<QSpinBox*>();
+        width->setValue(3);
+        FV_CHECK_NEAR(fv::test::array(f.call(), "cut1.value")[0], 30.0, 1e-4);
+        f.panel->findChild<QComboBox*>()->setCurrentIndex(1);
+        const auto v = fv::test::array(f.call(), "cut1.value");
+        FV_CHECK_NEAR(v[0], 0.0, 1e-9);
+        FV_CHECK(v.size() == 11 && std::isnan(v[5]));
+        settle();
+        FV_CHECK(f.curves()[0]->dataSize() == 10);   // left out of the plot
+        FV_CHECK(f.infoHas("11 samples (10 with data)"));
+    });
+
+    fv::test::run("profiles follow the image", [] {
+        Fixture f;
+        f.draw({10, 5}, {20, 5});
+        f.view->setDocument(fv::test::makeImage(kWidth, kHeight, [](int x, int y) { return -pixel(x, y); }));
+        settle();
+        FV_CHECK(f.curves()[0]->sample(0) == QPointF(0, -pixel(10, 5)));
+        FV_CHECK(f.isLine(0, 10, 5, 20, 5));
+    });
+
+    fv::test::run("lines as data series", [] {
+        Fixture f;
+        f.draw({10, 5}, {20, 5});
+        f.draw({10, 9}, {20, 9});
+        FV_CHECK(f.host->seriesList().size() == 2);
+        const auto s = f.host->series("cutline:cut2");
+        FV_CHECK(s && s->x.size() == 11 && s->y.size() == 11);
+        FV_CHECK(s && s->x[4] == 4.0 && s->y[4] == pixel(14, 9));
+        FV_CHECK(s && s->title == "Cut line cut2" && s->xLabel == "distance along line [px]");
+
+        QString asked;
+        QObject::connect(f.host.get(), &ui::PluginHost::seriesRequested, f.panel, [&](const QString& id) { asked = id; });
+        for (QAction* a : f.panel->findChildren<QAction*>())
+            if (a->text() == "FFT of Selected Line") a->trigger();
+        FV_CHECK(asked == "cutline:cut2");
+
+        fv::test::key(f.canvas(), Qt::Key_Delete);
+        settle();
+        FV_CHECK(!f.host->series("cutline:cut2") && f.host->series("cutline:cut1"));
+    });
+
+    fv::test::run("hovering the plot marks the place on the image", [] {
+        Model model;
+        Tool tool(&model);
+        Panel panel(&model, &tool);
+        panel.resize(900, 400);
+        panel.show();
+        CutLine l;
+        l.p0 = {20, 30};
+        l.p1 = {120, 30};
+        model.add(l);
+        model.select(0);
+        auto* plot = panel.findChild<QwtPlot*>();
+        plot->setAxisScale(QwtAxis::XBottom, 0, 100);
+        plot->replot();
+        settle();
+        QwtScaleMap map;   // one picture pixel per frame pixel
+        map.setPaintInterval(0, 200);
+        map.setScaleInterval(0, 200);
+        const auto picture = [&] {
+            QImage image(200, 200, QImage::Format_ARGB32);
+            image.fill(Qt::gray);
+            QPainter painter(&image);
+            tool.draw(&painter, map, map);
+            return image;
+        };
+        const QImage plain = picture();
+        const auto hover = [&](double distance) {
+            const double x = plot->canvasMap(QwtAxis::XBottom).transform(distance);
+            fv::test::mouse(plot->canvas(), QEvent::MouseMove, {x, 20}, Qt::NoButton);
+            return changedAt(plain, picture());
+        };
+        FV_CHECK_NEAR(hover(25).x(), 45, 1.5);
+        FV_CHECK_NEAR(hover(25).y(), 30, 1.5);
+        FV_CHECK_NEAR(hover(75).x(), 95, 1.5);
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(plot->canvas(), &leave);
+        FV_CHECK(std::isnan(changedAt(plain, picture()).x()));
+    });
+
+    fv::test::run("the lines go with the current view, and stay drawn on the other", [] {
+        Fixture f;
+        FV_CHECK(!f.plugin.findChild<Tool*>()->snapshot());   // nothing to leave
+        f.draw({10, 5}, {20, 5});
+        const std::unique_ptr<ui::CanvasTool> left(f.plugin.findChild<Tool*>()->snapshot());
+        FV_CHECK(left != nullptr);
+        ui::ImageView other;
+        other.resize(700, 500);
+        other.setDocument(fv::test::makeImage(kWidth, kHeight, [](int, int) { return 7.0; }));
+        other.show();
+        f.host->setImageView(&other);
+        settle();
+        FV_CHECK(f.plugin.findChild<Tool*>()->canvas() == other.canvas());
+        FV_CHECK(f.curves()[0]->sample(0) == QPointF(0, 7));
+        f.host->setImageView(f.view);
+        settle();
+        FV_CHECK(f.curves()[0]->sample(0) == QPointF(0, pixel(10, 5)));
+    });
+
+    return fv::test::report();
+}

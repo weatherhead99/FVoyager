@@ -1,0 +1,348 @@
+// The Histogram plugin as a user meets it: what is counted, the bins, the
+// plot, fits, copying, the data series and the remote API. Offscreen.
+
+#include "testing.h"
+#include "panel_fixture.h"
+#include "Histogram.h"
+
+#include "fv/core/remote/RemoteServer.h"
+
+#include <QCheckBox>
+#include <QClipboard>
+#include <QComboBox>
+#include <QJsonArray>
+#include <QLabel>
+#include <QPen>
+#include <QSpinBox>
+#include <QToolButton>
+#include <qwt_plot_marker.h>
+
+#include <cmath>
+#include <numbers>
+#include <numeric>
+#include <random>
+
+using namespace fv;
+using namespace fv::plugins::histogram;
+using fv::remote::RemoteError;
+using fv::test::array;
+using fv::test::settle;
+
+namespace {
+
+/// Ten columns' values 0 to 9, over and over: 1000 pixels of each.
+double steps(int x, int) { return x % 10; }
+
+/// Gaussian noise, the same on every platform.
+std::shared_ptr<ImageDocument> noise(double mean, double sigma) {
+    std::mt19937 random(7);
+    const auto uniform = [&] { return (double(random()) + 1.0) / 4294967297.0; };
+    return fv::test::makeImage(100, 100, [&](int, int) {
+        const double r = std::sqrt(-2.0 * std::log(uniform()));
+        return mean + sigma * r * std::cos(2.0 * std::numbers::pi * uniform());
+    });
+}
+
+struct Fixture : fv::test::PanelFixture<Plugin, Panel> {
+    explicit Fixture(std::shared_ptr<ImageDocument> image = fv::test::makeImage(100, 100, steps), bool show = true)
+        : PanelFixture("histogram", std::move(image)) {
+        if (show) dock->show();
+        settle();
+    }
+    std::vector<double> counts(const QJsonObject& params = {}) { return array(call(params), "counts"); }
+    QwtPlotCurve* curve(bool fit) const {
+        for (QwtPlotCurve* c : curves())
+            if ((c->style() != QwtPlotCurve::Steps) == fit) return c;
+        return nullptr;
+    }
+    QComboBox* combo(const QString& item) const {
+        for (auto* c : panel->findChildren<QComboBox*>())
+            if (c->findText(item) >= 0) return c;
+        return nullptr;
+    }
+    /// Picks an entry as the user does.
+    void pick(const QString& item) {
+        QComboBox* c = combo(item);
+        c->setCurrentIndex(c->findText(item));
+        emit c->activated(c->currentIndex());
+        settle();
+    }
+    bool labelHas(const QString& text) const {
+        for (auto* l : panel->findChildren<QLabel*>())
+            if (l->isVisible() && l->text().contains(text)) return true;
+        return false;
+    }
+    /// The dashed lines at the display levels.
+    std::vector<double> levelMarkers() const {
+        std::vector<double> x;
+        for (QwtPlotItem* item : plot()->itemList(QwtPlotItem::Rtti_PlotMarker)) {
+            const auto* m = static_cast<QwtPlotMarker*>(item);
+            if (m->isVisible() && m->linePen().style() == Qt::DashLine) x.push_back(m->xValue());
+        }
+        return x;
+    }
+    Region roi(const std::string& name, double x0, double x1) const {
+        Region r;
+        r.name = name;
+        r.xMin = x0;
+        r.xMax = x1;
+        r.yMin = -0.5;
+        r.yMax = 99.5;
+        return r;
+    }
+};
+
+double sum(const std::vector<double>& v) { return std::accumulate(v.begin(), v.end(), 0.0); }
+
+} // namespace
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    const fv::test::IsolatedSettings settings;
+
+    fv::test::run("the panel, its counts and its plot", [] {
+        Fixture f;
+        FV_CHECK(f.toolActions.size() == 1 && f.toolActions[0]->shortcut() == QKeySequence(Qt::Key_H));
+        const auto r = f.call({{"bins", "integer"}});
+        const auto edges = array(r, "edges"), counts = array(r, "counts");
+        FV_CHECK(edges.size() == 11 && counts.size() == 10);
+        FV_CHECK_NEAR(edges.front(), -0.5, 1e-9);
+        FV_CHECK_NEAR(edges.back(), 9.5, 1e-9);
+        for (double c : counts) FV_CHECK(c == 1000);
+        const QJsonObject j = f.json();
+        FV_CHECK(j["total"] == 10000 && j["source"] == "image" && j["target"] == "test.fits");
+        FV_CHECK(j["bin_rule"] == "integer" && j["bins"] == 10 && j["range"] == "data" && j["log"] == true);
+        FV_CHECK(j["error"].toString().isEmpty());
+        settle();
+        FV_CHECK(f.curve(false)->dataSize() == 11 && f.curve(false)->sample(0) == QPointF(-0.5, 1000));
+        FV_CHECK(!f.curve(true)->isVisible());
+        FV_CHECK(f.labelHas("10000 values, 0 below and 0 above"));
+    });
+
+    fv::test::run("bins: a count, a width and the rules", [] {
+        Fixture f;
+        FV_CHECK(f.counts({{"bins", 5}}).size() == 5 && f.json()["bin_rule"] == "count");
+        const auto wide = array(f.call({{"bin_width", 3.0}}), "edges");
+        FV_CHECK_NEAR(wide[1] - wide[0], 3.0, 1e-9);
+        FV_CHECK(sum(f.counts()) == 10000);
+        for (const char* rule : {"fd", "scott", "doane", "sturges", "rice", "sqrt", "entropy"}) {
+            FV_CHECK(sum(f.counts({{"bins", rule}})) == 10000);
+            FV_CHECK(f.json()["bin_rule"] == rule);
+        }
+        f.json({{"entropy_m", 3.0}});
+        FV_CHECK(f.json()["bin_rule"] == "entropy" && f.json()["entropy_m"] == 3.0);
+        FV_CHECK(f.json({{"bins", 0}})["bin_rule"] == "fd");   // automatic
+    });
+
+    fv::test::run("the range of values", [] {
+        Fixture f;
+        QJsonObject j = f.json({{"bins", "integer"}, {"low", 2.0}, {"high", 5.0}});
+        FV_CHECK(j["range"] == "manual" && j["low"] == 1.5 && j["high"] == 5.5);   // whole integer bins
+        FV_CHECK(j["below"] == 2000 && j["above"] == 4000 && j["total"] == 10000);
+        f.json({{"range", "data"}});
+        FV_CHECK(f.json()["below"] == 0);
+        // One end alone: the other from the range shown.
+        j = f.json({{"high", 7.0}});
+        FV_CHECK(j["range"] == "manual" && j["high"] == 7.5 && j["above"] == 2000 && j["below"] == 0);
+
+        f.view->setLevels({3.0, 6.0});
+        settle();
+        j = f.json({{"range", "levels"}});
+        FV_CHECK(j["low"] == 2.5 && j["high"] == 6.5 && j["below"] == 3000);
+        f.view->setLevels({1.0, 6.0});   // and it follows them
+        settle();
+        FV_CHECK(f.json()["below"] == 1000);
+        const auto markers = f.levelMarkers();
+        FV_CHECK(markers.size() == 2 && markers[0] == 1.0 && markers[1] == 6.0);
+    });
+
+    fv::test::run("what is counted: an ROI or the visible area", [] {
+        Fixture f;
+        f.rois = {f.roi("left", -0.5, 4.5)};
+        f.host->notifyRoisChanged();
+        FV_CHECK(f.combo("ROI left") != nullptr);
+        QJsonObject j = f.json({{"source", "left"}, {"bins", "integer"}});
+        FV_CHECK(j["source"] == "roi:left" && j["total"] == 500 && j["bins"] == 5);
+        f.rois = {f.roi("left", -0.5, 1.5)};
+        f.host->notifyRoisChanged();
+        settle();
+        FV_CHECK(f.json()["total"] == 200);
+        f.rois.clear();
+        f.host->notifyRoisChanged();
+        settle();
+        FV_CHECK(f.json()["error"].toString().contains("left") && f.counts().empty());
+        FV_CHECK(f.combo("ROI left (gone)") != nullptr);
+
+        FV_CHECK(f.json({{"source", "view"}})["total"] == 10000);
+        f.view->canvas()->setViewRect(QRectF(QPointF(20, 20), QPointF(40, 40)));
+        settle(250);   // it waits for the view to rest
+        const QRectF seen = f.view->canvas()->viewRect();   // widened or cut to the window's shape
+        FV_CHECK(seen.width() * seen.height() < 1000);
+        FV_CHECK_NEAR(f.json()["total"].toDouble(), seen.width() * seen.height(), seen.width() + seen.height() + 1);
+    });
+
+    fv::test::run("the count axis and cumulative counts", [] {
+        Fixture f(fv::test::makeImage(100, 100, [](int x, int) { return x < 50 ? 0.0 : 4.0; }));
+        f.json({{"bins", "integer"}});
+        settle();
+        FV_CHECK(f.curve(false)->sample(1).y() == 0.5);   // none, at the foot of a log axis
+        f.json({{"log", false}});
+        settle();
+        FV_CHECK(f.curve(false)->sample(1).y() == 0.0);
+        const auto c = f.counts({{"cumulative", true}});
+        FV_CHECK(c.size() == 5 && c[0] == 5000 && c[3] == 5000 && c[4] == 10000);
+        FV_CHECK(f.json()["cumulative"] == true);
+    });
+
+    fv::test::run("the panel's controls", [] {
+        Fixture f;
+        f.pick("One per integer");
+        FV_CHECK(f.json()["bin_rule"] == "integer");
+        f.pick("Fixed count");   // from the bins shown
+        FV_CHECK(f.json()["bin_rule"] == "count" && f.json()["bins"] == 10);
+        auto* bins = f.panel->findChild<QSpinBox*>();
+        FV_CHECK(bins->isVisible() && bins->value() == 10);
+        bins->setValue(20);
+        emit bins->editingFinished();
+        FV_CHECK(f.json()["bins"] == 20);
+        f.pick("Fixed width");
+        FV_CHECK_NEAR(f.json()["bin_width"].toDouble(), 9.0 / 20, 1e-6);
+        FV_CHECK(!bins->isVisible());
+        f.pick("Manual");   // from the range shown
+        FV_CHECK(f.json()["low"] == 0.0 && f.json()["high"] == 9.0);
+        for (auto* box : f.panel->findChildren<QCheckBox*>()) box->toggle();
+        FV_CHECK(f.json()["log"] == false && f.json()["cumulative"] == true);
+        // Settings from Python show in the controls.
+        f.json({{"bins", 12}, {"cumulative", false}});
+        FV_CHECK(bins->isVisible() && bins->value() == 12);
+    });
+
+    fv::test::run("a hidden panel counts only when asked", [] {
+        Fixture f(fv::test::makeImage(100, 100, steps), false);
+        FV_CHECK(!f.panel->isVisible());
+        int told = 0;
+        QObject::connect(f.host.get(), &ui::PluginHost::seriesChanged, f.panel,
+                         [&](const QString& id) { told += id == "histogram"; });
+        f.view->setDocument(fv::test::makeImage(100, 100, [](int, int y) { return y < 25 ? 1.0 : 2.0; }));
+        settle();
+        FV_CHECK(told > 0);
+        FV_CHECK(f.panel->shownResult().histogram.counts.empty());
+        f.json({{"bins", "integer"}});
+        const auto s = f.host->series("histogram");
+        FV_CHECK(s && s->x == std::vector<double>({1.0, 2.0}) && s->y == std::vector<double>({2500, 7500}));
+        FV_CHECK(s && s->title == "Histogram (image)" && s->yLabel == "count");
+    });
+
+    fv::test::run("copying", [] {
+        Fixture f;
+        f.json({{"bins", "integer"}});
+        for (auto* b : f.panel->findChildren<QToolButton*>())
+            if (b->text() == "Copy") b->click();
+        const QStringList rows = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
+        FV_CHECK(rows.size() == 12);
+        FV_CHECK(rows.value(0).startsWith("# source image, target test.fits, plane 0") && rows.value(0).contains("total 10000"));
+        FV_CHECK(rows.value(1) == "low\thigh\tcount" && rows.value(2) == "-0.5\t0.5\t1000");
+    });
+
+    fv::test::run("settings it refuses, changing nothing", [] {
+        Fixture f;
+        const QJsonObject before = f.json({{"bins", 8}});
+        const QList<QJsonObject> refused{{{"bins", 0.5}},     {{"bins", "count"}},      {{"bins", "lots"}},
+                                         {{"bin_width", 0}},  {{"entropy_m", 0.5}},     {{"range", "all"}},
+                                         {{"low", "x"}},      {{"log", 1}},             {{"source", 3}},
+                                         {{"colour", "red"}}, {{"fit", "nonsense"}},    {{"fit_range", QJsonArray{5, 1}}},
+                                         {{"statistic", "x"}}, {{"params", QJsonObject{{"nonsense", 1}}}}};
+        for (const QJsonObject& params : refused) FV_CHECK_THROWS(f.call(params), RemoteError);
+        FV_CHECK(f.json() == before);
+    });
+
+    fv::test::run("fits: the result, the curve and refitting", [] {
+        Fixture f(noise(100, 5));
+        auto r = f.call({{"bins", "integer"}, {"fit", "gauss"}});
+        QJsonObject fit = f.json()["fit"].toObject();
+        FV_CHECK(fit["model"] == "gauss" && fit["converged"] == true);
+        const auto value = [&](const char* name) { return fit["values"].toObject()[name].toDouble(); };
+        FV_CHECK(f.panel->fitResult().has_value());
+        const auto& names = f.panel->fitResult()->names;
+        FV_CHECK(std::find(names.begin(), names.end(), "mu") != names.end() &&
+                 std::find(names.begin(), names.end(), "sigma") != names.end());
+        FV_CHECK_NEAR(value("mu"), 100, 0.3);
+        FV_CHECK_NEAR(value("sigma"), 5, 0.3);
+        FV_CHECK(!array(r, "fit_x").empty() && array(r, "fit_x").size() == array(r, "fit_y").size());
+        FV_CHECK(array(r, "fit_covariance").size() == names.size() * names.size());
+        FV_CHECK(f.curve(true)->isVisible() && f.curve(true)->dataSize() > 10);
+
+        f.view->setDocument(noise(200, 8));   // fitted again
+        settle();
+        fit = f.json()["fit"].toObject();
+        FV_CHECK_NEAR(value("mu"), 200, 0.5);
+        f.json({{"auto_refit", false}});
+        f.view->setDocument(noise(300, 8));   // or marked out of date
+        settle();
+        FV_CHECK(f.panel->fitStale() && f.labelHas("out of date"));
+        f.panel->runFit();
+        FV_CHECK(!f.panel->fitStale());
+
+        FV_CHECK(f.json({{"cumulative", true}, {"fit", true}})["fit_error"].toString().contains("Cumulative"));
+        FV_CHECK(!f.curve(true)->isVisible());
+        const QJsonObject cleared = f.json({{"cumulative", false}, {"fit", false}, {"auto_refit", true}});
+        FV_CHECK(!cleared.contains("fit") && !cleared.contains("fit_error") && !f.panel->fitShown());
+    });
+
+    fv::test::run("fits: a range, and parameters held", [] {
+        Fixture f(noise(100, 5));
+        const QJsonObject held{{"mu", QJsonObject{{"value", 101.0}, {"fixed", true}}}};
+        QJsonObject fit = f.json({{"bins", "integer"}, {"fit", "gauss"}, {"fit_range", QJsonArray{90, 110}},
+                                  {"params", held}})["fit"].toObject();
+        FV_CHECK(fit["values"].toObject()["mu"] == 101.0 && fit["fixed"].toObject()["mu"] == true);
+        FV_CHECK(fit["low"].toDouble() >= 89.0 && fit["high"].toDouble() <= 111.0);
+        f.view->setLevels({95.0, 105.0});
+        f.json({{"fit_range", "levels"}});
+        FV_CHECK(f.panel->fitSettings().range == FitRangeValue(95.0, 105.0));
+
+        // Picked on the plot, in either order.
+        f.panel->setPicking(true);
+        for (double x : {108.0, 92.0}) {
+            const QPointF at(f.plot()->canvasMap(QwtAxis::XBottom).transform(x), 30);
+            fv::test::mouse(f.plot()->canvas(), QEvent::MouseButtonPress, at);
+            fv::test::mouse(f.plot()->canvas(), QEvent::MouseButtonRelease, at);
+        }
+        FV_CHECK(f.panel->fitSettings().range.has_value());
+        const FitRangeValue picked = f.panel->fitSettings().range.value_or(FitRangeValue{});
+        FV_CHECK_NEAR(picked.first, 92, 0.5);
+        FV_CHECK_NEAR(picked.second, 108, 0.5);
+        f.json({{"fit_range", QJsonValue()}, {"params", QJsonValue()}, {"fit", false}});
+        FV_CHECK(!f.panel->fitSettings().range && f.panel->fitSettings().specs().empty());
+    });
+
+    fv::test::run("fit choices are kept: the model everywhere, the range with the image", [] {
+        FitSettings s;
+        s.model = "gauss";
+        s.statistic = FitStatistic::LeastSquares;
+        s.integrate = true;
+        s.autoRefit = false;
+        s.range = FitRangeValue{1.5, 2.5};
+        s.parameters["gauss"]["mu"].value = 2.0;
+        s.parameters["gauss"]["mu"].fixed = true;
+        const FitSettings back = FitSettings::fromJson(s.toJson(), {});
+        FV_CHECK(back.toJson() == s.toJson() && back.integrate && !back.autoRefit && back.range == s.range);
+        FV_CHECK(back.specs().at("mu").fixed);
+
+        {
+            Fixture f;
+            f.entry = "hdu:1";
+            f.json({{"statistic", "least_squares"}, {"fit_range", QJsonArray{1, 5}}});
+            f.entry = "hdu:2";
+            f.host->notifyShownEntryChanged();
+            f.json({{"fit_range", QJsonArray{2, 6}}});
+            f.entry = "hdu:1";
+            f.host->notifyShownEntryChanged();
+            FV_CHECK(f.panel->fitSettings().range == FitRangeValue(1.0, 5.0));
+        }
+        Fixture again;
+        FV_CHECK(again.panel->fitSettings().statistic == FitStatistic::LeastSquares);
+        FV_CHECK(!again.panel->fitSettings().range);
+    });
+
+    return fv::test::report();
+}
