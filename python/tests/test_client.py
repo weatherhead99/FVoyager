@@ -576,7 +576,8 @@ def test_histogram(viewer):
     assert (h.source, h.plane, h.low, h.high, h.below, h.above, h.total) == ("image", 0, 0.0, 2.0, 1, 0, 6)
     assert h.log and not h.cumulative and h.error == ""
     assert h.bin_rule == "" and not h.widened and np.isnan(h.entropy_m)  # fields a viewer may leave out
-    assert h.fit is None and h.fit_error == ""
+    assert h.fit is None and h.fit_error == "" and not h.density
+    np.testing.assert_allclose(h.densities, [3 / 6, 2 / 6])  # of all values, also those outside the bins
 
 
 def test_histogram_fit(viewer):

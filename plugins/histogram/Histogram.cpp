@@ -91,15 +91,28 @@ void computeHistogram(Result& r, const fv::Frame& frame, const std::optional<fv:
     }
 }
 
-/// Its counts.
-fv::Series countSeries(const Result& r) {
+/// What turns a count into a density: the fraction of all pixels counted, also
+/// those outside the range (so the range does not change it), per unit of
+/// value; of a cumulative count, into the fraction.
+double densityScale(const fv::ValueHistogram& h) {
+    if (h.counts.empty() || h.total == 0) return 1.0;
+    const double width = (h.edges.back() - h.edges.front()) / static_cast<double>(h.counts.size());
+    return 1.0 / (static_cast<double>(h.total) * (h.cumulative ? 1.0 : width));
+}
+
+/// Its counts, or densities.
+fv::Series countSeries(const Result& r, bool density) {
     const fv::ValueHistogram& h = r.histogram;
     fv::Series s;
     s.title = Panel::tr("Histogram (%1)").arg(r.source).toStdString();
     s.x = {Panel::tr("value").toStdString(), {}};
-    s.y = {(h.cumulative ? Panel::tr("cumulative count") : Panel::tr("count")).toStdString(), {}};
+    if (density) s.y = {(h.cumulative ? Panel::tr("cumulative fraction") : Panel::tr("density")).toStdString(), {}};
+    else s.y = {(h.cumulative ? Panel::tr("cumulative count") : Panel::tr("count")).toStdString(), {}};
     if (!h.counts.empty()) s.position = fv::Series::Bins{h.edges};
-    s.values = h.counts;
+    std::vector<double> values = h.counts;
+    if (density)
+        for (double& v : values) v *= densityScale(h);
+    s.values = std::move(values);
     return s;
 }
 
@@ -327,6 +340,9 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     log_ = new QCheckBox(tr("Log"));
     log_->setToolTip(tr("Logarithmic count axis"));
     cumulative_ = new QCheckBox(tr("Cumulative"));
+    density_ = new QCheckBox(tr("Density"));
+    density_->setToolTip(tr("Divide each histogram by its number of pixels and its bin width, to compare areas of "
+                            "different sizes"));
     auto* exportButton = new QToolButton;
     exportButton->setText(tr("Export…"));
     exportButton->setToolTip(tr("Save the histograms plotted as CSV (bin edges and counts)"));
@@ -381,6 +397,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     controls->addWidget(high_);
     controls->addWidget(log_);
     controls->addWidget(cumulative_);
+    controls->addWidget(density_);
     controls->addWidget(delete_);
     controls->addWidget(grey);
     controls->addStretch(1);
@@ -419,6 +436,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     connect(high_, &QLineEdit::editingFinished, this, &Panel::readControls);
     connect(log_, &QCheckBox::toggled, this, &Panel::readControls);
     connect(cumulative_, &QCheckBox::toggled, this, &Panel::readControls);
+    connect(density_, &QCheckBox::toggled, this, &Panel::readControls);
     connect(exportButton, &QToolButton::clicked, this, &Panel::exportCsv);
     connect(copyButton, &QToolButton::clicked, this, &Panel::copy);
     connect(fitButton, &QToolButton::clicked, this, &Panel::openFitDialog);
@@ -604,7 +622,7 @@ void Panel::showListMenu(const QPoint& pos) {
 // --- the settings --------------------------------------------------------------------
 
 void Panel::syncControls() {
-    const QSignalBlocker b2(bins_), b3(range_), b4(low_), b5(high_), b6(log_), b7(cumulative_),
+    const QSignalBlocker b2(bins_), b3(range_), b4(low_), b5(high_), b6(log_), b7(cumulative_), b11(density_),
         b8(binRule_), b9(binWidth_), b10(entropyM_);
     refreshSources();
     binRule_->setCurrentIndex(binRule_->findData(static_cast<int>(settings_.binRule)));
@@ -625,6 +643,7 @@ void Panel::syncControls() {
     high_->setText(QString::number(hi, 'g', 8));
     log_->setChecked(settings_.log);
     cumulative_->setChecked(settings_.cumulative);
+    density_->setChecked(settings_.density);
 }
 
 void Panel::readControls() {
@@ -657,11 +676,13 @@ void Panel::readControls() {
     }
     s.log = log_->isChecked();
     s.cumulative = cumulative_->isChecked();
+    s.density = density_->isChecked();
     setSettings(s);
 }
 
 void Panel::setSettings(const Settings& settings) {
-    const bool display = settings.log != settings_.log;
+    const bool scale = settings.density != settings_.density;
+    const bool display = scale || settings.log != settings_.log;
     const bool main = settings.source != settings_.source;
     const bool compute = settings.binRule != settings_.binRule ||
                          (settings.binRule == fv::BinRule::Count && settings.bins != settings_.bins) ||
@@ -676,6 +697,10 @@ void Panel::setSettings(const Settings& settings) {
     if (main) mainChanged();
     else syncControls();
     if (display && !compute && !main) updatePlot();
+    if (scale) {   // the series are what is plotted
+        for (const QString& source : std::set<QString>(offered_)) host_.notifySeriesChanged(QStringLiteral("histogram:") + source);
+        host_.notifySeriesChanged(QStringLiteral("histogram"));
+    }
 }
 
 // --- computing -----------------------------------------------------------------------
@@ -871,7 +896,7 @@ const Result& Panel::result() {
 
 fv::Series Panel::series(const QString& source) {
     if (stale(source) || computing_.count(source) > 0) compute({source}, true);
-    return countSeries(results_[source].result);
+    return countSeries(results_[source].result, settings_.density);
 }
 
 std::vector<const Result*> Panel::plottedResults() const {
@@ -1036,13 +1061,14 @@ void Panel::updateFitPlot() {
     const std::vector<QString> selected = picked();
     std::vector<fv::ui::PlotCurve> curves;
     for (const Result* r : plottedResults()) {
-        curves.push_back({countSeries(*r), colors_[r->source], fv::ui::CurveStyle::Steps});
+        curves.push_back({countSeries(*r, settings_.density), colors_[r->source], fv::ui::CurveStyle::Steps});
         curves.back().selected = std::find(selected.begin(), selected.end(), r->source) != selected.end();
     }
     if (plotted && fitShown_ && fitResult_ && !h.cumulative && !h.counts.empty()) {
         const double width = (h.edges.back() - h.edges.front()) / static_cast<double>(h.counts.size());
-        curves.push_back(fitCurve(fitSeries(*fitResult_, fitResult_->values, fitResult_->low, fitResult_->high, width),
-                                  kFitColour));
+        const double scale = settings_.density ? densityScale(h) : 1.0;
+        curves.push_back(fitCurve(
+            fitSeries(*fitResult_, fitResult_->values, fitResult_->low, fitResult_->high, width * scale), kFitColour));
         curves.back().alone = true;
     }
     plot_->setCurves(std::move(curves));
@@ -1067,7 +1093,9 @@ QString Panel::csv(QChar separator) const {
             << r->histogram.below << ", above " << r->histogram.above << ", total " << r->histogram.total << "\n";
     const bool several = results.size() > 1;
     if (several) out << "source" << separator;
-    out << "low" << separator << "high" << separator << (settings_.cumulative ? "cumulative" : "count") << "\n";
+    out << "low" << separator << "high" << separator << (settings_.cumulative ? "cumulative" : "count");
+    if (settings_.density) out << separator << (settings_.cumulative ? "fraction" : "density");
+    out << "\n";
     for (const Result* r : results) {
         const fv::ValueHistogram& h = r->histogram;
         QString source = r->source;
@@ -1076,7 +1104,9 @@ QString Panel::csv(QChar separator) const {
         for (std::size_t i = 0; i < h.counts.size(); ++i) {
             if (several) out << source << separator;
             out << QString::number(h.edges[i], 'g', 17) << separator << QString::number(h.edges[i + 1], 'g', 17)
-                << separator << QString::number(h.counts[i], 'g', 17) << "\n";
+                << separator << QString::number(h.counts[i], 'g', 17);
+            if (settings_.density) out << separator << QString::number(h.counts[i] * densityScale(h), 'g', 17);
+            out << "\n";
         }
     }
     return text;
@@ -1139,9 +1169,9 @@ void Panel::applyJson(const QJsonObject& p) {
         } else if (key == "high") {
             s.high = number(v, "high");
             s.range = RangeMode::Manual;
-        } else if (key == "log" || key == "cumulative") {
+        } else if (key == "log" || key == "cumulative" || key == "density") {
             if (!v.isBool()) throw RemoteError(RemoteError::Code::BadRequest, "histogram: '" + key.toStdString() + "' must be true or false");
-            (key == "log" ? s.log : s.cumulative) = v.toBool();
+            (key == "log" ? s.log : key == "density" ? s.density : s.cumulative) = v.toBool();
         } else {
             throw RemoteError(RemoteError::Code::BadRequest, "histogram: unknown setting '" + key.toStdString() + "'");
         }
@@ -1283,6 +1313,7 @@ QJsonObject Panel::resultJson() {
                        {"range", rangeName(settings_.range)},
                        {"log", settings_.log},
                        {"cumulative", h.cumulative},
+                       {"density", settings_.density},
                        {"below", static_cast<qint64>(h.below)},
                        {"above", static_cast<qint64>(h.above)},
                        {"total", static_cast<qint64>(h.total)},

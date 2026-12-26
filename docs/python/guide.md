@@ -268,7 +268,7 @@ for frame in camera:                       # live data: newer frames replace
   "view" or an ROI name, `bins` = a count or a rule: "auto"/"fd", "scott",
   "doane", "entropy", "sturges", "rice", "sqrt" or "integer"; `bin_width` = fixed-width
   bins; `entropy_m` = M of the entropy rule (1–10); `range` = "data", "levels" or "manual", `low`/`high`, `log`,
-  `cumulative`) change the panel first; `h.bin_rule`, `h.bin_width` and
+  `cumulative`, `density`) change the panel first; `h.counts` are always counts, `h.densities` the densities; `h.bin_rule`, `h.bin_width` and
   `h.widened` report the bins used. Fitting: `fit` = a model id (from
   `v.fit_models()`, e.g. "gauss", "poisson_gauss"; True refits, False/None
   removes the fit), `fit_range` = (low, high), "levels" or None, `params` =

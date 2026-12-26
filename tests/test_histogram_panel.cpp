@@ -251,6 +251,55 @@ int main(int argc, char** argv) {
         FV_CHECK(f.curves().empty() && f.labelHas("not plotted"));
     });
 
+    fv::test::run("densities compare areas of different sizes", [] {
+        Fixture f;   // the same values in the whole image and in a tenth of its rows
+        Region part = f.roi("part", -0.5, 99.5);
+        part.yMax = 9.5;
+        f.rois = {part};
+        f.host->notifyRoisChanged();
+        f.json({{"bins", "integer"}});
+        f.tick("ROI part");
+        FV_CHECK(f.curves()[0].series.values[3] == 1000 && f.curves()[1].series.values[3] == 100);
+        int told = 0;
+        QObject::connect(f.host.get(), &ui::PluginHost::seriesChanged, f.panel,
+                         [&](const QString& id) { told += id == "histogram:roi:part"; });
+        for (auto* box : f.panel->findChildren<QCheckBox*>())
+            if (box->text() == "Density") box->setChecked(true);
+        FV_CHECK(told == 1 && f.host->series("histogram:roi:part")->y.label() == "density");
+        for (const ui::PlotCurve& c : f.curves()) FV_CHECK_NEAR(c.series.values[3], 0.1, 1e-12);
+        const auto counts = f.counts();
+        FV_CHECK(f.json()["density"] == true && counts[3] == 1000);   // Python's stay counts
+        f.button("Copy")->click();
+        const QStringList rows = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
+        FV_CHECK(rows.value(2) == "source\tlow\thigh\tcount\tdensity");
+        FV_CHECK_NEAR(rows.value(3).section('\t', 4).toDouble(), 0.1, 1e-12);
+
+        f.json({{"bin_width", 3.0}});   // per unit of value, whatever the bins
+        settle();
+        FV_CHECK_NEAR(f.curves()[0].series.values[0], 0.1, 1e-12);
+        f.json({{"bins", "integer"}, {"low", 2.0}, {"high", 5.0}});   // and the range
+        settle();
+        FV_CHECK_NEAR(f.curves()[0].series.values[1], 0.1, 1e-12);
+        f.json({{"range", "data"}, {"cumulative", true}});
+        settle();
+        for (const ui::PlotCurve& c : f.curves()) FV_CHECK_NEAR(c.series.values[9], 1.0, 1e-12);
+        FV_CHECK_THROWS(f.call({{"density", 1}}), RemoteError);
+    });
+
+    fv::test::run("a fit is drawn to match densities", [] {
+        Fixture f(noise(100, 5));
+        const QJsonObject fit = f.json({{"bins", "integer"}, {"fit", "gauss"}})["fit"].toObject();
+        settle();
+        const auto peak = [](const ui::PlotCurve* c) {
+            return *std::max_element(c->series.values.vector().begin(), c->series.values.vector().end());
+        };
+        const double before = peak(f.curve(true));
+        const QJsonObject after = f.json({{"density", true}});
+        settle();
+        FV_CHECK_NEAR(peak(f.curve(true)), before / 10000, 1e-9);   // bins of 1
+        FV_CHECK(after["fit"].toObject() == fit);
+    });
+
     fv::test::run("a fit belongs to the selected histogram", [] {
         Fixture f(noise(100, 5));
         f.rois = {f.roi("part", -0.5, 49.5)};

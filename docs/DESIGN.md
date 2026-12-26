@@ -2194,7 +2194,9 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   that are plotted or the main one, so panning does not count the whole image
   again. Each made is offered as `histogram:<source>`; `histogram` is the
   main one, for FFT and Python, never listed by Plot. Deleting one leaves its ROI
-  alone.
+  alone. *Density* divides by every pixel counted, those outside the range
+  included, and the bin width; it is only how counts are shown, so fits and
+  Python's `counts` stay counts.
 - **SpaceNavigator plugin** (`plugins/spacenav`): a `Source` (motion /
   button signals in spacenavd's axis convention) feeds the panel. Unix:
   `Connection` reads

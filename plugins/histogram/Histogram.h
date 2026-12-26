@@ -1,6 +1,6 @@
 #pragma once
 // Histogram plugin: detailed value histograms of the whole image, the
-// visible area and each ROI, with bin, range, log and cumulative control,
+// visible area and each ROI, with bin, range, log, cumulative and density control,
 // CSV export, model fits (FitDialog), and the plotted data available to
 // Python (viewer.histogram()).
 
@@ -60,6 +60,7 @@ struct Settings {
     double high = 1.0;
     bool log = true;                             ///< logarithmic count axis
     bool cumulative = false;
+    bool density = false;                        ///< plotted per pixel counted and unit of value
 };
 
 /// What is plotted.
@@ -219,6 +220,7 @@ private:
     QLineEdit* high_ = nullptr;
     QCheckBox* log_ = nullptr;
     QCheckBox* cumulative_ = nullptr;
+    QCheckBox* density_ = nullptr;
     QLabel* info_ = nullptr;
     QLabel* fitInfo_ = nullptr;
     fv::ui::SeriesPlot* plot_ = nullptr;

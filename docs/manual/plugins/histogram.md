@@ -13,7 +13,7 @@ each integer, to inspect individual pixel values), a *Fixed count* or a
 *Fixed width*. Integer and width bins are merged into whole multiples
 if they would need more than 100,000 bins (the status line says so).
 Range: *Data range*, the *Display levels* (marked by dashed lines) or
-*Manual*; *Log* count axis; *Cumulative*. *Export…* saves the histograms
+*Manual*; *Log* count axis; *Cumulative*; *Density* (see [below](#density)). *Export…* saves the histograms
 plotted as CSV, *Copy* puts them on the clipboard as tab-separated text. They
 follow the image, plane, levels, view and ROIs as they change.
 
@@ -29,8 +29,20 @@ follow the image, plane, levels, view and ROIs as they change.
   back. The whole image and the visible area are always listed.
 - **Bins** are chosen by the same rule for each histogram, but from its own
   pixels, so the automatic rules give a small ROI wider bins, and more counts
-  in each, than the whole image has. To compare heights, use *One per integer*
-  or *Fixed width*.
+  in each, than the whole image has. To compare histograms, tick *Density*.
+
+## Density
+
+Tick *Density* to compare areas of different sizes. Each histogram is divided
+by its number of pixels and by its bin width, so areas with the same
+distribution of values have the same height, whatever their size and bins. The
+pixels outside the range are counted too, so changing the range does not
+change the height. With *Cumulative*, the curve is the fraction of pixels up
+to each value, ending at 1 if none lie above the range.
+
+A fit is still made to the counts, and its curve is drawn to match. *Copy* and
+*Export…* add the densities beside the counts. The Plot and FFT panels get what
+is plotted: densities while this is ticked.
 
 ## Fitting
 
