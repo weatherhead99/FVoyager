@@ -39,7 +39,7 @@ window waits: a file opened from Python (`open_file()`), *Show in New
 View* from the HDU list, and Open Whole Exposure's search for the
 exposure's other files (it reads their first headers; the files
 themselves then load in the background).
-A large FITS mosaic (from 32 MB of pixels) is shown placed, with its
+A large mosaic (from 32 MB of pixels) is shown placed, with its
 outlines, as soon as its headers are read, and its layers are drawn one
 by one as their pixels arrive; the automatic levels follow until every
 layer is there. Asking Python for its pixels meanwhile reads the rest at

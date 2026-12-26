@@ -36,7 +36,7 @@ public:
 
     const std::string& path() const override;
     std::string formatName() const override { return "FITS"; }
-    const std::vector<FitsHduInfo>& hdus() const override;
+    const std::vector<ImageFileEntry>& hdus() const override;
 
     /// Header of an HDU. For compressed images this is the header of the
     /// uncompressed image, as fpack/funpack would show it.

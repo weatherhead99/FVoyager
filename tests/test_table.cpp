@@ -128,8 +128,8 @@ void testFitsBinaryTable() {
     const fs::path path = writeFitsTables();
     auto file = io::openImageFile(path.string());
     FV_CHECK(file->hdus().size() == 4);
-    const io::FitsHduInfo& info = file->hdus()[1];
-    FV_CHECK(info.kind == io::FitsHduKind::BinaryTable);
+    const io::ImageFileEntry& info = file->hdus()[1];
+    FV_CHECK(info.kind == io::EntryKind::BinaryTable);
     FV_CHECK(info.isTable());
     FV_CHECK(info.tableRows == 5);
     FV_CHECK(info.tableColumns == 11);
@@ -258,8 +258,8 @@ void testFitsBinaryTable() {
 void testFitsAsciiTable() {
     const fs::path path = writeFitsTables();
     const io::FitsFile file = io::FitsFile::open(path.string());
-    const io::FitsHduInfo& info = file.hdus()[2];
-    FV_CHECK(info.kind == io::FitsHduKind::AsciiTable);
+    const io::ImageFileEntry& info = file.hdus()[2];
+    FV_CHECK(info.kind == io::EntryKind::AsciiTable);
     FV_CHECK(info.tableRows == 2);
     FV_CHECK(info.tableColumns == 3);
     const auto table = file.openTable(2);

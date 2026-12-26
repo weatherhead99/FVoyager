@@ -560,7 +560,7 @@ void addDataset(Scan& scan, hid_t dataset, const std::string& name) {
     ImageFileEntry entry;
     entry.index = static_cast<int>(scan.entries.size());
     entry.extName = "/" + name;
-    entry.kind = info.pixel.image ? FitsHduKind::Image : FitsHduKind::Other;
+    entry.kind = info.pixel.image ? EntryKind::Image : EntryKind::Other;
     entry.kindName = info.pixel.image ? "dataset" : info.pixel.kind;
     entry.pixelType = info.pixel.typeName;
     if (!scan.matlab && isTableDataset(type.get(), info.pixel, info.dims)) {
@@ -579,10 +579,10 @@ void addDataset(Scan& scan, hid_t dataset, const std::string& name) {
         if (info.matlabClass == "logical" && info.pixel.image && info.pixel.type.SizeOf() == 1)
             info.pixel.type = dip::DT_BIN;
         if (hasAttribute(dataset, "MATLAB_empty")) {   // the data hold the size of the empty array
-            entry.kind = FitsHduKind::Other;
+            entry.kind = EntryKind::Other;
             entry.kindName = "empty " + info.matlabClass;
         } else if (!info.matlabClass.empty() && !isNumericMatlabClass(info.matlabClass)) {
-            entry.kind = FitsHduKind::Other;   // char, cell, function_handle, objects
+            entry.kind = EntryKind::Other;   // char, cell, function_handle, objects
             entry.kindName = info.matlabClass;
         } else {
             entry.kindName = "variable";
@@ -592,8 +592,10 @@ void addDataset(Scan& scan, hid_t dataset, const std::string& name) {
             if (info.pixel.type.IsComplex()) entry.pixelType += " (complex)";
         }
         // MATLAB writes its dimensions reversed: dims (N, M) is an M x N
-        // matrix, columns (N) along x.
-        for (hsize_t d : info.dims) entry.axes.push_back(static_cast<long long>(d));
+        // matrix, and (P, N, M) is M x N x P. Columns (N) go along x, rows
+        // along y, as readImage() turns them.
+        for (std::size_t i = info.dims.size(); i-- > 0;) entry.axes.push_back(static_cast<long long>(info.dims[i]));
+        if (entry.axes.size() >= 2) std::swap(entry.axes[0], entry.axes[1]);
     } else {
         for (std::size_t i = info.dims.size(); i-- > 0;) entry.axes.push_back(static_cast<long long>(info.dims[i]));
     }
@@ -615,7 +617,7 @@ bool addMatlabGroup(Scan& scan, hid_t group, const std::string& name) {
     ImageFileEntry entry;
     entry.index = static_cast<int>(scan.entries.size());
     entry.extName = "/" + name;
-    entry.kind = FitsHduKind::Other;
+    entry.kind = EntryKind::Other;
     entry.kindName = sparse ? "sparse " + matlabClass : matlabClass;
     scan.entries.push_back(std::move(entry));
     scan.info.push_back(std::move(info));
@@ -632,7 +634,7 @@ void addGroup(Scan& scan, hid_t group, const std::string& name) {
     ImageFileEntry entry;
     entry.index = static_cast<int>(scan.entries.size());
     entry.extName = "/" + name;
-    entry.kind = FitsHduKind::Other;
+    entry.kind = EntryKind::Other;
     entry.kindName = scan.matlab && info.matlabClass == "struct" ? "struct" : "group";
     scan.entries.push_back(std::move(entry));
     scan.info.push_back(std::move(info));

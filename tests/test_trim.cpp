@@ -6,8 +6,8 @@
 #include "fv/core/Frame.h"
 #include "fv/core/ImageDocument.h"
 #include "fv/core/Trim.h"
-#include "fv/core/io/FitsMosaic.h"
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
+#include "fv/core/io/Mosaic.h"
 
 #include <memory>
 

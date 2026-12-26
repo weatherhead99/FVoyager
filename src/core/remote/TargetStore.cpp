@@ -10,8 +10,8 @@
 #include "fv/core/World.h"
 #include "fv/core/io/FileCache.h"
 #include "fv/core/io/FilePixels.h"
-#include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/ImageFile.h"
+#include "fv/core/io/Mosaic.h"
 
 #include <algorithm>
 #include <chrono>
@@ -918,7 +918,7 @@ std::string TargetStore::loadFile(const OpenFileCommand& command) {
         io::FileCache::Lease f = io::FileCache::shared().open(command.path);
         shown = entryToOpen(*f, command.hdu, command.hduName, /*together=*/true);
         if (!shown)
-            frame = io::loadFitsMosaic(*f);   // its header sections come with regions()
+            frame = io::loadMosaic(*f);   // its header sections come with regions()
         else if (f->hdus()[static_cast<std::size_t>(*shown)].hasImageData())
             frame = Frame::single(f->readImage(*shown));
     }

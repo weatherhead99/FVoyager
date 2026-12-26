@@ -68,7 +68,7 @@ std::optional<std::string> readKey(fitsfile* fptr, const std::string& key, int& 
 
 class FitsTableReader final : public TableReader {
 public:
-    FitsTableReader(const std::string& path, int hdu, const FitsHduInfo& info) : path_(path), hdu_(hdu) {
+    FitsTableReader(const std::string& path, int hdu, const ImageFileEntry& info) : path_(path), hdu_(hdu) {
         const detail::LibraryGuard guard;
         int status = 0;
         fits_open_file(&fptr_, path.c_str(), READONLY, &status);
@@ -397,7 +397,7 @@ private:
 std::unique_ptr<TableReader> FitsFile::openTable(int hdu) const {
     if (hdu < 0 || hdu >= static_cast<int>(hdus().size()))
         throw FitsError("HDU " + std::to_string(hdu) + " does not exist in " + path(), BAD_HDU_NUM);
-    const FitsHduInfo& info = hdus()[static_cast<std::size_t>(hdu)];
+    const ImageFileEntry& info = hdus()[static_cast<std::size_t>(hdu)];
     if (!info.isTable()) throw FitsError("HDU " + std::to_string(hdu) + " of " + path() + " is not a table", NOT_TABLE);
     return std::make_unique<FitsTableReader>(path(), hdu, info);
 }

@@ -12,8 +12,8 @@
 #include "fv/core/io/FilePixels.h"
 #include "fv/core/Pyramid.h"
 #include "fv/core/io/FitsFile.h"
-#include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/Hdf5File.h"
+#include "fv/core/io/Mosaic.h"
 
 #include <fitsio.h>
 #include <hdf5.h>
@@ -253,8 +253,7 @@ void testFilePixels() {
     FV_CHECK(!io::readsInParts(*io::FileCache::shared().open(path), 0));   // 20 % of memory: a small file loads whole
 }
 
-/// An HDF5 file of two image datasets, both read in parts, plans as a
-/// mosaic like FITS (it did not: the layers were read whole).
+/// An HDF5 file of two image datasets plans as a mosaic, like FITS.
 void testHdf5Mosaic() {
     const std::string path = (tempDir() / "two.h5").string();
     {
@@ -272,8 +271,7 @@ void testHdf5Mosaic() {
     }
     io::Hdf5File h5 = io::Hdf5File::open(path);
     std::vector<io::ImageFile*> files{&h5};
-    FV_CHECK(!io::planFitsMosaic(files));   // progressive plans stay FITS only
-    const auto planned = io::planFitsMosaic(files, {}, /*anyFormat=*/true);
+    const auto planned = io::planMosaic(files);
     FV_CHECK(planned && planned->layers().size() == 2);
     if (planned && planned->layers().size() == 2) {
         FV_CHECK(planned->layers()[0].width() == 50 && planned->layers()[0].height() == 40);

@@ -2,7 +2,7 @@
 
 #include "fv/core/Region.h"
 #include "fv/core/Trim.h"
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
 #include "fv/ui/export.h"
 
 #include <QColor>

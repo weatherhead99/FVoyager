@@ -10,11 +10,11 @@
 #include "SaveProfileDialog.h"
 
 #include "fv/core/ImageDocument.h"
-#include "fv/core/io/FitsMosaic.h"
-#include "fv/core/io/FitsSections.h"
 #include "fv/core/io/FileCache.h"
 #include "fv/core/io/FilePixels.h"
+#include "fv/core/io/HeaderSections.h"
 #include "fv/core/io/ImageFile.h"
+#include "fv/core/io/Mosaic.h"
 #include "fv/ui/HduList.h"
 #include "fv/ui/ImageView.h"
 #include "fv/ui/CanvasView.h"
@@ -285,6 +285,12 @@ void MainWindow::startLoad(const QString& key, const QString& what, std::functio
         loadPool_ = new QThreadPool(this);   // waits for its loads when the window goes
         loadPool_->setMaxThreadCount(2);
     }
+    // The entries of the files read come first: showing the image needs them.
+    done = [this, done = std::move(done)](LoadOutcome& out) {
+        for (const LoadedTarget& t : out.loaded)
+            for (const auto& listing : t.listings) fileListings_[listing->path] = listing;
+        done(out);
+    };
     const std::uint64_t id = ++loadSerial_;
     auto cancelled = std::make_shared<std::atomic<bool>>(false);
     if (!key.isEmpty()) {
@@ -413,17 +419,12 @@ std::string MainWindow::openFileForClient(const remote::OpenFileCommand& command
 
 namespace {
 /// A mosaic big enough to show placed before its pixels are read: 32 MB
-/// of stored pixels (a few tenths of a second to read, more if gzipped).
+/// of pixels (a few tenths of a second to read, more if compressed).
 bool worthPlanning(const std::vector<io::ImageFile*>& files) {
-    double bytes = 0;
+    std::size_t bytes = 0;
     for (io::ImageFile* f : files)
-        for (int hdu : io::mosaicHdus(*f)) {
-            const io::ImageFileEntry& e = f->hdus()[static_cast<std::size_t>(hdu)];
-            double n = std::abs(e.bitpix) / 8.0;
-            for (long long a : e.axes) n *= static_cast<double>(a);
-            bytes += n;
-        }
-    return bytes >= 32.0 * 1024 * 1024;
+        for (int hdu : io::mosaicHdus(*f)) bytes += io::imageBytes(f->hdus()[static_cast<std::size_t>(hdu)]);
+    return bytes >= std::size_t{32} << 20;
 }
 } // namespace
 
@@ -459,8 +460,7 @@ MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*
     for (io::ImageFile* f : files)
         for (int hdu : io::mosaicHdus(*f)) inParts = inParts || io::readsInParts(*f, hdu);
     std::optional<fv::Frame> planned;
-    if (inParts) planned = io::planFitsMosaic(files, providers, /*anyFormat=*/true);   // HDF5 too
-    else if (plan && worthPlanning(files)) planned = io::planFitsMosaic(files, providers);
+    if (inParts || (plan && worthPlanning(files))) planned = io::planMosaic(files, providers);
     if (planned && inParts) {
         for (fv::Layer& layer : planned->layers())
             for (io::ImageFile* f : files)
@@ -479,7 +479,7 @@ MainWindow::LoadedMosaic MainWindow::loadMosaic(const std::vector<io::ImageFile*
             }
         }
     }
-    out.frame = planned ? std::move(*planned) : io::loadFitsMosaic(files, providers);
+    out.frame = planned ? std::move(*planned) : io::loadMosaic(files, providers);
     out.profilePlaced = profile && !profileLayout.empty() && out.frame.layoutName() == profileLayout;
     if (profile && !profileLayout.empty() && !out.profilePlaced) {
         if (out.world && !out.world->fixed) out.world->map.reset();
@@ -561,12 +561,24 @@ MainWindow::LoadedTarget MainWindow::loadForTarget(const QStringList& paths, std
     return loadTarget(loadContext(paths, entryFile), paths, hdu, entryFile, notes);
 }
 
+namespace {
+std::shared_ptr<const remote::HduListing> listingOf(const std::string& path, const io::ImageFile& file) {
+    auto listing = std::make_shared<remote::HduListing>();
+    listing->path = path;
+    listing->hdus = file.hdus();
+    listing->mosaic = io::mosaicHdus(file);
+    return listing;
+}
+} // namespace
+
 MainWindow::LoadedTarget MainWindow::loadTarget(const LoadContext& context, const QStringList& paths,
                                                 std::optional<int> hdu, const QString& entryFile, QStringList& notes,
                                                 bool plan) {
     LoadedTarget out;
     std::vector<io::FileCache::Lease> files;   // open files stay open for the next load (FileCache)
     for (const QString& p : paths) files.push_back(io::FileCache::shared().open(QFile::encodeName(p).toStdString()));
+    for (std::size_t i = 0; i < files.size(); ++i)
+        out.listings.push_back(listingOf(QFile::encodeName(paths[static_cast<qsizetype>(i)]).toStdString(), *files[i]));
     io::ImageFile& main = *files.front();
     const QString fileName = QFileInfo(paths.front()).fileName();
     QString profileNote;
@@ -843,13 +855,13 @@ QStringList MainWindow::mosaicPaths(const remote::Target& t) {
 
 std::shared_ptr<const remote::HduListing> MainWindow::fileListing(const std::string& path) {
     if (const auto it = fileListings_.find(path); it != fileListings_.end()) return it->second;
-    auto listing = std::make_shared<remote::HduListing>();
-    listing->path = path;
+    std::shared_ptr<const remote::HduListing> listing;
     try {
-        const auto file = io::FileCache::shared().open(path);
-        listing->hdus = file->hdus();
-        listing->mosaic = io::mosaicHdus(*file);
+        listing = listingOf(path, *io::FileCache::shared().open(path));
     } catch (const std::exception&) {   // gone or unreadable: no list
+        auto none = std::make_shared<remote::HduListing>();
+        none->path = path;
+        listing = none;
     }
     fileListings_[path] = listing;
     return listing;

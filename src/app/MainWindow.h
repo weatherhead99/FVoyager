@@ -12,7 +12,7 @@
 #include "fv/core/Trim.h"
 #include "fv/core/ViewMemory.h"
 #include "fv/core/ViewRecord.h"
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
 #include "fv/core/remote/RemoteApi.h"
 #include "fv/core/remote/TargetStore.h"
 
@@ -272,6 +272,7 @@ private:
         remote::FileTarget from;   // settings: the profile's [defaults] and map
         fv::ViewRecord record;     // the profile's hidden layers
         QString base;              // a name for it
+        std::vector<std::shared_ptr<const remote::HduListing>> listings;   // its files' entries
     };
     /// What loading needs from the window, taken on its thread so the
     /// load itself can run on another: the profiles, and each file's
@@ -287,7 +288,7 @@ private:
                                QStringList& notes);
     /// The load itself: touches nothing of the window, so it runs on a
     /// worker thread (files through io::FileCache).
-    /// With `plan`, a large mosaic of FITS files comes back placed from its
+    /// With `plan`, a large mosaic comes back placed from its
     /// headers, its layers' pixels still to read (fv::PendingPixels; see
     /// readPending()).
     static LoadedTarget loadTarget(const LoadContext& context, const QStringList& paths, std::optional<int> hdu,
@@ -344,7 +345,8 @@ private:
     /// A file target's files: its mosaic's, or its one file.
     static QStringList mosaicPaths(const remote::Target& t);
     /// A file's entries for the HDU list of its targets (cached; empty if
-    /// it cannot be read).
+    /// it cannot be read). A load hands over those of its files: read here,
+    /// they would wait for the load to finish with the file.
     std::shared_ptr<const remote::HduListing> fileListing(const std::string& path);
     /// Loads a file target again from `paths` (entry `hdu` of `entryFile`,
     /// or all as one mosaic) under the same name, keeping its ROIs and

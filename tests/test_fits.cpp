@@ -6,7 +6,7 @@
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Display.h"
 #include "fv/core/io/FitsFile.h"
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
 
 #include <fitsio.h>
 
@@ -20,7 +20,7 @@ namespace fs = std::filesystem;
 using namespace fv;
 using fv::io::FitsError;
 using fv::io::FitsFile;
-using fv::io::FitsHduKind;
+using fv::io::EntryKind;
 
 namespace {
 
@@ -167,7 +167,7 @@ void testExtensionsAndHeader() {
     FV_CHECK(file.hdus().size() == 3);
     FV_CHECK(!file.hdus()[0].hasImageData());
     FV_CHECK(file.hdus()[1].extName == "SCI");
-    FV_CHECK(file.hdus()[2].kind == FitsHduKind::BinaryTable);
+    FV_CHECK(file.hdus()[2].kind == EntryKind::BinaryTable);
     FV_CHECK(file.hdus()[2].extName == "CAT");
     FV_CHECK(file.defaultImageHdu() == 1);
     FV_CHECK_THROWS(file.readImage(2), FitsError);
@@ -317,14 +317,14 @@ void testCompressedWithReorderedKeywords() {
 }
 
 void testSectionParsing() {
-    using io::FitsSection;
-    FV_CHECK(io::parseFitsSection("[11:522,1:2002]") == (FitsSection{11, 522, 1, 2002}));
-    FV_CHECK(io::parseFitsSection(" [ 11 : 522 , 1 : 2002 ] ") == (FitsSection{11, 522, 1, 2002}));
-    const auto flipped = io::parseFitsSection("[512:1,2002:1]");
+    using io::HeaderSection;
+    FV_CHECK(io::parseHeaderSection("[11:522,1:2002]") == (HeaderSection{11, 522, 1, 2002}));
+    FV_CHECK(io::parseHeaderSection(" [ 11 : 522 , 1 : 2002 ] ") == (HeaderSection{11, 522, 1, 2002}));
+    const auto flipped = io::parseHeaderSection("[512:1,2002:1]");
     FV_CHECK(flipped && flipped->flippedX() && flipped->flippedY());
     for (const char* bad : {"", "[1:2]", "[1:2,3]", "1:2,3:4", "[0:5,1:2]", "[-1:5,1:2]", "[1:2,3:4]x",
                             "[a:2,3:4]", "[1:2,3:4"})
-        FV_CHECK(!io::parseFitsSection(bad));
+        FV_CHECK(!io::parseHeaderSection(bad));
 }
 
 void testSectionRegions() {

@@ -5,8 +5,8 @@
 #include "testing.h"
 
 #include "fv/core/io/FitsFile.h"
-#include "fv/core/io/FitsMosaic.h"
 #include "fv/core/io/ImageFile.h"
+#include "fv/core/io/Mosaic.h"
 #include "fv/core/io/NpyFile.h"
 
 #include <cstdint>
@@ -114,6 +114,7 @@ void testFortranBigEndianInt16() {
 
     NpyFile file = NpyFile::open(path.string());
     FV_CHECK(file.header().fortranOrder);
+    FV_CHECK((file.hdus()[0].axes == std::vector<long long>{3, 2}));
     FV_CHECK(file.hdus()[0].pixelTypeName() == "int16");
     auto doc = file.readImage(0);
     FV_CHECK(doc->image().DataType() == dip::DT_SINT16);

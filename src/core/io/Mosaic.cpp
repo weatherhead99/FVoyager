@@ -1,6 +1,6 @@
-#include "fv/core/io/FitsMosaic.h"
+#include "fv/core/io/Mosaic.h"
 
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
 
 #include <algorithm>
 #include <thread>
@@ -18,13 +18,13 @@ namespace fv::io {
 
 std::vector<int> mosaicHdus(const ImageFile& file) {
     std::vector<int> hdus;
-    for (const FitsHduInfo& info : file.hdus())
+    for (const ImageFileEntry& info : file.hdus())
         if (info.hasImageData() && info.axes.size() >= 2) hdus.push_back(info.index);
     return hdus;
 }
 
-Frame loadFitsMosaic(ImageFile& file, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
-    return loadFitsMosaic(std::vector<ImageFile*>{&file}, providers);
+Frame loadMosaic(ImageFile& file, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
+    return loadMosaic(std::vector<ImageFile*>{&file}, providers);
 }
 
 std::string fileStem(const std::string& path) {
@@ -78,7 +78,7 @@ std::vector<std::string> distinctNameParts(const std::vector<std::string>& fileN
     return out;
 }
 
-Frame loadFitsMosaic(const std::vector<ImageFile*>& files, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
+Frame loadMosaic(const std::vector<ImageFile*>& files, const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
     std::vector<std::string> paths;
     for (const ImageFile* file : files) paths.push_back(file->path());
     const std::vector<std::string> tags = distinctNameParts(paths);
@@ -124,11 +124,8 @@ Frame loadFitsMosaic(const std::vector<ImageFile*>& files, const std::vector<std
     return frame;
 }
 
-std::optional<Frame> planFitsMosaic(const std::vector<ImageFile*>& files,
-                                    const std::vector<std::shared_ptr<ILayoutProvider>>& providers, bool anyFormat) {
-    if (!anyFormat)
-        for (const ImageFile* file : files)
-            if (file->formatName() != "FITS") return std::nullopt;
+std::optional<Frame> planMosaic(const std::vector<ImageFile*>& files,
+                                const std::vector<std::shared_ptr<ILayoutProvider>>& providers) {
     std::vector<std::string> paths;
     for (const ImageFile* file : files) paths.push_back(file->path());
     const std::vector<std::string> tags = distinctNameParts(paths);

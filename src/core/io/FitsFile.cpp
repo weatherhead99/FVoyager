@@ -84,29 +84,29 @@ std::string fitsPixelTypeName(int equivBitpix) {
 
 } // namespace
 
-// --- FitsHduInfo (ImageFileEntry) --------------------------------------------
+// --- ImageFileEntry (ImageFileEntry) --------------------------------------------
 
-bool FitsHduInfo::hasImageData() const {
-    if (kind != FitsHduKind::Image || axes.empty()) return false;
+bool ImageFileEntry::hasImageData() const {
+    if (kind != EntryKind::Image || axes.empty()) return false;
     for (long long n : axes)
         if (n <= 0) return false;
     return true;
 }
 
-std::string FitsHduInfo::pixelTypeName() const {
-    if (kind != FitsHduKind::Image) return {};
+std::string ImageFileEntry::pixelTypeName() const {
+    if (kind != EntryKind::Image) return {};
     return pixelType.empty() ? fitsPixelTypeName(equivBitpix) : pixelType;
 }
 
-std::string FitsHduInfo::describe() const {
+std::string ImageFileEntry::describe() const {
     std::ostringstream out;
     out << "[" << index << "]";
     if (!extName.empty()) out << " " << extName;
     switch (kind) {
-    case FitsHduKind::AsciiTable: out << "  ASCII table"; return out.str();
-    case FitsHduKind::BinaryTable: out << "  binary table"; return out.str();
-    case FitsHduKind::Other: out << "  " << kindName; return out.str();
-    case FitsHduKind::Image: break;
+    case EntryKind::AsciiTable: out << "  ASCII table"; return out.str();
+    case EntryKind::BinaryTable: out << "  binary table"; return out.str();
+    case EntryKind::Other: out << "  " << kindName; return out.str();
+    case EntryKind::Image: break;
     }
     if (!hasImageData()) {
         out << "  (no data)";
@@ -124,7 +124,7 @@ std::string FitsHduInfo::describe() const {
 struct FitsFile::Impl {
     fitsfile* fptr = nullptr;
     std::string path;
-    std::vector<FitsHduInfo> hdus;
+    std::vector<ImageFileEntry> hdus;
     bool unpackedWhole = false;   ///< gzip (or compress, bzip2): CFITSIO holds it whole in memory
 
     ~Impl() {
@@ -171,7 +171,7 @@ FitsFile FitsFile::open(const std::string& path) {
     check(status, "counting HDUs in " + path);
 
     for (int i = 0; i < count; ++i) {
-        FitsHduInfo info;
+        ImageFileEntry info;
         info.index = i;
         int type = 0;
         fits_movabs_hdu(impl->fptr, i + 1, &type, &status);
@@ -181,7 +181,7 @@ FitsFile FitsFile::open(const std::string& path) {
         check(status, "inspecting HDU " + std::to_string(i));
 
         if (type == IMAGE_HDU || info.compressed) {
-            info.kind = FitsHduKind::Image;
+            info.kind = EntryKind::Image;
             int naxis = 0;
             fits_get_img_type(impl->fptr, &info.bitpix, &status);
             fits_get_img_equivtype(impl->fptr, &info.equivBitpix, &status);
@@ -193,7 +193,7 @@ FitsFile FitsFile::open(const std::string& path) {
             }
             check(status, "reading image parameters of HDU " + std::to_string(i));
         } else {
-            info.kind = type == ASCII_TBL ? FitsHduKind::AsciiTable : FitsHduKind::BinaryTable;
+            info.kind = type == ASCII_TBL ? EntryKind::AsciiTable : EntryKind::BinaryTable;
             LONGLONG rows = 0;
             fits_get_num_rowsll(impl->fptr, &rows, &status);
             fits_get_num_cols(impl->fptr, &info.tableColumns, &status);
@@ -217,7 +217,7 @@ FitsFile FitsFile::open(const std::string& path) {
 
 const std::string& FitsFile::path() const { return impl_->path; }
 
-const std::vector<FitsHduInfo>& FitsFile::hdus() const { return impl_->hdus; }
+const std::vector<ImageFileEntry>& FitsFile::hdus() const { return impl_->hdus; }
 
 Metadata FitsFile::readHeader(int hdu) {
     const detail::LibraryGuard guard;
@@ -343,7 +343,7 @@ Metadata uncompressedImageHeader(const Metadata& table) {
 
 std::shared_ptr<ImageDocument> FitsFile::readImage(int hdu) {
     const detail::LibraryGuard guard;
-    const FitsHduInfo info = impl_->hdus.at(static_cast<std::size_t>(hdu));
+    const ImageFileEntry info = impl_->hdus.at(static_cast<std::size_t>(hdu));
     if (!info.hasImageData())
         throw FitsError("HDU " + std::to_string(hdu) + " of " + impl_->path + " has no image data", NOT_IMAGE);
 
@@ -395,7 +395,7 @@ bool FitsFile::canReadRegion(int hdu) const {
 void FitsFile::readRegion(int hdu, std::size_t plane, std::size_t x0, std::size_t y0, std::size_t w, std::size_t h,
                           std::size_t step, float* out) {
     const detail::LibraryGuard guard;
-    const FitsHduInfo info = impl_->hdus.at(static_cast<std::size_t>(hdu));
+    const ImageFileEntry info = impl_->hdus.at(static_cast<std::size_t>(hdu));
     if (!info.hasImageData() || info.axes.size() < 2)
         throw FitsError("HDU " + std::to_string(hdu) + " of " + impl_->path + " has no image data", NOT_IMAGE);
     if (step == 0 || w == 0 || h == 0 || x0 + w > static_cast<std::size_t>(info.axes[0]) ||

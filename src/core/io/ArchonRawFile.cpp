@@ -133,7 +133,7 @@ ArchonRawFile ArchonRawFile::open(const std::string& path) {
     impl->bits = bits;
     ImageFileEntry entry;
     entry.index = 0;
-    entry.kind = FitsHduKind::Image;
+    entry.kind = EntryKind::Image;
     entry.axes = {name->width, name->height};
     entry.pixelType = bits == 16 ? "uint16" : "uint32";
     entry.kindName = "frame";
