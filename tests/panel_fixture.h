@@ -1,0 +1,163 @@
+#pragma once
+// A plugin in a small window, as MainWindow hosts it: an image view, the
+// plugin's dock and a PluginHost. For tests of the bundled plugins' panels,
+// built from the plugins' sources and run offscreen.
+
+#include "fv/core/Frame.h"
+#include "fv/core/ImageDocument.h"
+#include "fv/core/Region.h"
+#include "fv/ui/CanvasView.h"
+#include "fv/ui/ImageView.h"
+#include "fv/ui/plugin/Plugin.h"
+#include "fv/ui/plugin/PluginHost.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QDockWidget>
+#include <QElapsedTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QKeyEvent>
+#include <QMainWindow>
+#include <QMouseEvent>
+#include <QSettings>
+#include <QTemporaryDir>
+
+#include <qwt_plot.h>
+#include <qwt_plot_curve.h>
+
+#include <algorithm>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fv::test {
+
+/// Runs the event loop for `ms`: queued recomputing and redraws happen.
+inline void settle(int ms = 30) {
+    QElapsedTimer t;
+    t.start();
+    do QApplication::processEvents(QEventLoop::AllEvents, 5);
+    while (t.elapsed() < ms);
+}
+
+/// Keeps QSettings in a temporary folder instead of the user's.
+class IsolatedSettings {
+public:
+    IsolatedSettings() {
+        QCoreApplication::setOrganizationName(QStringLiteral("fvoyager-tests"));
+        QCoreApplication::setApplicationName(QStringLiteral("panel"));
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir_.path());
+    }
+
+private:
+    QTemporaryDir dir_;
+};
+
+/// An image whose pixel (x, y) is value(x, y).
+inline std::shared_ptr<ImageDocument> makeImage(int width, int height, const std::function<double(int, int)>& value) {
+    dip::Image img({static_cast<dip::uint>(width), static_cast<dip::uint>(height)}, 1, dip::DT_SFLOAT);
+    auto* p = static_cast<float*>(img.Origin());
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) *p++ = static_cast<float>(value(x, y));
+    return std::make_shared<ImageDocument>(img);
+}
+
+inline void mouse(QWidget* on, QEvent::Type type, QPointF at, Qt::MouseButton button = Qt::LeftButton,
+                  Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+    const bool move = type == QEvent::MouseMove;
+    const Qt::MouseButtons down = type == QEvent::MouseButtonRelease ? Qt::MouseButtons() : Qt::MouseButtons(button);
+    QMouseEvent e(type, at, on->mapToGlobal(at), move ? Qt::NoButton : button, down, modifiers);
+    QApplication::sendEvent(on, &e);
+}
+
+inline void key(QWidget* on, int code) {
+    for (QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+        QKeyEvent e(type, code, Qt::NoModifier);
+        QApplication::sendEvent(on, &e);
+    }
+}
+
+/// `P` is the plugin, `Panel` its panel's class.
+template <typename P, typename Panel>
+struct PanelFixture {
+    std::unique_ptr<QMainWindow> window = std::make_unique<QMainWindow>();
+    ui::ImageView* view = new ui::ImageView;
+    std::vector<Region> rois;
+    QList<QAction*> toolActions;
+    QString entry;                          ///< PluginMemory's entry; empty: no memory
+    std::map<QString, QJsonObject> memory;  ///< by plugin id
+    std::unique_ptr<ui::PluginHost> host;
+    P plugin;
+    std::string id;
+    QDockWidget* dock = nullptr;
+    Panel* panel = nullptr;
+
+    PanelFixture(const std::string& pluginId, std::shared_ptr<ImageDocument> image) : id(pluginId) {
+        window->setCentralWidget(view);
+        window->resize(1000, 900);
+        ui::PluginHost::Backend b;
+        b.addDock = [this](QDockWidget* d, Qt::DockWidgetArea area, ui::PanelGroup) {
+            window->addDockWidget(area, d);
+            dock = d;
+        };
+        b.addToolAction = [this](QAction* a) { toolActions.append(a); };
+        b.rois = [this] { return rois; };
+        b.displayName = [] { return QStringLiteral("test.fits"); };
+        b.memoryEntry = [this] { return entry; };
+        b.pluginMemory = [this](const QString& name) { return memory[name]; };
+        b.setPluginMemory = [this](const QString& name, const QJsonObject& o) { memory[name] = o; };
+        host = std::make_unique<ui::PluginHost>(view, b);
+        host->registerPlugin(plugin, QString::fromStdString(id));
+        plugin.initialize(*host);
+        panel = window->findChild<Panel*>();
+        if (image) view->setDocument(std::move(image));
+        window->show();
+        settle();
+    }
+    ~PanelFixture() { window.reset(); }   // the canvas and panel before the host and plugin
+
+    remote::PluginResult call(const QJsonObject& params = {}) {
+        return host->callRemote(id, "get", QJsonDocument(params).toJson().toStdString());
+    }
+    QJsonObject json(const QJsonObject& params = {}) {
+        return QJsonDocument::fromJson(QByteArray::fromStdString(call(params).json)).object();
+    }
+
+    QWidget* canvas() const { return view->canvas()->canvas(); }
+    /// Canvas pixels of a frame point.
+    QPointF screen(QPointF frame) const {
+        const QwtPlot* p = view->canvas();
+        return {p->canvasMap(QwtAxis::XBottom).transform(frame.x()), p->canvasMap(QwtAxis::YLeft).transform(frame.y())};
+    }
+    /// A left-drag on the image, from and to frame points.
+    void drag(QPointF from, QPointF to, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        mouse(canvas(), QEvent::MouseButtonPress, screen(from), Qt::LeftButton, modifiers);
+        mouse(canvas(), QEvent::MouseMove, screen((from + to) / 2), Qt::LeftButton, modifiers);
+        mouse(canvas(), QEvent::MouseMove, screen(to), Qt::LeftButton, modifiers);
+        mouse(canvas(), QEvent::MouseButtonRelease, screen(to), Qt::LeftButton, modifiers);
+        settle();
+    }
+    QwtPlot* plot() const { return panel->template findChild<QwtPlot*>(); }
+    std::vector<QwtPlotCurve*> curves() const {
+        std::vector<QwtPlotCurve*> all;
+        for (QwtPlotItem* item : plot()->itemList(QwtPlotItem::Rtti_PlotCurve))
+            all.push_back(static_cast<QwtPlotCurve*>(item));
+        return all;
+    }
+};
+
+/// A named 1-D array of a plugin's reply; empty if it is not there.
+inline std::vector<double> array(const remote::PluginResult& r, const std::string& name) {
+    for (const auto& a : r.arrays)
+        if (a.name == name) {
+            const auto* p = static_cast<const double*>(a.image.Origin());
+            return {p, p + a.image.NumberOfPixels()};
+        }
+    return {};
+}
+
+} // namespace fv::test

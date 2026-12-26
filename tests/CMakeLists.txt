@@ -150,6 +150,12 @@ if(FV_BUILD_VIEWER)
   add_test(NAME ui.expression_edit COMMAND test_expression_edit)
   set_tests_properties(ui.expression_edit PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # fv::ui::LoadingRing and when an ImageView shows it, offscreen.
+  add_executable(test_loading_ring test_loading_ring.cpp testing.h)
+  target_link_libraries(test_loading_ring PRIVATE fv::ui fv::core fv::warnings)
+  add_test(NAME ui.loading_ring COMMAND test_loading_ring)
+  set_tests_properties(ui.loading_ring PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   # fv::ui::HduList: the HDU panel's tree, offscreen.
   add_executable(test_hdu_list test_hdu_list.cpp testing.h)
   target_link_libraries(test_hdu_list PRIVATE fv::ui fv::warnings)
@@ -191,6 +197,21 @@ if(FV_BUILD_VIEWER)
                    $<TARGET_FILE:fvplugin_cutline> $<TARGET_FILE:fvplugin_overscan>)
   set_tests_properties(ui.series_plot plugins.plot_panel plugins.table_plot plugins.plot_sources
                        PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+  # The Cut Lines and Histogram plugins' panels, built from the plugins'
+  # sources, in a small window with a PluginHost (panel_fixture.h), offscreen.
+  function(fv_panel_test name plugin)
+    set(dir "${PROJECT_SOURCE_DIR}/plugins/${plugin}")
+    list(TRANSFORM ARGN PREPEND "${dir}/")
+    add_executable(test_${name} test_${name}.cpp testing.h panel_fixture.h ${ARGN})
+    set_target_properties(test_${name} PROPERTIES AUTOMOC ON)
+    target_include_directories(test_${name} PRIVATE "${dir}")
+    target_link_libraries(test_${name} PRIVATE fv::ui fv::core fv::warnings)
+    add_test(NAME plugins.${name} COMMAND test_${name})
+    set_tests_properties(plugins.${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  endfunction()
+  fv_panel_test(cutline_panel cutline CutLine.h CutLine.cpp)
+  fv_panel_test(histogram_panel histogram Histogram.h Histogram.cpp FitDialog.h FitDialog.cpp FitRange.h FitRange.cpp)
 
   # The view area (several views in one window), built from the app's source, offscreen.
   add_executable(test_view_area test_view_area.cpp testing.h

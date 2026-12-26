@@ -39,10 +39,18 @@ window waits: a file opened from Python (`open_file()`), *Show in New
 View* from the HDU list, and Open Whole Exposure's search for the
 exposure's other files (it reads their first headers; the files
 themselves then load in the background).
+While something is read, a ring turns over the image (after about a third
+of a second, so not for quick loads). For a mosaic filling in it stands in
+the middle, fills as the images arrive and counts them ("14 of 60"). For
+other files it only turns: in the middle of an empty view, or small in the
+top right corner of one that still shows its previous image. You can zoom,
+pan and click through it.
+
 A large mosaic (from 32 MB of pixels) is shown placed, with its
 outlines, as soon as its headers are read, and its layers are drawn one
 by one as their pixels arrive; the automatic levels follow until every
-layer is there. Asking Python for its pixels meanwhile reads the rest at
+layer is there, and the histograms beside the image are made from fewer
+pixels meanwhile. Asking Python for its pixels meanwhile reads the rest at
 once rather than giving only some of the layers. *Show in New View* on an
 HDU, and `open_file()` from Python, still read the file while the window
 waits.
