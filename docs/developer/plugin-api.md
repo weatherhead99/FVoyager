@@ -18,7 +18,8 @@ The plugin SDK: `fv/ui/plugin/`, part of the `fvui` library. See
 ## Data series
 
 The 1-D data plugins offer one another is [`fv::Series`](core-api.md), part
-of the core. `fv::ui::SeriesPlot` draws them, and
+of the core. `fv::ui::SeriesPlot` draws them, in the bundled plugins' panels
+and in yours, and
 `PluginHost::plotSeries()` sends one to the Plot panel.
 
 ```{doxygenclass} fv::ui::SeriesPlot

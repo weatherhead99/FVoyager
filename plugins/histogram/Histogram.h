@@ -8,6 +8,7 @@
 
 #include "fv/core/Analysis.h"
 #include "fv/core/Fit.h"
+#include "fv/core/Series.h"
 #include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
 #include "fv/ui/plugin/PluginSettings.h"
@@ -29,13 +30,11 @@ class QLabel;
 class QLineEdit;
 class QSpinBox;
 class QTimer;
-class QwtPlot;
-class QwtPlotCurve;
 class QwtPlotMarker;
 
 namespace fv::ui {
-class PlotNavigator;
 class PluginHost;
+class SeriesPlot;
 }
 
 namespace fv::plugins::histogram {
@@ -99,6 +98,7 @@ public:
     void applyJson(const QJsonObject& params);
     /// The histogram for the current settings, recomputed if out of date.
     const Result& result();
+    fv::Series series() const;   ///< the counts of shownResult()
     QJsonObject resultJson();   ///< with "fit" or "fit_error" while a fit is shown
     /// The histogram shown, as it is (not recomputed): for the Fit dialog.
     const Result& shownResult() const { return result_; }
@@ -182,13 +182,10 @@ private:
     QCheckBox* cumulative_ = nullptr;
     QLabel* info_ = nullptr;
     QLabel* fitInfo_ = nullptr;
-    QwtPlot* plot_ = nullptr;
-    QwtPlotCurve* curve_ = nullptr;
-    QwtPlotCurve* fitCurve_ = nullptr;
+    fv::ui::SeriesPlot* plot_ = nullptr;
     RangeOverlay* rangeOverlay_ = nullptr;
     QwtPlotMarker* lowMarker_ = nullptr;
     QwtPlotMarker* highMarker_ = nullptr;
-    fv::ui::PlotNavigator* navigator_ = nullptr;
 };
 
 class Plugin : public QObject, public fv::ui::Plugin {

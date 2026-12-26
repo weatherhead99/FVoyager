@@ -4,6 +4,7 @@
 // with their ends on pixel centres; they stay when another image is shown.
 
 #include "fv/core/Analysis.h"
+#include "fv/core/Series.h"
 #include "fv/ui/plugin/CanvasTool.h"
 #include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
@@ -24,11 +25,9 @@ class QTreeWidget;
 class QTreeWidgetItem;
 class QSpinBox;
 class QToolButton;
-class QwtPlot;
-class QwtPlotCurve;
 
 namespace fv::ui {
-class PlotNavigator;
+class SeriesPlot;
 }
 
 namespace fv::plugins::cutline {
@@ -118,6 +117,9 @@ private:
     std::optional<QPointF> marker_;
 };
 
+/// A line's profile against the distance along it.
+fv::Series profileSeries(const CutLine& line);
+
 class Panel : public QWidget {
     Q_OBJECT
 
@@ -132,7 +134,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
-    void rebuild();          ///< list and curves after lines changed
+    void rebuild();          ///< list and plot after lines changed
     void updatePlot();       ///< curves from the profiles
     void showSelected();     ///< controls for the selected line
     void editSelected(int width, int reduce);
@@ -146,10 +148,10 @@ private:
     QComboBox* reduce_ = nullptr;
     QToolButton* delete_ = nullptr;
     QToolButton* clear_ = nullptr;
+    QToolButton* copy_ = nullptr;
+    QToolButton* export_ = nullptr;
     QLabel* info_ = nullptr;
-    QwtPlot* plot_ = nullptr;
-    std::vector<QwtPlotCurve*> curves_;
-    fv::ui::PlotNavigator* navigator_ = nullptr;
+    fv::ui::SeriesPlot* plot_ = nullptr;
 };
 
 class Plugin : public QObject, public fv::ui::Plugin {

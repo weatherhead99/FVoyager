@@ -6,6 +6,7 @@
 #include "fv/core/io/HeaderSections.h"
 #include "fv/core/io/Mosaic.h"
 #include "fv/ui/PlotNavigator.h"
+#include "fv/ui/SeriesPlot.h"
 #include "fv/ui/plugin/PluginHost.h"
 
 #include <QAction>
@@ -21,11 +22,6 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
-#include <qwt_legend.h>
-#include <qwt_plot.h>
-#include <qwt_plot_curve.h>
-#include <qwt_plot_grid.h>
-#include <qwt_symbol.h>
 
 #include <algorithm>
 #include <cmath>
@@ -165,27 +161,11 @@ Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_
     layer_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     layer_->setToolTip(tr("The layer whose overscan the plot shows"));
 
-    plot_ = new QwtPlot;
-    plot_->setCanvasBackground(Qt::black);
-    plot_->setMinimumHeight(120);
-    auto* grid = new QwtPlotGrid;
-    grid->setPen(QColor(80, 80, 80), 0.0, Qt::DotLine);
-    grid->attach(plot_);
-    measured_ = new QwtPlotCurve(tr("overscan"));
-    measured_->setStyle(QwtPlotCurve::NoCurve);
-    measured_->setSymbol(new QwtSymbol(QwtSymbol::Ellipse, QColor(0, 220, 255), QColor(0, 220, 255), QSize(3, 3)));
-    measured_->attach(plot_);
-    rejected_ = new QwtPlotCurve(tr("rejected"));
-    rejected_->setStyle(QwtPlotCurve::NoCurve);
-    rejected_->setSymbol(new QwtSymbol(QwtSymbol::XCross, Qt::NoBrush, QPen(QColor(255, 80, 80)), QSize(7, 7)));
-    rejected_->attach(plot_);
-    model_ = new QwtPlotCurve(tr("subtracted"));
-    model_->setPen(QColor(255, 191, 0), 1.5);
-    model_->setRenderHint(QwtPlotItem::RenderAntialiased);
-    model_->attach(plot_);
-    plot_->insertLegend(new QwtLegend, QwtPlot::TopLegend);
+    plot_ = new fv::ui::SeriesPlot;
+    plot_->setTitlesFromCurves(false);
     plot_->setAxisTitle(QwtAxis::YLeft, tr("bias"));
-    navigator_ = new fv::ui::PlotNavigator(plot_);
+    plot_->setLegendShown(true);
+    plotCurves({}, {}, {});
     info_ = new QLabel;
     info_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     info_->setWordWrap(true);
@@ -490,6 +470,21 @@ const Result& Panel::result() {
     return result_;
 }
 
+void Panel::plotCurves(fv::Series measured, fv::Series rejected, fv::Series model) {
+    measured.title = tr("overscan").toStdString();
+    rejected.title = tr("rejected").toStdString();
+    model.title = tr("subtracted").toStdString();
+    std::vector<fv::ui::PlotCurve> curves{
+        {std::move(measured), QColor(0, 220, 255), fv::ui::CurveStyle::Points},
+        {std::move(rejected), QColor(255, 80, 80), fv::ui::CurveStyle::Crosses},
+        {std::move(model), QColor(255, 191, 0), fv::ui::CurveStyle::Line},
+    };
+    curves[0].pointSize = 4.0;
+    curves[2].width = 1.5;
+    curves[2].smooth = true;
+    plot_->setCurves(std::move(curves));
+}
+
 void Panel::updateDisplay() {
     const Result& r = result_;
     show_->setEnabled(r.error.isEmpty());
@@ -505,35 +500,29 @@ void Panel::updateDisplay() {
         layer_->setVisible(layer_->count() > 1);
     }
     if (!r.error.isEmpty() || layer_->count() == 0) {
-        measured_->setSamples(QVector<QPointF>{});
-        rejected_->setSamples(QVector<QPointF>{});
-        model_->setSamples(QVector<QPointF>{});
-        plot_->replot();
+        plotCurves({}, {}, {});
         info_->setText(tr("Overscan: %1").arg(r.error));
         return;
     }
     const LayerResult& l = r.layers[std::size_t(layer_->currentData().toInt())];
     const fv::OverscanModel& m = l.model;
-    QVector<QPointF> measured, rejected, model;
-    std::size_t nRejected = 0;
+    fv::Series measured, rejected, model;
+    std::vector<double> at, level, rejectedAt, rejectedLevel;
     for (std::size_t i = 0; i < m.lines.size(); ++i) {
         if (!std::isfinite(m.measured[i])) continue;
         const bool rej = i < m.rejected.size() && m.rejected[i];
-        (rej ? rejected : measured).append({m.lines[i], m.measured[i]});
-        nRejected += rej;
+        (rej ? rejectedAt : at).push_back(m.lines[i]);
+        (rej ? rejectedLevel : level).push_back(m.measured[i]);
     }
-    for (std::size_t i = 0; i < m.model.size(); ++i) model.append({double(i), m.model[i]});
-    measured_->setSamples(measured);
-    rejected_->setSamples(rejected);
-    model_->setSamples(model);
+    const std::size_t nRejected = rejectedAt.size();
     plot_->setAxisTitle(QwtAxis::XBottom, m.perRow ? tr("row") : tr("column"));
-    if (!navigator_->zoomed()) {
+    if (!plot_->navigator()->zoomed()) {
         // Zoom on the overscan's lines and the measured values (the model
         // may run off beyond them when extrapolated).
         double lo = INFINITY, hi = -INFINITY;
-        for (const QPointF& p : measured) {
-            lo = std::min(lo, p.y());
-            hi = std::max(hi, p.y());
+        for (double v : level) {
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
         }
         for (std::size_t i = std::size_t(m.perRow ? m.used.y0 : m.used.x0); i <= std::size_t(m.perRow ? m.used.y1 : m.used.x1) && i < m.model.size(); ++i) {
             lo = std::min(lo, m.model[i]);
@@ -547,7 +536,12 @@ void Panel::updateDisplay() {
         }
         plot_->setAxisScale(QwtAxis::XBottom, 0, double(std::max<std::size_t>(m.model.size(), 1) - 1));
     }
-    plot_->replot();
+    measured.position = fv::Series::Points{std::move(at)};
+    measured.values = std::move(level);
+    rejected.position = fv::Series::Points{std::move(rejectedAt)};
+    rejected.values = std::move(rejectedLevel);
+    model.values = m.model;   // one for each row or column
+    plotCurves(std::move(measured), std::move(rejected), std::move(model));
 
     const std::size_t corrected =
         std::size_t(std::count_if(r.layers.begin(), r.layers.end(), [](const LayerResult& x) { return x.corrected; }));

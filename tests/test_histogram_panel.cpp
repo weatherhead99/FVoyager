@@ -16,6 +16,7 @@
 #include <QSpinBox>
 #include <QToolButton>
 #include <qwt_plot_marker.h>
+#include <qwt_scale_div.h>
 
 #include <cmath>
 #include <numbers>
@@ -50,9 +51,10 @@ struct Fixture : fv::test::PanelFixture<Plugin, Panel> {
         settle();
     }
     std::vector<double> counts(const QJsonObject& params = {}) { return array(call(params), "counts"); }
-    QwtPlotCurve* curve(bool fit) const {
-        for (QwtPlotCurve* c : curves())
-            if ((c->style() != QwtPlotCurve::Steps) == fit) return c;
+    /// The counts' curve or the fit's; null if it is not shown.
+    const ui::PlotCurve* curve(bool fit) const {
+        for (const ui::PlotCurve& c : curves())
+            if ((c.style != ui::CurveStyle::Steps) == fit && c.visible) return &c;
         return nullptr;
     }
     QComboBox* combo(const QString& item) const {
@@ -114,8 +116,8 @@ int main(int argc, char** argv) {
         FV_CHECK(j["bin_rule"] == "integer" && j["bins"] == 10 && j["range"] == "data" && j["log"] == true);
         FV_CHECK(j["error"].toString().isEmpty());
         settle();
-        FV_CHECK(f.curve(false)->dataSize() == 11 && f.curve(false)->sample(0) == QPointF(-0.5, 1000));
-        FV_CHECK(!f.curve(true)->isVisible());
+        FV_CHECK(f.curve(false)->series.size() == 10 && f.curve(false)->series.values[0] == 1000);
+        FV_CHECK(!f.curve(true));
         FV_CHECK(f.labelHas("10000 values, 0 below and 0 above"));
     });
 
@@ -185,10 +187,12 @@ int main(int argc, char** argv) {
         Fixture f(fv::test::makeImage(100, 100, [](int x, int) { return x < 50 ? 0.0 : 4.0; }));
         f.json({{"bins", "integer"}});
         settle();
-        FV_CHECK(f.curve(false)->sample(1).y() == 0.5);   // none, at the foot of a log axis
+        FV_CHECK(f.curve(false)->series.values[1] == 0.0);
+        const auto foot = [&] { return f.plot()->axisScaleDiv(QwtAxis::YLeft).lowerBound(); };
+        FV_CHECK(f.plot()->logY() && foot() > 0.0 && foot() < 5000.0);   // the counts stand clear of the empty bins
         f.json({{"log", false}});
         settle();
-        FV_CHECK(f.curve(false)->sample(1).y() == 0.0);
+        FV_CHECK(!f.plot()->logY() && foot() <= 0.0);
         const auto c = f.counts({{"cumulative", true}});
         FV_CHECK(c.size() == 5 && c[0] == 5000 && c[3] == 5000 && c[4] == 10000);
         FV_CHECK(f.json()["cumulative"] == true);
@@ -270,7 +274,7 @@ int main(int argc, char** argv) {
         FV_CHECK_NEAR(value("sigma"), 5, 0.3);
         FV_CHECK(!array(r, "fit_x").empty() && array(r, "fit_x").size() == array(r, "fit_y").size());
         FV_CHECK(array(r, "fit_covariance").size() == names.size() * names.size());
-        FV_CHECK(f.curve(true)->isVisible() && f.curve(true)->dataSize() > 10);
+        FV_CHECK(f.curve(true) && f.curve(true)->series.size() > 10 && !f.curve(true)->scalesAxes);
 
         f.view->setDocument(noise(200, 8));   // fitted again
         settle();
@@ -284,7 +288,7 @@ int main(int argc, char** argv) {
         FV_CHECK(!f.panel->fitStale());
 
         FV_CHECK(f.json({{"cumulative", true}, {"fit", true}})["fit_error"].toString().contains("Cumulative"));
-        FV_CHECK(!f.curve(true)->isVisible());
+        FV_CHECK(!f.curve(true));
         const QJsonObject cleared = f.json({{"cumulative", false}, {"fit", false}, {"auto_refit", true}});
         FV_CHECK(!cleared.contains("fit") && !cleared.contains("fit_error") && !f.panel->fitShown());
     });

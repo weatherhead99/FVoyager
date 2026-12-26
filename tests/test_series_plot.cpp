@@ -10,6 +10,9 @@
 #include <QImage>
 #include <QMouseEvent>
 #include <QStringList>
+#include <qwt_legend.h>
+#include <qwt_legend_label.h>
+#include <qwt_scale_div.h>
 #include <qwt_scale_map.h>
 #include <qwt_text.h>
 
@@ -164,9 +167,67 @@ int main(int argc, char** argv) {
         FV_CHECK(s.has(s.image(), 1.5, 100, kRed) && s.has(s.image(), 3.5, 10, kRed));
     });
 
+    fv::test::run("sticks, crosses and widths", [] {
+        Shown s;
+        PlotCurve c = curve({4, -2});
+        c.style = CurveStyle::Sticks;
+        s.plot.setCurves({c});
+        QImage i = s.image();
+        FV_CHECK(s.has(i, 0, 2, kRed) && s.has(i, 0, 4, kRed) && s.has(i, 1, -1, kRed) && !s.has(i, 0, -1, kRed));
+        FV_CHECK(!s.has(i, 0.5, 1, kRed));   // not joined
+        c.style = CurveStyle::Crosses;
+        c.series.values = std::vector<double>{4, 5};
+        s.plot.setCurves({c});
+        i = s.image();
+        FV_CHECK(i.pixelColor(s.at(0, 4)) == kRed || s.has(i, 0, 4, kRed, 1));
+        FV_CHECK(!s.has(i, 0.5, 4.5, kRed));
+        c.style = CurveStyle::Line;
+        const auto drawn = [&](double width, Qt::PenStyle pen) {
+            c.width = width;
+            c.pen = pen;
+            s.plot.setCurves({c});
+            return count(s.image(), kRed);
+        };
+        const int thin = drawn(0, Qt::SolidLine);
+        FV_CHECK(drawn(4, Qt::SolidLine) > 2 * thin && drawn(1, Qt::DashLine) < thin);
+    });
+
+    fv::test::run("axes, titles and the legend", [] {
+        Shown s;
+        PlotCurve wide = curve({-1000, 1000}, kGreen);
+        wide.scalesAxes = false;
+        s.plot.setCurves({curve({1, 2}), wide});
+        FV_CHECK(s.plot.axisScaleDiv(QwtAxis::YLeft).upperBound() < 10.0);
+        FV_CHECK(count(s.image(), kGreen) > 0);   // drawn as far as it is in view
+
+        PlotCurve bins = curve({8, 0, 1000});
+        bins.style = CurveStyle::Steps;
+        s.plot.setLogarithmic(false, true);
+        s.plot.setCurves({bins});
+        const double foot = s.plot.axisScaleDiv(QwtAxis::YLeft).lowerBound();
+        FV_CHECK(foot > 0.0 && foot <= 4.0);   // 8 stands clear of the empty bin
+
+        s.plot.setTitlesFromCurves(false);
+        s.plot.setAxisTitle(QwtAxis::XBottom, "mine");
+        s.plot.setCurves({bins});
+        FV_CHECK(s.plot.axisTitle(QwtAxis::XBottom).text() == "mine");
+
+        FV_CHECK(!s.plot.legend());
+        s.plot.setLegendShown(true);
+        s.plot.setCurves({bins, curve({1, 2})});
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);   // the entry before
+        FV_CHECK(s.plot.legend() && s.plot.legend()->findChildren<QwtLegendLabel*>().size() == 2);
+        s.plot.setLegendShown(false);
+        FV_CHECK(!s.plot.legend());
+
+        const SeriesPlot follower(nullptr, false);
+        FV_CHECK(!follower.navigator());
+    });
+
     fv::test::run("the point under the mouse", [] {
         Shown s;
         s.plot.setCurves({::curve({0, 10, 0}), ::curve({5, 5, 5}, kGreen)});
+        s.plot.setPointTracking(true);
         s.image();
         int heard = 0, curve = -2;
         qsizetype point = -2;
@@ -189,6 +250,10 @@ int main(int argc, char** argv) {
         FV_CHECK(point == 1);
         s.move(s.at(15, 1.5));   // near none
         FV_CHECK(curve == -1);
+        s.plot.setPointTracking(false);
+        heard = 0;
+        s.move(s.at(20, 2));
+        FV_CHECK(heard == 0);
     });
 
     fv::test::run("as text", [] {

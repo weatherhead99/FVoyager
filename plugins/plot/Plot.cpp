@@ -10,12 +10,9 @@
 #include <QColorDialog>
 #include <QComboBox>
 #include <QDockWidget>
-#include <QFile>
-#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QKeySequence>
 #include <QLabel>
-#include <QMessageBox>
 #include <QPixmap>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -61,6 +58,7 @@ QString value(double v, double error) {
 
 Panel::Panel(fv::ui::PluginHost& host, QWidget* parent) : QWidget(parent), host_(host) {
     plot_ = new fv::ui::SeriesPlot;
+    plot_->setPointTracking(true);
 
     const auto button = [](const QString& text, const QString& tip) {
         auto* b = new QToolButton;
@@ -434,11 +432,7 @@ void Panel::showPoint(int curve, qsizetype point) {
 void Panel::copy() { QApplication::clipboard()->setText(plot_->text('\t')); }
 
 void Panel::exportCsv() {
-    const QString path = QFileDialog::getSaveFileName(this, tr("Export Plot"), QStringLiteral("plot.csv"), tr("CSV (*.csv)"));
-    if (path.isEmpty()) return;
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text) || file.write(plot_->text(',').toUtf8()) < 0 || !file.flush())
-        QMessageBox::warning(this, tr("Export Plot"), tr("Cannot write %1: %2").arg(path, file.errorString()));
+    fv::ui::saveCsv(this, tr("Export Plot"), QStringLiteral("plot.csv"), plot_->text(','));
 }
 
 // --- Plugin --------------------------------------------------------------------------

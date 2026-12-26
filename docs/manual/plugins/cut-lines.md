@@ -11,5 +11,7 @@ per line to hide it on the image or drop its profile from the plot
 (right-click for all at once); double-click a name or right-click ▸
 *Colour…* to recolour it on both. Click a line to select it, drag an end to move it or the line
 to shift it (Ctrl constrains these too), Delete removes it. Hovering the
-plot marks the matching point on the image. Lines stay when another
+plot marks the matching point on the image. A line has a gap where the
+image has no data. *Copy* puts the profiles plotted on the
+clipboard as text and *Export…* saves them as CSV. Lines stay when another
 image is shown and are re-measured on it.

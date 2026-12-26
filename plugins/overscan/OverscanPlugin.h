@@ -8,6 +8,7 @@
 
 #include "fv/core/Frame.h"
 #include "fv/core/Overscan.h"
+#include "fv/core/Series.h"
 #include "fv/core/remote/RemoteApi.h"
 #include "fv/ui/plugin/Plugin.h"
 
@@ -25,12 +26,10 @@ class QLabel;
 class QPushButton;
 class QSpinBox;
 class QTimer;
-class QwtPlot;
-class QwtPlotCurve;
 
 namespace fv::ui {
-class PlotNavigator;
 class PluginHost;
+class SeriesPlot;
 }
 
 namespace fv::plugins::overscan {
@@ -96,6 +95,8 @@ private:
     bool windowShowsOwnTarget() const;
     void invalidate(int delayMs = 0);
     void recompute();
+    /// The plot's three curves, in place of those before.
+    void plotCurves(fv::Series measured, fv::Series rejected, fv::Series model);
     void updateDisplay();
     void updateTarget();
     /// The region to use: settings_.region with "auto" resolved; empty if none.
@@ -127,11 +128,7 @@ private:
     QPushButton* update_ = nullptr;
     QPushButton* show_ = nullptr;
     QComboBox* layer_ = nullptr;
-    QwtPlot* plot_ = nullptr;
-    QwtPlotCurve* measured_ = nullptr;
-    QwtPlotCurve* rejected_ = nullptr;
-    QwtPlotCurve* model_ = nullptr;
-    fv::ui::PlotNavigator* navigator_ = nullptr;
+    fv::ui::SeriesPlot* plot_ = nullptr;
     QLabel* info_ = nullptr;
 };
 
