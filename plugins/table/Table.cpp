@@ -377,7 +377,7 @@ void Panel::plotColumns(std::optional<std::size_t> y) {
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString problem;
     try {
-        if (!host_.plotSeries(columnSeries(dialog.columns()))) problem = tr("The Plot plugin is not loaded.");
+        if (!host_.plotSeries(columnSeries(dialog.columns()), tr("Tables"))) problem = tr("The Plot plugin is not loaded.");
     } catch (const std::exception& e) {
         problem = tr("Cannot plot the columns: %1").arg(QString::fromLocal8Bit(e.what()));
     }
@@ -744,7 +744,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     });
 
     // The current numeric column, for the FFT panel.
-    host.addSeries(kSeriesId, tr("Table column"), [this] { return panel_->series(); });
+    host.addSeries(kSeriesId, tr("Table column"), tr("Tables"), [this] { return panel_->series(); });
 
     // Python: viewer.table_info(entry=None), viewer.table(columns, start, stop, entry).
     host.addRemoteMethod("table", "info", [this](const QJsonObject& params) {

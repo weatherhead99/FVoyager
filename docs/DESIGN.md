@@ -2070,7 +2070,7 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `ShowCommand::display = false` adds or updates a target without putting
   it on screen (the FFT plugin keeps `fft.*` current this way and only
   shows one when asked).
-- **Data series:** a plugin publishes 1-D data (`fv::Series` in the core) with `addSeries(id, title, fetch)` — fetched
+- **Data series:** a plugin publishes 1-D data (`fv::Series` in the core) with `addSeries(id, title, section, fetch)` — fetched
   lazily — and `notifySeriesChanged(id)`; others list them (`seriesList`,
   `seriesListChanged`), read them (`series(id)`) and follow them
   (`seriesChanged`). `requestSeries(id)` asks whichever plugin handles
@@ -2156,8 +2156,11 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   over one another in a `fv::ui::SeriesPlot`, with a list to show, rename,
   colour, style and remove them. `PluginHost::plotSeries(series)` adds one
   (`plotRequested`; false without the plugin): the Table panel's *Plot…*
-  sends columns this way. *Add* takes a copy of any series the others offer
-  (`seriesList`). Curves do not follow their source.
+  sends columns this way. The series the others offer (`seriesList`) are
+  listed as well, unticked, under the `section` each was added with. One is
+  read when it is ticked, and again on `seriesChanged` while the panel is
+  visible; *Keep Copy* makes a curve that does not follow. A plugin whose own
+  panel is hidden must still announce changes and compute when asked.
   `SeriesPlot` is in `fvui`, for the other panels to move to: lines, steps
   and points with error bars, linear or logarithmic axes, the navigation of
   `PlotNavigator`, `pointHovered` with a ring drawn over the canvas, and

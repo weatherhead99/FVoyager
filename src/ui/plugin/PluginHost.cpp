@@ -137,38 +137,37 @@ void PluginHost::closeTarget(const QString& name) {
 
 bool PluginHost::hasTarget(const QString& name) const { return backend_.hasTarget && backend_.hasTarget(name); }
 
-void PluginHost::addSeries(const QString& id, const QString& title, SeriesSource fetch) {
-    const auto it = std::find_if(series_.begin(), series_.end(), [&](const SeriesEntry& e) { return e.id == id; });
+void PluginHost::addSeries(const QString& id, const QString& title, const QString& section, SeriesSource fetch) {
+    const auto it = std::find_if(series_.begin(), series_.end(), [&](const SeriesEntry& e) { return e.info.id == id; });
     if (it != series_.end()) {
-        const bool retitled = it->title != title;
-        it->title = title;
-        it->fetch = std::move(fetch);
-        if (retitled) emit seriesListChanged();
+        const bool relisted = it->info.title != title || it->info.section != section;
+        *it = {{id, title, section}, std::move(fetch)};
+        if (relisted) emit seriesListChanged();
         emit seriesChanged(id);
         return;
     }
-    series_.push_back({id, title, std::move(fetch)});
+    series_.push_back({{id, title, section}, std::move(fetch)});
     emit seriesListChanged();
 }
 
 void PluginHost::removeSeries(const QString& id) {
-    const auto it = std::find_if(series_.begin(), series_.end(), [&](const SeriesEntry& e) { return e.id == id; });
+    const auto it = std::find_if(series_.begin(), series_.end(), [&](const SeriesEntry& e) { return e.info.id == id; });
     if (it == series_.end()) return;
     series_.erase(it);
     emit seriesListChanged();
 }
 
-std::vector<std::pair<QString, QString>> PluginHost::seriesList() const {
-    std::vector<std::pair<QString, QString>> out;
-    for (const SeriesEntry& e : series_) out.emplace_back(e.id, e.title);
+std::vector<PluginHost::SeriesInfo> PluginHost::seriesList() const {
+    std::vector<SeriesInfo> out;
+    for (const SeriesEntry& e : series_) out.push_back(e.info);
     return out;
 }
 
 std::optional<fv::Series> PluginHost::series(const QString& id) const {
     for (const SeriesEntry& e : series_)
-        if (e.id == id && e.fetch) {
+        if (e.info.id == id && e.fetch) {
             fv::Series s = e.fetch();
-            if (s.title.empty()) s.title = e.title.toStdString();
+            if (s.title.empty()) s.title = e.info.title.toStdString();
             s.check();
             return s;
         }
@@ -181,10 +180,10 @@ bool PluginHost::requestSeries(const QString& id) {
     return true;
 }
 
-bool PluginHost::plotSeries(const fv::Series& series) {
+bool PluginHost::plotSeries(const fv::Series& series, const QString& section) {
     series.check();
     if (!isSignalConnected(QMetaMethod::fromSignal(&PluginHost::plotRequested))) return false;
-    emit plotRequested(series);
+    emit plotRequested(series, section);
     return true;
 }
 

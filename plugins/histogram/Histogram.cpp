@@ -1007,7 +1007,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     host.addToolAction(action);
 
     // The counts for other plugins (FFT), with its bins.
-    host.addSeries(QStringLiteral("histogram"), tr("Histogram"), [this] {
+    host.addSeries(QStringLiteral("histogram"), tr("Histogram"), tr("Histogram"), [this] {
         const Result& r = panel_->result();
         const fv::ValueHistogram& h = r.histogram;
         fv::Series s;

@@ -367,7 +367,7 @@ void Panel::refreshSources() {
     }
     const auto series = host_.seriesList();
     if (!series.empty()) source_->insertSeparator(source_->count());
-    for (const auto& [id, title] : series) source_->addItem(title, id);
+    for (const auto& s : series) source_->addItem(s.title, s.id);
     int index = source_->findData(settings_.source);
     if (index < 0) {   // gone (an ROI or line deleted): keep it visible as the choice
         source_->addItem(tr("%1 (gone)").arg(settings_.source), settings_.source);
@@ -817,7 +817,7 @@ void Panel::applyJson(const QJsonObject& p, std::initializer_list<Form> forms) {
             if (!v.isString()) bad("'source' must be a string");
             const QString src = v.toString();
             bool series = false;
-            for (const auto& [id, title] : host_.seriesList()) series = series || id == src;
+            for (const auto& offered : host_.seriesList()) series = series || offered.id == src;
             if (src == "image" || src == "view" || src.startsWith("roi:") || series) s.source = src;
             else if (src.startsWith("cutline:") || src == "histogram") bad("'" + src.toStdString() + "' is not available");
             else s.source = "roi:" + src;   // a bare ROI name

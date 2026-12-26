@@ -714,7 +714,7 @@ void Plugin::publishSeries() {
         const QString id = QStringLiteral("cutline:") + l.name;
         ids.push_back(id);
         const QString name = l.name;
-        host_->addSeries(id, tr("Cut line %1").arg(name), [this, name] {
+        host_->addSeries(id, tr("Cut line %1").arg(name), tr("Cut lines"), [this, name] {
             ensureProfiles();
             fv::Series s;
             for (const CutLine& line : model_.lines())

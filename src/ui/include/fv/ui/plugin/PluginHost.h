@@ -176,24 +176,31 @@ public:
 
     // --- data series shared between plugins ---------------------------------
     using SeriesSource = std::function<fv::Series()>;
+    /// A series offered, without its data.
+    struct SeriesInfo {
+        QString id;
+        QString title;
+        QString section;
+    };
     /// Offers a series under `id` (e.g. "cutline:cut1"); `fetch` returns it
-    /// up to date when asked. Re-adding an id replaces it.
-    void addSeries(const QString& id, const QString& title, SeriesSource fetch);
+    /// up to date when asked. Lists group series by `section`, a heading for
+    /// the user ("Cut lines"). Re-adding an id replaces it.
+    void addSeries(const QString& id, const QString& title, const QString& section, SeriesSource fetch);
     void removeSeries(const QString& id);
     /// The data of `id` changed (consumers fetch it again).
     void notifySeriesChanged(const QString& id) { emit seriesChanged(id); }
-    /// (id, title) of the series offered, in the order added.
-    std::vector<std::pair<QString, QString>> seriesList() const;
+    /// The series offered, in the order added.
+    std::vector<SeriesInfo> seriesList() const;
     /// The series `id`, up to date; nullopt if there is none. Throws
     /// std::invalid_argument if its parts do not fit together (Series::check).
     std::optional<fv::Series> series(const QString& id) const;
     /// Asks a plugin that shows series (e.g. FFT) to show `id`; false if
     /// none is loaded.
     bool requestSeries(const QString& id);
-    /// Adds a curve to the Plot panel, which keeps it as it is now. False if
-    /// the Plot plugin is not loaded. Throws std::invalid_argument if the
-    /// series' parts do not fit together.
-    bool plotSeries(const fv::Series& series);
+    /// Adds a curve to the Plot panel, under the heading `section`; it is
+    /// kept as it is now. False if the Plot plugin is not loaded. Throws
+    /// std::invalid_argument if the series' parts do not fit together.
+    bool plotSeries(const fv::Series& series, const QString& section);
 
     // --- for the application ---------------------------------------------
     /// Runs a remote method; plugin "" + "list" lists them. Throws
@@ -239,7 +246,7 @@ signals:
     /// requestSeries(): connected to by plugins that show series.
     void seriesRequested(const QString& id);
     /// plotSeries(): connected to by the Plot plugin.
-    void plotRequested(const fv::Series& series);
+    void plotRequested(const fv::Series& series, const QString& section);
     /// What PluginMemory's Entry scope refers to changed, or whether memory
     /// is available: plugins with per-file memory read it again.
     void shownEntryChanged();
@@ -255,8 +262,7 @@ private:
     std::map<std::pair<std::string, std::string>, RemoteMethod> methods_;
     std::vector<std::pair<QString, QString>> pluginList_;
     struct SeriesEntry {
-        QString id;
-        QString title;
+        SeriesInfo info;
         SeriesSource fetch;
     };
     std::vector<SeriesEntry> series_;

@@ -183,7 +183,13 @@ if(FV_BUILD_VIEWER)
   add_test(NAME ui.series_plot COMMAND test_series_plot)
   add_test(NAME plugins.plot_panel COMMAND test_plot_panel)
   add_test(NAME plugins.table_plot COMMAND test_table_plot)
-  set_tests_properties(ui.series_plot plugins.plot_panel plugins.table_plot
+  # Plot beside the plugins it follows, as built.
+  add_executable(test_plot_sources test_plot_sources.cpp testing.h)
+  target_link_libraries(test_plot_sources PRIVATE fv::ui fv::core fv::warnings)
+  add_test(NAME plugins.plot_sources
+           COMMAND test_plot_sources $<TARGET_FILE:fvplugin_plot> $<TARGET_FILE:fvplugin_histogram>
+                   $<TARGET_FILE:fvplugin_cutline> $<TARGET_FILE:fvplugin_overscan>)
+  set_tests_properties(ui.series_plot plugins.plot_panel plugins.table_plot plugins.plot_sources
                        PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
   # The view area (several views in one window), built from the app's source, offscreen.
