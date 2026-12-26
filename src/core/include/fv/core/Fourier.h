@@ -84,10 +84,11 @@ FV_CORE_EXPORT std::optional<SpectralQuantity> spectralQuantityFromName(const st
 /// Over segments: less noise for coarser frequencies.
 enum class SpectralMethod {
     Periodogram,   ///< one, of everything
-    Bartlett,   ///< segments side by side, without a window
-    Welch,      ///< overlapping segments, each with the window
+    /// Overlapping segments, each with the window. Without a window or
+    /// overlap this is Bartlett's method.
+    Welch,
 };
-FV_CORE_EXPORT const char* spectralMethodName(SpectralMethod method);   ///< "periodogram", "bartlett", "welch"
+FV_CORE_EXPORT const char* spectralMethodName(SpectralMethod method);   ///< "periodogram", "welch"
 FV_CORE_EXPORT std::optional<SpectralMethod> spectralMethodFromName(const std::string& name);
 
 /// How the segments' power is combined at each frequency.
@@ -106,15 +107,12 @@ struct FV_CORE_EXPORT SpectralSpec {
     static constexpr double kMaxOverlap = 0.95;
 
     SpectralQuantity quantity = SpectralQuantity::Psd;
-    FftWindow window = FftWindow::None;   ///< not used by Bartlett's method
+    FftWindow window = FftWindow::None;
     bool subtractMean = true;             ///< each segment's own mean
     SpectralMethod method = SpectralMethod::Periodogram;
     SpectralAverage average = SpectralAverage::Mean;
     std::size_t segment = 256;            ///< samples along each axis (fewer along a shorter one); >= 2
-    double overlap = 0.5;                 ///< of neighbouring segments (Welch), 0 to kMaxOverlap
-
-    /// The window used: none for Bartlett's method.
-    FftWindow usedWindow() const { return method == SpectralMethod::Bartlett ? FftWindow::None : window; }
+    double overlap = 0.5;                 ///< of neighbouring segments, 0 to kMaxOverlap
 };
 
 /// A PSD or autocovariance, zero frequency or lag at index n/2 of each axis.

@@ -43,12 +43,10 @@ segments trades the detail for less noise, in one dimension and in two:
 | Method | Segments |
 |---|---|
 | *One periodogram* | None: one spectrum of everything |
-| *Bartlett's method* | Side by side, without a window |
 | *Welch's method* | Overlapping (*Overlap*, 50 % at first), each with the *Window*; choosing it turns on a Hann window if there was none |
 
-Bartlett's method is by definition the one without a window, so *Window* is
-greyed out. For segments side by side with a window, choose Welch's method with
-an *Overlap* of 0 %.
+For Bartlett's method, which has segments side by side and no window, choose
+Welch's method, then *No window* and an *Overlap* of 0 %.
 
 *Segment length* is the number of samples along each axis: longer segments resolve
 finer frequencies, shorter ones average more. What is left at the far edges

@@ -802,7 +802,7 @@ class PowerSpectrum:
 
     density: np.ndarray
     kind: str            # "2d" or "1d"
-    method: str          # "periodogram", "bartlett" or "welch"
+    method: str          # "periodogram" or "welch"
     average: str         # of the segments: "mean" or "median"
     segments: int
     overlap: float       # of neighbouring segments, 0 to 1
@@ -2159,9 +2159,10 @@ class Viewer:
         changes to show it. `source`, `window` and `subtract_mean` as for
         fft(), and:
 
-        method    "periodogram" (one, of everything), "bartlett" (the
-                  average over segments side by side, no window) or "welch"
-                  (overlapping segments; a Hann window if none was chosen)
+        method    "periodogram" (one, of everything) or "welch" (the average
+                  over overlapping segments; turns on a Hann window if there
+                  was none). With window="none" and overlap=0 it is
+                  Bartlett's method
         average   of the segments: "mean" or "median", which a few segments
                   with something bright in them hardly move. The median is
                   scaled to the mean's level for noise, as
@@ -2894,7 +2895,7 @@ class Target:
             "average": average,
             "segments": int(x.segments),
             "overlap": float(overlap) if method == "welch" else 0.0,
-            "window": "none" if method == "bartlett" else window,
+            "window": window,
             "subtract_mean": subtract_mean,
             "source": "image" if area is None else "area",
             "title": self.name,

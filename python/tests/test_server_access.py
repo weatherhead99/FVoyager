@@ -160,8 +160,8 @@ def test_psd_and_autocorrelation(viewer):
     assert (q.x0, q.y0) == (5, 20)
     np.testing.assert_allclose(q.density, np.fft.fftshift(np.abs(np.fft.fft2(cut - cut.mean())) ** 2) / cut.size,
                                rtol=1e-9, atol=1e-9)
-    # Bartlett's method with a median: over the segments, over its bias.
-    b = t.psd((0, 47, 28, 59), method="bartlett", average="median", segment=16, window="hann")
+    # Side by side without a window (Bartlett's method), with a median: over the segments, over its bias.
+    b = t.psd((0, 47, 28, 59), method="welch", average="median", segment=16, overlap=0, window="none")
     assert (b.density.shape, b.segments, b.window, b.overlap) == ((16, 16), 6, "none", 0.0)
     parts = [a[y:y + 16, x:x + 16] for y in (28, 44) for x in (0, 16, 32)]
     power = np.median([np.abs(np.fft.fft2(s - s.mean())) ** 2 / 256 for s in parts], axis=0)

@@ -280,8 +280,9 @@ void testWelch1D() {
         }
     }
     spec.average = SpectralAverage::Mean;
-    // Bartlett: side by side, and the window is not used.
-    spec.method = SpectralMethod::Bartlett;
+    // Bartlett's method: side by side, without a window.
+    spec.window = FftWindow::None;
+    spec.overlap = 0.0;
     same(seriesSpectral(s, 1.0, spec), byHand(32, 32, FftWindow::None));
     // A segment longer than the series is all of it.
     spec.segment = 1000;
@@ -424,7 +425,7 @@ void testFramePsd() {
     empty.Fill(std::nan(""));
     FV_CHECK_THROWS(frameSpectral(Frame::single(std::make_shared<ImageDocument>(empty)), 0, std::nullopt, {}),
                     std::invalid_argument);
-    FV_CHECK(spectralMethodFromName("bartlett") == SpectralMethod::Bartlett && !spectralMethodFromName("x"));
+    FV_CHECK(spectralMethodFromName("welch") == SpectralMethod::Welch && !spectralMethodFromName("x"));
     FV_CHECK(spectralQuantityFromName("autocovariance") == SpectralQuantity::Autocovariance);
 }
 
@@ -436,7 +437,7 @@ int main() {
     test::run("fft 2-D", testFft2D);
     test::run("fft against its definition", testDefinition);
     test::run("psd 1-D", testPsd1D);
-    test::run("welch and bartlett 1-D", testWelch1D);
+    test::run("welch 1-D", testWelch1D);
     test::run("autocovariance", testAutocovariance);
     test::run("psd of frames", testFramePsd);
     return test::report();

@@ -479,10 +479,9 @@ message RasterReply {
 message GetSpectralRequest {
   FrameQuery query = 1;
   string quantity = 2;          // "psd" (default) or "autocovariance"
-  string window = 3;            // "none" (default), "hann", "hamming"; not used by "bartlett"
+  string window = 3;            // "none" (default), "hann", "hamming"
   bool keep_mean = 4;           // default: each segment's mean is removed
-  string method = 5;            // "periodogram" (default: one, of everything), "bartlett" (segments side by
-                                // side), "welch" (overlapping)
+  string method = 5;            // "periodogram" (default: one, of everything) or "welch" (overlapping segments)
   uint32 segment = 6;           // pixels along each axis (at most the area's); 0 = 256
   optional double overlap = 7;  // of neighbouring segments, for "welch": 0 to 0.95; unset = 0.5
   string average = 8;           // of the segments: "mean" (default) or "median" (less moved by bright outliers)

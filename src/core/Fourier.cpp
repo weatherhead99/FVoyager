@@ -242,8 +242,7 @@ SegmentLayout layOut(std::size_t n, const SpectralSpec& spec) {
     if (spec.method == SpectralMethod::Periodogram) return {n, n, 1};
     SegmentLayout l;
     l.size = std::min(n, spec.segment);
-    const double overlap = spec.method == SpectralMethod::Welch ? spec.overlap : 0.0;
-    l.step = std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(static_cast<double>(l.size) * (1.0 - overlap))));
+    l.step = std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(static_cast<double>(l.size) * (1.0 - spec.overlap))));
     l.count = (n - l.size) / l.step + 1;
     return l;
 }
@@ -270,7 +269,7 @@ SpectralEstimate estimate(std::size_t width, std::size_t height, const SpectralS
     if (static_cast<double>(width) * static_cast<double>(h) > 4.0 * static_cast<double>(maxPixels))
         throw std::invalid_argument("the segments are too large for so wide an area");
 
-    const std::vector<double> wx = windowValues(spec.usedWindow(), w), wy = windowValues(spec.usedWindow(), h);
+    const std::vector<double> wx = windowValues(spec.window, w), wy = windowValues(spec.window, h);
     struct Segment {
         dip::Image input, power;
         dip::Image mask, pairs;   // lags: the weights of the samples with data, if some have none
@@ -543,15 +542,11 @@ std::optional<SpectralQuantity> spectralQuantityFromName(const std::string& name
 }
 
 const char* spectralMethodName(SpectralMethod method) {
-    switch (method) {
-    case SpectralMethod::Bartlett: return "bartlett";
-    case SpectralMethod::Welch: return "welch";
-    default: return "periodogram";
-    }
+    return method == SpectralMethod::Welch ? "welch" : "periodogram";
 }
 
 std::optional<SpectralMethod> spectralMethodFromName(const std::string& name) {
-    for (SpectralMethod a : {SpectralMethod::Periodogram, SpectralMethod::Bartlett, SpectralMethod::Welch})
+    for (SpectralMethod a : {SpectralMethod::Periodogram, SpectralMethod::Welch})
         if (name == spectralMethodName(a)) return a;
     return std::nullopt;
 }

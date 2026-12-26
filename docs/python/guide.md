@@ -308,8 +308,8 @@ for frame in camera:                       # live data: newer frames replace
   of the data. An `Autocorrelation` has the `covariance` in data units² and
   `correlation`, the same divided by its value at lag 0, against
   `lag_x`/`lag_y` (2-D, pixels) or `lag` (1-D). Settings: `source`,
-  `window` and `subtract_mean` as for `fft()`; `method` ("periodogram",
-  "bartlett" or "welch"), `average` of the segments ("mean" or "median"),
+  `window` and `subtract_mean` as for `fft()`; `method` ("periodogram"
+  or "welch"), `average` of the segments ("mean" or "median"),
   `segment` (samples along each axis, 256) and `overlap` (Welch's, 0 to
   0.95). What they do is in the manual's [FFT page](../manual/plugins/fft.md).
 - `Target.psd(area, ...)` and `Target.autocorrelation(area, ...)` take the

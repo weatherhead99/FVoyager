@@ -163,14 +163,16 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget*
                          "variance; the autocorrelation, its Fourier transform, against lag"));
     window_ = new QComboBox;
     window_->addItems({tr("No window"), tr("Hann window"), tr("Hamming window")});
+    window_->setToolTip(tr("Taper the edges before transforming, to reduce leakage from the discontinuity "
+                           "between opposite edges"));
     subtractMean_ = new QCheckBox(tr("Subtract mean"));
     subtractMean_->setToolTip(tr("Remove the mean first, so zero frequency does not dominate"));
     logMagnitude_ = new QCheckBox(tr("Log"));
     logMagnitude_->setToolTip(tr("Logarithmic axis for the plot"));
     method_ = new QComboBox;
-    method_->addItems({tr("One periodogram"), tr("Bartlett's method"), tr("Welch's method")});
-    method_->setToolTip(tr("Average over segments for less noise at coarser frequencies: Bartlett's side by side "
-                           "without a window, Welch's overlapping with one (with 0 % overlap: side by side)"));
+    method_->addItems({tr("One periodogram"), tr("Welch's method")});
+    method_->setToolTip(tr("Welch's method averages over overlapping segments, each with the window, for less noise at "
+                           "coarser frequencies. With no window and 0 % overlap it is Bartlett's method"));
     average_ = new QComboBox;
     average_->addItems({tr("Mean of segments"), tr("Median of segments")});
     average_->setToolTip(tr("The median is hardly moved by a few segments with something bright in them, such as a "
@@ -385,12 +387,6 @@ void Panel::syncControls() {
     subtractMean_->setChecked(settings_.subtractMean);
     logMagnitude_->setChecked(settings_.logMagnitude);
     logMagnitude_->setVisible((form == Form::Polar || form == Form::Psd) && !sourceIsImage());
-    const bool windowless = spectral && settings_.method == fv::SpectralMethod::Bartlett;
-    window_->setEnabled(!windowless);
-    window_->setToolTip(windowless ? tr("Bartlett's method has no window. For segments side by side with one, choose "
-                                        "Welch's method with 0 % overlap")
-                                   : tr("Taper the edges before transforming, to reduce leakage from the discontinuity "
-                                        "between opposite edges"));
     spectralRow_->setVisible(spectral);
     method_->setCurrentIndex(static_cast<int>(settings_.method));
     average_->setCurrentIndex(static_cast<int>(settings_.average));
@@ -399,8 +395,8 @@ void Panel::syncControls() {
     segment_->setVisible(averaged);
     segmentLabel_->setVisible(averaged);
     overlap_->setValue(static_cast<int>(std::lround(100.0 * settings_.overlap)));
-    overlap_->setVisible(settings_.method == fv::SpectralMethod::Welch);
-    overlapLabel_->setVisible(settings_.method == fv::SpectralMethod::Welch);
+    overlap_->setVisible(averaged);
+    overlapLabel_->setVisible(averaged);
     normalise_->setChecked(settings_.normalise);
     normalise_->setVisible(form == Form::Autocorrelation);
     autoUpdate_->setChecked(settings_.autoUpdate);
@@ -617,16 +613,15 @@ namespace {
 QString methodText(const fv::SpectralSpec& spec, std::size_t segments, const QString& size) {
     QString text;
     if (spec.method != fv::SpectralMethod::Periodogram) {
-        text = Panel::tr("; %1: the %2 of %3 segments of %4")
-                   .arg(spec.method == fv::SpectralMethod::Welch ? Panel::tr("Welch's method") : Panel::tr("Bartlett's method"),
-                        spec.average == fv::SpectralAverage::Median ? Panel::tr("median") : Panel::tr("mean"))
+        text = Panel::tr("; Welch's method: the %1 of %2 segments of %3")
+                   .arg(spec.average == fv::SpectralAverage::Median ? Panel::tr("median") : Panel::tr("mean"))
                    .arg(segments)
                    .arg(size);
-        if (spec.method == fv::SpectralMethod::Welch)
-            text += Panel::tr(" overlapping by %1 %").arg(100.0 * spec.overlap, 0, 'g', 3);
+        text += spec.overlap > 0.0 ? Panel::tr(" overlapping by %1 %").arg(100.0 * spec.overlap, 0, 'g', 3)
+                                   : Panel::tr(" side by side");
     }
-    if (spec.usedWindow() != fv::FftWindow::None)
-        text += Panel::tr(", %1 window").arg(QString::fromUtf8(fv::fftWindowName(spec.usedWindow())));
+    if (spec.window != fv::FftWindow::None)
+        text += Panel::tr(", %1 window").arg(QString::fromUtf8(fv::fftWindowName(spec.window)));
     return text;
 }
 
@@ -842,7 +837,7 @@ void Panel::applyJson(const QJsonObject& p, std::initializer_list<Form> forms) {
             s.subtractMean = v.toBool();
         } else if (key == "method") {
             const auto m = fv::spectralMethodFromName(v.toString().toStdString());
-            if (!m) bad("'method' must be periodogram, bartlett or welch");
+            if (!m) bad("'method' must be periodogram or welch");
             s.method = *m;
             // As in the panel: Welch's method starts with a Hann window.
             if (*m == fv::SpectralMethod::Welch && settings_.method != *m && !p.contains("window") &&
@@ -878,7 +873,7 @@ QJsonObject Panel::resultJson() {
                   {"subtract_mean", settings_.subtractMean},
                   {"error", r.error}};
     if (r.spec) {
-        o["window"] = fv::fftWindowName(r.spec->usedWindow());
+        o["window"] = fv::fftWindowName(r.spec->window);
         o["method"] = fv::spectralMethodName(r.spec->method);
         o["average"] = fv::spectralAverageName(r.spec->average);
         o["overlap"] = r.spec->method == fv::SpectralMethod::Welch ? r.spec->overlap : 0.0;

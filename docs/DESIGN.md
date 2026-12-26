@@ -2107,8 +2107,9 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
 - **Power spectra and autocorrelation** (`frameSpectral` for frames,
   `seriesSpectral` for series, both over one `estimate()` in
   `Fourier.cpp`): the two-sided PSD, normalised to integrate to the
-  variance, or the autocovariance, from one periodogram, Bartlett's or
-  Welch's method, combining the segments by mean or median. The PSD
+  variance, or the autocovariance, from one periodogram or by
+  Welch's method (Bartlett's is that without window or overlap),
+  combining the segments by mean or median. The PSD
   divides |FFT|² by the sum of the squared window over the pixels with
   data, so gaps do not lower it. The autocovariance is the inverse
   transform of the zero-padded PSD (1.5 segments, so lags to half a
