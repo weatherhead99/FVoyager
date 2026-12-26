@@ -146,6 +146,44 @@ def test_raster(viewer):
     assert err.value.code == "bad_request"
 
 
+def test_psd_and_autocorrelation(viewer):
+    a = np.random.default_rng(3).normal(50.0, 2.0, (60, 80))
+    a[10, 12:15] = np.nan
+    t = viewer.show(a, "noise")
+    p = t.psd()
+    assert (p.density.shape, p.segments, p.valid, p.area) == ((60, 80), 1, 60 * 80 - 3, (60, 80))
+    assert p.variance == pytest.approx(np.nanvar(a))
+    np.testing.assert_allclose(p.fx, np.fft.fftshift(np.fft.fftfreq(80)), atol=1e-15)
+    # The periodogram of an area without gaps, by numpy.
+    cut = a[20:52, 5:38]
+    q = t.psd((5, 37, 20, 51))
+    assert (q.x0, q.y0) == (5, 20)
+    np.testing.assert_allclose(q.density, np.fft.fftshift(np.abs(np.fft.fft2(cut - cut.mean())) ** 2) / cut.size,
+                               rtol=1e-9, atol=1e-9)
+    # Bartlett's method with a median: over the segments, over its bias.
+    b = t.psd((0, 47, 28, 59), method="bartlett", average="median", segment=16, window="hann")
+    assert (b.density.shape, b.segments, b.window, b.overlap) == ((16, 16), 6, "none", 0.0)
+    parts = [a[y:y + 16, x:x + 16] for y in (28, 44) for x in (0, 16, 32)]
+    power = np.median([np.abs(np.fft.fft2(s - s.mean())) ** 2 / 256 for s in parts], axis=0)
+    bias = 1 - 1 / 2 + 1 / 3 - 1 / 4 + 1 / 5
+    np.testing.assert_allclose(b.density, np.fft.fftshift(power) / bias, rtol=1e-5, atol=1e-5)
+    w = t.psd(method="welch", segment=32, window="hann", overlap=0.5)
+    assert w.segments == 4 * 2 and w.window == "hann"
+
+    c = t.autocorrelation()
+    assert c.covariance.shape == (60, 80) and c.correlation[30, 40] == 1.0
+    assert c.variance == pytest.approx(np.nanvar(a))
+    d = a - np.nanmean(a)
+    assert c.covariance[30, 41] == pytest.approx(np.nanmean(d[:, 1:] * d[:, :-1]))
+    assert (c.lag_x[41], c.lag_y[30]) == (1.0, 0.0)
+    for bad in ({"method": "x"}, {"average": "x"}, {"method": "welch", "overlap": 1.0}):
+        with pytest.raises(fv.FVoyagerError) as err:
+            t.psd(**bad)
+        assert err.value.code == "bad_request"
+    with pytest.raises(ValueError, match="segment"):
+        t.psd(segment=1)
+
+
 def test_area_stats(viewer):
     a = ramp(20, 30, np.float64)
     t = viewer.show(a, "s")

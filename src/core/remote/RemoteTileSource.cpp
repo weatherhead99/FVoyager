@@ -299,6 +299,10 @@ FrameRaster RemoteQueries::raster(const FrameQuery& query, std::size_t maxPixels
     return call([&](RemoteClient& c) { return c.raster(query, maxPixels); });
 }
 
+SpectralEstimate RemoteQueries::spectral(const FrameQuery& query, const SpectralSpec& spec) {
+    return call([&](RemoteClient& c) { return c.spectral(query, spec); });
+}
+
 RoiStats RemoteQueries::areaStats(const FrameQuery& query, const Region& roi) {
     return call([&](RemoteClient& c) { return c.areaStats(query, roi); });
 }
@@ -318,6 +322,12 @@ LineProfile RemoteFrameServer::profile(const Frame& frame, std::size_t plane, do
 
 FrameRaster RemoteFrameServer::raster(const Frame& frame, std::size_t plane, const std::optional<Region>& area) {
     return queries_->raster(frameQuery(target_, frame, plane, area));
+}
+
+std::optional<SpectralEstimate> RemoteFrameServer::spectral(const Frame& frame, std::size_t plane,
+                                                            const std::optional<Region>& area,
+                                                            const SpectralSpec& spec) {
+    return queries_->spectral(frameQuery(target_, frame, plane, area), spec);
 }
 
 RoiStats RemoteFrameServer::stats(const Frame& frame, const Region& roi, std::size_t plane) {

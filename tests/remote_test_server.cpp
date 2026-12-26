@@ -135,6 +135,16 @@ int main(int argc, char** argv) {
                         R"("lower":0},{"name":"mu","label":"μ","unit":"data","description":"centre"},)"
                         R"({"name":"sigma","label":"σ","unit":"data","description":"width","lower":0}]}]})",
                         {}};
+            if (plugin == "fft" && method == "psd")
+                return {R"({"source":"histogram","title":"Histogram of t","kind":"1d","form":"psd","method":"welch",)"
+                        R"("average":"median","overlap":0.5,"segments":3,"window":"hann","subtract_mean":true,"error":"",)"
+                        R"("spacing":0.5,"x_label":"value"})",
+                        {vector("values", {1, 2, 0, 2}), vector("frequency", {-1, -0.5, 0, 0.5})}};
+            if (plugin == "fft" && method == "autocorrelation")
+                return {R"({"source":"histogram","title":"Histogram of t","kind":"1d","form":"autocorrelation",)"
+                        R"("method":"periodogram","average":"mean","overlap":0,"segments":1,"window":"none",)"
+                        R"("subtract_mean":true,"error":"","spacing":0.5,"x_label":"value"})",
+                        {vector("values", {1, -2, 4, -2}), vector("lag", {-1, -0.5, 0, 0.5})}};
             if (plugin == "fft" && method == "get")   // a 1-D spectrum of [1, 0, -1, 0]
                 return {R"({"source":"histogram","title":"Histogram of t","kind":"1d","form":"polar",)"
                         R"("window":"none","subtract_mean":true,"error":"","spacing":0.5,"x_label":"value"})",

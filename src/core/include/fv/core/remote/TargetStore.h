@@ -240,6 +240,7 @@ public:
     LineProfile profile(const FrameQuery& query, double x0, double y0, double x1, double y1, double width,
                         ProfileReduce reduce) override;
     FrameRaster raster(const FrameQuery& query, std::size_t maxPixels = 0) override;
+    SpectralEstimate spectral(const FrameQuery& query, const SpectralSpec& spec) override;
     RoiStats areaStats(const FrameQuery& query, const Region& roi) override;
 
     /// Directories whose files listFiles/openFile serve (fvoyager-server

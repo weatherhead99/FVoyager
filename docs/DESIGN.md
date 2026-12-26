@@ -2104,6 +2104,31 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   area of it onto the frame pixel grid, `fft2D`/`fft1D` wrap DIPlib's FFT
   with mean subtraction, windows and a centred zero frequency) so the
   remote API and later processors can share them.
+- **Power spectra and autocorrelation** (`frameSpectral` for frames,
+  `seriesSpectral` for series, both over one `estimate()` in
+  `Fourier.cpp`): the two-sided PSD, normalised to integrate to the
+  variance, or the autocovariance, from one periodogram, Bartlett's or
+  Welch's method, combining the segments by mean or median. The PSD
+  divides |FFT|² by the sum of the squared window over the pixels with
+  data, so gaps do not lower it. The autocovariance is the inverse
+  transform of the zero-padded PSD (1.5 segments, so lags to half a
+  segment do not wrap) divided by the same for the window and the mask of
+  pixels with data, which makes each value the mean over its pairs. The
+  median is taken of the segments' power and corrected for its bias as in
+  SciPy; the autocovariance with a median is the transform of that PSD.
+  `frameSpectral` reads one row of segments at a time through
+  `frameRaster`, so an average has no size limit. A server computes it
+  itself (`get_spectral`, `FrameServer::spectral`) and sends one segment's
+  size, which must be within the raster limit (8 M values). Segments run
+  on up to 8 threads and are added in order, so results do not depend on
+  the machine: about 4 to 8 s for 48 M pixels with half overlap. The
+  viewer waits 20 s for a server, so a larger mosaic there may need
+  no overlap or an ROI. Python:
+  `Viewer.psd()`/`autocorrelation()` through the panel,
+  `Target.psd()`/`autocorrelation()` without a window. DIPlib 3.6.1
+  swaps the highest positive and negative frequencies of a real image
+  along an odd-sized axis; `transform()` in `Fourier.cpp` gives it complex
+  input there.
 - **Table plugin** (`plugins/table`, T): picking a table in the HDU list
   shows it in the Table dock (raised automatically). A `QTableView` over
   `TableModel`, which reads 256-row blocks per column on demand and keeps
@@ -4518,18 +4543,6 @@ Steps:
   BIASSEC; parallel and serial overscan together (2-D bias); sigma
   clipping within each row; spline models; running off the GUI thread for
   large mosaics; overscan as a processing-graph node.
-- FFT (asked for 2026-12-25, not designed yet): show the power spectral
-  density (PSD) as well as the spectrum, in 1-D and 2-D, normalised so
-  that it integrates to the variance (units² per frequency unit); and the
-  autocorrelation in the same panel, as the inverse Fourier transform of
-  the PSD, against lag. To decide: zero-padding (without it the
-  autocorrelation is circular) and dividing by the value at lag 0. Python
-  gets both. Welch's method, next, is a lower-noise PSD.
-- FFT: Welch's method (averaged periodograms of overlapping, windowed
-  segments) for lower-noise power spectra. Computed on the server for a
-  remote target, it sends only the averaged spectrum (one segment's size)
-  instead of a raster of the whole area (`get_raster`, up to 64 MB), so it
-  also lifts the 8 M pixel limit on remote FFTs.
 - Headless server: compressing tiles in transit (lz4 or zstd, negotiated
   in Hello; until then `ssh -C`); a disk cache for pyramid levels; starting
   a server from the viewer when none is running; interactive SSH

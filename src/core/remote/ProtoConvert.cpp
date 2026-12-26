@@ -706,14 +706,43 @@ HduListing fromPb(const fvpb::HduList& in) {
     return l;
 }
 
+namespace {
+
+/// One 2-D array of doubles as a reply's array; none if it is empty.
+template <class Reply>
+void encodePlane(const dip::Image& image, Reply* out, std::vector<zmq::message_t>& buffers) {
+    if (!image.IsForged()) return;
+    google::protobuf::RepeatedPtrField<fvpb::ArrayHeader> headers;
+    encodeLayers({LayerData{{}, image, {}, std::nullopt, std::nullopt}}, &headers, buffers);
+    out->mutable_array()->Swap(&headers[0]);
+}
+
+/// The same back, contiguous (strides 1 and the width), as the core makes them.
+template <class Reply>
+dip::Image decodePlane(const Reply& in, std::vector<zmq::message_t>& frames, std::size_t first) {
+    if (!in.has_array()) return {};
+    google::protobuf::RepeatedPtrField<fvpb::ArrayHeader> headers;
+    *headers.Add() = in.array();
+    std::vector<LayerData> arrays = decodeLayers(headers, frames, first);
+    dip::Image image = std::move(arrays.at(0).image);
+    if (image.Dimensionality() != 2 || image.TensorElements() != 1)
+        throw RemoteError(RemoteError::Code::BadRequest, "the reply's array is not 2-D");
+    if (image.DataType() != dip::DT_DFLOAT || image.Stride(0) != 1 ||
+        image.Stride(1) != static_cast<dip::sint>(image.Size(0))) {
+        dip::Image copy({image.Size(0), image.Size(1)}, 1, dip::DT_DFLOAT);
+        copy.Copy(image);
+        image = std::move(copy);
+    }
+    return image;
+}
+
+} // namespace
+
 void encodeRaster(const FrameRaster& raster, fvpb::RasterReply* out, std::vector<zmq::message_t>& buffers) {
     out->set_x0(raster.x0);
     out->set_y0(raster.y0);
     out->set_valid(raster.valid);
-    if (!raster.image.IsForged()) return;
-    google::protobuf::RepeatedPtrField<fvpb::ArrayHeader> headers;
-    encodeLayers({LayerData{{}, raster.image, {}, std::nullopt, std::nullopt}}, &headers, buffers);
-    out->mutable_array()->Swap(&headers[0]);
+    encodePlane(raster.image, out, buffers);
 }
 
 FrameRaster decodeRaster(const fvpb::RasterReply& in, std::vector<zmq::message_t>& frames, std::size_t first) {
@@ -721,21 +750,59 @@ FrameRaster decodeRaster(const fvpb::RasterReply& in, std::vector<zmq::message_t
     r.x0 = in.x0();
     r.y0 = in.y0();
     r.valid = in.valid();
-    if (!in.has_array()) return r;
-    google::protobuf::RepeatedPtrField<fvpb::ArrayHeader> headers;
-    *headers.Add() = in.array();
-    std::vector<LayerData> arrays = decodeLayers(headers, frames, first);
-    dip::Image image = std::move(arrays.at(0).image);
-    if (image.Dimensionality() != 2 || image.TensorElements() != 1)
-        throw RemoteError(RemoteError::Code::BadRequest, "raster is not a 2-D array");
-    if (image.DataType() != dip::DT_DFLOAT || image.Stride(0) != 1 ||
-        image.Stride(1) != static_cast<dip::sint>(image.Size(0))) {   // frameRaster's layout
-        dip::Image copy({image.Size(0), image.Size(1)}, 1, dip::DT_DFLOAT);
-        copy.Copy(image);
-        image = std::move(copy);
-    }
-    r.image = std::move(image);
+    r.image = decodePlane(in, frames, first);
     return r;
+}
+
+void toPb(const SpectralSpec& spec, fvpb::GetSpectralRequest* out) {
+    out->set_quantity(spectralQuantityName(spec.quantity));
+    out->set_window(fftWindowName(spec.window));
+    out->set_keep_mean(!spec.subtractMean);
+    out->set_average(spectralAverageName(spec.average));
+    out->set_method(spectralMethodName(spec.method));
+    out->set_segment(static_cast<std::uint32_t>(std::min<std::size_t>(spec.segment, UINT32_MAX)));
+    out->set_overlap(spec.overlap);
+}
+
+SpectralSpec spectralSpec(const fvpb::GetSpectralRequest& in) {
+    SpectralSpec spec;
+    const auto named = [](const std::string& what, const std::string& name, auto parse, auto& value) {
+        if (name.empty()) return;   // the default
+        const auto v = parse(name);
+        if (!v) throw RemoteError(RemoteError::Code::BadRequest, "unknown " + what + " \"" + name + "\"");
+        value = *v;
+    };
+    named("quantity", in.quantity(), spectralQuantityFromName, spec.quantity);
+    named("window", in.window(), fftWindowFromName, spec.window);
+    named("method", in.method(), spectralMethodFromName, spec.method);
+    named("average", in.average(), spectralAverageFromName, spec.average);
+    spec.subtractMean = !in.keep_mean();
+    if (in.segment() > 0) spec.segment = in.segment();
+    if (in.has_overlap()) spec.overlap = in.overlap();
+    return spec;
+}
+
+void encodeSpectral(const SpectralEstimate& e, fvpb::SpectralReply* out, std::vector<zmq::message_t>& buffers) {
+    out->set_x0(e.x0);
+    out->set_y0(e.y0);
+    out->set_width(e.width);
+    out->set_height(e.height);
+    out->set_valid(e.valid);
+    out->set_segments(e.segments);
+    encodePlane(e.values, out, buffers);
+}
+
+SpectralEstimate decodeSpectral(const fvpb::SpectralReply& in, std::vector<zmq::message_t>& frames, std::size_t first) {
+    SpectralEstimate e;
+    e.x0 = in.x0();
+    e.y0 = in.y0();
+    e.width = in.width();
+    e.height = in.height();
+    e.valid = in.valid();
+    e.segments = in.segments();
+    e.values = decodePlane(in, frames, first);
+    if (!e.values.IsForged()) throw RemoteError(RemoteError::Code::BadRequest, "the reply has no array");
+    return e;
 }
 
 zmq::message_t serialize(const google::protobuf::MessageLite& message) {

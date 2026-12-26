@@ -110,6 +110,8 @@ v.show(data, "raw", trims=[("only", "DATASEC")], world=fv.WorldSettings(alt="B")
 h = v.histogram(source="roi1", bins=100)   # the Histogram panel's data (and settings)
 # plt.stairs(h.counts, h.edges) plots it; also h.below, h.above, h.total, ...
 s = v.fft(source="roi1", window="hann")    # complex spectrum: s.values, s.fx, s.fy
+p = v.psd(source="roi1", method="welch", average="median", segment=128)   # p.density, p.fx, p.fy, p.variance
+a = v.autocorrelation(source="roi1")       # a.correlation, a.covariance against a.lag_x, a.lag_y
 # s.magnitude, s.phase; source="cutline:cut1" or "histogram" gives s.frequency
 info, arrays = v.call_plugin("cutline", "get")   # any plugin method: JSON + arrays
 v.on("updated", lambda e: print(e.target)) # events, on a background thread
@@ -299,6 +301,20 @@ for frame in camera:                       # live data: newer frames replace
   the panel display and target names), `window` ("none", "hann",
   "hamming"), `subtract_mean`. The 2-D result is also readable as
   `v.frame("fft.magnitude").data()` etc.
+- `psd(**settings)` returns the power spectral density as a
+  `PowerSpectrum`, and `autocorrelation(**settings)` an `Autocorrelation`;
+  the FFT panel changes to show it. `density` is two-sided, in data units²
+  per unit of frequency, so that its integral, `variance`, is the variance
+  of the data. An `Autocorrelation` has the `covariance` in data units² and
+  `correlation`, the same divided by its value at lag 0, against
+  `lag_x`/`lag_y` (2-D, pixels) or `lag` (1-D). Settings: `source`,
+  `window` and `subtract_mean` as for `fft()`; `method` ("periodogram",
+  "bartlett" or "welch"), `average` of the segments ("mean" or "median"),
+  `segment` (samples along each axis, 256) and `overlap` (Welch's, 0 to
+  0.95). What they do is in the manual's [FFT page](../manual/plugins/fft.md).
+- `Target.psd(area, ...)` and `Target.autocorrelation(area, ...)` take the
+  same settings as arguments and need no window: for a target on
+  `fvoyager-server` they run there and send only the result.
 - `overscan(**settings)` returns the Overscan panel's correction as an
   `Overscan` with one `OverscanLayer` per layer: the corrected `image`, the
   `lines` / `measured` / `rejected` profile, the `model` subtracted per

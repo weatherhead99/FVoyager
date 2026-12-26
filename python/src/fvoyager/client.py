@@ -785,6 +785,96 @@ class Spectrum:
 
 
 @dataclass
+class PowerSpectrum:
+    """A power spectral density (Viewer.psd(), Target.psd()): two-sided, in
+    data units² per unit of frequency, zero frequency at index n // 2 of each
+    axis. Its sum times the frequency step is the variance.
+
+    2-D (`kind == "2d"`): `density` has shape (rows, columns); `fx`, `fy` are
+    the frequencies of its columns and rows in cycles per pixel. The
+    segments cover `area` (rows, columns) pixels from frame pixel (x0, y0),
+    `valid` of them with data.
+
+    1-D (`kind == "1d"`): `frequency` is in cycles per unit of the series' x
+    axis (`x_label`), whose samples are `spacing` apart.
+
+    `segments` spectra were averaged (1 for a plain periodogram)."""
+
+    density: np.ndarray
+    kind: str            # "2d" or "1d"
+    method: str          # "periodogram", "bartlett" or "welch"
+    average: str         # of the segments: "mean" or "median"
+    segments: int
+    overlap: float       # of neighbouring segments, 0 to 1
+    window: str          # the one used
+    subtract_mean: bool
+    source: str = ""
+    title: str = ""
+    error: str = ""
+    fx: np.ndarray = field(default_factory=lambda: np.empty(0))
+    fy: np.ndarray = field(default_factory=lambda: np.empty(0))
+    x0: int = 0
+    y0: int = 0
+    valid: int = 0
+    area: Tuple[int, ...] = ()
+    targets: List[str] = field(default_factory=list)
+    frequency: np.ndarray = field(default_factory=lambda: np.empty(0))
+    spacing: float = 1.0
+    x_label: str = ""
+
+    @property
+    def variance(self) -> float:
+        """The integral over all frequencies."""
+        return float(self.density.sum() / (self.density.size * self.spacing)) if self.density.size else float("nan")
+
+
+@dataclass
+class Autocorrelation:
+    """An autocorrelation (Viewer.autocorrelation(),
+    Target.autocorrelation()) against lag, lag 0 at index n // 2 of each axis.
+    `covariance` is in data units², the variance at lag 0; `correlation` is
+    that divided by the variance. Each value is the mean over the pairs of
+    samples that far apart, up to half a segment (NaN if none has data).
+
+    2-D: `covariance` has shape (rows, columns); `lag_x`, `lag_y` are the
+    lags of its columns and rows in pixels. 1-D: `lag`, in units of the
+    series' x axis. The other fields are as in PowerSpectrum."""
+
+    covariance: np.ndarray
+    kind: str
+    method: str
+    average: str
+    segments: int
+    overlap: float
+    window: str
+    subtract_mean: bool
+    source: str = ""
+    title: str = ""
+    error: str = ""
+    lag_x: np.ndarray = field(default_factory=lambda: np.empty(0))
+    lag_y: np.ndarray = field(default_factory=lambda: np.empty(0))
+    x0: int = 0
+    y0: int = 0
+    valid: int = 0
+    area: Tuple[int, ...] = ()
+    targets: List[str] = field(default_factory=list)
+    lag: np.ndarray = field(default_factory=lambda: np.empty(0))
+    spacing: float = 1.0
+    x_label: str = ""
+
+    @property
+    def variance(self) -> float:
+        """The autocovariance at lag 0."""
+        if not self.covariance.size:
+            return float("nan")
+        return float(self.covariance[tuple(n // 2 for n in self.covariance.shape)])
+
+    @property
+    def correlation(self) -> np.ndarray:
+        return self.covariance / self.variance
+
+
+@dataclass
 class TableColumn:
     """A column of a table in a file the viewer shows. `shape` is the shape
     of each cell (numpy order; () for one value per row); `dtype` the type
@@ -1204,6 +1294,14 @@ class Raster:
     x0: int
     y0: int
     valid: int   # pixels with data
+
+
+_SPECTRAL_TIMEOUT = 120.0   # seconds: averages over a large mosaic take a while
+
+
+def _centred(n: int) -> np.ndarray:
+    """0 at index n // 2, one apart."""
+    return np.arange(n, dtype=np.float64) - n // 2
 
 
 # --- files on a server's disk (fvoyager-server --root) ------------------------
@@ -2032,6 +2130,61 @@ class Viewer:
             x_label=result.get("x_label", ""),
         )
 
+    def _spectral(self, method: str, settings: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, np.ndarray]]:
+        """The fields PowerSpectrum and Autocorrelation share, and the arrays."""
+        result, data = self._call_plugin("fft", method, settings, timeout=_SPECTRAL_TIMEOUT)
+        fields = {
+            "kind": result.get("kind", ""),
+            "method": result.get("method", ""),
+            "average": result.get("average", ""),
+            "segments": int(result.get("segments", 0)),
+            "overlap": float(result.get("overlap", 0.0)),
+            "window": result.get("window", ""),
+            "subtract_mean": bool(result.get("subtract_mean", True)),
+            "source": result.get("source", ""),
+            "title": result.get("title", ""),
+            "error": result.get("error", ""),
+            "x0": int(result.get("x0", 0)),
+            "y0": int(result.get("y0", 0)),
+            "valid": int(result.get("valid", 0)),
+            "area": tuple(int(n) for n in result.get("area", [])),
+            "targets": list(result.get("targets", [])),
+            "spacing": float(result.get("spacing", 1.0)),
+            "x_label": result.get("x_label", ""),
+        }
+        return fields, data
+
+    def psd(self, **settings: Any) -> PowerSpectrum:
+        """The power spectral density, in the viewer's FFT panel, which
+        changes to show it. `source`, `window` and `subtract_mean` as for
+        fft(), and:
+
+        method    "periodogram" (one, of everything), "bartlett" (the
+                  average over segments side by side, no window) or "welch"
+                  (overlapping segments; a Hann window if none was chosen)
+        average   of the segments: "mean" or "median", which a few segments
+                  with something bright in them hardly move. The median is
+                  scaled to the mean's level for noise, as
+                  scipy.signal.welch does
+        segment   samples along each axis of a segment (256)
+        overlap   of neighbouring segments for "welch", 0 to 0.95 (0.5)
+
+        Settings not given stay as the panel has them. Pixels without data
+        count for nothing. On a target, Target.psd() works without a window."""
+        fields, data = self._spectral("psd", settings)
+        empty = np.empty(0)
+        return PowerSpectrum(density=data.get("values", empty), fx=data.get("fx", empty), fy=data.get("fy", empty),
+                             frequency=data.get("frequency", empty), **fields)
+
+    def autocorrelation(self, **settings: Any) -> Autocorrelation:
+        """The autocorrelation, in the viewer's FFT panel, which changes to
+        show it: the Fourier transform of the PSD, computed so that opposite
+        edges do not meet. Settings as for psd()."""
+        fields, data = self._spectral("autocorrelation", settings)
+        empty = np.empty(0)
+        return Autocorrelation(covariance=data.get("values", empty), lag_x=data.get("lag_x", empty),
+                               lag_y=data.get("lag_y", empty), lag=data.get("lag", empty), **fields)
+
     def overscan(self, **settings: Any) -> Overscan:
         """The overscan (bias) correction the viewer's Overscan panel makes
         of the image shown, layer by layer. Settings, if given, change the
@@ -2718,6 +2871,80 @@ class Target:
         else:
             data = np.empty((0, 0), dtype=np.float64)
         return Raster(data, int(x.x0), int(x.y0), int(x.valid))
+
+    def _spectral(self, quantity: str, area: Optional[AreaLike], plane: int, visible: Optional[Sequence[str]],
+                  method: str, average: str, segment: int, overlap: float, window: str,
+                  subtract_mean: bool) -> Tuple[np.ndarray, Dict[str, Any]]:
+        if segment < 2:
+            raise ValueError("segment must be at least 2")
+        request = pb.Request()
+        r = request.get_spectral
+        self._query(r.query, plane, visible, area)
+        r.quantity, r.method, r.average, r.window = quantity, method, average, window
+        r.keep_mean = not subtract_mean
+        r.segment = int(segment)
+        r.overlap = float(overlap)
+        reply, frames = self.viewer._call(request, timeout=_SPECTRAL_TIMEOUT)
+        x = reply.spectral
+        if not x.HasField("array") or len(frames) != 1:
+            raise FVoyagerError("internal", "spectral reply without its buffer")
+        return arrays.decode(x.array, frames[0].buffer).data, {
+            "kind": "2d",
+            "method": method,
+            "average": average,
+            "segments": int(x.segments),
+            "overlap": float(overlap) if method == "welch" else 0.0,
+            "window": "none" if method == "bartlett" else window,
+            "subtract_mean": subtract_mean,
+            "source": "image" if area is None else "area",
+            "title": self.name,
+            "x0": int(x.x0),
+            "y0": int(x.y0),
+            "valid": int(x.valid),
+            "area": (int(x.height), int(x.width)),
+        }
+
+    def psd(
+        self,
+        area: Optional[AreaLike] = None,
+        *,
+        method: str = "periodogram",
+        average: str = "mean",
+        segment: int = 256,
+        overlap: float = 0.5,
+        window: str = "none",
+        subtract_mean: bool = True,
+        plane: int = 0,
+        visible: Optional[Sequence[str]] = None,
+    ) -> PowerSpectrum:
+        """The 2-D power spectral density of the visible layers within `area`
+        (default: everything), computed by the server; the settings are those
+        of Viewer.psd(), but nothing is chosen for you: give Welch's method its
+        window (window="hann"). The server refuses results over 8 M pixels:
+        average over segments."""
+        density, fields = self._spectral("psd", area, plane, visible, method, average, segment, overlap, window,
+                                         subtract_mean)
+        return PowerSpectrum(density=density, fx=_centred(density.shape[1]) / density.shape[1],
+                             fy=_centred(density.shape[0]) / density.shape[0], **fields)
+
+    def autocorrelation(
+        self,
+        area: Optional[AreaLike] = None,
+        *,
+        method: str = "periodogram",
+        average: str = "mean",
+        segment: int = 256,
+        overlap: float = 0.5,
+        window: str = "none",
+        subtract_mean: bool = True,
+        plane: int = 0,
+        visible: Optional[Sequence[str]] = None,
+    ) -> Autocorrelation:
+        """The 2-D autocorrelation, with the arguments of psd()."""
+        covariance, fields = self._spectral("autocovariance", area, plane, visible, method, average, segment, overlap,
+                                            window, subtract_mean)
+        return Autocorrelation(covariance=covariance, lag_x=_centred(covariance.shape[1]),
+                               lag_y=_centred(covariance.shape[0]), **fields)
 
     def area_stats(
         self, area: AreaLike, *, plane: int = 0, visible: Optional[Sequence[str]] = None

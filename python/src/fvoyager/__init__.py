@@ -39,6 +39,7 @@ On a fvoyager-server, pixels stay where they are and the server computes:
 
 from .arrays import Layer, translation
 from .client import (
+    Autocorrelation,
     Event,
     FileEntry,
     FileList,
@@ -58,6 +59,7 @@ from .client import (
     Overscan,
     OverscanLayer,
     PluginInfo,
+    PowerSpectrum,
     Profile,
     Raster,
     Region,
@@ -107,6 +109,7 @@ except ImportError:  # pragma: no cover - running from a bare source tree
         __version__ = "0.0.0"
 
 __all__ = [
+    "Autocorrelation",
     "ConnectionInfo",
     "Event",
     "FileEntry",
@@ -127,6 +130,7 @@ __all__ = [
     "LayerGeometry",
     "LinearWorld",
     "PluginInfo",
+    "PowerSpectrum",
     "Profile",
     "Raster",
     "Region",
