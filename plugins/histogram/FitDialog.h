@@ -7,12 +7,12 @@
 // results to copy or export. The panel keeps the settings and the result.
 
 #include "fv/core/Fit.h"
+#include "fv/ui/SeriesPlot.h"
 
+#include <QColor>
 #include <QDialog>
-#include <QPointF>
-#include <qwt_scale_map.h>
 #include <QString>
-#include <QVector>
+#include <qwt_scale_map.h>
 
 #include <vector>
 
@@ -23,12 +23,6 @@ class QLineEdit;
 class QPlainTextEdit;
 class QTableWidget;
 class QToolButton;
-class QwtPlot;
-class QwtPlotCurve;
-
-namespace fv::ui {
-class PlotNavigator;
-}
 
 namespace fv::plugins::histogram {
 
@@ -42,9 +36,13 @@ QString fitStatisticLabel(fv::FitStatistic statistic);
 /// One line: the free parameters with errors, then the statistic per ndf.
 QString fitSummary(const fv::FitResult& result);
 /// The fitted curve as counts per bin of `binWidth`, sampled across
-/// [low, high]. On a log axis (`logFloor` > 0) values are kept above it.
-QVector<QPointF> fitCurvePoints(const fv::FitResult& result, const std::vector<double>& values, double low,
-                                double high, double binWidth, double logFloor = 0.0);
+/// [low, high]; empty without a range.
+fv::Series fitSeries(const fv::FitResult& result, const std::vector<double>& values, double low, double high,
+                     double binWidth);
+/// How a fit's curve is drawn over the counts.
+fv::ui::PlotCurve fitCurve(fv::Series series, const QColor& colour, Qt::PenStyle pen = Qt::SolidLine);
+inline const QColor kCountColour(0, 220, 255);
+inline const QColor kFitColour(255, 80, 80);
 /// The expected count of the bin [a, b], as the fit computes it.
 double fitExpected(const std::string& model, const std::vector<double>& values, double a, double b,
                    bool integrate);
@@ -91,14 +89,9 @@ private:
     QPlainTextEdit* results_ = nullptr;
     QLabel* status_ = nullptr;
 
-    QwtPlot* plot_ = nullptr;
-    QwtPlot* residualPlot_ = nullptr;
-    QwtPlotCurve* bins_ = nullptr;
-    QwtPlotCurve* start_ = nullptr;
-    QwtPlotCurve* fit_ = nullptr;
-    QwtPlotCurve* residuals_ = nullptr;
+    fv::ui::SeriesPlot* plot_ = nullptr;
+    fv::ui::SeriesPlot* residualPlot_ = nullptr;
     RangeOverlay* overlay_ = nullptr;
-    fv::ui::PlotNavigator* navigator_ = nullptr;
 
     // The residual plot's vertical zoom; unzoomed it is symmetric and automatic.
     bool residualZoomed_ = false;

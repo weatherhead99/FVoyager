@@ -6,16 +6,17 @@
 #include "panel_fixture.h"
 #include "CutLine.h"
 
+#include <QClipboard>
 #include <QComboBox>
 #include <QImage>
 #include <QJsonArray>
 #include <QLabel>
-#include <QPen>
 #include <QPainter>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <qwt_scale_map.h>
+#include <qwt_text.h>
 
 #include <cmath>
 #include <limits>
@@ -124,9 +125,9 @@ int main(int argc, char** argv) {
             FV_CHECK_NEAR(x[i], 10.0 + double(i), 1e-9);
             FV_CHECK_NEAR(y[i], 5.0, 1e-9);
         }
-        const auto curves = f.curves();
+        const auto& curves = f.curves();
         FV_CHECK(curves.size() == 1);
-        FV_CHECK(curves[0]->dataSize() == 11 && curves[0]->sample(3) == QPointF(3, pixel(13, 5)));
+        FV_CHECK(curves[0].series.size() == 11 && curves[0].series.at(3) == 3.0 && curves[0].series.values[3] == pixel(13, 5));
         FV_CHECK(f.infoHas("cut1: (10, 5)") && f.infoHas("11 samples (11 with data)"));
 
         // Closed by the user, it comes back for a new line only.
@@ -199,13 +200,13 @@ int main(int argc, char** argv) {
         f.draw({10, 10}, {30, 10});
         f.draw({10, 30}, {30, 30});
         FV_CHECK(f.list()->topLevelItemCount() == 2 && f.list()->topLevelItem(1)->text(0) == "cut2");
-        FV_CHECK(f.curves()[1]->pen().widthF() > f.curves()[0]->pen().widthF());   // the selected one
+        FV_CHECK(f.curves()[1].width > f.curves()[0].width);   // the selected one
         f.list()->setCurrentItem(f.list()->topLevelItem(0));
         FV_CHECK(f.selected() == 0);
-        FV_CHECK(f.curves()[0]->pen().widthF() > f.curves()[1]->pen().widthF());
+        FV_CHECK(f.curves()[0].width > f.curves()[1].width);
 
         f.list()->topLevelItem(0)->setCheckState(2, Qt::Unchecked);
-        FV_CHECK(!f.curves()[0]->isVisible() && f.curves()[1]->isVisible());
+        FV_CHECK(!f.curves()[0].visible && f.curves()[1].visible);
         FV_CHECK(f.lines()[0].toObject()["in_plot"] == false && f.lines()[0].toObject()["on_image"] == true);
         f.list()->topLevelItem(0)->setCheckState(1, Qt::Unchecked);
         FV_CHECK(f.lines()[0].toObject()["on_image"] == false);
@@ -247,7 +248,7 @@ int main(int argc, char** argv) {
         FV_CHECK_NEAR(v[0], 0.0, 1e-9);
         FV_CHECK(v.size() == 11 && std::isnan(v[5]));
         settle();
-        FV_CHECK(f.curves()[0]->dataSize() == 10);   // left out of the plot
+        FV_CHECK(f.curves()[0].series.size() == 11 && std::isnan(f.curves()[0].series.values[5]));   // a gap in the plot
         FV_CHECK(f.infoHas("11 samples (10 with data)"));
     });
 
@@ -256,7 +257,7 @@ int main(int argc, char** argv) {
         f.draw({10, 5}, {20, 5});
         f.view->setDocument(fv::test::makeImage(kWidth, kHeight, [](int x, int y) { return -pixel(x, y); }));
         settle();
-        FV_CHECK(f.curves()[0]->sample(0) == QPointF(0, -pixel(10, 5)));
+        FV_CHECK(f.curves()[0].series.values[0] == -pixel(10, 5));
         FV_CHECK(f.isLine(0, 10, 5, 20, 5));
     });
 
@@ -281,6 +282,24 @@ int main(int argc, char** argv) {
         FV_CHECK(!f.host->series("cutline:cut2") && f.host->series("cutline:cut1"));
     });
 
+    fv::test::run("copying the profiles plotted", [] {
+        Fixture f;
+        FV_CHECK(!f.button("Copy")->isEnabled() && !f.button("Export…")->isEnabled());
+        FV_CHECK(f.plot()->axisTitle(QwtAxis::XBottom).text() == "distance along line [px]");
+        f.draw({10, 5}, {20, 5});
+        f.draw({10, 9}, {14, 9});
+        f.button("Copy")->click();
+        QStringList rows = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
+        FV_CHECK(rows.size() == 1 + 11 + 5 && rows.value(0) == "curve\tdistance along line [px]\tvalue");
+        FV_CHECK(rows.value(12).startsWith("Cut line cut2\t0\t"));
+        f.list()->topLevelItem(0)->setCheckState(2, Qt::Unchecked);   // only what is plotted
+        f.button("Copy")->click();
+        rows = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
+        FV_CHECK(rows.size() == 6 && rows.value(0) == "distance along line [px]\tvalue");
+        f.list()->topLevelItem(1)->setCheckState(2, Qt::Unchecked);
+        FV_CHECK(!f.button("Copy")->isEnabled());
+    });
+
     fv::test::run("hovering the plot marks the place on the image", [] {
         Model model;
         Tool tool(&model);
@@ -292,7 +311,8 @@ int main(int argc, char** argv) {
         l.p1 = {120, 30};
         model.add(l);
         model.select(0);
-        auto* plot = panel.findChild<QwtPlot*>();
+        // Not QwtPlot: with a static Qwt (Windows), this program's is not the library's.
+        auto* plot = panel.findChild<ui::SeriesPlot*>();
         plot->setAxisScale(QwtAxis::XBottom, 0, 100);
         plot->replot();
         settle();
@@ -333,10 +353,10 @@ int main(int argc, char** argv) {
         f.host->setImageView(&other);
         settle();
         FV_CHECK(f.plugin.findChild<Tool*>()->canvas() == other.canvas());
-        FV_CHECK(f.curves()[0]->sample(0) == QPointF(0, 7));
+        FV_CHECK(f.curves()[0].series.values[0] == 7);
         f.host->setImageView(f.view);
         settle();
-        FV_CHECK(f.curves()[0]->sample(0) == QPointF(0, pixel(10, 5)));
+        FV_CHECK(f.curves()[0].series.values[0] == pixel(10, 5));
     });
 
     return fv::test::report();

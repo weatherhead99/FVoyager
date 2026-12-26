@@ -29,13 +29,11 @@ class QPushButton;
 class QSpinBox;
 class QStackedWidget;
 class QTimer;
-class QwtPlot;
-class QwtPlotCurve;
 
 namespace fv::ui {
 class ImageView;
-class PlotNavigator;
 class PluginHost;
+class SeriesPlot;
 }
 
 namespace fv::plugins::fft {
@@ -154,9 +152,7 @@ private:
     std::array<QWidget*, 2> imageBoxes_{};
     std::array<QLabel*, 2> imageTitles_{};
     std::array<fv::ui::ImageView*, 2> images_{};
-    std::array<QwtPlot*, 2> plots_{};
-    std::array<QwtPlotCurve*, 2> curves_{};
-    std::array<fv::ui::PlotNavigator*, 2> navigators_{};
+    std::array<fv::ui::SeriesPlot*, 2> plots_{};
     QLabel* info_ = nullptr;
     dip::UnsignedArray shownSizes_;   // of the 2-D images shown, to keep their view
 };

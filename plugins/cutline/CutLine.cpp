@@ -3,9 +3,12 @@
 #include "fv/core/FrameServer.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/PlotNavigator.h"
+#include "fv/ui/SeriesPlot.h"
 #include "fv/ui/plugin/PluginHost.h"
 
 #include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QHeaderView>
@@ -28,10 +31,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <qwt_plot.h>
 #include <qwt_plot_canvas.h>
-#include <qwt_plot_curve.h>
-#include <qwt_plot_grid.h>
 #include <qwt_scale_map.h>
 
 #include <algorithm>
@@ -321,6 +321,18 @@ void Tool::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& y
     }
 }
 
+fv::Series profileSeries(const CutLine& line) {
+    const std::vector<double>& distance = line.profile.distance;
+    fv::Series s;
+    s.title = Panel::tr("Cut line %1").arg(line.name).toStdString();
+    s.x = {Panel::tr("distance along line").toStdString(), "px"};
+    s.y = {Panel::tr("value").toStdString(), {}};
+    if (distance.size() > 1)   // lineProfile's samples are equally spaced
+        s.position = fv::Series::Steps{0.0, distance.back() / static_cast<double>(distance.size() - 1)};
+    s.values = line.profile.value;
+    return s;
+}
+
 // --- Panel -----------------------------------------------------------------
 
 Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model_(model), tool_(tool) {
@@ -348,25 +360,26 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     delete_->setText(tr("Delete"));
     clear_ = new QToolButton;
     clear_->setText(tr("Delete All"));
+    copy_ = new QToolButton;
+    copy_->setText(tr("Copy"));
+    copy_->setToolTip(tr("Copy the profiles plotted as tab-separated text"));
+    export_ = new QToolButton;
+    export_->setText(tr("Export…"));
+    export_->setToolTip(tr("Save the profiles plotted as CSV"));
     info_ = new QLabel;
     info_->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
-    plot_ = new QwtPlot;
-    plot_->setCanvasBackground(Qt::black);
+    plot_ = new fv::ui::SeriesPlot;
+    plot_->setTitlesFromCurves(false);   // also without a line
     plot_->setAxisTitle(QwtAxis::XBottom, tr("distance along line [px]"));
     plot_->setAxisTitle(QwtAxis::YLeft, tr("value"));
-    auto* grid = new QwtPlotGrid;
-    grid->setPen(QColor(80, 80, 80), 0.0, Qt::DotLine);
-    grid->attach(plot_);
     plot_->canvas()->setMouseTracking(true);
     plot_->canvas()->installEventFilter(this);
-    plot_->setMinimumHeight(120);
-    navigator_ = new fv::ui::PlotNavigator(plot_);   // right-drag zooms, left-drag scrolls
     auto* fftSelected = new QAction(tr("FFT of Selected Line"), this);
     connect(fftSelected, &QAction::triggered, this, [this] {
         if (const CutLine* l = model_->line(model_->selected())) emit fftRequested(l->name);
     });
-    navigator_->addMenuActions({fftSelected});
+    plot_->navigator()->addMenuActions({fftSelected});
 
     auto* controls = new QHBoxLayout;
     controls->addWidget(new QLabel(tr("Width:")));
@@ -375,6 +388,8 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     controls->addWidget(delete_);
     controls->addWidget(clear_);
     controls->addStretch(1);
+    controls->addWidget(copy_);
+    controls->addWidget(export_);
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(4, 4, 4, 4);
     layout->addLayout(controls);
@@ -428,6 +443,9 @@ Panel::Panel(Model* model, Tool* tool, QWidget* parent) : QWidget(parent), model
     connect(reduce_, &QComboBox::currentIndexChanged, this, [this](int r) { editSelected(width_->value(), r); });
     connect(delete_, &QToolButton::clicked, this, [this] { model_->remove(model_->selected()); });
     connect(clear_, &QToolButton::clicked, model_, &Model::clear);
+    connect(copy_, &QToolButton::clicked, this, [this] { QApplication::clipboard()->setText(plot_->text('\t')); });
+    connect(export_, &QToolButton::clicked, this,
+            [this] { fv::ui::saveCsv(this, tr("Export Cut Lines"), QStringLiteral("cutlines.csv"), plot_->text(',')); });
     connect(model_, &Model::changed, this, &Panel::rebuild);
     connect(model_, &Model::selectionChanged, this, &Panel::showSelected);
     connect(model_, &Model::profilesChanged, this, &Panel::updatePlot);
@@ -455,16 +473,6 @@ void Panel::rebuild() {
             item->setCheckState(1, l.onImage ? Qt::Checked : Qt::Unchecked);
             item->setCheckState(2, l.inPlot ? Qt::Checked : Qt::Unchecked);
         }
-    }
-    while (curves_.size() > model_->lines().size()) {
-        delete curves_.back();   // detaches itself
-        curves_.pop_back();
-    }
-    while (curves_.size() < model_->lines().size()) {
-        auto* curve = new QwtPlotCurve;
-        curve->setRenderHint(QwtPlotItem::RenderAntialiased);
-        curve->attach(plot_);
-        curves_.push_back(curve);
     }
     showSelected();
 }
@@ -519,17 +527,18 @@ void Panel::editSelected(int width, int reduce) {
 
 void Panel::updatePlot() {
     const auto& lines = model_->lines();
-    for (std::size_t i = 0; i < lines.size() && i < curves_.size(); ++i) {
+    std::vector<fv::ui::PlotCurve> curves;
+    bool plotted = false;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
         const CutLine& l = lines[i];
-        QVector<QPointF> points;
-        for (std::size_t k = 0; k < l.profile.value.size(); ++k)
-            if (std::isfinite(l.profile.value[k])) points.append({l.profile.distance[k], l.profile.value[k]});
-        curves_[i]->setSamples(points);
-        curves_[i]->setTitle(l.name);
-        curves_[i]->setPen(l.color, static_cast<int>(i) == model_->selected() ? 2.0 : 1.0);
-        curves_[i]->setVisible(l.inPlot);
+        curves.push_back({profileSeries(l), l.color, fv::ui::CurveStyle::Line, l.inPlot,
+                          static_cast<int>(i) == model_->selected() ? 2.0 : 1.0});
+        curves.back().smooth = true;
+        plotted = plotted || (l.inPlot && !l.profile.value.empty());
     }
-    plot_->replot();
+    plot_->setCurves(std::move(curves));
+    copy_->setEnabled(plotted);
+    export_->setEnabled(plotted);
 
     const CutLine* l = model_->line(model_->selected());
     if (!l) {
@@ -559,7 +568,7 @@ void Panel::updatePlot() {
 
 bool Panel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == plot_->canvas()) {
-        if (event->type() == QEvent::MouseMove) {
+        if (event->type() == QEvent::MouseMove && static_cast<QMouseEvent*>(event)->buttons() == Qt::NoButton) {
             // Mark the point of the selected line under the plot cursor.
             const CutLine* l = model_->line(model_->selected());
             const double len = l ? length(*l) : 0.0;
@@ -716,18 +725,9 @@ void Plugin::publishSeries() {
         const QString name = l.name;
         host_->addSeries(id, tr("Cut line %1").arg(name), tr("Cut lines"), [this, name] {
             ensureProfiles();
-            fv::Series s;
             for (const CutLine& line : model_.lines())
-                if (line.name == name) {
-                    const std::vector<double>& distance = line.profile.distance;
-                    s.title = tr("Cut line %1").arg(name).toStdString();
-                    s.x = {tr("distance along line").toStdString(), "px"};
-                    s.y = {tr("value").toStdString(), {}};
-                    if (distance.size() > 1)   // lineProfile's samples are equally spaced
-                        s.position = fv::Series::Steps{0.0, distance.back() / static_cast<double>(distance.size() - 1)};
-                    s.values = line.profile.value;
-                }
-            return s;
+                if (line.name == name) return profileSeries(line);
+            return fv::Series{};
         });
     }
     for (const QString& old : seriesIds_)

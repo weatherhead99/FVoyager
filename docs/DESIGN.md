@@ -2100,7 +2100,7 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `PluginReply {result_json, arrays}` (named arrays, as `get_data`);
   plugin `""` method `list` lists plugins and their methods. Without a
   handler (test server, headless) the request is `UNSUPPORTED`.
-- **Plot navigation:** `fv::ui::PlotNavigator` gives any QwtPlot the
+- **Plot navigation:** `fv::ui::PlotNavigator` gives a plot (every `SeriesPlot` has one) the
   levels histogram's mouse handling (right-drag zoom about the press point,
   per axis; left-drag scroll; right-click menu with Reset Zoom; double-click
   reset), working through the scale maps so log axes zoom evenly. A
@@ -2162,14 +2162,21 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   colour, style and remove them. `PluginHost::plotSeries(series)` adds one
   (`plotRequested`; false without the plugin): the Table panel's *Plot…*
   sends columns this way. The series the others offer (`seriesList`) are
-  listed as well, unticked, under the `section` each was added with. One is
+  listed as well, unticked, under the `section` each was added with, but
+  only those their own panel has made (`setSeriesMade`): Histogram and
+  Overscan compute when asked, which FFT and Python use, and ticking a curve
+  must not be what creates it. One ticked stays listed while it has no data. One is
   read when it is ticked, and again on `seriesChanged` while the panel is
   visible; *Keep Copy* makes a curve that does not follow. A plugin whose own
   panel is hidden must still announce changes and compute when asked.
-  `SeriesPlot` is in `fvui`, for the other panels to move to: lines, steps
-  and points with error bars, linear or logarithmic axes, the navigation of
-  `PlotNavigator`, `pointHovered` with a ring drawn over the canvas, and
-  `text()` for copying and CSV. Lines are thinned to the first, lowest,
+- **One plot widget:** every plugin panel with a plot of 1-D data (Plot,
+  Cut Lines, Histogram and its Fit dialog, Overscan, FFT) draws it with
+  `fv::ui::SeriesPlot`, in `fvui`, and keeps to itself only what is its own:
+  its controls, markers, the fit range, the point marked on the image. The
+  widget has lines, steps, points, crosses and sticks with error bars, linear
+  or logarithmic axes, `PlotNavigator`'s navigation, a legend,
+  `pointHovered` with a ring drawn over the canvas (`setPointTracking`), and
+  `text()` and `saveCsv()` for copying and CSV. Lines are thinned to the first, lowest,
   highest and last point per column of pixels, points to one per pixel.
   What cannot be shown is said (`note()`).
 - **SpaceNavigator plugin** (`plugins/spacenav`): a `Source` (motion /

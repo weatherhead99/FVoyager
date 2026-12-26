@@ -5,7 +5,7 @@
 #include "fv/core/Metadata.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/ImageView.h"
-#include "fv/ui/PlotNavigator.h"
+#include "fv/ui/SeriesPlot.h"
 #include "fv/ui/plugin/PluginHost.h"
 
 #include <QAction>
@@ -24,11 +24,6 @@
 #include <QVBoxLayout>
 #include <diplib/math.h>
 #include <diplib/statistics.h>
-#include <qwt_plot.h>
-#include <qwt_plot_canvas.h>
-#include <qwt_plot_curve.h>
-#include <qwt_plot_grid.h>
-#include <qwt_scale_engine.h>
 
 #include <algorithm>
 #include <cmath>
@@ -229,17 +224,9 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget*
     // 1-D page: two plots against frequency.
     auto* plotsPage = new QSplitter(Qt::Vertical);
     for (std::size_t i = 0; i < 2; ++i) {
-        plots_[i] = new QwtPlot;
-        plots_[i]->setCanvasBackground(Qt::black);
+        plots_[i] = new fv::ui::SeriesPlot;
+        plots_[i]->setTitlesFromCurves(false);   // titled as the images are
         plots_[i]->setMinimumHeight(100);
-        auto* grid = new QwtPlotGrid;
-        grid->setPen(QColor(80, 80, 80), 0.0, Qt::DotLine);
-        grid->attach(plots_[i]);
-        curves_[i] = new QwtPlotCurve;
-        curves_[i]->setPen(i == 0 ? QColor(0, 220, 255) : QColor(255, 191, 0), 1.0);
-        curves_[i]->setRenderHint(QwtPlotItem::RenderAntialiased);
-        curves_[i]->attach(plots_[i]);
-        navigators_[i] = new fv::ui::PlotNavigator(plots_[i]);
         plotsPage->addWidget(plots_[i]);
     }
     stack_ = new QStackedWidget;
@@ -595,10 +582,7 @@ void Panel::updateDisplay() {
             view->setFrame(fv::Frame{});
         }
         shownSizes_ = {};   // the next one is fitted
-        for (std::size_t i = 0; i < 2; ++i) {
-            curves_[i]->setSamples(QVector<QPointF>{});
-            plots_[i]->replot();
-        }
+        for (fv::ui::SeriesPlot* plot : plots_) plot->setCurves({});
         info_->setText(tr("FFT: %1").arg(r.error));
         return;
     }
@@ -701,49 +685,45 @@ void Panel::showCurves() {
     const double scale = form == Form::Autocorrelation && settings_.normalise && r.spectral.values[n / 2] > 0.0
                              ? 1.0 / r.spectral.values[n / 2]
                              : 1.0;
-    std::array<QVector<QPointF>, 2> points;
+    std::array<std::vector<double>, 2> values;
     double largest = 0.0;
     for (std::size_t k = n / 2; k < n; ++k) {
         double a = 0.0;
         if (r.spec) {
             a = r.spectral.values[k] * scale;
-            if (std::isnan(a)) continue;   // no pair of samples that far apart
         } else {
             const double re = r.series.real[k], im = r.series.imag[k];
             a = form == Form::Polar ? std::hypot(re, im) : re;
-            points[1].append({axis[k], form == Form::Polar ? std::atan2(im, re) : im});
+            values[1].push_back(form == Form::Polar ? std::atan2(im, re) : im);
         }
-        points[0].append({axis[k], a});
-        largest = std::max(largest, std::abs(a));
+        values[0].push_back(a);   // NaN: no pair of samples that far apart
+        if (!std::isnan(a)) largest = std::max(largest, std::abs(a));
     }
     // The smallest value worth a log axis: round-off (e.g. at zero
     // frequency after subtracting the mean) would stretch it over decades.
     // Power is the magnitude's square, so twice as many decades are real.
     const double least = largest * (form == Form::Psd ? 1e-18 : 1e-9);
     double minPositive = std::numeric_limits<double>::infinity();
-    for (const QPointF& p : points[0])
-        if (p.y() > least) minPositive = std::min(minPositive, p.y());
+    for (double v : values[0])
+        if (v > least) minPositive = std::min(minPositive, v);
     const bool logAxis =
         (form == Form::Polar || form == Form::Psd) && settings_.logMagnitude && std::isfinite(minPositive);
     if (logAxis)   // zeros (e.g. the removed mean) sit at the bottom
-        for (QPointF& p : points[0]) p.setY(std::max(p.y(), minPositive / 2.0));
+        for (double& v : values[0]) v = std::isnan(v) ? v : std::max(v, minPositive / 2.0);
     // "distance along line [px]" -> "frequency [cycles / px]", "lag [px]"
     const bool lags = form == Form::Autocorrelation;
     const QString axisTitle =
         r.x.unit.empty() ? (lags ? tr("lag [units of %1]") : tr("frequency [cycles per unit of %1]")).arg(QString::fromStdString(r.x.name))
                          : (lags ? tr("lag [%1]") : tr("frequency [cycles / %1]")).arg(QString::fromStdString(r.x.unit));
+    plots_[0]->setLogarithmic(false, logAxis);
     for (std::size_t i = 0; i < 2; ++i) {
-        curves_[i]->setSamples(points[i]);
+        fv::ui::PlotCurve c{{}, i == 0 ? QColor(0, 220, 255) : QColor(255, 191, 0), fv::ui::CurveStyle::Line};
+        c.series.position = fv::Series::Steps{axis[n / 2], n > 1 ? axis[1] - axis[0] : 1.0};
+        c.series.values = std::move(values[i]);
+        c.width = 1.0;
+        c.smooth = true;
         plots_[i]->setAxisTitle(QwtAxis::XBottom, axisTitle);
-    }
-    plots_[0]->setAxisScaleEngine(QwtAxis::YLeft, logAxis ? static_cast<QwtScaleEngine*>(new QwtLogScaleEngine)
-                                                          : new QwtLinearScaleEngine);
-    for (std::size_t i = 0; i < 2; ++i) {
-        if (!navigators_[i]->zoomed()) {
-            plots_[i]->setAxisAutoScale(QwtAxis::XBottom);
-            plots_[i]->setAxisAutoScale(QwtAxis::YLeft);
-        }
-        plots_[i]->replot();
+        plots_[i]->setCurves({std::move(c)});
     }
     if (r.spec) {
         double variance = 0.0;

@@ -52,6 +52,7 @@ private:
         QString offered;     ///< the title it is offered under
         QString name;        ///< given by the user; empty: the series' title
         QString problem;     ///< why there is nothing to plot
+        bool made = true;    ///< what it follows exists (PluginHost::setSeriesMade)
         bool stale = true;   ///< what it follows has changed since it was read
         fv::ui::PlotCurve curve;
 

@@ -5,6 +5,7 @@
 #include "fv/core/FrameServer.h"
 #include "fv/ui/ImageView.h"
 #include "fv/ui/PlotNavigator.h"
+#include "fv/ui/SeriesPlot.h"
 #include "fv/ui/plugin/PluginHost.h"
 
 #include <QAction>
@@ -15,8 +16,6 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QDoubleValidator>
-#include <QFile>
-#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -28,12 +27,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <qwt_plot.h>
-#include <qwt_plot_canvas.h>
-#include <qwt_plot_curve.h>
-#include <qwt_plot_grid.h>
 #include <qwt_plot_marker.h>
-#include <qwt_scale_engine.h>
 
 #include <algorithm>
 #include <cmath>
@@ -326,26 +320,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     fitInfo_->setWordWrap(true);
     fitInfo_->setVisible(false);
 
-    plot_ = new QwtPlot;
-    plot_->setCanvasBackground(Qt::black);
-    plot_->setAxisTitle(QwtAxis::XBottom, tr("value"));
-    plot_->setAxisTitle(QwtAxis::YLeft, tr("count"));
-    plot_->setMinimumHeight(120);
-    auto* grid = new QwtPlotGrid;
-    grid->setPen(QColor(80, 80, 80), 0.0, Qt::DotLine);
-    grid->attach(plot_);
-    curve_ = new QwtPlotCurve;
-    curve_->setStyle(QwtPlotCurve::Steps);
-    curve_->setCurveAttribute(QwtPlotCurve::Inverted, true);   // step at each left edge
-    curve_->setPen(QColor(0, 220, 255), 1.0);
-    curve_->attach(plot_);
-    fitCurve_ = new QwtPlotCurve;
-    fitCurve_->setPen(QColor(255, 80, 80), 1.5);
-    fitCurve_->setRenderHint(QwtPlotItem::RenderAntialiased);
-    fitCurve_->setItemAttribute(QwtPlotItem::AutoScale, false);   // its tails would stretch a log axis
-    fitCurve_->setZ(25.0);
-    fitCurve_->setVisible(false);
-    fitCurve_->attach(plot_);
+    plot_ = new fv::ui::SeriesPlot;
     lowMarker_ = new QwtPlotMarker;
     highMarker_ = new QwtPlotMarker;
     for (QwtPlotMarker* m : {lowMarker_, highMarker_}) {
@@ -353,14 +328,12 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
         m->setLinePen(QColor(255, 191, 0), 1.0, Qt::DashLine);
         m->attach(plot_);
     }
-    // Right-drag zooms, left-drag scrolls (as on the levels histogram).
-    navigator_ = new fv::ui::PlotNavigator(plot_);
     auto* fft = new QAction(tr("FFT of Histogram"), this);
     connect(fft, &QAction::triggered, this, [this] {
         if (!host_.requestSeries(QStringLiteral("histogram")))
             QMessageBox::information(this, tr("FFT"), tr("The FFT plugin is not loaded."));
     });
-    navigator_->addMenuActions({fft});
+    plot_->navigator()->addMenuActions({fft});
     rangeOverlay_ = new RangeOverlay(plot_);   // after the navigator: picks and edge drags come first
     connect(rangeOverlay_, &RangeOverlay::rangeChosen, this, [this](double lo, double hi) {
         setPicking(false);
@@ -518,13 +491,14 @@ void Panel::setSettings(const Settings& settings) {
                           (settings.low != settings_.low || settings.high != settings_.high));
     settings_ = settings;
     syncControls();
-    if (compute || display) navigator_->reset();   // new range or axis type: show it all
+    if (compute || display) plot_->navigator()->reset();   // new range or axis type: show it all
     if (compute) invalidate();
     else if (display) updatePlot();
 }
 
 void Panel::invalidate(int delayMs) {
     dirty_ = true;
+    if (host_.frame().empty()) host_.setSeriesMade(QStringLiteral("histogram"), false);
     if (isVisible()) timer_->start(delayMs);
     else host_.notifySeriesChanged(QStringLiteral("histogram"));   // a consumer (FFT) recomputes it when it asks
 }
@@ -584,6 +558,7 @@ void Panel::apply(Result r) {
     result_ = std::move(r);
     syncControls();
     updatePlot();
+    host_.setSeriesMade(QStringLiteral("histogram"), !result_.histogram.counts.empty());
     host_.notifySeriesChanged(QStringLiteral("histogram"));
     emit histogramChanged();
     if (!fitShown_) return;
@@ -601,15 +576,20 @@ const Result& Panel::result() {
     return result_;
 }
 
+fv::Series Panel::series() const {
+    const fv::ValueHistogram& h = result_.histogram;
+    fv::Series s;
+    s.title = tr("Histogram (%1)").arg(result_.source).toStdString();
+    s.x = {tr("value").toStdString(), {}};
+    s.y = {(h.cumulative ? tr("cumulative count") : tr("count")).toStdString(), {}};
+    if (!h.counts.empty()) s.position = fv::Series::Bins{h.edges};
+    s.values = h.counts;
+    return s;
+}
+
 void Panel::updatePlot() {
     const fv::ValueHistogram& h = result_.histogram;
-    const double floor = settings_.log ? 0.5 : 0.0;   // zero counts sit at the bottom of a log axis
-    QVector<QPointF> points;
-    for (std::size_t i = 0; i < h.counts.size(); ++i) points.append({h.edges[i], std::max(h.counts[i], floor)});
-    if (!h.counts.empty()) points.append({h.edges.back(), std::max(h.counts.back(), floor)});
-    curve_->setSamples(points);
-    if (settings_.log) plot_->setAxisScaleEngine(QwtAxis::YLeft, new QwtLogScaleEngine);
-    else plot_->setAxisScaleEngine(QwtAxis::YLeft, new QwtLinearScaleEngine);
+    plot_->setLogarithmic(false, settings_.log);
     updateFitPlot();
     updateLevelMarkers();   // replots; a zoomed view is kept across data updates
 
@@ -653,7 +633,6 @@ void Panel::setFitSettings(const FitSettings& fit) {
         runFit();
     } else {
         updateFitPlot();
-        plot_->replot();
     }
 }
 
@@ -664,7 +643,6 @@ void Panel::recallFit() {
     fit_ = FitSettings::fromJson(saved.toObject(), fit_);
     emit fitSettingsChanged();
     updateFitPlot();
-    plot_->replot();
 }
 
 std::vector<double> Panel::guessFit() const {
@@ -716,7 +694,6 @@ void Panel::runFit() {
         }
     }
     updateFitPlot();
-    plot_->replot();
     emit fitChanged();
 }
 
@@ -726,14 +703,12 @@ void Panel::clearFit() {
     fitResult_.reset();
     fitError_.clear();
     updateFitPlot();
-    plot_->replot();
     emit fitChanged();
 }
 
 void Panel::setPicking(bool picking) {
     emit pickingChanged(picking);
     updateFitPlot();   // the range is shown while picking
-    plot_->replot();
 }
 
 void Panel::openFitDialog() {
@@ -742,27 +717,26 @@ void Panel::openFitDialog() {
         connect(fitDialog_, &QDialog::finished, this, [this] {
             setPicking(false);
             updateFitPlot();
-            plot_->replot();
         });
     }
     fitDialog_->show();
     fitDialog_->raise();
     fitDialog_->activateWindow();
     updateFitPlot();
-    plot_->replot();
 }
 
 void Panel::updateFitPlot() {
     const fv::ValueHistogram& h = result_.histogram;
     const bool dialogOpen = fitDialog_ && fitDialog_->isVisible();
     rangeOverlay_->setRange(fitShown_ || dialogOpen || rangeOverlay_->picking() ? fit_.range : std::nullopt);
-    const bool curve = fitShown_ && fitResult_ && !h.cumulative && !h.counts.empty();
-    if (curve) {
+    std::vector<fv::ui::PlotCurve> curves;
+    curves.push_back({series(), kCountColour, fv::ui::CurveStyle::Steps});
+    if (fitShown_ && fitResult_ && !h.cumulative && !h.counts.empty()) {
         const double width = (h.edges.back() - h.edges.front()) / static_cast<double>(h.counts.size());
-        fitCurve_->setSamples(fitCurvePoints(*fitResult_, fitResult_->values, fitResult_->low, fitResult_->high,
-                                             width, settings_.log ? 1e-3 : 0.0));
+        curves.push_back(fitCurve(fitSeries(*fitResult_, fitResult_->values, fitResult_->low, fitResult_->high, width),
+                                  kFitColour));
     }
-    fitCurve_->setVisible(curve);
+    plot_->setCurves(std::move(curves));
     fitInfo_->setVisible(fitShown_);
     if (!fitShown_) return;
     if (!fitError_.isEmpty() || !fitResult_) {
@@ -788,12 +762,7 @@ QString Panel::csv(QChar separator) const {
 }
 
 void Panel::exportCsv() {
-    const QString path =
-        QFileDialog::getSaveFileName(this, tr("Export Histogram"), QStringLiteral("histogram.csv"), tr("CSV (*.csv)"));
-    if (path.isEmpty()) return;
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text) || file.write(csv(',').toUtf8()) < 0)
-        QMessageBox::warning(this, tr("Export Histogram"), tr("Cannot write %1: %2").arg(path, file.errorString()));
+    fv::ui::saveCsv(this, tr("Export Histogram"), QStringLiteral("histogram.csv"), csv(','));
 }
 
 void Panel::copy() { QApplication::clipboard()->setText(csv('\t')); }
@@ -1008,16 +977,9 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
 
     // The counts for other plugins (FFT), with its bins.
     host.addSeries(QStringLiteral("histogram"), tr("Histogram"), tr("Histogram"), [this] {
-        const Result& r = panel_->result();
-        const fv::ValueHistogram& h = r.histogram;
-        fv::Series s;
-        s.title = tr("Histogram (%1)").arg(r.source).toStdString();
-        s.x = {tr("value").toStdString(), {}};
-        s.y = {(h.cumulative ? tr("cumulative count") : tr("count")).toStdString(), {}};
-        if (!h.counts.empty()) s.position = fv::Series::Bins{h.edges};
-        s.values = h.counts;
-        return s;
-    });
+        panel_->result();   // computes if needed
+        return panel_->series();
+    }, false);
 
     // Python: viewer.histogram(**settings) -> the plotted data. Settings, if
     // given, change the panel first.
@@ -1033,9 +995,11 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
         if (const auto& fit = panel_->fitResult(); panel_->fitShown() && fit && !h.counts.empty() && !h.cumulative) {
             const double width = (h.edges.back() - h.edges.front()) / static_cast<double>(h.counts.size());
             std::vector<double> x, y;
-            for (const QPointF& point : fitCurvePoints(*fit, fit->values, fit->low, fit->high, width)) {
-                x.push_back(point.x());
-                y.push_back(point.y());
+            const fv::Series curve = fitSeries(*fit, fit->values, fit->low, fit->high, width);
+            for (std::size_t i = 0; i < curve.size(); ++i) {
+                if (!std::isfinite(curve.values[i])) continue;
+                x.push_back(curve.at(i));
+                y.push_back(curve.values[i]);
             }
             addArray(result, "fit_x", x);
             addArray(result, "fit_y", y);

@@ -3,13 +3,18 @@
 #include "fv/ui/PlotNavigator.h"
 
 #include <QEvent>
+#include <QFile>
+#include <QFileDialog>
 #include <QLocale>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPen>
 #include <QPolygonF>
 #include <QStringList>
 #include <qwt_clipper.h>
+#include <qwt_graphic.h>
+#include <qwt_legend.h>
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_grid.h>
 #include <qwt_plot_item.h>
@@ -113,7 +118,9 @@ QString field(QString text, QChar separator) {
 class SeriesPlot::CurveItem : public QwtPlotItem {
 public:
     CurveItem(const SeriesPlot& plot, std::size_t index) : plot_(plot), index_(index) {
-        setItemAttribute(QwtPlotItem::AutoScale, true);
+        setTitle(QwtText(QString::fromStdString(curve().series.title), QwtText::PlainText));
+        setItemAttribute(QwtPlotItem::AutoScale, curve().scalesAxes);
+        setItemAttribute(QwtPlotItem::Legend, true);   // for a plot with a legend
         setZ(20.0 + static_cast<double>(index) * 1e-3);
         measure();
     }
@@ -121,7 +128,9 @@ public:
     /// Bounds and what cannot be drawn, for the axes as they are.
     void measure() {
         const Series& s = curve().series;
-        const bool steps = effectiveStyle(curve()) == CurveStyle::Steps;
+        const CurveStyle style = effectiveStyle(curve());
+        const bool steps = style == CurveStyle::Steps;
+        bool empty = false;   // a bin has nothing in it
         double x1 = std::numeric_limits<double>::infinity(), y1 = x1, x2 = -x1, y2 = -x1;
         const auto takeX = [&](double v) {
             if (!std::isfinite(v) || (plot_.logX_ && v <= 0.0)) return;
@@ -140,6 +149,7 @@ public:
             if (!std::isfinite(x) || !std::isfinite(y)) continue;
             if (!drawable(x, y)) {
                 ++notDrawn_;
+                empty = empty || y <= 0.0;
                 continue;
             }
             takeX(x);
@@ -157,7 +167,11 @@ public:
                 takeY(y + ey);
             }
         }
-        if (steps && !plot_.logY_ && y1 <= y2) takeY(0.0);
+        if (y1 <= y2) {
+            if ((steps || style == CurveStyle::Sticks) && !plot_.logY_) takeY(0.0);
+            // Keeps the lowest level apart from the empty bins, at the bottom.
+            if (steps && plot_.logY_ && empty) takeY(0.5 * y1);
+        }
         bounds_ = x1 <= x2 && y1 <= y2 ? QRectF(QPointF(x1, y1), QPointF(x2, y2)) : QRectF(1.0, 1.0, -2.0, -2.0);
     }
 
@@ -169,6 +183,7 @@ public:
     }
 
     QRectF boundingRect() const override { return bounds_; }
+    QwtGraphic legendIcon(int, const QSizeF& size) const override { return defaultIcon(curve().color, size); }
 
     void draw(QPainter* painter, const QwtScaleMap& xm, const QwtScaleMap& ym, const QRectF& canvas) const override {
         const Series& s = curve().series;
@@ -182,15 +197,17 @@ public:
             last = static_cast<std::size_t>(std::clamp(std::ceil((hi - at->start) / at->step) + 2.0, 0.0, n));
         }
         const CurveStyle style = effectiveStyle(curve());
-        painter->setRenderHint(QPainter::Antialiasing, false);
+        painter->setRenderHint(QPainter::Antialiasing, curve().smooth);
         painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(curve().color, 0));
+        painter->setPen(QPen(curve().color, curve().width, curve().pen));
         const QRectF clip = canvas.adjusted(-20, -20, 20, 20);
         if (style == CurveStyle::Steps) drawSteps(painter, xm, ym, clip, first, last);
-        else if (style != CurveStyle::Points) drawLine(painter, xm, ym, clip, first, last);
+        else if (style == CurveStyle::Sticks) drawSticks(painter, xm, ym, clip, first, last);
+        else if (style == CurveStyle::Line || style == CurveStyle::LineAndPoints)
+            drawLine(painter, xm, ym, clip, first, last);
         if (showsErrors()) drawErrors(painter, xm, ym, clip, first, last);
-        drawPoints(painter, xm, ym, canvas, first, last,
-                   style == CurveStyle::Points || style == CurveStyle::LineAndPoints);
+        drawPoints(painter, xm, ym, canvas, first, last, style != CurveStyle::Line && style != CurveStyle::Steps,
+                   style == CurveStyle::Crosses);
     }
 
 private:
@@ -241,6 +258,19 @@ private:
         close();
     }
 
+    void drawSticks(QPainter* painter, const QwtScaleMap& xm, const QwtScaleMap& ym, const QRectF& clip,
+                    std::size_t first, std::size_t last) const {
+        const Series& s = curve().series;
+        const double floor = plot_.logY_ ? clip.bottom() : std::clamp(ym.transform(0.0), clip.top(), clip.bottom());
+        for (std::size_t i = first; i < last; ++i) {
+            const double x = s.at(i), y = s.values[i];
+            if (!drawable(x, y) || isExcluded(s, i)) continue;
+            const double px = xm.transform(x);
+            if (px >= clip.left() && px <= clip.right())
+                painter->drawLine(QPointF(px, floor), QPointF(px, std::clamp(ym.transform(y), clip.top(), clip.bottom())));
+        }
+    }
+
     void drawErrors(QPainter* painter, const QwtScaleMap& xm, const QwtScaleMap& ym, const QRectF& clip,
                     std::size_t first, std::size_t last) const {
         const Series& s = curve().series;
@@ -271,14 +301,15 @@ private:
     }
 
     /// The points (`all`), or only the excluded ones; one for each pixel.
+    /// Excluded ones are always crosses, but fainter.
     void drawPoints(QPainter* painter, const QwtScaleMap& xm, const QwtScaleMap& ym, const QRectF& canvas,
-                    std::size_t first, std::size_t last, bool all) const {
+                    std::size_t first, std::size_t last, bool all, bool crosses) const {
         const Series& s = curve().series;
         if (!all && s.excluded.empty()) return;
         const int width = std::max(1, static_cast<int>(std::ceil(canvas.width())) + 1);
         const int height = std::max(1, static_cast<int>(std::ceil(canvas.height())) + 1);
         std::vector<bool> taken(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-        const double r = last - first > 5000 ? 1.0 : 2.5;
+        const double r = 0.5 * (last - first > 5000 ? std::min(2.0, curve().pointSize) : curve().pointSize);
         QColor faint = curve().color;
         faint.setAlpha(110);
         for (std::size_t i = first; i < last; ++i) {
@@ -292,8 +323,8 @@ private:
                                static_cast<std::size_t>(p.x() - canvas.left());
             if (taken[pixel]) continue;
             taken[pixel] = true;
-            if (out) {   // a faint cross
-                painter->setPen(QPen(faint, 0));
+            if (out || crosses) {
+                painter->setPen(QPen(out ? faint : curve().color, 0));
                 painter->drawLine(p + QPointF(-3, -3), p + QPointF(3, 3));
                 painter->drawLine(p + QPointF(-3, 3), p + QPointF(3, -3));
             } else {
@@ -326,22 +357,33 @@ protected:
     }
 };
 
-SeriesPlot::SeriesPlot(QWidget* parent) : QwtPlot(parent), canvas_(canvas()) {
+SeriesPlot::SeriesPlot(QWidget* parent, bool navigation) : QwtPlot(parent), canvas_(canvas()) {
     setCanvasBackground(Qt::black);
     auto* grid = new QwtPlotGrid;
     grid->setPen(QColor(80, 80, 80), 0.0, Qt::DotLine);
     grid->attach(this);
-    canvas_->setMouseTracking(true);
     ring_ = new Ring(canvas_);
-    navigator_ = new PlotNavigator(this);
+    if (navigation) {
+        navigator_ = new PlotNavigator(this);
+        connect(navigator_, &PlotNavigator::rangeChanged, this, &SeriesPlot::clearHover);
+    }
     canvas_->installEventFilter(this);
-    connect(navigator_, &PlotNavigator::rangeChanged, this, &SeriesPlot::clearHover);
     setMinimumHeight(120);
 }
 
 SeriesPlot::~SeriesPlot() {
     // The items read curves_, which goes before the plot does.
     for (CurveItem* item : items_) delete item;
+}
+
+void SeriesPlot::setLegendShown(bool on) {
+    insertLegend(on ? new QwtLegend : nullptr, QwtPlot::TopLegend);
+}
+
+void SeriesPlot::setPointTracking(bool on) {
+    tracking_ = on;
+    if (on) canvas_->setMouseTracking(true);
+    else clearHover();
 }
 
 void SeriesPlot::setCurves(std::vector<PlotCurve> curves) {
@@ -368,7 +410,8 @@ void SeriesPlot::setLogarithmic(bool x, bool y) {
     setAxisScaleEngine(QwtAxis::XBottom, engine(x));
     setAxisScaleEngine(QwtAxis::YLeft, engine(y));
     for (CurveItem* item : items_) item->measure();
-    navigator_->reset();   // a range for one kind of axis may not suit the other
+    if (navigator_) navigator_->reset();   // a range for one kind of axis may not suit the other
+    else replot();
 }
 
 QString SeriesPlot::note() const {
@@ -386,6 +429,7 @@ QString SeriesPlot::note() const {
 }
 
 void SeriesPlot::updateTitles() {
+    if (!titlesFromCurves_) return;
     const auto title = [this](Quantity Series::*axis) {
         QStringList names;
         for (const PlotCurve& c : curves_)
@@ -394,8 +438,13 @@ void SeriesPlot::updateTitles() {
         return names.join(QStringLiteral(", "));
     };
     // Plain text: a column's name may hold what looks like markup.
-    setAxisTitle(QwtAxis::XBottom, QwtText(title(&Series::x), QwtText::PlainText));
-    setAxisTitle(QwtAxis::YLeft, QwtText(title(&Series::y), QwtText::PlainText));
+    const auto show = [this](QwtAxisId axis, const QString& text) {
+        QwtText t = axisTitle(axis);   // keeps its font
+        t.setText(text, QwtText::PlainText);
+        setAxisTitle(axis, t);
+    };
+    show(QwtAxis::XBottom, title(&Series::x));
+    show(QwtAxis::YLeft, title(&Series::y));
 }
 
 QString SeriesPlot::text(QChar separator) const {
@@ -508,12 +557,20 @@ void SeriesPlot::hover(QPointF pos) {
 }
 
 bool SeriesPlot::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == canvas_) {
+    if (watched == canvas_ && tracking_) {
         if (event->type() == QEvent::MouseMove && static_cast<QMouseEvent*>(event)->buttons() == Qt::NoButton)
             hover(static_cast<QMouseEvent*>(event)->position());
         else if (event->type() == QEvent::Leave) clearHover();
     }
     return QwtPlot::eventFilter(watched, event);
+}
+
+void saveCsv(QWidget* parent, const QString& title, const QString& fileName, const QString& text) {
+    const QString path = QFileDialog::getSaveFileName(parent, title, fileName, SeriesPlot::tr("CSV (*.csv)"));
+    if (path.isEmpty()) return;
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text) || file.write(text.toUtf8()) < 0 || !file.flush())
+        QMessageBox::warning(parent, title, SeriesPlot::tr("Cannot write %1: %2").arg(path, file.errorString()));
 }
 
 } // namespace fv::ui

@@ -209,6 +209,7 @@ void Panel::clear() {
     for (QWidget* w : std::initializer_list<QWidget*>{filter_, goTo_, plotButton_, copyButton_, exportButton_}) w->setEnabled(false);
     if (seriesColumn_) {
         seriesColumn_.reset();
+        host_.setSeriesMade(kSeriesId, false);
         host_.notifySeriesChanged(kSeriesId);
     }
 }
@@ -248,6 +249,7 @@ bool Panel::showEntry(int entry) {
     info_->clear();
     if (seriesColumn_) {
         seriesColumn_.reset();
+        host_.setSeriesMade(kSeriesId, false);
         host_.notifySeriesChanged(kSeriesId);
     }
     return true;
@@ -312,6 +314,7 @@ void Panel::updateCurrent() {
     }
     if (column != seriesColumn_) {
         seriesColumn_ = column;
+        host_.setSeriesMade(kSeriesId, column.has_value());
         host_.notifySeriesChanged(kSeriesId);
     }
 }
@@ -744,7 +747,7 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     });
 
     // The current numeric column, for the FFT panel.
-    host.addSeries(kSeriesId, tr("Table column"), tr("Tables"), [this] { return panel_->series(); });
+    host.addSeries(kSeriesId, tr("Table column"), tr("Tables"), [this] { return panel_->series(); }, false);
 
     // Python: viewer.table_info(entry=None), viewer.table(columns, start, stop, entry).
     host.addRemoteMethod("table", "info", [this](const QJsonObject& params) {

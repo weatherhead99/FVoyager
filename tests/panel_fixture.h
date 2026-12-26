@@ -8,6 +8,7 @@
 #include "fv/core/Region.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/ImageView.h"
+#include "fv/ui/SeriesPlot.h"
 #include "fv/ui/plugin/Plugin.h"
 #include "fv/ui/plugin/PluginHost.h"
 
@@ -24,7 +25,6 @@
 #include <QTemporaryDir>
 
 #include <qwt_plot.h>
-#include <qwt_plot_curve.h>
 
 #include <algorithm>
 #include <functional>
@@ -141,13 +141,8 @@ struct PanelFixture {
         mouse(canvas(), QEvent::MouseButtonRelease, screen(to), Qt::LeftButton, modifiers);
         settle();
     }
-    QwtPlot* plot() const { return panel->template findChild<QwtPlot*>(); }
-    std::vector<QwtPlotCurve*> curves() const {
-        std::vector<QwtPlotCurve*> all;
-        for (QwtPlotItem* item : plot()->itemList(QwtPlotItem::Rtti_PlotCurve))
-            all.push_back(static_cast<QwtPlotCurve*>(item));
-        return all;
-    }
+    ui::SeriesPlot* plot() const { return panel->template findChild<ui::SeriesPlot*>(); }
+    const std::vector<ui::PlotCurve>& curves() const { return plot()->curves(); }
 };
 
 /// A named 1-D array of a plugin's reply; empty if it is not there.

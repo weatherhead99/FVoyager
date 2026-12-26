@@ -102,7 +102,7 @@ int main(int argc, char** argv) {
 
     fv::test::run("curves are added and shown", [] {
         Fixture f;
-        FV_CHECK(!f.dock->isVisible() && !f.button("Copy")->isEnabled() && f.info().startsWith("Nothing plotted"));
+        FV_CHECK(!f.dock->isVisible() && !f.button("Copy")->isEnabled() && f.info().startsWith("Nothing to plot yet"));
         FV_CHECK(f.host->plotSeries(series("one", {1, 2, 3}), "Tables"));
         FV_CHECK(f.dock->isVisible() && f.curves().size() == 1 && f.contents() == "Tables: one");
         FV_CHECK(f.host->plotSeries(series("two", {4, 5}), "Tables"));
@@ -213,6 +213,45 @@ int main(int argc, char** argv) {
         f.host->removeSeries("cut");
         FV_CHECK(f.contents() == "Cut lines: Cut line cut2; Overscan: Overscan profile; Tables: mine");
         FV_CHECK(!f.curves()[0].visible && f.item(2)->isSelected());
+    });
+
+    fv::test::run("a series not made yet is not listed", [] {
+        Fixture f;
+        f.dock->show();
+        int reads = 0;
+        bool data = true;
+        f.host->addSeries("h", "Histogram", "Histogram", [&] {   // as the panels do: made or not is known once computed
+            ++reads;
+            f.host->setSeriesMade("h", data);
+            return series("Histogram", data ? std::vector<double>{1, 2} : std::vector<double>{});
+        }, false);
+        f.host->notifySeriesChanged("h");
+        settle();
+        FV_CHECK(f.contents().isEmpty() && reads == 0 && f.info().startsWith("Nothing to plot yet"));
+        FV_CHECK(f.host->seriesList().size() == 1);   // FFT can ask for it
+
+        f.host->setSeriesMade("h", true);
+        FV_CHECK(f.contents() == "Histogram: Histogram" && !f.curves()[0].visible && reads == 0);
+        f.host->setSeriesMade("h", false);
+        FV_CHECK(f.contents().isEmpty());
+
+        // Ticked, it stays without data, and comes back with it.
+        f.host->setSeriesMade("h", true);
+        f.tick(0);
+        data = false;
+        f.host->notifySeriesChanged("h");
+        settle();
+        FV_CHECK(f.contents() == "Histogram: Histogram" && f.info() == "Histogram: no data to plot");
+        data = true;
+        f.host->notifySeriesChanged("h");
+        settle();
+        FV_CHECK(f.curves()[0].visible && f.curves()[0].series.size() == 2);
+        data = false;
+        f.host->notifySeriesChanged("h");
+        settle();
+        f.tick(0, false);   // nothing to tick again
+        settle();
+        FV_CHECK(f.contents().isEmpty() && f.curves().empty());
     });
 
     fv::test::run("a series that cannot be read says why", [] {

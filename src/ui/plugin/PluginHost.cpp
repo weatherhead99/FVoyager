@@ -137,17 +137,27 @@ void PluginHost::closeTarget(const QString& name) {
 
 bool PluginHost::hasTarget(const QString& name) const { return backend_.hasTarget && backend_.hasTarget(name); }
 
-void PluginHost::addSeries(const QString& id, const QString& title, const QString& section, SeriesSource fetch) {
+void PluginHost::addSeries(const QString& id, const QString& title, const QString& section, SeriesSource fetch,
+                           bool made) {
     const auto it = std::find_if(series_.begin(), series_.end(), [&](const SeriesEntry& e) { return e.info.id == id; });
     if (it != series_.end()) {
-        const bool relisted = it->info.title != title || it->info.section != section;
-        *it = {{id, title, section}, std::move(fetch)};
+        const bool relisted = it->info.title != title || it->info.section != section || it->info.made != made;
+        *it = {{id, title, section, made}, std::move(fetch)};
         if (relisted) emit seriesListChanged();
         emit seriesChanged(id);
         return;
     }
-    series_.push_back({{id, title, section}, std::move(fetch)});
+    series_.push_back({{id, title, section, made}, std::move(fetch)});
     emit seriesListChanged();
+}
+
+void PluginHost::setSeriesMade(const QString& id, bool made) {
+    for (SeriesEntry& e : series_)
+        if (e.info.id == id && e.info.made != made) {
+            e.info.made = made;
+            emit seriesListChanged();
+            return;
+        }
 }
 
 void PluginHost::removeSeries(const QString& id) {

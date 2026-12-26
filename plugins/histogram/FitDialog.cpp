@@ -10,13 +10,10 @@
 #include <QClipboard>
 #include <QComboBox>
 #include <QDoubleValidator>
-#include <QFile>
-#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QPlainTextEdit>
@@ -27,16 +24,11 @@
 #include <QTextStream>
 #include <QToolButton>
 #include <QVBoxLayout>
-#include <qwt_plot.h>
 #include <qwt_plot_canvas.h>
-#include <qwt_plot_curve.h>
-#include <qwt_plot_grid.h>
 #include <qwt_plot_marker.h>
 #include <qwt_scale_div.h>
 #include <qwt_scale_draw.h>
-#include <qwt_scale_engine.h>
 #include <qwt_scale_widget.h>
-#include <qwt_symbol.h>
 
 #include <algorithm>
 #include <cmath>
@@ -49,7 +41,6 @@ namespace {
 
 constexpr int kCurveSamples = 400;
 const QColor kStartColour(170, 170, 170);
-const QColor kFitColour(255, 80, 80);
 
 QString number(double v) { return std::isfinite(v) ? QString::number(v, 'g', 8) : QString(); }
 
@@ -121,19 +112,27 @@ QString fitSummary(const fv::FitResult& result) {
     return text;
 }
 
-QVector<QPointF> fitCurvePoints(const fv::FitResult& result, const std::vector<double>& values, double low,
-                                double high, double binWidth, double logFloor) {
-    QVector<QPointF> points;
-    if (!(high > low) || !(binWidth > 0.0)) return points;
-    points.reserve(kCurveSamples + 1);
-    for (int i = 0; i <= kCurveSamples; ++i) {
-        const double x = low + (high - low) * i / kCurveSamples;
-        double y = fv::fitDensity(result.model, values, x) * binWidth;
-        if (!std::isfinite(y)) continue;
-        if (logFloor > 0.0) y = std::max(y, logFloor);
-        points.append({x, y});
-    }
-    return points;
+fv::Series fitSeries(const fv::FitResult& result, const std::vector<double>& values, double low, double high,
+                     double binWidth) {
+    fv::Series s;
+    s.title = QObject::tr("Fit (%1)").arg(QString::fromStdString(result.model)).toStdString();
+    if (!(high > low) || !(binWidth > 0.0)) return s;
+    const double step = (high - low) / kCurveSamples;
+    std::vector<double> y;
+    y.reserve(kCurveSamples + 1);
+    for (int i = 0; i <= kCurveSamples; ++i) y.push_back(fv::fitDensity(result.model, values, low + step * i) * binWidth);
+    s.position = fv::Series::Steps{low, step};
+    s.values = std::move(y);
+    return s;
+}
+
+fv::ui::PlotCurve fitCurve(fv::Series series, const QColor& colour, Qt::PenStyle pen) {
+    fv::ui::PlotCurve c{std::move(series), colour, fv::ui::CurveStyle::Line};
+    c.width = pen == Qt::SolidLine ? 1.5 : 1.0;
+    c.pen = pen;
+    c.smooth = true;
+    c.scalesAxes = false;   // its tails would stretch a log axis
+    return c;
 }
 
 double fitExpected(const std::string& model, const std::vector<double>& values, double a, double b,
@@ -195,36 +194,16 @@ FitDialog::FitDialog(Panel& panel, QWidget* parent) : QDialog(parent), panel_(pa
     all->setText(tr("All"));
     all->setToolTip(tr("Fit every bin"));
 
-    plot_ = new QwtPlot;
-    plot_->setCanvasBackground(Qt::black);
+    plot_ = new fv::ui::SeriesPlot;
+    plot_->setTitlesFromCurves(false);
+    plot_->setAxisTitle(QwtAxis::XBottom, tr("value"));
     plot_->setAxisTitle(QwtAxis::YLeft, tr("count"));
     plot_->setMinimumHeight(200);
-    auto* grid = new QwtPlotGrid;
-    grid->setPen(QColor(80, 80, 80), 0.0, Qt::DotLine);
-    grid->attach(plot_);
-    bins_ = new QwtPlotCurve;
-    bins_->setStyle(QwtPlotCurve::Steps);
-    bins_->setCurveAttribute(QwtPlotCurve::Inverted, true);
-    bins_->setPen(QColor(0, 220, 255), 1.0);
-    bins_->attach(plot_);
-    start_ = new QwtPlotCurve;
-    start_->setPen(kStartColour, 1.0, Qt::DashLine);
-    start_->setItemAttribute(QwtPlotItem::AutoScale, false);
-    start_->setRenderHint(QwtPlotItem::RenderAntialiased);
-    start_->setZ(24.0);
-    start_->attach(plot_);
-    fit_ = new QwtPlotCurve;
-    fit_->setPen(kFitColour, 1.5);
-    fit_->setItemAttribute(QwtPlotItem::AutoScale, false);
-    fit_->setRenderHint(QwtPlotItem::RenderAntialiased);
-    fit_->setZ(25.0);
-    fit_->attach(plot_);
-    navigator_ = new fv::ui::PlotNavigator(plot_);
-    overlay_ = new RangeOverlay(plot_);   // after the navigator
+    overlay_ = new RangeOverlay(plot_);   // after the plot's navigator
 
-    residualPlot_ = new QwtPlot;
-    residualPlot_->setCanvasBackground(Qt::black);
-    plot_->setAxisTitle(QwtAxis::XBottom, tr("value"));
+    residualPlot_ = new fv::ui::SeriesPlot(nullptr, /*navigation=*/false);
+    residualPlot_->setTitlesFromCurves(false);
+    residualPlot_->detachItems(QwtPlotItem::Rtti_PlotGrid);   // its own lines are below
     residualPlot_->enableAxis(QwtAxis::XBottom, false);   // the same x as the plot above
     residualPlot_->setAxisTitle(QwtAxis::YLeft, tr("residual"));
     residualPlot_->setMinimumHeight(70);
@@ -241,11 +220,6 @@ FitDialog::FitDialog(Panel& panel, QWidget* parent) : QDialog(parent), panel_(pa
         line->setYValue(y);
         line->attach(residualPlot_);
     }
-    residuals_ = new QwtPlotCurve;
-    residuals_->setStyle(QwtPlotCurve::Sticks);
-    residuals_->setPen(kFitColour, 1.0);
-    residuals_->setSymbol(new QwtSymbol(QwtSymbol::Ellipse, QBrush(kFitColour), QPen(kFitColour), QSize(4, 4)));
-    residuals_->attach(residualPlot_);
 
     table_ = new QTableWidget(0, Columns);
     table_->setHorizontalHeaderLabels(
@@ -400,7 +374,7 @@ FitDialog::FitDialog(Panel& panel, QWidget* parent) : QDialog(parent), panel_(pa
         updateResults();
         updatePlot();
     });
-    connect(navigator_, &fv::ui::PlotNavigator::rangeChanged, this, [this] {
+    connect(plot_->navigator(), &fv::ui::PlotNavigator::rangeChanged, this, [this] {
         const QwtScaleDiv& x = plot_->axisScaleDiv(QwtAxis::XBottom);
         residualPlot_->setAxisScale(QwtAxis::XBottom, x.lowerBound(), x.upperBound());
         alignLeftAxes(plot_, residualPlot_);
@@ -604,10 +578,9 @@ void FitDialog::updatePlot() {
     const fv::ValueHistogram& h = result.histogram;
     const FitSettings& f = panel_.fitSettings();
     const bool usable = !h.counts.empty() && !h.cumulative;
-    const double logFloor = log_->isChecked() ? 0.5 : 0.0;
+    std::vector<fv::ui::PlotCurve> curves;
 
     // The bins around the range: half its width more on each side.
-    QVector<QPointF> points;
     double shownLow = 0.0, shownHigh = 0.0;
     if (usable) {
         shownLow = h.edges.front();
@@ -617,23 +590,25 @@ void FitDialog::updatePlot() {
             shownLow = std::max(shownLow, f.range->first - margin);
             shownHigh = std::min(shownHigh, f.range->second + margin);
         }
-        std::size_t last = 0;
-        bool any = false;
+        std::vector<double> edges, counts;
         for (std::size_t i = 0; i < h.counts.size(); ++i) {
             if (h.edges[i + 1] < shownLow || h.edges[i] > shownHigh) continue;
-            points.append({h.edges[i], std::max(h.counts[i], logFloor)});
-            last = i;
-            any = true;
+            if (edges.empty()) edges.push_back(h.edges[i]);
+            edges.push_back(h.edges[i + 1]);
+            counts.push_back(h.counts[i]);
         }
-        if (any) points.append({h.edges[last + 1], std::max(h.counts[last], logFloor)});
+        if (!counts.empty()) {
+            fv::Series s;
+            s.position = fv::Series::Bins{std::move(edges)};
+            s.values = std::move(counts);
+            curves.push_back({std::move(s), kCountColour, fv::ui::CurveStyle::Steps});
+        }
     }
-    bins_->setSamples(points);
     const double width = usable ? (h.edges.back() - h.edges.front()) / static_cast<double>(h.counts.size()) : 0.0;
     const double fitLow = f.range ? f.range->first : (usable ? h.edges.front() : 0.0);
     const double fitHigh = f.range ? f.range->second : (usable ? h.edges.back() : 0.0);
 
     // Where the fit starts from: the values given, the rest guessed.
-    QVector<QPointF> start;
     if (usable) {
         try {
             std::vector<double> values = panel_.guessFit();
@@ -645,36 +620,39 @@ void FitDialog::updatePlot() {
             }
             fv::FitResult model;
             model.model = f.model;
-            start = fitCurvePoints(model, values, fitLow, fitHigh, width, logFloor > 0.0 ? 1e-3 : 0.0);
+            curves.push_back(fitCurve(fitSeries(model, values, fitLow, fitHigh, width), kStartColour, Qt::DashLine));
         } catch (const std::exception&) {
         }
     }
-    start_->setSamples(start);
 
     // The fit and its residuals.
     const auto& r = panel_.fitResult();
-    QVector<QPointF> fitted, residuals;
+    std::vector<double> centres, residuals;
     if (usable && r) {
-        fitted = fitCurvePoints(*r, r->values, r->low, r->high, width, logFloor > 0.0 ? 1e-3 : 0.0);
+        curves.push_back(fitCurve(fitSeries(*r, r->values, r->low, r->high, width), kFitColour));
         for (std::size_t i = 0; i < h.counts.size(); ++i) {
             const double centre = 0.5 * (h.edges[i] + h.edges[i + 1]);
             if (centre < r->low || centre > r->high) continue;
             const double m = fitExpected(r->model, r->values, h.edges[i], h.edges[i + 1], f.integrate);
-            if (m > 0.0 && std::isfinite(m)) residuals.append({centre, (h.counts[i] - m) / std::sqrt(m)});
+            if (!(m > 0.0) || !std::isfinite(m)) continue;
+            centres.push_back(centre);
+            residuals.push_back((h.counts[i] - m) / std::sqrt(m));
         }
     }
-    fit_->setSamples(fitted);
-    residuals_->setSamples(residuals);
     // Symmetric about 0, at least ±3, so the scale does not jump with each fit.
     double largest = 0.0;
-    for (const QPointF& point : residuals) largest = std::max(largest, std::abs(point.y()));
+    for (double v : residuals) largest = std::max(largest, std::abs(v));
     const double limit = std::max(3.0, std::ceil(1.1 * largest));
     if (!residualZoomed_) residualPlot_->setAxisScale(QwtAxis::YLeft, -limit, limit);
 
-    if (log_->isChecked()) plot_->setAxisScaleEngine(QwtAxis::YLeft, new QwtLogScaleEngine);
-    else plot_->setAxisScaleEngine(QwtAxis::YLeft, new QwtLinearScaleEngine);
+    fv::ui::PlotCurve sticks{{}, kFitColour, fv::ui::CurveStyle::Sticks};
+    sticks.series.position = fv::Series::Points{std::move(centres)};
+    sticks.series.values = std::move(residuals);
+    residualPlot_->setCurves({std::move(sticks)});
+
+    plot_->setLogarithmic(false, log_->isChecked());
     overlay_->setRange(f.range);
-    plot_->replot();
+    plot_->setCurves(std::move(curves));
     const QwtScaleDiv& x = plot_->axisScaleDiv(QwtAxis::XBottom);
     residualPlot_->setAxisScale(QwtAxis::XBottom, x.lowerBound(), x.upperBound());
     alignLeftAxes(plot_, residualPlot_);
@@ -793,12 +771,7 @@ void FitDialog::exportCsv() {
         status_->setText(tr("Nothing to export: Fit first"));
         return;
     }
-    const QString path =
-        QFileDialog::getSaveFileName(this, tr("Export Fit"), QStringLiteral("histogram-fit.csv"), tr("CSV (*.csv)"));
-    if (path.isEmpty()) return;
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text) || file.write(text(',', true).toUtf8()) < 0)
-        QMessageBox::warning(this, tr("Export Fit"), tr("Cannot write %1: %2").arg(path, file.errorString()));
+    fv::ui::saveCsv(this, tr("Export Fit"), QStringLiteral("histogram-fit.csv"), text(',', true));
 }
 
 } // namespace fv::plugins::histogram
