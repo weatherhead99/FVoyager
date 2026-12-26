@@ -559,6 +559,31 @@ int main(int argc, char** argv) {
         QEvent leave(QEvent::Leave);
         QApplication::sendEvent(plot->canvas(), &leave);
         FV_CHECK(std::isnan(changedAt(plain, picture()).x()));
+
+        // Every line plotted is marked, at the same distance and in its colour, whichever is selected.
+        l.p0 = {10, 50};
+        l.p1 = {10, 100};   // half as long
+        model.add(l);
+        model.select(-1);
+        plot->setAxisScale(QwtAxis::XBottom, 0, 100);
+        plot->replot();
+        settle();
+        hover(25);
+        FV_CHECK(tool.markers().size() == 2);
+        FV_CHECK_NEAR(tool.markers()[0].at.x(), 45, 1);
+        FV_CHECK_NEAR(tool.markers()[1].at.y(), 75, 1);
+        FV_CHECK(tool.markers()[0].color == model.line(0)->color && tool.markers()[1].color == model.line(1)->color);
+        hover(75);   // past the end of the short one
+        FV_CHECK(tool.markers().size() == 1 && tool.markers()[0].at.y() == 30);
+        CutLine off = *model.line(0);
+        off.inPlot = false;
+        model.set(0, off);
+        plot->setAxisScale(QwtAxis::XBottom, 0, 100);
+        plot->replot();
+        hover(25);
+        FV_CHECK(tool.markers().size() == 1 && tool.markers()[0].at.x() == 10);
+        QApplication::sendEvent(plot->canvas(), &leave);
+        FV_CHECK(tool.markers().empty());
     });
 
     fv::test::run("the lines go with the current view, and stay drawn on the other", [] {

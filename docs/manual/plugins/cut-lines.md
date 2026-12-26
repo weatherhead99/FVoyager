@@ -14,7 +14,8 @@ to shift it (Ctrl constrains these too), Delete removes it. Shift+click or
 Ctrl+click in the list selects several lines, to delete them or change their
 width, colour, *Every layer* and *Colour by layer* together (see
 [Selecting curves](index.md#selecting-curves)). Hovering the
-plot marks the matching point on the image. A line has a gap where the
+plot marks the matching point on every line plotted, in its colour, at the
+same distance along each; a shorter line has none past its end. A line has a gap where the
 image has no data. *Copy* puts the profiles plotted on the
 clipboard as text and *Export…* saves them as CSV. Lines stay when another
 image is shown and are re-measured on it.
@@ -41,6 +42,6 @@ line does the same to its copies.
   *Delete* on copies alone only unticks them. The
   layer the line was drawn on is named below the plot.
 - **On the image,** drag the line you drew; clicking a copy selects it.
-  Hovering the plot marks the point on all of them.
+  Hovering the plot marks the point on all those plotted.
 - Right-click ▸ *Make Separate Lines* turns the copies into ordinary lines,
   to move each by itself. They get different colours.

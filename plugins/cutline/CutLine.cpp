@@ -234,8 +234,9 @@ void Tool::setStandOut(std::optional<std::set<Part>> parts) {
     update();
 }
 
-void Tool::setMarkers(std::vector<QPointF> frame) {
-    markers_ = std::move(frame);
+void Tool::setMarkers(std::vector<Marker> markers) {
+    if (markers.empty() && markers_.empty()) return;
+    markers_ = std::move(markers);
     update();
 }
 
@@ -421,11 +422,11 @@ fv::ui::CanvasTool* Tool::snapshot() const {
 void Tool::draw(QPainter* painter, const QwtScaleMap& xMap, const QwtScaleMap& yMap) const {
     drawLines(painter, xMap, yMap, model_->lines(), model_->selection(), model_->selected(), standOut_);
     const auto map = [&](QPointF p) { return QPointF(xMap.transform(p.x()), yMap.transform(p.y())); };
-    for (const QPointF& marker : markers_) {
-        const QPointF m = map(marker);
+    for (const Marker& marker : markers_) {
+        const QPointF m = map(marker.at);
         painter->setPen(QPen(Qt::black, 3.0));
         painter->drawEllipse(m, 5.0, 5.0);
-        painter->setPen(QPen(Qt::white, 1.5));
+        painter->setPen(QPen(marker.color, 1.5));
         painter->drawEllipse(m, 5.0, 5.0);
     }
 }
@@ -810,17 +811,25 @@ void Panel::updatePlot() {
 bool Panel::eventFilter(QObject* watched, QEvent* event) {
     if (watched == plot_->canvas()) {
         if (event->type() == QEvent::MouseMove && static_cast<QMouseEvent*>(event)->buttons() == Qt::NoButton) {
-            // Mark the point of the selected line (and of its copies plotted) under the plot cursor.
-            const CutLine* l = model_->line(model_->selected());
-            const double len = l ? length(*l) : 0.0;
-            if (l) {
-                const double d = plot_->invTransform(QwtAxis::XBottom, static_cast<QMouseEvent*>(event)->position().x());
-                const double t = len > 0.0 ? std::clamp(d / len, 0.0, 1.0) : 0.0;
-                std::vector<QPointF> markers{l->p0 + t * (l->p1 - l->p0)};
-                for (const Copy& c : l->copies)
-                    if (l->unplotted.count(c.key) == 0) markers.push_back(c.p0 + t * (c.p1 - c.p0));
-                tool_->setMarkers(std::move(markers));
+            // Mark the point under the plot cursor on every line plotted that is as long.
+            const double d =
+                std::max(0.0, plot_->invTransform(QwtAxis::XBottom, static_cast<QMouseEvent*>(event)->position().x()));
+            std::vector<Tool::Marker> markers;
+            const auto& lines = model_->lines();
+            for (std::size_t i = 0; i < lines.size(); ++i) {
+                const CutLine& l = lines[i];
+                const double len = length(l);
+                if (!l.inPlot || !l.onImage || len <= 0.0 || d > len) continue;
+                const auto mark = [&](QPointF p0, QPointF p1, int copy, const QColor& color) {
+                    const bool grey = tool_->standOut() && tool_->standOut()->count({static_cast<int>(i), copy}) == 0;
+                    markers.push_back({p0 + d / len * (p1 - p0), grey ? fv::ui::SeriesPlot::greyOnImage() : color});
+                };
+                mark(l.p0, l.p1, -1, l.color);
+                for (std::size_t c = 0; c < l.copies.size(); ++c)
+                    if (l.unplotted.count(l.copies[c].key) == 0)
+                        mark(l.copies[c].p0, l.copies[c].p1, static_cast<int>(c), l.copies[c].color);
             }
+            tool_->setMarkers(std::move(markers));
         } else if (event->type() == QEvent::Leave) {
             tool_->setMarkers({});
         }

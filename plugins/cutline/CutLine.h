@@ -119,8 +119,14 @@ class Tool : public fv::ui::CanvasTool {
 public:
     explicit Tool(Model* model, QObject* parent = nullptr);
 
-    /// Points marked on the selected line and its copies (from hovering the plot).
-    void setMarkers(std::vector<QPointF> frame);
+    /// A point marked on a line, or on one of its copies, in its colour.
+    struct Marker {
+        QPointF at;   ///< in the frame
+        QColor color;
+    };
+    /// The points marked (from hovering the plot).
+    void setMarkers(std::vector<Marker> markers);
+    const std::vector<Marker>& markers() const { return markers_; }
     /// A line (copy -1) or one of its copies, by index.
     using Part = std::pair<int, int>;
     /// Draws all but these in grey; nullopt: each in its colour.
@@ -158,7 +164,7 @@ private:
     };
     std::optional<Drag> drag_;
     std::optional<std::set<Part>> standOut_;
-    std::vector<QPointF> markers_;
+    std::vector<Marker> markers_;
 };
 
 /// A line's profile, or that of one of its copies, against the distance along it.
