@@ -4689,9 +4689,15 @@ Steps:
     GUI. So a source plugin would link `fvcore` only, and anything with a
     panel (a service's browser, an archive's search form) would be a
     second, ordinary plugin on top of it.
-  - *The portable server is static* (`FV_CORE_STATIC`) and cannot load
-    plugins; sources chosen when it is built would be compiled in. The
-    same source has to build both ways.
+  - *The portable server has the local file formats, all of them, and
+    nothing else* (decided 2026-12-26). It is for old cluster-like hosts
+    where a full build cannot be deployed, to get pixels from files stored
+    there to a viewer elsewhere. So FITS, HDF5 (with MAT-files), NumPy and
+    Archon are compiled in, as now, and any later reader of local files
+    must build statically too; services and other network sources (Tiled,
+    archives, S3, `root://`) are left out. It is static (`FV_CORE_STATIC`)
+    and loads no plugins. A `fvoyager-server` from a full build could load
+    source plugins as the viewer does.
   - *What a source says about itself:* the files or addresses it takes
     (magic bytes or a check, extensions, `tiled://…`), and the order when
     two could; whether it reads in parts; whether it has metadata,
@@ -4699,11 +4705,21 @@ Steps:
     Credentials are the application's job, once, not each plugin's.
   - *A shared HTTP layer in the core* (byte ranges, sign-in, a cache), so
     that Tiled, HTTPS/S3 and archives do not each bring their own.
-  - *What stays built in:* FITS, which mosaics, headers and saving rest
-    on, and the small readers without libraries (NumPy, Archon). HDF5 is
-    the one existing format with a heavy library, and a good test of the
-    interface, but most users will want it, so it would be a plugin that
-    ships by default.
+  - *No format is special.* Mosaics and headers do not depend on FITS:
+    `loadFitsMosaic` takes any `ImageFile` (HDF5 mosaics work), and headers
+    are `Metadata` for every format. DETSEC, BIASSEC and the WCS keywords
+    are conventions read from `Metadata`, so an HDF5 file with those
+    attributes gets them too. What is left of FITS outside its reader:
+    names (`FitsHduInfo`, `FitsHduKind`, `loadFitsMosaic`, `FitsMosaic.h`,
+    `FitsSections.h`), to be renamed; includes of `FitsFile.h` in
+    `HduList.h`, `MainWindow.cpp` and `FitsMosaic.h`; CFITSIO's version
+    and check in `BuildInfo.cpp`; and one test of
+    `formatName() != "FITS"` in `planFitsMosaic`, which should ask the file
+    whether it knows its images' sizes without reading them. HDF5 does, so
+    that also lets its mosaics show before they are read (milestone 7,
+    step 3).
+  - *The local formats ship by default,* in every package, FITS and HDF5
+    included; a build may leave HDF5 out.
   - *Missing plugins* must say so: opening a file or address that a known
     plugin would read names it.
   - *Building:* a CMake option for each source, off unless its library is
@@ -4715,9 +4731,10 @@ Steps:
     library at all. That waits for the embedded interpreter (§9); until
     then a script with `viewer.show()` does it.
 
-  Suggested order: the registry, with today's formats behind it; the HTTP
-  layer; Tiled as the first source plugin, which tests the interface with
-  something that is not a file; then HDF5.
+  Suggested order: the FITS names and the one FITS test out of the shared
+  code; the registry, with today's formats behind it; the HTTP layer;
+  Tiled as the first source plugin, which tests the interface with
+  something that is not a file.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; polygon ROIs; ship the Python client on PyPI.
   The SSH tunnel to a real host is in use (first tried 2026-12-17; in
