@@ -4677,6 +4677,47 @@ Steps:
     at any time, as it needs none of this; HTTPS and S3 with partial
     reads; xrootd as a server-side reader, which wants
     partial reads on the server; a direct viewer client later.
+- **Data sources as plugins (asked for 2026-12-26, not designed yet):** each
+  service above, and perhaps file formats, as a plugin that is built and
+  installed only where it is wanted, so that its libraries burden nobody
+  else. What is there: every format is already read through one interface
+  (`io::ImageFile`), blocks from elsewhere through another
+  (`RemotePixels`), and one function (`openImageFile`) picks the reader. A
+  registry in its place is the small part. To settle:
+  - *Sources go in the core, not the window.* Plugins today are Qt Widgets
+    code in `fvui`, but `fvoyager-server` needs the same formats and has no
+    GUI. So a source plugin would link `fvcore` only, and anything with a
+    panel (a service's browser, an archive's search form) would be a
+    second, ordinary plugin on top of it.
+  - *The portable server is static* (`FV_CORE_STATIC`) and cannot load
+    plugins; sources chosen when it is built would be compiled in. The
+    same source has to build both ways.
+  - *What a source says about itself:* the files or addresses it takes
+    (magic bytes or a check, extensions, `tiled://…`), and the order when
+    two could; whether it reads in parts; whether it has metadata,
+    tables, a tree to browse, new data as it comes; how it signs in.
+    Credentials are the application's job, once, not each plugin's.
+  - *A shared HTTP layer in the core* (byte ranges, sign-in, a cache), so
+    that Tiled, HTTPS/S3 and archives do not each bring their own.
+  - *What stays built in:* FITS, which mosaics, headers and saving rest
+    on, and the small readers without libraries (NumPy, Archon). HDF5 is
+    the one existing format with a heavy library, and a good test of the
+    interface, but most users will want it, so it would be a plugin that
+    ships by default.
+  - *Missing plugins* must say so: opening a file or address that a known
+    plugin would read names it.
+  - *Building:* a CMake option for each source, off unless its library is
+    found or asked for; in the Conan recipes, optional too. Packages could
+    ship them separately. Plugins built elsewhere need the SDK package
+    (*Plugins* above) and a stable interface, so not before a release.
+  - *Python as well:* where a service has a good Python client (PyKOA,
+    PyVO, `tiled.client`), a plugin written in Python would need no C++
+    library at all. That waits for the embedded interpreter (§9); until
+    then a script with `viewer.show()` does it.
+
+  Suggested order: the registry, with today's formats behind it; the HTTP
+  layer; Tiled as the first source plugin, which tests the interface with
+  something that is not a file; then HDF5.
 - Remote API: CURVE encryption + `authorized_keys` for direct remote
   connections; polygon ROIs; ship the Python client on PyPI.
   The SSH tunnel to a real host is in use (first tried 2026-12-17; in
