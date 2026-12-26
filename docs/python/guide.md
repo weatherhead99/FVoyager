@@ -172,7 +172,9 @@ for frame in camera:                       # live data: newer frames replace
   `min`, `max`, `std`, `var`, `percentile` and their `nan…` forms, taking
   `axis=` (a number, `'x'`, `'y'` or `'plane'`). `&`, `|` and `~` are
   logical and bind below comparisons, so `where(A > 1 & B < 2, A, nan)`
-  needs no brackets. Mosaics are computed per layer, matched by name,
+  needs no brackets. `<<` and `>>` shift bits, and `bitwise_and`,
+  `bitwise_or`, `bitwise_xor` and `bitwise_not` are functions; pixels that
+  are not whole numbers give NaN. Mosaics are computed per layer, matched by name,
   then label, then position; a one-layer input applies to every layer.
   The result is float32 (or float64), named `math (<first input>)` by
   default, and has the first multi-layer input's placement, trims, turns,

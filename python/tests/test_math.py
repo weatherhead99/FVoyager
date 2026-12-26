@@ -69,6 +69,22 @@ def test_math_mosaic_settings_and_rois(viewer):
     assert [l.name for l in t.layers()] == ["AMPF"]
 
 
+def test_math_bitwise_matches_numpy(viewer):
+    raw = np.random.default_rng(3).integers(0, 65536, (40, 50), dtype=np.uint16)
+    viewer.show(raw, name="raw")
+    wide = raw.astype(np.int64)   # numpy would drop bits at 16
+    for expression, expected in [
+        ("raw << 3", wide << 3),
+        ("raw >> 5", wide >> 5),
+        ("raw - 30000 >> 2", wide - 30000 >> 2),
+        ("bitwise_and(raw, 4080) >> 4", (wide & 4080) >> 4),
+        ("bitwise_or(raw << 16, raw)", (wide << 16) | wide),
+        ("bitwise_xor(raw, bitwise_not(raw >> 1))", wide ^ ~(wide >> 1)),
+    ]:
+        t = viewer.math(expression, "bits", float64=True)
+        np.testing.assert_array_equal(t.data(), expected)
+
+
 def test_math_errors(viewer):
     viewer.show(np.zeros((2, 2)), "img")
     # Never over one of its inputs.

@@ -93,6 +93,17 @@ std::vector<FunctionDef> makeFunctions() {
     f.push_back({{"clip", "clip(x, low, high)", "x limited to [low, high]", false}, 3, 3, "clamp($1, $0, $2)"});
     f.push_back({{"where", "where(condition, a, b)", "a where the condition holds, else b", false}, 3, 3,
                  "if(($0), ($1), ($2))"});
+    // On whole numbers, as numpy's; NaN for any others (ImageMathKernel.cpp).
+    f.push_back({{"left_shift", "left_shift(x, n)", "x << n: the bits of x moved up by n, x × 2ⁿ", false}, 2, 2,
+                 "fv_shl($0, $1)"});
+    f.push_back({{"right_shift", "right_shift(x, n)", "x >> n: the bits of x moved down by n, x // 2ⁿ", false}, 2, 2,
+                 "fv_shr($0, $1)"});
+    f.push_back({{"bitwise_and", "bitwise_and(x, y)", "the bits set in both x and y", false}, 2, 2, "fv_and($0, $1)"});
+    f.push_back({{"bitwise_or", "bitwise_or(x, y)", "the bits set in x, y or both", false}, 2, 2, "fv_or($0, $1)"});
+    f.push_back({{"bitwise_xor", "bitwise_xor(x, y)", "the bits set in only one of x and y", false}, 2, 2,
+                 "fv_xor($0, $1)"});
+    f.push_back({{"bitwise_not", "bitwise_not(x)", "every bit of x flipped, as a signed number: -x - 1", false}, 1, 1,
+                 "fv_not($0)"});
     auto reduction = [&](const std::string& name, Reduce r, const std::string& help, bool nan, int args = 1,
                          const std::string& extra = "") {
         const std::string sig = name + "(x" + extra + ", axis=None" +
@@ -266,7 +277,7 @@ std::vector<Token> tokenize(std::string_view s) {
             ++i;
             add(TokenKind::Comma, b, i);
         } else {
-            static const char* const ops[] = {"**", "//", "==", "!=", "<=", ">=", "<", ">", "+", "-",
+            static const char* const ops[] = {"**", "//", "<<", ">>", "==", "!=", "<=", ">=", "<", ">", "+", "-",
                                               "*",  "/",  "%",  "^",  "&",  "|",  "~"};
             const char* found = nullptr;
             for (const char* op : ops)
@@ -410,15 +421,23 @@ private:
         return comparison();
     }
     int comparison() {
-        int l = sum();
+        int l = shift();
         for (;;) {
             const Token* t = peek();
             if (!t || t->kind != TokenKind::Operator) return l;
             static const std::set<std::string> cmp{"==", "!=", "<", "<=", ">", ">="};
             if (!cmp.count(t->text)) return l;
             ++pos_;
-            l = binary(t->text, l, sum());
+            l = binary(t->text, l, shift());
         }
+    }
+    int shift() {   // below + and -, above comparisons, as in Python
+        int l = sum();
+        while (isOp("<<") || isOp(">>")) {
+            const std::string op = tokens_[pos_++].text;
+            l = binary(op, l, sum());
+        }
+        return l;
     }
     int sum() {
         int l = term();
@@ -988,6 +1007,8 @@ public:
         case Node::Binary: {
             const std::string a = emit(n.args[0]), b = emit(n.args[1]);
             if (n.op == "**") return "(" + a + "^" + b + ")";
+            if (n.op == "<<") return "fv_shl(" + a + ", " + b + ")";
+            if (n.op == ">>") return "fv_shr(" + a + ", " + b + ")";
             if (n.op == "//") return "floor(" + a + "/" + b + ")";
             // Python's modulo: the sign of the divisor.
             if (n.op == "%") return "(" + a + "-" + b + "*floor(" + a + "/" + b + "))";

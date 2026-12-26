@@ -121,6 +121,44 @@ void testInputs() {
     FV_CHECK_THROWS(inputs(""), MathError);
 }
 
+void testBitwise() {
+    Images im;
+    // 0, 1, 2, … 11, and the same less 6.5: not whole.
+    im.frames["n"] = Frame::single(image(4, 3, [](double x, double y) { return 4 * y + x; }));
+    im.frames["half"] = Frame::single(image(4, 3, [](double x, double y) { return 4 * y + x - 6.5; }));
+    const auto value = [&](const std::string& e, std::size_t x = 3, std::size_t y = 2) {   // n is 11 there
+        return at(evaluate({e, {}, ResultType::Float64}, im.resolver()).frame, 0, x, y);
+    };
+    FV_CHECK(value("n << 4") == 176.0 && value("n >> 1") == 5.0 && value("n >> 4") == 0.0);
+    FV_CHECK(value("left_shift(n, 4)") == 176.0 && value("right_shift(n, 1)") == 5.0);
+    FV_CHECK(value("2 << n", 2, 0) == 8.0);   // by an image
+    // Python's precedence: + first, comparisons last; from the left.
+    FV_CHECK(value("0*n + 1 << 2 + 1") == 8.0 && value("n >> 1 == 5") == 1.0 && value("n << 3 >> 1") == 44.0);
+    FV_CHECK(value("n>>1>4") == 1.0 && value("n<<1<=22") == 1.0);
+    // Negative numbers round down, as in numpy.
+    FV_CHECK(value("-n >> 1") == -6.0 && value("-n << 1") == -22.0 && value("0*n - 1 >> 5000") == -1.0);
+    // Past 32 bits.
+    FV_CHECK(value("n << 40") == 11.0 * 1099511627776.0 && value("(n << 40) >> 40") == 11.0);
+
+    FV_CHECK(value("bitwise_and(n, 6)") == 2.0 && value("bitwise_or(n, 4)") == 15.0 && value("bitwise_xor(n, 3)") == 8.0);
+    FV_CHECK(value("bitwise_not(n)") == -12.0 && value("bitwise_and(n, bitwise_not(1))") == 10.0);
+    FV_CHECK(value("bitwise_or(n << 8, n)") == 2827.0);
+    FV_CHECK(value("n & 4") == 1.0 && value("~n") == 0.0);   // & | ~ stay logical
+
+    // No result where a value has no bits, or the shift is negative.
+    for (const char* e : {"half << 1", "half >> 1", "bitwise_and(half, 1)", "bitwise_not(half)", "n << -1", "n >> 0.5",
+                          "n*nan >> 1", "bitwise_or(n, inf)", "bitwise_and(0*n + 2**60, 1)"})
+        FV_CHECK(std::isnan(value(e)));
+    FV_CHECK(value("trunc(half) << 1") == 8.0);
+    // Where, for the editor to mark.
+    try {
+        inputs("n << * 2");
+        FV_CHECK(false);
+    } catch (const MathError& e) {
+        FV_CHECK(e.begin() == 5 && e.end() == 6);
+    }
+}
+
 void testArithmetic() {
     Images im;
     im.frames["flat1"] = Frame::single(image(4, 3, [](double x, double y) { return 10 * y + x; }));
@@ -321,6 +359,7 @@ int main() {
     fv::test::run("tokens", testTokens);
     fv::test::run("inputs", testInputs);
     fv::test::run("arithmetic", testArithmetic);
+    fv::test::run("bitwise operations", testBitwise);
     fv::test::run("broadcasting and reductions", testBroadcastingAndReductions);
     fv::test::run("headers and bindings", testHeadersAndBindings);
     fv::test::run("mosaics", testMosaics);

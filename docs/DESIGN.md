@@ -2503,7 +2503,10 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
     dimension stretches; planes of a cube are a third dimension. A shape
     that does not broadcast is an error naming both shapes.
   - **numpy-like surface.** The pre-pass rewrites what differs: `**` →
-    `^`, `&` `|` `~` → `and` `or` `not`, `where(c, a, b)` → `if(c, a,
+    `^`, `&` `|` `~` → `and` `or` `not`, `<<` `>>` → functions of the
+    kernel (2026-12-26, with `bitwise_and` and the like as functions, since
+    `&` is logical: on whole numbers held as doubles, NaN for others,
+    never rounded silently), `where(c, a, b)` → `if(c, a,
     b)`, `nan`/`inf` constants, and the named arguments of the
     reductions it handles itself. ExprTk's error positions map back to
     what the user typed.
