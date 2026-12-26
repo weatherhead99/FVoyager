@@ -282,7 +282,8 @@ for frame in camera:                       # live data: newer frames replace
   `v.histogram(fit="gauss", fit_range=(950, 1050)).fit["sigma"]`.
   `v.plugins()` lists the plugins and the methods
   `call_plugin()` reaches; `cutline.get` returns the drawn lines and their
-  profiles (`<name>.distance`, `.value`, `.x`, `.y`).
+  profiles (`<name>.distance`, `.value`, `.x`, `.y`), and for a line on every
+  layer those of its `copies` (`<name>.copy0.value`, …).
 - `export_image(path=None, **options)` draws the image as the viewer shows
   it, again at any size, as File ▸ Export ▸ Image… does: `area` ("view" or
   "image"), `zoom` (file pixels per image pixel) or `width` / `height`,

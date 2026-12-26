@@ -15,3 +15,25 @@ plot marks the matching point on the image. A line has a gap where the
 image has no data. *Copy* puts the profiles plotted on the
 clipboard as text and *Export…* saves them as CSV. Lines stay when another
 image is shown and are re-measured on it.
+
+## The same line on every amplifier
+
+Tick *Every layer* to repeat the selected line on every other visible layer
+of a mosaic, for example on each amplifier. Moving, widening or hiding the
+line does the same to its copies.
+
+- **The same place** is counted from the first pixel each layer read out,
+  so a copy is mirrored where the readout is, and prescans and overscans line
+  up in the plot. The readout order comes from the
+  [instrument profile](../profiles.md) (or the Archon plugin). A layer
+  without one is counted from its pixel (0, 0), as if stored in the order it
+  was read. Files on a server are always counted this way for now.
+- **Each line reads only its own layer.** Where it runs off that, its curve
+  has a gap, also if another layer lies there.
+- **In the list,** a line opens to show its copies by layer. Untick *Plot* to
+  leave one out; pick one to draw its curve thicker and see its position. The
+  layer the line was drawn on is named below the plot.
+- **On the image,** drag the line you drew; clicking a copy selects it.
+  Hovering the plot marks the point on all of them.
+- Right-click ▸ *Make Separate Lines* turns the copies into ordinary lines,
+  to move each by itself.

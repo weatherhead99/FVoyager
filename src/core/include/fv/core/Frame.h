@@ -135,6 +135,17 @@ FV_CORE_EXPORT void orientLayer(Layer& layer, const Affine2D& linear);
 /// or 1, axis-aligned, determinant ±1, no translation.
 FV_CORE_EXPORT bool isOrientation(const Affine2D& linear);
 
+/// Pixel coordinates of a layer's image -> its scan order: x' counts pixels
+/// along the fast axis and y' lines along the slow one, both from the first
+/// pixel read (0, 0). A layer without a ScanOrder counts from its own pixel
+/// (0, 0) along x, as if stored in the order it was read.
+FV_CORE_EXPORT Affine2D scanMap(const Layer& layer);
+
+/// Frame coordinates -> frame coordinates: the point read at the same place
+/// in `to`'s scan order as the given one in `from`'s. Mirrored where the
+/// readout is, so that prescans fall on prescans.
+FV_CORE_EXPORT Affine2D sameScanPlace(const Layer& from, const Layer& to);
+
 /// The name turns are kept under for layer `index` of a frame: its name,
 /// or "#<index>" if it has none.
 FV_CORE_EXPORT std::string turnKey(const Layer& layer, std::size_t index);
