@@ -17,6 +17,7 @@
 #include <QString>
 #include <QWidget>
 
+#include <functional>
 #include <optional>
 #include <set>
 #include <vector>
@@ -25,12 +26,12 @@ class QAction;
 class QCheckBox;
 class QComboBox;
 class QLabel;
-class QTreeWidget;
 class QTreeWidgetItem;
 class QSpinBox;
 class QToolButton;
 
 namespace fv::ui {
+class CurveList;
 class SeriesPlot;
 }
 
@@ -71,15 +72,20 @@ class Model : public QObject {
 public:
     const std::vector<CutLine>& lines() const { return lines_; }
     const CutLine* line(int index) const;
+    /// The selected line, or the main one of several: the one with handles,
+    /// which the controls show; -1: none.
     int selected() const { return selected_; }
+    const std::set<int>& selection() const { return selection_; }
 
     /// Adds a line (name "cutN" and a colour if unset); returns its index.
     int add(CutLine line);
     /// Replaces geometry and settings (not the profile).
     void set(int index, const CutLine& line);
-    void remove(int index);
+    void remove(int index) { remove(std::set<int>{index}); }
+    void remove(const std::set<int>& indices);
     void clear();
-    void select(int index);   ///< -1: none
+    void select(int index);   ///< it alone; -1: none
+    void select(std::set<int> indices, int main);
     void setProfile(int index, fv::LineProfile profile, QString error = {});
     /// Where line `index` is repeated; copies on the same layer keep their
     /// profiles until new ones arrive. True if other layers are listed now.
@@ -100,7 +106,8 @@ signals:
 
 private:
     std::vector<CutLine> lines_;
-    int selected_ = -1;
+    int selected_ = -1;         // in selection_
+    std::set<int> selection_;
     int nextNumber_ = 1;
 };
 
@@ -166,18 +173,21 @@ private:
     void rebuild();          ///< list and plot after lines changed
     void updatePlot();       ///< curves from the profiles
     void showSelected();     ///< controls for the selected line
-    void editSelected(int width, int reduce);
-    void chooseColor(int index);
+    /// Changes every selected line.
+    void editSelected(const std::function<void(CutLine&)>& change);
+    void chooseColor();      ///< for them
+    void deleteSelected();   ///< a copy selected without its line is only left out of the plot
+    void listPicked();
+    std::set<int> pickedLines() const;   ///< those selected in the list, or with a copy that is
     void listItemChanged(QTreeWidgetItem* item, int column);
     int lineOf(const QTreeWidgetItem* item) const;   ///< its own or its copy's; -1: none
 
     Model* model_;
     Tool* tool_;
-    QTreeWidget* list_ = nullptr;
+    fv::ui::CurveList* list_ = nullptr;
     QSpinBox* width_ = nullptr;
     QComboBox* reduce_ = nullptr;
     QCheckBox* everyLayer_ = nullptr;
-    QString selectedCopy_;   ///< key of the selected line's copy picked in the list; empty: the line
     QToolButton* delete_ = nullptr;
     QToolButton* clear_ = nullptr;
     QToolButton* copy_ = nullptr;

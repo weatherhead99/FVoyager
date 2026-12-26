@@ -21,10 +21,10 @@ class QComboBox;
 class QLabel;
 class QTimer;
 class QToolButton;
-class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace fv::ui {
+class CurveList;
 class PluginHost;
 }
 
@@ -83,7 +83,7 @@ private:
 
     fv::ui::PluginHost& host_;
     fv::ui::SeriesPlot* plot_ = nullptr;
-    QTreeWidget* list_ = nullptr;
+    fv::ui::CurveList* list_ = nullptr;
     QTimer* timer_ = nullptr;
     QToolButton* keep_ = nullptr;
     QComboBox* style_ = nullptr;

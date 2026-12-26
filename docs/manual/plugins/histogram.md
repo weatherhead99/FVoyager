@@ -1,7 +1,8 @@
 # Histogram
 
-Press **H** (Tools ▸ Histogram). Count the
-*Whole image*, the *Visible area* or an ROI. Bins: *Auto* by the
+Press **H** (Tools ▸ Histogram). The list beside the plot has the
+*Whole image*, the *Visible area* and every ROI. Tick those to plot, over one
+another; at first it is the whole image. Bins: *Auto* by the
 Freedman–Diaconis (default), Scott, Doane, Entropy, Sturges, Rice or √N
 rule (hover over each for when it suits; *Entropy* follows Watts & Crow,
 [arXiv:2210.02848](https://arxiv.org/abs/2210.02848), with bin width
@@ -12,12 +13,28 @@ each integer, to inspect individual pixel values), a *Fixed count* or a
 *Fixed width*. Integer and width bins are merged into whole multiples
 if they would need more than 100,000 bins (the status line says so).
 Range: *Data range*, the *Display levels* (marked by dashed lines) or
-*Manual*; *Log* count axis; *Cumulative*. *Export…* saves CSV, *Copy* puts tab-separated text on the clipboard. It follows
-the image, plane, levels, view and ROIs as they change.
+*Manual*; *Log* count axis; *Cumulative*. *Export…* saves the histograms
+plotted as CSV, *Copy* puts them on the clipboard as tab-separated text. They
+follow the image, plane, levels, view and ROIs as they change.
+
+## The list of histograms
+
+- **Select** one to have it described below the plot and fitted; Python and
+  the FFT's *Selected histogram* use it too. One that is selected but not
+  ticked is described, but not plotted. For several at once and *Grey Others*,
+  see [Selecting curves](index.md#selecting-curves).
+- **Colour:** double-click a name, or right-click ▸ *Colour…*.
+- **Delete** takes the selected ROIs' histograms off the list. The ROIs
+  themselves stay; right-click ▸ *List Deleted ROIs* brings their histograms
+  back. The whole image and the visible area are always listed.
+- **Bins** are chosen by the same rule for each histogram, but from its own
+  pixels, so the automatic rules give a small ROI wider bins, and more counts
+  in each, than the whole image has. To compare heights, use *One per integer*
+  or *Fixed width*.
 
 ## Fitting
 
-*Fit…* opens the Fit dialog, which fits a model to the histogram: for
+*Fit…* opens the Fit dialog, which fits a model to the selected histogram: for
 example a Gaussian to a bias frame, whose σ is the read noise in ADU (or
 σ/√2 of a bias difference).
 

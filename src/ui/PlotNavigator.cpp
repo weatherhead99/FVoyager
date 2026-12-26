@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QRubberBand>
 #include <QSettings>
+#include <QWheelEvent>
 #include <qwt_plot.h>
 #include <qwt_plot_canvas.h>
 
@@ -19,6 +20,7 @@ namespace {
 
 constexpr double kClickSlopPixels = 3.0;   // a press moving less than this is a click
 constexpr double kZoomPerPixel = 0.01;     // exp(pixels × this) = zoom factor, as on the levels histogram
+constexpr double kWheelStep = 0.85;        // of the range shown, per wheel notch: as on the image
 const char* const kModeKey = "plots/navigation";
 
 QList<PlotNavigator*>& instances() {
@@ -55,9 +57,10 @@ void PlotNavigator::setMode(Mode mode) {
 void PlotNavigator::updateToolTip() {
     plot_->canvas()->setToolTip(
         mode() == Mode::Drag
-            ? tr("Right-drag to zoom (right/up: in), left-drag to scroll; double-click to see everything. "
+            ? tr("Wheel to zoom (Ctrl: only x, Shift: only y), or right-drag (right/up: in); left-drag to scroll; "
+                 "double-click to see everything. "
                  "Right-click for Reset Zoom and rubber-band zooming.")
-            : tr("Drag a box to zoom into it, right-drag to scroll; double-click to see everything. "
+            : tr("Drag a box to zoom into it, or use the wheel (Ctrl: only x, Shift: only y); right-drag to scroll; double-click to see everything. "
                  "Right-click for Zoom Back, Reset Zoom and drag zooming."));
 }
 
@@ -99,6 +102,14 @@ void PlotNavigator::apply(QPointF pos) {
     }
     // Pixel intervals through the maps taken at the press, so log axes work.
     setRange(xMap_.invTransform(x1), xMap_.invTransform(x2), yMap_.invTransform(y1), yMap_.invTransform(y2));
+}
+
+void PlotNavigator::zoomAt(QPointF pos, double xFactor, double yFactor) {
+    const QwtScaleMap xm = plot_->canvasMap(QwtAxis::XBottom);
+    const QwtScaleMap ym = plot_->canvasMap(QwtAxis::YLeft);
+    const auto x = [&](double pixel) { return xm.invTransform(pos.x() + (pixel - pos.x()) * xFactor); };
+    const auto y = [&](double pixel) { return ym.invTransform(pos.y() + (pixel - pos.y()) * yFactor); };
+    setRange(x(xm.p1()), x(xm.p2()), y(ym.p1()), y(ym.p2()));
 }
 
 void PlotNavigator::zoomToBand(const QRectF& band) {
@@ -200,6 +211,18 @@ bool PlotNavigator::eventFilter(QObject* watched, QEvent* event) {
         } else if (drag == Drag::Band) {
             zoomToBand(QRectF(press_, mouse->position()).normalized());
         }
+        return true;
+    }
+    case QEvent::Wheel: {
+        if (drag_ != Drag::None) return true;   // the drag has the view until the release
+        auto* wheel = static_cast<QWheelEvent*>(event);
+        // Some systems turn the wheel sideways with a modifier.
+        const int delta = wheel->angleDelta().y() != 0 ? wheel->angleDelta().y() : wheel->angleDelta().x();
+        if (delta == 0) return true;
+        const double factor = std::pow(kWheelStep, delta / 120.0);
+        const bool onlyX = wheel->modifiers().testFlag(Qt::ControlModifier);
+        const bool onlyY = !onlyX && wheel->modifiers().testFlag(Qt::ShiftModifier);
+        zoomAt(wheel->position(), onlyY ? 1.0 : factor, onlyX ? 1.0 : factor);
         return true;
     }
     case QEvent::MouseButtonDblClick:

@@ -2101,6 +2101,7 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   plugin `""` method `list` lists plugins and their methods. Without a
   handler (test server, headless) the request is `UNSUPPORTED`.
 - **Plot navigation:** `fv::ui::PlotNavigator` gives a plot (every `SeriesPlot` has one) the
+  image's wheel zoom (Ctrl, Shift: one axis) and the
   levels histogram's mouse handling (right-drag zoom about the press point,
   per axis; left-drag scroll; right-click menu with Reset Zoom; double-click
   reset), working through the scale maps so log axes zoom evenly. A
@@ -2178,7 +2179,22 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `pointHovered` with a ring drawn over the canvas (`setPointTracking`), and
   `text()` and `saveCsv()` for copying and CSV. Lines are thinned to the first, lowest,
   highest and last point per column of pixels, points to one per pixel.
-  What cannot be shown is said (`note()`).
+  What cannot be shown is said (`note()`). A curve marked `selected` is
+  thicker and on top while others are shown; *Grey Others*
+  (`greyOthersAction()`, one choice for every plot, saved as
+  `plots/greyOthers`) draws the rest in grey, except those marked `alone`,
+  such as a fit.
+- **One list of curves:** `fv::ui::CurveList` (swatches, colours, selecting
+  several, Delete) is the list in Plot, Cut Lines and Histogram; each fills
+  it with its own entries. Of several selected lines or histograms one is the
+  main one (`mainItem()`), for what only one can have: handles on the image,
+  the line below the plot, a fit.
+- **Several histograms:** the panel keeps a result for each source counted
+  (the image, the view, each ROI) and recomputes only those out of date
+  that are plotted or the main one, so panning does not count the whole image
+  again. Each made is offered as `histogram:<source>`; `histogram` is the
+  main one, for FFT and Python, never listed by Plot. Deleting one leaves its ROI
+  alone.
 - **SpaceNavigator plugin** (`plugins/spacenav`): a `Source` (motion /
   button signals in spacenavd's axis convention) feeds the panel. Unix:
   `Connection` reads

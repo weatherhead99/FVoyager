@@ -263,7 +263,7 @@ for frame in camera:                       # live data: newer frames replace
   key-based login). Viewers only listen on 127.0.0.1, and every request
   carries a per-viewer key from a user-only file, so other users cannot
   drive your viewer.
-- `histogram(**settings)` returns what the Histogram panel plots for the
+- `histogram(**settings)` returns the histogram selected in the Histogram panel, for the
   window's current image and plane; settings given (`source` = "image",
   "view" or an ROI name, `bins` = a count or a rule: "auto"/"fd", "scott",
   "doane", "entropy", "sturges", "rice", "sqrt" or "integer"; `bin_width` = fixed-width

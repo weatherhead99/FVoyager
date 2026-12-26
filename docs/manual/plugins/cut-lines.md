@@ -10,7 +10,10 @@ pixels across the line (shown as a dashed band) using the *Mean* or
 per line to hide it on the image or drop its profile from the plot
 (right-click for all at once); double-click a name or right-click ▸
 *Colour…* to recolour it on both. Click a line to select it, drag an end to move it or the line
-to shift it (Ctrl constrains these too), Delete removes it. Hovering the
+to shift it (Ctrl constrains these too), Delete removes it. Shift+click or
+Ctrl+click in the list selects several lines, to delete them or change their
+width, colour and *Every layer* together (see
+[Selecting curves](index.md#selecting-curves)). Hovering the
 plot marks the matching point on the image. A line has a gap where the
 image has no data. *Copy* puts the profiles plotted on the
 clipboard as text and *Export…* saves them as CSV. Lines stay when another
@@ -31,7 +34,8 @@ line does the same to its copies.
 - **Each line reads only its own layer.** Where it runs off that, its curve
   has a gap, also if another layer lies there.
 - **In the list,** a line opens to show its copies by layer. Untick *Plot* to
-  leave one out; pick one to draw its curve thicker and see its position. The
+  leave one out; pick one to have its curve stand out and see its position.
+  *Delete* on copies alone only unticks them. The
   layer the line was drawn on is named below the plot.
 - **On the image,** drag the line you drew; clicking a copy selects it.
   Hovering the plot marks the point on all of them.

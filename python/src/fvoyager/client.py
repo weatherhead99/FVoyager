@@ -1893,11 +1893,12 @@ class Viewer:
         return [PluginInfo(p["id"], p.get("name", p["id"]), list(p.get("methods", []))) for p in result["plugins"]]
 
     def histogram(self, **settings: Any) -> Histogram:
-        """The histogram the viewer's Histogram panel plots. Settings, if
-        given, change the panel first:
+        """The histogram selected in the viewer's Histogram panel. Settings,
+        if given, change the panel first:
 
         source      "image" (all pixels shown), "view" (the visible area) or
-                    an ROI name
+                    an ROI name; selects it in the panel and plots it, beside
+                    those already plotted
         bins        a count, or a rule: "auto" / "fd" (Freedman-Diaconis),
                     "scott", "doane", "entropy" (width e^h/n^(1/M) from
                     the differential entropy h), "sturges", "rice",

@@ -10,7 +10,8 @@ line, or open the Histogram or Overscan panel, first. Until then the list is
 empty.
 
 - *Cut lines:* each line's profile.
-- *Histogram:* the counts, with the panel's bins and range.
+- *Histogram:* the counts of each histogram plotted there, with the panel's
+  bins and range.
 - *Overscan:* the overscan profile of the layer chosen in the
   [Overscan panel](overscan.md): the median or mean of the overscan pixels in
   each row (or column), as measured, before a constant or polynomial is
@@ -29,7 +30,9 @@ any. These stay as they are when another table is shown.
 - **The list:** double-click a curve to rename it; clear the name to have its
   own back. *Remove* (Delete) takes table plots and copies off the list; what
   another panel plots can only be unticked. *Colour…* and the style apply to
-  the selected curves. Click a section's arrow to fold it away.
+  the selected curves; for several at once and *Grey Others*, see
+  [Selecting curves](index.md#selecting-curves). Click a section's arrow to
+  fold it away.
 - **Style:** *Automatic* draws a line for equally spaced data, points for
   one column against another and steps for a histogram; or choose *Line*,
   *Points*, *Line and points* or *Steps*. A line joins points in the

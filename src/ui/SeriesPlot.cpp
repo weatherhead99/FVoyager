@@ -2,6 +2,7 @@
 
 #include "fv/ui/PlotNavigator.h"
 
+#include <QAction>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -11,6 +12,7 @@
 #include <QPainter>
 #include <QPen>
 #include <QPolygonF>
+#include <QSettings>
 #include <QStringList>
 #include <qwt_clipper.h>
 #include <qwt_graphic.h>
@@ -34,6 +36,19 @@ namespace {
 
 constexpr std::size_t kMaxErrorBars = 20'000;   // of one curve; more would only fill the plot
 constexpr double kHoverPixels = 15.0;
+constexpr double kSelectedWidth = 2.0;
+const QColor kGrey(105, 105, 105);   // of the curves not selected: apart from the grid, well below the colours
+const char* const kGreyKey = "plots/greyOthers";
+
+QList<SeriesPlot*>& plots() {
+    static QList<SeriesPlot*> list;
+    return list;
+}
+
+bool& greyOthersNow() {
+    static bool on = QSettings().value(kGreyKey, false).toBool();
+    return on;
+}
 
 CurveStyle effectiveStyle(const PlotCurve& c) {
     if (c.style != CurveStyle::Auto) return c.style;
@@ -121,8 +136,14 @@ public:
         setTitle(QwtText(QString::fromStdString(curve().series.title), QwtText::PlainText));
         setItemAttribute(QwtPlotItem::AutoScale, curve().scalesAxes);
         setItemAttribute(QwtPlotItem::Legend, true);   // for a plot with a legend
-        setZ(20.0 + static_cast<double>(index) * 1e-3);
+        setZOrder();
         measure();
+    }
+
+    /// Later ones over earlier ones, those that stand out over the rest.
+    void setZOrder() {
+        const double layer = curve().alone ? 40.0 : standsOut() ? 30.0 : 20.0;
+        setZ(layer + static_cast<double>(index_) * 1e-3);
     }
 
     /// Bounds and what cannot be drawn, for the axes as they are.
@@ -199,7 +220,7 @@ public:
         const CurveStyle style = effectiveStyle(curve());
         painter->setRenderHint(QPainter::Antialiasing, curve().smooth);
         painter->setBrush(Qt::NoBrush);
-        painter->setPen(QPen(curve().color, curve().width, curve().pen));
+        painter->setPen(QPen(color(), width(), curve().pen));
         const QRectF clip = canvas.adjusted(-20, -20, 20, 20);
         if (style == CurveStyle::Steps) drawSteps(painter, xm, ym, clip, first, last);
         else if (style == CurveStyle::Sticks) drawSticks(painter, xm, ym, clip, first, last);
@@ -212,6 +233,11 @@ public:
 
 private:
     const PlotCurve& curve() const { return plot_.curves_[index_]; }
+    bool standsOut() const { return plot_.standOut_ && curve().selected; }
+    double width() const { return standsOut() ? std::max(curve().width, kSelectedWidth) : curve().width; }
+    QColor color() const {
+        return plot_.standOut_ && !curve().selected && !curve().alone && SeriesPlot::greyOthers() ? kGrey : curve().color;
+    }
 
     void drawLine(QPainter* painter, const QwtScaleMap& xm, const QwtScaleMap& ym, const QRectF& clip,
                   std::size_t first, std::size_t last) const {
@@ -274,12 +300,12 @@ private:
     void drawErrors(QPainter* painter, const QwtScaleMap& xm, const QwtScaleMap& ym, const QRectF& clip,
                     std::size_t first, std::size_t last) const {
         const Series& s = curve().series;
-        QColor faint = curve().color;
+        QColor faint = color();
         faint.setAlpha(90);
         for (std::size_t i = first; i < last; ++i) {
             const double x = s.at(i), y = s.values[i];
             if (!drawable(x, y)) continue;
-            painter->setPen(QPen(isExcluded(s, i) ? faint : curve().color, 0));
+            painter->setPen(QPen(isExcluded(s, i) ? faint : color(), 0));
             const QPointF p(xm.transform(x), ym.transform(y));
             if (const double e = errorAt(s.error, i); e > 0.0 && p.x() >= clip.left() && p.x() <= clip.right()) {
                 const double top = std::clamp(ym.transform(y + e), clip.top(), clip.bottom());
@@ -310,7 +336,7 @@ private:
         const int height = std::max(1, static_cast<int>(std::ceil(canvas.height())) + 1);
         std::vector<bool> taken(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
         const double r = 0.5 * (last - first > 5000 ? std::min(2.0, curve().pointSize) : curve().pointSize);
-        QColor faint = curve().color;
+        QColor faint = color();
         faint.setAlpha(110);
         for (std::size_t i = first; i < last; ++i) {
             const bool out = isExcluded(s, i);
@@ -324,11 +350,11 @@ private:
             if (taken[pixel]) continue;
             taken[pixel] = true;
             if (out || crosses) {
-                painter->setPen(QPen(out ? faint : curve().color, 0));
+                painter->setPen(QPen(out ? faint : color(), 0));
                 painter->drawLine(p + QPointF(-3, -3), p + QPointF(3, 3));
                 painter->drawLine(p + QPointF(-3, 3), p + QPointF(3, -3));
             } else {
-                painter->fillRect(QRectF(p.x() - r, p.y() - r, 2 * r, 2 * r), curve().color);
+                painter->fillRect(QRectF(p.x() - r, p.y() - r, 2 * r, 2 * r), color());
             }
         }
     }
@@ -369,9 +395,11 @@ SeriesPlot::SeriesPlot(QWidget* parent, bool navigation) : QwtPlot(parent), canv
     }
     canvas_->installEventFilter(this);
     setMinimumHeight(120);
+    plots().append(this);
 }
 
 SeriesPlot::~SeriesPlot() {
+    plots().removeAll(this);
     // The items read curves_, which goes before the plot does.
     for (CurveItem* item : items_) delete item;
 }
@@ -391,6 +419,7 @@ void SeriesPlot::setCurves(std::vector<PlotCurve> curves) {
     for (CurveItem* item : items_) delete item;
     items_.clear();
     curves_ = std::move(curves);
+    updateStanding();
     for (std::size_t i = 0; i < curves_.size(); ++i) {
         items_.push_back(new CurveItem(*this, i));
         items_.back()->setVisible(curves_[i].visible);
@@ -398,6 +427,45 @@ void SeriesPlot::setCurves(std::vector<PlotCurve> curves) {
     }
     updateTitles();
     replot();
+}
+
+void SeriesPlot::updateStanding() {
+    bool selected = false, others = false;
+    for (const PlotCurve& c : curves_)
+        if (c.visible && !c.alone && c.series.size() > 0) (c.selected ? selected : others) = true;
+    standOut_ = selected && others;
+}
+
+void SeriesPlot::setSelected(const std::vector<std::size_t>& curves) {
+    for (PlotCurve& c : curves_) c.selected = false;
+    for (std::size_t i : curves)
+        if (i < curves_.size()) curves_[i].selected = true;
+    updateStanding();
+    for (CurveItem* item : items_) item->setZOrder();
+    replot();
+}
+
+bool SeriesPlot::greyOthers() { return greyOthersNow(); }
+
+void SeriesPlot::setGreyOthers(bool on) {
+    if (on == greyOthersNow()) return;
+    greyOthersNow() = on;
+    QSettings().setValue(kGreyKey, on);
+    for (SeriesPlot* plot : plots()) {
+        if (plot->greyAction_) plot->greyAction_->setChecked(on);
+        if (plot->standOut_) plot->replot();
+    }
+}
+
+QAction* SeriesPlot::greyOthersAction() {
+    if (greyAction_) return greyAction_;
+    greyAction_ = new QAction(tr("Grey Others"), this);
+    greyAction_->setToolTip(tr("Draw every curve but those selected in the list in grey"));
+    greyAction_->setCheckable(true);
+    greyAction_->setChecked(greyOthers());
+    connect(greyAction_, &QAction::toggled, this, &SeriesPlot::setGreyOthers);
+    if (navigator_) navigator_->addMenuActions({greyAction_});
+    return greyAction_;
 }
 
 void SeriesPlot::setLogarithmic(bool x, bool y) {

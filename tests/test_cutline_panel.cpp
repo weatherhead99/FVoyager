@@ -6,6 +6,8 @@
 #include "panel_fixture.h"
 #include "CutLine.h"
 
+#include "fv/ui/CurveList.h"
+
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
@@ -219,10 +221,10 @@ int main(int argc, char** argv) {
         f.draw({10, 10}, {30, 10});
         f.draw({10, 30}, {30, 30});
         FV_CHECK(f.list()->topLevelItemCount() == 2 && f.list()->topLevelItem(1)->text(0) == "cut2");
-        FV_CHECK(f.curves()[1].width > f.curves()[0].width);   // the selected one
+        FV_CHECK(f.curves()[1].selected && !f.curves()[0].selected);
         f.list()->setCurrentItem(f.list()->topLevelItem(0));
         FV_CHECK(f.selected() == 0);
-        FV_CHECK(f.curves()[0].width > f.curves()[1].width);
+        FV_CHECK(f.curves()[0].selected && !f.curves()[1].selected);
 
         f.list()->topLevelItem(0)->setCheckState(2, Qt::Unchecked);
         FV_CHECK(!f.curves()[0].visible && f.curves()[1].visible);
@@ -250,6 +252,33 @@ int main(int argc, char** argv) {
         FV_CHECK(!width->isEnabled() && !f.button("Delete")->isEnabled() && f.button("Delete All")->isEnabled());
         f.button("Delete All")->click();
         FV_CHECK(f.lines().isEmpty() && f.curves().empty() && !f.button("Delete All")->isEnabled());
+    });
+
+    fv::test::run("several lines at once", [] {
+        Fixture f;
+        for (int y : {5, 10, 15, 20, 25}) f.draw({10, double(y)}, {30, double(y)});
+        const auto item = [&](int i) { return f.list()->topLevelItem(i); };
+        f.list()->setCurrentItem(item(1));
+        item(3)->setSelected(true);
+        FV_CHECK(f.curves()[1].selected && !f.curves()[2].selected && f.curves()[3].selected);
+        f.panel->findChild<QSpinBox*>()->setValue(5);   // for both
+        FV_CHECK(f.lines().at(1).toObject()["width"] == 5 && f.lines().at(3).toObject()["width"] == 5);
+        FV_CHECK(f.lines().at(2).toObject()["width"] == 1);
+        FV_CHECK(item(1)->isSelected() && item(3)->isSelected());
+        f.button("Delete")->click();
+        FV_CHECK(f.lines().size() == 3 && f.isLine(1, 10, 15, 30, 15) && f.selected() == -1);
+        FV_CHECK(f.list()->selectedItems().isEmpty());
+
+        // The same from the image, and with the list's own key.
+        f.list()->selectAll();
+        FV_CHECK(f.selected() >= 0);
+        item(0)->setSelected(false);
+        fv::test::key(f.canvas(), Qt::Key_Delete);
+        FV_CHECK(f.lines().size() == 1 && f.isLine(0, 10, 5, 30, 5));
+        f.draw({10, 40}, {30, 40});
+        f.list()->selectAll();
+        emit static_cast<ui::CurveList*>(f.list())->deleteRequested();
+        FV_CHECK(f.lines().isEmpty());
     });
 
     fv::test::run("mean and median across the band, and pixels without data", [] {
@@ -373,7 +402,7 @@ int main(int argc, char** argv) {
         QTreeWidgetItem* item = f.list()->topLevelItem(0);
         FV_CHECK(item->childCount() == 1 && item->child(0)->text(0) == "right" && item->isExpanded());
         f.list()->setCurrentItem(item->child(0));
-        FV_CHECK(f.selected() == 0 && f.curves()[1].width > f.curves()[0].width && f.infoHas("cut1, right"));
+        FV_CHECK(f.selected() == 0 && f.curves()[1].selected && !f.curves()[0].selected && f.infoHas("cut1, right"));
         item->child(0)->setCheckState(2, Qt::Unchecked);
         settle();
         FV_CHECK(f.curves()[0].visible && !f.curves()[1].visible);
