@@ -44,21 +44,28 @@ struct FV_CORE_EXPORT Quantity {
     friend bool operator==(const Quantity&, const Quantity&) = default;
 };
 
+// Defined before Series: a class's own nested types cannot be default-
+// constructed in it before it is complete, which `position` needs.
+
+/// Equally spaced positions: the first, and the step (> 0) to the next.
+struct FV_CORE_EXPORT SeriesSteps {
+    double start = 0.0;
+    double step = 1.0;
+};
+/// Any positions, in any order.
+struct FV_CORE_EXPORT SeriesPoints {
+    SeriesValues at;
+};
+/// Values of bins: their edges, increasing, one more than the values.
+struct FV_CORE_EXPORT SeriesBins {
+    SeriesValues edges;
+};
+
 /// 1-D data: values at positions, with what is known of each point.
 struct FV_CORE_EXPORT Series {
-    /// Equally spaced positions: the first, and the step (> 0) to the next.
-    struct Steps {
-        double start = 0.0;
-        double step = 1.0;
-    };
-    /// Any positions, in any order.
-    struct Points {
-        SeriesValues at;
-    };
-    /// Values of bins: their edges, increasing, one more than the values.
-    struct Bins {
-        SeriesValues edges;
-    };
+    using Steps = SeriesSteps;
+    using Points = SeriesPoints;
+    using Bins = SeriesBins;
     /// Something else known of every point, e.g. the exposure it is from.
     struct Detail {
         Quantity what;
