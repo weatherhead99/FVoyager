@@ -5,6 +5,7 @@
 
 #include "fv/core/Frame.h"
 #include "fv/core/Region.h"
+#include "fv/core/Series.h"
 #include "fv/core/remote/RemoteApi.h"
 #include "fv/ui/export.h"
 #include "fv/ui/plugin/PluginSettings.h"
@@ -38,16 +39,6 @@ class CanvasTool;
 class CanvasView;
 class ImageView;
 class Plugin;
-
-/// A 1-D data series a plugin offers to others (a line profile, histogram
-/// counts), e.g. for the FFT plugin. Samples are equally spaced in x.
-struct DataSeries {
-    QString title;        ///< e.g. "Cut line cut1"
-    QString xLabel;       ///< e.g. "distance along line [px]"
-    QString yLabel;       ///< e.g. "value"
-    std::vector<double> x;
-    std::vector<double> y;
-};
 
 /// Where a plugin's panel is listed in View ▸ Panels.
 enum class PanelGroup {
@@ -184,7 +175,7 @@ public:
     bool hasTarget(const QString& name) const;
 
     // --- data series shared between plugins ---------------------------------
-    using SeriesSource = std::function<DataSeries()>;
+    using SeriesSource = std::function<fv::Series()>;
     /// Offers a series under `id` (e.g. "cutline:cut1"); `fetch` returns it
     /// up to date when asked. Re-adding an id replaces it.
     void addSeries(const QString& id, const QString& title, SeriesSource fetch);
@@ -193,7 +184,9 @@ public:
     void notifySeriesChanged(const QString& id) { emit seriesChanged(id); }
     /// (id, title) of the series offered, in the order added.
     std::vector<std::pair<QString, QString>> seriesList() const;
-    std::optional<DataSeries> series(const QString& id) const;
+    /// The series `id`, up to date; nullopt if there is none. Throws
+    /// std::invalid_argument if its parts do not fit together (Series::check).
+    std::optional<fv::Series> series(const QString& id) const;
     /// Asks a plugin that shows series (e.g. FFT) to show `id`; false if
     /// none is loaded.
     bool requestSeries(const QString& id);

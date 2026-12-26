@@ -462,7 +462,7 @@ void Panel::recompute() {
                 header2.append({"BIASLVL", QString::number(lr.model.level, 'g', 10).toStdString(), "mean overscan level subtracted"});
             }
             r.output.push_back({layer.name.empty() ? "corrected" : layer.name, fv::subtractOverscan(view, applied), header2,
-                                layer.toFrame, layer.crop, layer.label, layer.ignoredSections});
+                                layer.toFrame, layer.crop, layer.label, layer.ignoredSections, layer.scan, layer.ccd});
             r.layers.push_back(std::move(lr));
         }
         const bool any = std::any_of(r.layers.begin(), r.layers.end(), [](const LayerResult& l) { return l.corrected; });
@@ -714,12 +714,13 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
 
     // The overscan profile, e.g. for the FFT panel (periodic pickup noise).
     host.addSeries(kSeries, tr("Overscan profile"), [this] {
-        fv::ui::DataSeries s;
-        s.title = panel_->profileTitle();
-        s.x = panel_->profileLines();
-        s.y = panel_->profileValues();
-        s.xLabel = tr("row or column [px]");
-        s.yLabel = tr("overscan level");
+        fv::Series s;
+        s.title = panel_->profileTitle().toStdString();
+        s.x = {tr("row or column").toStdString(), "px"};
+        s.y = {tr("overscan level").toStdString(), {}};
+        if (const std::vector<double> lines = panel_->profileLines(); !lines.empty())   // one after another
+            s.position = fv::Series::Steps{lines.front(), 1.0};
+        s.values = panel_->profileValues();
         return s;
     });
 

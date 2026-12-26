@@ -103,6 +103,12 @@ frame; `columns` and `rows` (default: all) are the imaging pixels it
 reads; `serial_prescan` and `parallel_prescan` (default 0) come before
 them in its HDU. Whatever is left of the HDU is overscan.
 
+`fast_axis` is the axis of the HDU along which successive pixels were
+read: `"x"` (the default) or `"y"`. On a CCD that is the direction of the
+serial register; on a CMOS detector, along the selected row. The serial
+prescan is counted along it and the parallel prescan along the other. Give
+it for the detector type, for all its outputs, or for one output.
+
 ### `[layout]`: which HDU is which, and where each detector goes
 
 

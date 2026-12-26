@@ -20,6 +20,10 @@ tools. Their headers give the frequency axes (CRPIX/CDELT in cycles per
 pixel). The panel's images pan and zoom like the main view and follow
 its *Right drag* choice in the status bar. It follows the data, ROI or line as they change (*Auto update*).
 
+1-D data has to be equally spaced, as cut lines, table columns and
+histograms with bins of one width are. The panel says so if it is not,
+in place of a spectrum that would be wrong.
+
 ## Power spectral density and autocorrelation
 
 *Power spectral density* shows the noise power at each frequency, in the

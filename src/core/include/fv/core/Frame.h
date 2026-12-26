@@ -84,8 +84,11 @@ struct FV_CORE_EXPORT Layer {
     /// Instead of a document: pixels pulled from a server (last, so
     /// aggregate initialisation of the fields above stays as it was).
     std::shared_ptr<const RemotePixels> remote;
-    /// How the pixels were read out, when a profile placed the layer.
-    std::optional<Readout> readout = std::nullopt;
+    /// The order its pixels were read in, if known (from an instrument
+    /// profile, or whatever made the layer).
+    std::optional<ScanOrder> scan = std::nullopt;
+    /// Its prescans and image area, for a CCD output a profile describes.
+    std::optional<CcdSections> ccd = std::nullopt;
     /// A short label drawn in the layer's outline instead of its name (an
     /// instrument profile's `[labels]`, or a client's); empty: the name.
     std::string label = {};

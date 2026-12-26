@@ -748,15 +748,20 @@ As written (step 3):
   The status bar says "placed by profile <name>", and adds a note on a
   tie or a profile that is gone.
 - Readout (ahead of step 4): `ProfileLayout` records each output's
-  readout on its `Placement` and `loadMosaic` copies it to the layer
-  (`fv::Readout` in `Geometry.h`: the stored corner holding the first
-  pixel read, from the storage-direction flags, and the output's
-  prescans and image area). CCD Regions uses it for that layer in place
+  readout on its `Placement` and `loadMosaic` copies it to the layer, in
+  two parts (`Geometry.h`). `fv::ScanOrder` applies to any detector: the
+  stored corner holding the first pixel read, from the storage-direction
+  flags, and the fast axis (`fast_axis` in the profile, x by default).
+  `fv::CcdSections` is for CCDs only: the prescans and image area. A layer
+  can have the first without the second, as Archon's taps do. Both carry
+  over to Overscan's corrected image and, when the size is unchanged, to
+  Image Math's result; like `ignoredSections`, they are not sent over the
+  remote API. CCD Regions uses them for that layer in place
   of its own corner and sizes, so DTU outputs stored in different
   directions get their regions right, and lists them whether or not CCD
   regions are enabled (that switch is for the panel's own settings); the corner box for those rows is
   disabled. An HDU shown alone gets the same readout
-  (`ProfileLayout::readout`, set by `MainWindow::entryFrame`), shown
+  (from `ProfileLayout::placement`, set by `MainWindow::entryFrame`), shown
   as stored. *Use the instrument profile's readout* (`use_profile`, on by
   default, saved with the other settings) turns this off to set them by
   hand. This is the geometry part of step 4 without
@@ -2070,14 +2075,21 @@ SDK). Plugins are shared libraries (CMake `MODULE`) loaded at start-up with
   `ShowCommand::display = false` adds or updates a target without putting
   it on screen (the FFT plugin keeps `fft.*` current this way and only
   shows one when asked).
-- **Data series:** a plugin publishes 1-D data (`DataSeries`: title, axis
-  labels, equally spaced x, y) with `addSeries(id, title, fetch)` — fetched
+- **Data series:** a plugin publishes 1-D data (`fv::Series` in the core) with `addSeries(id, title, fetch)` — fetched
   lazily — and `notifySeriesChanged(id)`; others list them (`seriesList`,
   `seriesListChanged`), read them (`series(id)`) and follow them
   (`seriesChanged`). `requestSeries(id)` asks whichever plugin handles
   `seriesRequested` (the FFT plugin) to act on one, returning false if none
   does. The cut-line plugin publishes `cutline:<name>`, the histogram
-  plugin `histogram`.
+  plugin `histogram`, Overscan its profile, and the Table plugin a column.
+  A `Series` has a title, two quantities (name and unit), values, and
+  positions of one of three kinds: a start and a step, a list in any order,
+  or the edges of bins. It may have errors of both, points to leave out, and
+  details of each point (which exposures it came from). The numbers are
+  shared doubles that are not changed once made; `SeriesValues::image()`
+  gives the same memory as a `dip::Image`. What needs equal steps asks with
+  `equalStep()` or `equalSamples()`: the FFT panel refuses a series without
+  them.
 - **Canvas tools** (`fv::ui::CanvasTool`): mouse/key handlers and an overlay
   `draw` in frame coordinates. At most one tool is *active* (it gets
   presses on empty canvas; activating it ends the ROI tool and vice versa).
@@ -4523,22 +4535,17 @@ Steps:
       and the list (offsets, a grid, their mean and spread).
     - *One type for 1-D data and one plot panel for it,* in place of what
       the histogram, cut-line, FFT and overscan panels each have. The start
-      is `DataSeries` (§7), which plugins already offer to each other, but
-      it is only a title, labels and equally spaced x and y. It would gain
-      units, x that is not equally spaced, errors, bins (edges rather than
-      points), a colour and where it came from. Values could be a
-      `dip::Image`, as frames are, so that filters, FFT and Image Math work
-      on them; x would be beside it, as DIPlib only has equal spacing.
+      is `fv::Series` (§7), which plugins offer to each other *(written:
+      units, any x, errors, bins, points to leave out)*. It is still to
+      gain where it came from, and nothing plots it yet.
       **Uneven x is part of the type from the start** (2026-12-26), as
       photon transfer curves are to be kept and exchanged this way:
       variance against mean signal, at whatever levels were taken, with
       errors in both, in no particular order, with points to leave out
       (saturated ones) and what each came from (which pair of exposures,
       which amplifier). So x is either a start and a step or a list of values,
-      and says which. Whatever needs equal steps asks: the FFT panel takes
-      the average step today without checking, which is right for every
-      series there is now but would be silently wrong for these, so it
-      must refuse them (resampling only if asked). The plot needs points
+      and says which. Whatever needs equal steps asks: the FFT panel
+      refuses these (resampling only if asked). The plot needs points
       with error bars beside lines, and logarithmic axes both ways; fits
       need a model of y against x with errors, not only of binned counts.
       **It must keep what the panels do now:** the point on the image that
