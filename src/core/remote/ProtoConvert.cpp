@@ -685,10 +685,10 @@ HduListing fromPb(const fvpb::HduList& in) {
         io::ImageFileEntry e;
         e.index = h.index();
         switch (h.kind()) {   // unknown kinds (a newer server): Other
-            case fvpb::HduInfo::IMAGE: e.kind = io::FitsHduKind::Image; break;
-            case fvpb::HduInfo::ASCII_TABLE: e.kind = io::FitsHduKind::AsciiTable; break;
-            case fvpb::HduInfo::BINARY_TABLE: e.kind = io::FitsHduKind::BinaryTable; break;
-            default: e.kind = io::FitsHduKind::Other; break;
+            case fvpb::HduInfo::IMAGE: e.kind = io::EntryKind::Image; break;
+            case fvpb::HduInfo::ASCII_TABLE: e.kind = io::EntryKind::AsciiTable; break;
+            case fvpb::HduInfo::BINARY_TABLE: e.kind = io::EntryKind::BinaryTable; break;
+            default: e.kind = io::EntryKind::Other; break;
         }
         e.extName = h.ext_name();
         e.bitpix = h.bitpix();

@@ -3,8 +3,8 @@
 #include "fv/core/ImageDocument.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Metadata.h"
-#include "fv/core/io/FitsMosaic.h"
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
+#include "fv/core/io/Mosaic.h"
 #include "fv/ui/PlotNavigator.h"
 #include "fv/ui/plugin/PluginHost.h"
 
@@ -411,7 +411,7 @@ void Panel::recompute() {
             std::optional<fv::PixelRect> dataSection;
             const auto ds = layer.ignoresSection("DATASEC")
                                 ? std::nullopt
-                                : fv::io::parseFitsSection(header.value("DATASEC").value_or(""));
+                                : fv::io::parseHeaderSection(header.value("DATASEC").value_or(""));
             if (ds)
                 dataSection = fv::regionPixels(fv::io::sectionRegion("DATASEC", *ds), view.width, view.height);
             else if (const fv::Region* d = findRegion(sourceRegions_, kCcdImageArea, i))
@@ -430,7 +430,7 @@ void Panel::recompute() {
             } else if (!keyword.isEmpty()) {
                 const std::string value = header.value(keyword.toStdString()).value_or("");
                 lr.region = keyword + " " + QString::fromStdString(value);
-                if (const auto section = fv::io::parseFitsSection(value))
+                if (const auto section = fv::io::parseHeaderSection(value))
                     overscan = fv::regionPixels(fv::io::sectionRegion(keyword.toStdString(), *section), view.width, view.height);
                 else lr.error = value.empty() ? tr("no %1 in the header").arg(keyword) : tr("%1 is not a section").arg(keyword);
             } else {

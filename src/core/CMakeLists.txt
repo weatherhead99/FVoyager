@@ -48,10 +48,10 @@ add_library(fvcore ${_fv_core_type}
   include/fv/core/io/FileCache.h
   include/fv/core/io/FilePixels.h
   include/fv/core/io/FitsFile.h
-  include/fv/core/io/FitsMosaic.h
-  include/fv/core/io/FitsSections.h
   include/fv/core/io/Hdf5File.h
+  include/fv/core/io/HeaderSections.h
   include/fv/core/io/ImageFile.h
+  include/fv/core/io/Mosaic.h
   include/fv/core/io/NpyFile.h
   include/fv/core/remote/ArrayCodec.h
   include/fv/core/remote/ConnectionFile.h
@@ -98,10 +98,10 @@ add_library(fvcore ${_fv_core_type}
   io/FilePixels.cpp
   io/FitsFile.cpp
   io/FitsTable.cpp
-  io/FitsMosaic.cpp
-  io/FitsSections.cpp
   io/Hdf5File.cpp
+  io/HeaderSections.cpp
   io/ImageFile.cpp
+  io/Mosaic.cpp
   io/NpyFile.cpp
   remote/ArrayCodec.cpp
   remote/ConnectionFile.cpp

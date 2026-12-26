@@ -16,19 +16,19 @@ namespace fv::io {
 /// A parsed section: 1-based inclusive pixel ranges exactly as written.
 /// x0 > x1 (or y0 > y1) means the axis is flipped, as in the DETSEC of
 /// amplifiers read out in the opposite direction.
-struct FitsSection {
+struct HeaderSection {
     long long x0 = 1, x1 = 1, y0 = 1, y1 = 1;
     bool flippedX() const { return x0 > x1; }
     bool flippedY() const { return y0 > y1; }
-    friend bool operator==(const FitsSection&, const FitsSection&) = default;
+    friend bool operator==(const HeaderSection&, const HeaderSection&) = default;
 };
 
 /// Parses "[x0:x1,y0:y1]" (spaces allowed, values >= 1). nullopt otherwise.
-FV_CORE_EXPORT std::optional<FitsSection> parseFitsSection(std::string_view text);
+FV_CORE_EXPORT std::optional<HeaderSection> parseHeaderSection(std::string_view text);
 
 /// Region covering a section, in image data coordinates (FITS pixel 1 is
 /// data pixel 0). Only meaningful for sections in this HDU's pixel frame.
-FV_CORE_EXPORT Region sectionRegion(std::string name, const FitsSection& section);
+FV_CORE_EXPORT Region sectionRegion(std::string name, const HeaderSection& section);
 
 /// True for keywords whose section refers to this HDU's own pixels
 /// (DATASEC, BIASSEC, TRIMSEC, …), false for other frames (DETSEC: the
@@ -44,7 +44,7 @@ struct UnreadableSection {
     std::string layer;    ///< layer name in a mosaic; empty for one HDU
 };
 
-/// Why `text` is not a standard section, or empty if parseFitsSection
+/// Why `text` is not a standard section, or empty if parseHeaderSection
 /// accepts it.
 FV_CORE_EXPORT std::string sectionProblem(std::string_view text);
 

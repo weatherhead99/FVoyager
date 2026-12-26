@@ -6,7 +6,7 @@
 #include "fv/core/ImageDocument.h"
 #include "fv/core/ImagePlane.h"
 #include "fv/core/Overscan.h"
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
 
 #include <cmath>
 #include <limits>
@@ -48,10 +48,10 @@ void testNames() {
 
 void testRegionPixels() {
     // BIASSEC [31:40,1:30] is 0-based columns 30..39.
-    const Region r = io::sectionRegion("BIASSEC", *io::parseFitsSection("[31:40,1:30]"));
+    const Region r = io::sectionRegion("BIASSEC", *io::parseHeaderSection("[31:40,1:30]"));
     FV_CHECK(regionPixels(r, W, H) == kOverscan);
     // Clipped to the image.
-    const Region big = io::sectionRegion("BIASSEC", *io::parseFitsSection("[31:50,1:99]"));
+    const Region big = io::sectionRegion("BIASSEC", *io::parseHeaderSection("[31:50,1:99]"));
     FV_CHECK(regionPixels(big, W, H) == kOverscan);
 }
 

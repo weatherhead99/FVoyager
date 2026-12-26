@@ -27,7 +27,7 @@ Status (2026-12-25), by milestone (§11):
   first profile, tried on a real exposure. Left: the plugin parts, the
   server and Python, and instrument plugins.
 - **Under way:** milestone 7, large files. The file cache, loading in the
-  background, FITS mosaics that fill in as they are read, and partial
+  background, mosaics that fill in as they are read, and partial
   reads in the viewer are written; partial reads on the server are next.
 - **Not started:** the embedded Python console (8) and the processing
   graph (11).
@@ -119,9 +119,9 @@ API server can run headless (tests, batch processing, `fvoyager-server`).
 
 ### Files
 - `io::ImageFile` is what the window opens: a path, a list of entries
-  (`FitsHduInfo`: FITS HDUs, or the arrays of other formats) and
+  (`ImageFileEntry`: FITS HDUs, or the arrays of other formats) and
   `readHeader` / `readImage` per entry. The HDU list, mosaics
-  (`mosaicHdus`, `loadFitsMosaic`) and the remote API's file requests
+  (`mosaicHdus`, `loadMosaic`) and the remote API's file requests
   (`list_hdus`, `read_header`, `open_file`) use only this interface.
 - `io::openImageFile` picks the reader from the file's magic bytes, not
   its extension: `NpyFile` for NumPy `.npy`, `Hdf5File` for the HDF5
@@ -149,13 +149,13 @@ API server can run headless (tests, batch processing, `fvoyager-server`).
 - `Hdf5File` (HDF5 C API) lists the root `/` (objectPath "."), every group
   and every dataset reachable by hard links as entries named by their
   paths, in tree order (sorted by path parts: a group before what it
-  holds, siblings by name) with `FitsHduInfo::parent` linking each to its
+  holds, siblings by name) with `ImageFileEntry::parent` linking each to its
   group (2026-12-24; before, only datasets were entries). Groups are
   `Other` entries of kind "group" ("struct" for MATLAB structs) whose
   header is their attributes; numeric datasets are images (any integer or
   float size, converted to native by HDF5, so float16 reads as float32),
   h5py/MATLAB complex compounds ({r, i} / {real, imag}) are complex and
-  h5py's bool enum is binary. Other datasets are `FitsHduKind::Other`
+  h5py's bool enum is binary. Other datasets are `EntryKind::Other`
   entries whose `kindName` says what they are. Orientation follows
   `.npy`: the last (fastest) dimension is x, row 0 at the bottom.
   `readHeader` gives type, shape, layout, chunks and filters, then the
@@ -324,7 +324,7 @@ instruments, so **nothing instrument-specific lives in fvcore/fvui**.
 (`{path, hdu}` for files; later `{channel}` for remote images or a graph
 node), never by an open file. A shared `io::FileCache` keeps a bounded
 number of files open (LRU). Pixels are read on worker threads, so a large
-FITS mosaic is placed first and fills in layer by layer (§11, Milestone 7).
+mosaic is placed first and fills in layer by layer (§11, Milestone 7).
 
 **Assembling a mosaic** is two generic steps, each behind an interface in
 fvcore with only instrument-neutral implementations there:
@@ -678,7 +678,7 @@ As written (step 2):
 - Naming each source: `detector` and `output` are each a template of
   keywords (`"{DTU_POS}"`, looked up in the source's own header, then the
   file's primary header, now passed in `LayoutInput::primary` by
-  `loadFitsMosaic`); `{KEYWORD:GLOB}` takes what the glob's `*` matches
+  `loadMosaic`); `{KEYWORD:GLOB}` takes what the glob's `*` matches
   (`"{EXTNAME:AMP*}"`). `key` gives both from a template with two parts
   (`"{EXTNAME:CCD*_AMP*}"`). No regular expressions anywhere in a
   profile: globs and placeholders only (the earlier `pattern` and
@@ -748,7 +748,7 @@ As written (step 3):
   The status bar says "placed by profile <name>", and adds a note on a
   tie or a profile that is gone.
 - Readout (ahead of step 4): `ProfileLayout` records each output's
-  readout on its `Placement` and `loadFitsMosaic` copies it to the layer
+  readout on its `Placement` and `loadMosaic` copies it to the layer
   (`fv::Readout` in `Geometry.h`: the stored corner holding the first
   pixel read, from the storage-direction flags, and the output's
   prescans and image area). CCD Regions uses it for that layer in place
@@ -801,7 +801,7 @@ As written (step 5):
   `output` and `key` are templates (`{KEYWORD}`, `{KEYWORD:GLOB}`
   taking what `*` matches); `match.header` values are globs, numbers or
   booleans (`{ regex = … }` is gone).
-- `io::loadFitsMosaic(files, providers)` reads the image HDUs of several
+- `io::loadMosaic(files, providers)` reads the image HDUs of several
   files into one frame; each HDU's layout input carries its own file's
   primary header, so the profile places all eight DTU files by
   `DTU_POS` with no change. Layer names start with
@@ -2896,7 +2896,7 @@ template in `[labels]`, e.g. `target = "{OBSTYPE}{SEQNUM}"`).
 **Opening without showing first** (*Open as Targets…*, Python) loads
 the file as `showMosaic` would, profile included: the loading part of
 `showMosaic` (profile choice, `ProfileLayout`, labels, `profileWorld`,
-`loadFitsMosaic`) moves into a function both use, returning the frame,
+`loadMosaic`) moves into a function both use, returning the frame,
 the profile world and notes. A profile's `[defaults]` (trims, turns,
 hidden layers) apply as for a file's first showing; the file's own
 memory, if it has any, is not read (a target starts afresh, like a
@@ -3697,7 +3697,7 @@ console (fvcore/fvui), a node editor, and instrument plugins (milestone 6).
 7. Tile pyramid for local files, a file cache, background loading and
    partial reads, so large mosaics (ZTF, DEIMOS at full resolution) stay
    interactive. *(Formerly "3c", then 6. The pyramid came with milestone
-   5. The file cache, loading off the GUI thread, FITS mosaics that fill
+   5. The file cache, loading off the GUI thread, mosaics that fill
    in and partial reads in the viewer are written; partial reads on the
    server are left. See "Milestone 7" below.)*
 8. Embedded Python console + PyDIP.
@@ -3743,8 +3743,8 @@ console (fvcore/fvui), a node editor, and instrument plugins (milestone 6).
 ### Milestone 3 implementation notes
 - Core: `Affine2D`/`PixelRect`/`Bounds` (Geometry.h), `Frame`/`Layer`/
   `SourceRef` (Frame.h), `ILayoutProvider` with `DetsecLayout` and
-  `GridLayout` plus `autoLayout` (Layout.h), and `io::loadFitsMosaic` /
-  `io::frameSectionRegions` (FitsMosaic.h). Simple mode is
+  `GridLayout` plus `autoLayout` (Layout.h), and `io::loadMosaic` /
+  `io::frameSectionRegions` (Mosaic.h). Simple mode is
   `Frame::single(document)`: one code path for both modes.
 - DETSEC placement shows only DATASEC pixels (crop), so overscan/prescan
   never overlap neighbouring outputs. Binning (DETSEC longer than DATASEC)
@@ -3894,13 +3894,13 @@ Steps:
    2 s load, the slowest in 28 ms. Tested: `core.hdf5` "threads" (three
    threads reading two files 200 times each); the window's side by hand
    in a virtual display.
-3. **Mosaics that appear progressively** (written): a mosaic of FITS
-   files with 32 MB of stored pixels or more (from each HDU's axes and
-   BITPIX) is placed from its headers first, shown at once with its
+3. **Mosaics that appear progressively** (written): a mosaic of any
+   format with 32 MB of pixels or more (from each entry's axes and pixel
+   type) is placed from its headers first, shown at once with its
    outlines and header sections, and drawn layer by layer as the pixels
-   arrive. As written: `fv::io::planFitsMosaic` lays the layers out from
-   their headers (FITS only, as only their sizes are known without
-   reading) with placeholder `fv::PendingPixels` (a `RemotePixels` of the
+   arrive. As written: `fv::io::planMosaic` lays the layers out from
+   their headers and listed sizes (`ImageFileEntry::axes`, which must be
+   the size a read gives) with placeholder `fv::PendingPixels` (a `RemotePixels` of the
    planned size and header, whose tile source has no tiles; `Layer::pending()`),
    and `fv::io::readPlannedLayers` reads them, one thread per file (up to
    four), calling back per layer and stopping once cancelled.
@@ -3931,14 +3931,15 @@ Steps:
    each layer read once, cancelling); the window by hand in a virtual
    display (levels as layers arrive, quick switches back and forth,
    Python reading mid-load, quitting mid-load).
-   Wanted eventually, not a priority: HDF5 mosaics placed first the same
-   way. HDF5 gives each dataset's shape and type without reading it, so
-   nothing in the library stands in the way; it needs an HDF5
-   counterpart of `planFitsMosaic` (from the dataset listing and its
-   attributes, checking the listed shape is what a read returns), and
-   reads would take turns under the HDF5 lock unless a thread-safe HDF5
-   is used. HDF5 files mostly hold one large dataset, so step 4 matters
+   HDF5 files, MAT-files, `.npy` and Archon frames are placed first the
+   same way (since 2026-12-26; FITS only before). HDF5 reads take turns
+   under the HDF5 lock unless a thread-safe HDF5 is used. HDF5 files
+   mostly hold one large dataset, so step 4 matters
    more for them.
+   The load hands the window its files' entries with the frame
+   (`LoadedTarget::listings`): the reader holds each file until its last
+   layer is read, so a window that opened it again for its HDU list
+   would wait for all of them.
 4. **Partial reads (viewer done; the server next).** Images too large
    to hold comfortably are read in parts from disk as they are looked
    at. Decided with the user: read in parts above 20 % of physical
@@ -3982,7 +3983,7 @@ Steps:
      `kExactLevels` downsampled from full resolution by the requested
      method over the layer's shown pixels, coarser ones strided samples.
    - A mosaic with layers read in parts is planned from the listing for
-     any format (`planFitsMosaic(..., anyFormat)`), so HDF5 mosaics keep
+     any format (`planMosaic`), so HDF5 mosaics keep
      to the limits too; `readPlannedLayers` refuses a layer whose read
      size differs from the listed one rather than misplace it.
    - Of `openFiles` calls running side by side (new targets, e.g.
@@ -4505,8 +4506,7 @@ Steps:
   by any code.
 - Several views in one window (§5, written): restoring the views between
   runs; `PluginHost::views()`.
-- Large files (§11, Milestone 7): partial reads on `fvoyager-server`;
-  HDF5 mosaics placed first, as FITS ones are.
+- Large files (§11, Milestone 7): partial reads on `fvoyager-server`.
 - Several files: remembering the files added as targets between runs;
   renaming targets from Python; profiles on `fvoyager-server` for its
   `open_file`.

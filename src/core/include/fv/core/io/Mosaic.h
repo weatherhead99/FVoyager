@@ -5,8 +5,7 @@
 #include "fv/core/Layout.h"
 #include "fv/core/Region.h"
 #include "fv/core/export.h"
-#include "fv/core/io/FitsFile.h"
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
 #include "fv/core/io/ImageFile.h"
 
 #include <functional>
@@ -24,32 +23,28 @@ FV_CORE_EXPORT std::vector<int> mosaicHdus(const ImageFile& file);
 /// Reads those HDUs as layers (named by EXTNAME, else "HDU n") and places
 /// them with autoLayout (by default DETSEC, else a grid). Works for any
 /// ImageFile; throws what its readImage throws.
-FV_CORE_EXPORT Frame loadFitsMosaic(ImageFile& file,
-                                    const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
+FV_CORE_EXPORT Frame loadMosaic(ImageFile& file,
+                                const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
 
 /// The same for the image HDUs of several files, placed together; each
 /// HDU's layout sees its own file's primary header. With more than one
 /// file, layer names start with the part of the file name that tells the
 /// files apart ("5 AMPE" for DTU_DT-SCI_5_flat….fits among its siblings).
-FV_CORE_EXPORT Frame loadFitsMosaic(const std::vector<ImageFile*>& files,
-                                    const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
+FV_CORE_EXPORT Frame loadMosaic(const std::vector<ImageFile*>& files,
+                                const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
 
 /// The same placement from the headers alone, for showing a mosaic before
 /// its pixels are read (docs/DESIGN.md, milestone 7, step 3): each layer
-/// holds PendingPixels of the size its header gives. Only FITS files, whose
-/// sizes are known without reading: nullopt for others, unless
-/// `anyFormat` (for layers read in parts, step 4: then the listed size is
-/// the one used, and readPlannedLayers checks what it reads against it).
-FV_CORE_EXPORT std::optional<Frame> planFitsMosaic(const std::vector<ImageFile*>& files,
-                                                   const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {},
-                                                   bool anyFormat = false);
+/// holds PendingPixels of the size its entry lists (ImageFileEntry::axes).
+/// For any format; readPlannedLayers checks what it reads against that.
+FV_CORE_EXPORT std::optional<Frame> planMosaic(const std::vector<ImageFile*>& files,
+                                               const std::vector<std::shared_ptr<ILayoutProvider>>& providers = {});
 
 /// Reads the pixels of a planned mosaic's pending layers (each layer's source, from
 /// `files`), one thread per file (up to `threads`). `onRead(i, document)`
-/// is called on those threads as layer i is read; a document of another
-/// size than planned is passed on too (the caller lays the frame out
-/// again). Stops early once `cancelled` returns true. Throws the first
-/// error after the others finish.
+/// is called on those threads as layer i is read. Stops early once
+/// `cancelled` returns true. Throws the first error (one is a document of
+/// another size than planned) after the others finish.
 FV_CORE_EXPORT void readPlannedLayers(const Frame& planned, const std::vector<ImageFile*>& files,
                                       const std::function<void(std::size_t, std::shared_ptr<ImageDocument>)>& onRead,
                                       const std::function<bool()>& cancelled = {}, std::size_t threads = 4);

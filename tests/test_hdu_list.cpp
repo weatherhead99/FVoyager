@@ -6,17 +6,17 @@
 
 #include <QApplication>
 
-using fv::io::FitsHduInfo;
-using fv::io::FitsHduKind;
+using fv::io::ImageFileEntry;
+using fv::io::EntryKind;
 
 namespace {
 
-FitsHduInfo entry(int index, std::string name, int parent, bool image) {
-    FitsHduInfo e;
+ImageFileEntry entry(int index, std::string name, int parent, bool image) {
+    ImageFileEntry e;
     e.index = index;
     e.extName = std::move(name);
     e.parent = parent;
-    e.kind = image ? FitsHduKind::Image : FitsHduKind::Other;
+    e.kind = image ? EntryKind::Image : EntryKind::Other;
     e.kindName = image ? "dataset" : "group";
     if (image) e.axes = {3, 2};
     return e;

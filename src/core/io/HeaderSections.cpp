@@ -1,4 +1,4 @@
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
 
 #include <algorithm>
 #include <array>
@@ -64,8 +64,8 @@ const KnownSection* known(std::string_view keyword) {
 
 } // namespace
 
-std::optional<FitsSection> parseFitsSection(std::string_view s) {
-    FitsSection sec;
+std::optional<HeaderSection> parseHeaderSection(std::string_view s) {
+    HeaderSection sec;
     if (!expect(s, '[')) return std::nullopt;
     const auto x0 = number(s);
     if (!x0 || !expect(s, ':')) return std::nullopt;
@@ -84,7 +84,7 @@ std::optional<FitsSection> parseFitsSection(std::string_view s) {
     return sec;
 }
 
-Region sectionRegion(std::string name, const FitsSection& section) {
+Region sectionRegion(std::string name, const HeaderSection& section) {
     // FITS pixel n (1-based) is data pixel n - 1.
     return Region::pixelRect(std::move(name), section.x0 - 1, section.x1 - 1, section.y0 - 1, section.y1 - 1);
 }
@@ -95,7 +95,7 @@ bool isImageFrameSection(std::string_view keyword) {
 }
 
 std::string sectionProblem(std::string_view text) {
-    if (parseFitsSection(text)) return {};
+    if (parseHeaderSection(text)) return {};
     std::string_view s = text;
     skipSpaces(s);
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
@@ -165,7 +165,7 @@ std::vector<Region> headerSectionRegions(const Metadata& header) {
         const std::string& key = record.key;
         if (key.size() < 4 || key.compare(key.size() - 3, 3, "SEC") != 0) continue;
         if (!seen.insert(key).second) continue;
-        const auto section = parseFitsSection(record.value);
+        const auto section = parseHeaderSection(record.value);
         if (!section) continue;
 
         Region r = sectionRegion(key, *section);

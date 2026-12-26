@@ -1,6 +1,6 @@
 #include "fv/core/Layout.h"
 
-#include "fv/core/io/FitsSections.h"
+#include "fv/core/io/HeaderSections.h"
 
 #include <algorithm>
 #include <cmath>
@@ -29,9 +29,9 @@ std::pair<double, double> axisMap(long long d0, long long d1, long long D0, long
 
 std::optional<std::vector<Placement>> DetsecLayout::place(const std::vector<LayoutInput>& inputs) const {
     if (inputs.empty()) return std::nullopt;
-    const auto section = [this](const Metadata& header, const char* keyword) -> std::optional<io::FitsSection> {
+    const auto section = [this](const Metadata& header, const char* keyword) -> std::optional<io::HeaderSection> {
         if (std::find(ignored_.begin(), ignored_.end(), keyword) != ignored_.end()) return std::nullopt;
-        return io::parseFitsSection(header.value(keyword).value_or(""));
+        return io::parseHeaderSection(header.value(keyword).value_or(""));
     };
     std::vector<Placement> placements;
     placements.reserve(inputs.size());
@@ -39,7 +39,7 @@ std::optional<std::vector<Placement>> DetsecLayout::place(const std::vector<Layo
         if (!in.header || in.width == 0 || in.height == 0) return std::nullopt;
         const auto det = section(*in.header, "DETSEC");
         if (!det) return std::nullopt;
-        io::FitsSection data{1, static_cast<long long>(in.width), 1, static_cast<long long>(in.height)};
+        io::HeaderSection data{1, static_cast<long long>(in.width), 1, static_cast<long long>(in.height)};
         if (const auto ds = section(*in.header, "DATASEC")) data = *ds;
 
         const auto [sx, ox] = axisMap(data.x0, data.x1, det->x0, det->x1);

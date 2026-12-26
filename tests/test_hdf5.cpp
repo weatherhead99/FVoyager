@@ -5,9 +5,10 @@
 
 #include "testing.h"
 
-#include "fv/core/io/FitsMosaic.h"
+#include "fv/core/io/FilePixels.h"
 #include "fv/core/io/Hdf5File.h"
 #include "fv/core/io/ImageFile.h"
+#include "fv/core/io/Mosaic.h"
 
 #include <hdf5.h>
 
@@ -148,6 +149,18 @@ fs::path writePlainFile(bool deflate) {
     return path;
 }
 
+/// Mosaics are placed by the sizes listed, before anything is read.
+void checkListedSizes(io::ImageFile& file) {
+    for (int hdu : io::mosaicHdus(file)) {
+        const auto& axes = file.hdus()[static_cast<std::size_t>(hdu)].axes;
+        const auto read = file.readImage(hdu);
+        std::size_t planes = 1;
+        for (std::size_t i = 2; i < axes.size(); ++i) planes *= static_cast<std::size_t>(axes[i]);
+        FV_CHECK(read->width() == static_cast<std::size_t>(axes[0]) && read->height() == static_cast<std::size_t>(axes[1]) &&
+                 read->planeCount() == planes);
+    }
+}
+
 void testPlainFile() {
     const bool deflate = H5Zfilter_avail(H5Z_FILTER_DEFLATE) > 0;
     const fs::path path = writePlainFile(deflate);
@@ -174,7 +187,7 @@ void testPlainFile() {
     const auto* image = find(*file, "/entry/image");
     FV_CHECK(image != nullptr);
     if (!image) return;
-    FV_CHECK(image->kind == io::FitsHduKind::Image && image->kindName == "dataset");
+    FV_CHECK(image->kind == io::EntryKind::Image && image->kindName == "dataset");
     FV_CHECK((image->axes == std::vector<long long>{3, 2}));
     FV_CHECK(image->pixelTypeName() == "uint16");
     const int first = file->defaultImageHdu();
@@ -225,7 +238,7 @@ void testPlainFile() {
     FV_CHECK(withBlank->blankValue() == -1.0);
 
     const auto* title = find(*file, "/title");
-    FV_CHECK(title && title->kind == io::FitsHduKind::Other && title->kindName == "string");
+    FV_CHECK(title && title->kind == io::EntryKind::Other && title->kindName == "string");
     FV_CHECK(!title->hasImageData());
     FV_CHECK_THROWS(file->readImage(title->index), Hdf5Error);
     FV_CHECK(file->readHeader(title->index).value("TYPE") == "string[5]");
@@ -233,6 +246,7 @@ void testPlainFile() {
     const auto* scalar = find(*file, "/scalar");
     FV_CHECK(scalar && !scalar->hasImageData());
 
+    checkListedSizes(*file);
     // image, stack, z (1 x 2), mask, filled: every dataset with two axes.
     FV_CHECK(io::mosaicHdus(*file).size() == 5);
 }
@@ -252,6 +266,16 @@ fs::path writeMatFile() {
     hid_t d = dataset(f, "A", H5T_NATIVE_DOUBLE, {3, 2});
     const std::vector<double> a = {1, 4, 2, 5, 3, 6};
     H5Dwrite(d, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, a.data());
+    matlabClass(d, "double");
+    H5Dclose(d);
+
+    // B, 2 x 3 x 4: HDF5 dims (4, 3, 2). B(m, n, p) = 100 p + 10 n + m, from 1.
+    d = dataset(f, "B", H5T_NATIVE_DOUBLE, {4, 3, 2});
+    std::vector<double> b;
+    for (int p = 1; p <= 4; ++p)
+        for (int n = 1; n <= 3; ++n)
+            for (int m = 1; m <= 2; ++m) b.push_back(100 * p + 10 * n + m);
+    H5Dwrite(d, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, b.data());
     matlabClass(d, "double");
     H5Dclose(d);
 
@@ -309,7 +333,7 @@ void testMatlabFile() {
     FV_CHECK(file->formatName() == "MATLAB");
     FV_CHECK(find(*file, "/#refs#/a") == nullptr);
     FV_CHECK(find(*file, "/sp/data") == nullptr);
-    FV_CHECK(file->hdus().size() == 7);   // A, L, c, e, s (a struct), s/f, sp
+    FV_CHECK(file->hdus().size() == 8);   // A, B, L, c, e, s (a struct), s/f, sp
     const auto* s = find(*file, "/s");
     FV_CHECK(s && s->kindName == "struct" && s->parent == -1);
     const auto* sf = find(*file, "/s/f");
@@ -318,6 +342,15 @@ void testMatlabFile() {
     const auto* a = find(*file, "/A");
     FV_CHECK(a && a->kindName == "variable" && a->pixelTypeName() == "double");
     FV_CHECK((a->axes == std::vector<long long>{3, 2}));   // 3 columns (x) by 2 rows
+    const auto* b = find(*file, "/B");
+    FV_CHECK(b && (b->axes == std::vector<long long>{3, 2, 4}));   // and 4 planes
+    if (b) {
+        auto cube = file->readImage(b->index);
+        FV_CHECK(cube->planeCount() == 4);
+        FV_CHECK_NEAR(cube->image().At(2, 1, 3).As<double>(), 431, 0);   // B(1, 3, 4): row 1 on top
+        FV_CHECK(io::imageBytes(*b) == 24 * sizeof(double));
+    }
+    checkListedSizes(*file);
     auto doc = file->readImage(a->index);
     FV_CHECK(doc->width() == 3 && doc->height() == 2);
     // As imagesc(A): row 1 at the top (y = 1), columns along x.
@@ -334,7 +367,7 @@ void testMatlabFile() {
     FV_CHECK(file->readImage(l->index)->image().DataType() == dip::DT_BIN);
 
     const auto* c = find(*file, "/c");
-    FV_CHECK(c && c->kind == io::FitsHduKind::Other && c->kindName == "char");
+    FV_CHECK(c && c->kind == io::EntryKind::Other && c->kindName == "char");
     const auto* e = find(*file, "/e");
     FV_CHECK(e && !e->hasImageData() && e->kindName == "empty double");
     const auto* sp = find(*file, "/sp");

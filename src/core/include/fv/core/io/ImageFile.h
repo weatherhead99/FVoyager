@@ -15,20 +15,21 @@
 
 namespace fv::io {
 
-/// Other: an entry of a non-FITS format that holds no image (an HDF5
+/// Other: an entry that holds neither image nor FITS table (an HDF5
 /// string dataset, a MATLAB cell array, ...); kindName says what it is.
-enum class FitsHduKind { Image, AsciiTable, BinaryTable, Other };
+enum class EntryKind { Image, AsciiTable, BinaryTable, Other };
 
-/// Summary of one entry, gathered when the file is opened. Named after FITS
-/// HDUs, the richest case; other formats fill in the fields that apply
-/// (kind Image, extName, axes, pixelType).
-struct FV_CORE_EXPORT FitsHduInfo {
+/// Summary of one entry (a FITS HDU, an HDF5 dataset, a NumPy array, ...),
+/// gathered when the file is opened. Each format fills in what applies.
+struct FV_CORE_EXPORT ImageFileEntry {
     int index = 0;                  ///< 0-based (0 = primary HDU)
-    FitsHduKind kind = FitsHduKind::Image;
+    EntryKind kind = EntryKind::Image;
     std::string extName;            ///< EXTNAME / array name / HDF5 dataset path, if any
     int bitpix = 0;                 ///< Stored BITPIX (FITS images only)
     int equivBitpix = 0;            ///< BITPIX after BSCALE/BZERO (FITS images only)
-    std::vector<long long> axes;    ///< NAXISn order: x first (images only)
+    /// NAXISn order: x first (images only). The size readImage() gives:
+    /// mosaics are placed by it before they are read.
+    std::vector<long long> axes;
     bool compressed = false;        ///< Tile-compressed image (fpack)
     std::string pixelType;          ///< Non-FITS formats: e.g. "float32"; overrides equivBitpix
     std::string kindName;           ///< Non-FITS formats: e.g. "dataset", "string"; shown as the kind
@@ -46,8 +47,6 @@ struct FV_CORE_EXPORT FitsHduInfo {
     /// e.g. "[1] SCI  6144 x 6160  uint16  (compressed)"
     std::string describe() const;
 };
-
-using ImageFileEntry = FitsHduInfo;
 
 class FV_CORE_EXPORT ImageFile {
 public:

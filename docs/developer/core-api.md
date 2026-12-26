@@ -73,7 +73,7 @@ instrument profiles. It needs only Qt Core.
 ```{doxygenfile} ImageFile.h
 ```
 
-```{doxygenfile} FitsMosaic.h
+```{doxygenfile} Mosaic.h
 ```
 
 ```{doxygenfile} Layout.h

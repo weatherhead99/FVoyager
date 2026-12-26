@@ -5,7 +5,7 @@
 #include "fv/core/Metadata.h"
 #include "fv/core/Profile.h"
 #include "fv/core/ProfileLayout.h"
-#include "fv/core/io/FitsMosaic.h"
+#include "fv/core/io/Mosaic.h"
 
 #include <QFile>
 #include <QJsonArray>
