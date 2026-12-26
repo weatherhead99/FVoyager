@@ -184,6 +184,7 @@ void Model::setCopyProfile(int index, std::size_t layer, fv::LineProfile profile
         if (c.layer == layer) {
             c.profile = std::move(profile);
             c.error = std::move(error);
+            return;   // one copy for each layer
         }
 }
 
