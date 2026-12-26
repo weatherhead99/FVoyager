@@ -4731,6 +4731,31 @@ Steps:
     library at all. That waits for the embedded interpreter (§9); until
     then a script with `viewer.show()` does it.
 
+  - *Writing (to be left possible, 2026-12-26; not wanted yet):* a format
+    may also write, so that histograms, cut lines, tables, spectra and
+    images made here (Image Math, overscan, trimming, processors) can be
+    saved as FITS or HDF5. Data can only be saved as CSV now, by the
+    histogram, its fits and the Table plugin, each with code of its own.
+    What that asks of the interface now:
+    - A writer beside the reader (`ImageFile` stays read-only), which a
+      format registers if it has one, saying what it can hold: images of
+      which pixel types, tables, several entries, metadata. Export dialogs
+      list what the installed formats offer for the data at hand. CSV
+      becomes one of them, for tables.
+    - One neutral thing to write: entries, each an image or a table (the
+      1-D plot type above is a table with units), with `Metadata`. The
+      format maps it: a histogram is a FITS binary table or an HDF5
+      dataset per column.
+    - Metadata that is still true: a processed image keeps the source's
+      header less what no longer holds (BSCALE, sections and WCS after a
+      trim or turn), plus HISTORY of what was done.
+    - New files only, at first: written beside the target name and renamed
+      when complete, never into a file that is open or was the source.
+      Adding to a file or changing one is a separate question.
+    - The viewer writes on its own machine. The servers stay read-only,
+      the portable one too, whatever its formats could do; data that is on
+      a server is fetched to be saved, with its size shown first.
+
   Suggested order: the FITS names and the one FITS test out of the shared
   code; the registry, with today's formats behind it; the HTTP layer;
   Tiled as the first source plugin, which tests the interface with
