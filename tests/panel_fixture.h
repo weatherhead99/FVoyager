@@ -9,6 +9,7 @@
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/ImageView.h"
 #include "fv/ui/SeriesPlot.h"
+#include "fv/ui/TargetPicker.h"
 #include "fv/ui/plugin/Plugin.h"
 #include "fv/ui/plugin/PluginHost.h"
 
@@ -19,6 +20,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QListWidget>
 #include <QMainWindow>
 #include <QMouseEvent>
 #include <QSettings>
@@ -90,6 +92,9 @@ struct PanelFixture {
     QList<QAction*> toolActions;
     QString entry;                          ///< PluginMemory's entry; empty: no memory
     std::map<QString, QJsonObject> memory;  ///< by plugin id
+    QString shown;                          ///< the target in the view; empty: none
+    std::map<QString, ui::PluginHost::TargetView> targets;   ///< open; the one shown is as the view shows it
+    std::vector<std::pair<ui::ImageView*, QString>> otherViews;
     std::unique_ptr<ui::PluginHost> host;
     P plugin;
     std::string id;
@@ -113,7 +118,26 @@ struct PanelFixture {
                                          static_cast<std::uint8_t>(color.blue()), 255};
             host->notifyRoisChanged();
         };
-        b.displayName = [] { return QStringLiteral("test.fits"); };
+        b.displayName = [this] { return shown.isEmpty() ? QStringLiteral("test.fits") : shown; };
+        b.shownTarget = [this] { return shown; };
+        b.targets = [this] {
+            std::vector<QString> names;
+            for (const auto& [name, target] : targets) names.push_back(name);
+            return names;
+        };
+        b.hasTarget = [this](const QString& name) { return targets.count(name) > 0; };
+        b.target = [this](const QString& name) -> std::optional<ui::PluginHost::TargetView> {
+            const auto it = targets.find(name);
+            if (it == targets.end()) return std::nullopt;
+            ui::PluginHost::TargetView t = it->second;
+            if (name == shown) {
+                t.frame = view->frame();
+                t.plane = view->plane();
+                t.rois = rois;
+            }
+            return t;
+        };
+        b.otherViews = [this] { return otherViews; };
         b.memoryEntry = [this] { return entry; };
         b.pluginMemory = [this](const QString& name) { return memory[name]; };
         b.setPluginMemory = [this](const QString& name, const QJsonObject& o) { memory[name] = o; };
@@ -123,6 +147,52 @@ struct PanelFixture {
         panel = window->findChild<Panel*>();
         if (image) view->setDocument(std::move(image));
         window->show();
+        settle();
+    }
+    /// Opens a target, or gives it another image.
+    void open(const QString& name, std::shared_ptr<ImageDocument> image) {
+        Layer layer;
+        layer.document = std::move(image);
+        ui::PluginHost::TargetView& t = targets[name];
+        t.frame = Frame{};
+        t.frame.layers() = {layer};
+        ++t.revision;
+        if (name == shown) view->setFrame(t.frame);
+        host->notifyTargetsChanged();
+        settle();
+    }
+    /// Shows it in the view, with its own ROIs.
+    void show(const QString& name) {
+        if (!shown.isEmpty() && targets.count(shown) > 0) targets[shown].rois = rois;
+        shown = name;
+        rois = targets[name].rois;
+        view->setFrame(targets[name].frame);
+        host->notifyRoisChanged();
+        host->notifyTargetsChanged();
+        settle();
+    }
+    void close(const QString& name) {
+        targets.erase(name);
+        host->notifyTargetsChanged();
+        settle();
+    }
+    void rename(const QString& from, const QString& to) {
+        auto node = targets.extract(from);
+        node.key() = to;
+        targets.insert(std::move(node));
+        if (shown == from) shown = to;
+        host->notifyTargetRenamed(from, to);
+        host->notifyTargetsChanged();
+        settle();
+    }
+    /// Ticks (or unticks) `name` in the panel's list of targets to measure on.
+    void keepTo(const QString& name, bool on = true) {
+        auto* list = panel->template findChild<ui::TargetPicker*>()->template findChild<QListWidget*>();
+        for (int i = 0; i < list->count(); ++i)
+            if (list->item(i)->data(Qt::UserRole).toString() == name) {
+                list->item(i)->setCheckState(on ? Qt::Checked : Qt::Unchecked);
+                break;
+            }
         settle();
     }
     /// Puts the panel behind another one's tab, as the user can.

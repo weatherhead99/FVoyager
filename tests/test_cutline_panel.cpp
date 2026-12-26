@@ -125,6 +125,19 @@ int main(int argc, char** argv) {
         FV_CHECK(m.line(m.add({}))->name == "cut9");   // names are not used again
     });
 
+    fv::test::run("the panel opens once a line is finished, not under the mouse", [] {
+        Fixture f;
+        using fv::test::mouse;
+        f.toolActions[0]->setChecked(true);
+        mouse(f.canvas(), QEvent::MouseButtonPress, f.screen({10, 5}));
+        mouse(f.canvas(), QEvent::MouseMove, f.screen({15, 5}));
+        QApplication::processEvents();
+        FV_CHECK(f.lines().size() == 1 && !f.dock->isVisible());
+        mouse(f.canvas(), QEvent::MouseMove, f.screen({20, 5}));
+        mouse(f.canvas(), QEvent::MouseButtonRelease, f.screen({20, 5}));
+        FV_CHECK(f.dock->isVisible() && f.isLine(0, 10, 5, 20, 5));
+    });
+
     fv::test::run("drawing a line plots its profile", [] {
         Fixture f;
         FV_CHECK(!f.dock->isVisible());
@@ -149,7 +162,7 @@ int main(int argc, char** argv) {
         const auto& curves = f.curves();
         FV_CHECK(curves.size() == 1);
         FV_CHECK(curves[0].series.size() == 11 && curves[0].series.at(3) == 3.0 && curves[0].series.values[3] == pixel(13, 5));
-        FV_CHECK(f.infoHas("cut1: (10, 5)") && f.infoHas("11 samples (11 with data)"));
+        FV_CHECK(f.infoHas("cut1, test.fits: (10, 5)") && f.infoHas("11 samples (11 with data)"));
 
         // Closed by the user, it comes back for a new line only.
         f.dock->hide();
@@ -317,7 +330,7 @@ int main(int argc, char** argv) {
         const auto s = f.host->series("cutline:cut2");
         FV_CHECK(s && s->size() == 11 && s->equalStep() == 1.0);
         FV_CHECK(s && s->at(4) == 4.0 && s->values[4] == pixel(14, 9));
-        FV_CHECK(s && s->title == "Cut line cut2" && s->x.label() == "distance along line [px]");
+        FV_CHECK(s && s->title == "Cut line cut2, test.fits" && s->x.label() == "distance along line [px]");
 
         QString asked;
         QObject::connect(f.host.get(), &ui::PluginHost::seriesRequested, f.panel, [&](const QString& id) { asked = id; });
@@ -339,7 +352,7 @@ int main(int argc, char** argv) {
         f.button("Copy")->click();
         QStringList rows = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
         FV_CHECK(rows.size() == 1 + 11 + 5 && rows.value(0) == "curve\tdistance along line [px]\tvalue");
-        FV_CHECK(rows.value(12).startsWith("Cut line cut2\t0\t"));
+        FV_CHECK(rows.value(12).startsWith("Cut line cut2, test.fits\t0\t"));
         f.list()->topLevelItem(0)->setCheckState(2, Qt::Unchecked);   // only what is plotted
         f.button("Copy")->click();
         rows = QApplication::clipboard()->text().split('\n', Qt::SkipEmptyParts);
@@ -402,7 +415,7 @@ int main(int argc, char** argv) {
             FV_CHECK(f.curves()[0].series.values[i] == 1000 + 2 + double(i) + 60);
             FV_CHECK(f.curves()[1].series.values[i] == f.curves()[0].series.values[i] + 1000);
         }
-        FV_CHECK(f.curves()[0].series.title == "Cut line cut1, left" && f.curves()[1].series.title == "Cut line cut1, right");
+        FV_CHECK(f.curves()[0].series.title == "Cut line cut1, left, test.fits" && f.curves()[1].series.title == "Cut line cut1, right, test.fits");
         FV_CHECK(fv::test::array(f.call(), "cut1.copy0.value").size() == 11);
         FV_CHECK(f.infoHas("drawn on left"));
         FV_CHECK(f.host->seriesList().size() == 2 && f.host->series("cutline:cut1:right")->values[0] == 2062);
@@ -447,7 +460,7 @@ int main(int argc, char** argv) {
     });
 
     fv::test::run("Grey Others greys the other lines on the image", [] {
-        using Parts = std::set<Tool::Part>;
+        using Parts = std::set<Tool::Index>;
         Fixture f;
         f.view->setFrame(outputs());
         settle();
@@ -507,8 +520,8 @@ int main(int argc, char** argv) {
         c.p0 = {1, 2};
         c.p1 = {3, 4};
         c.color = Qt::red;
-        FV_CHECK(m.setCopies(0, "left", {c}));
-        FV_CHECK(!m.setCopies(0, "left", {c}));   // the same layers
+        FV_CHECK(m.setPlaces(0, {}, false, "left", {c}));
+        FV_CHECK(!m.setPlaces(0, {}, false, "left", {c}));   // the same layers
         m.separate(0);
         FV_CHECK(m.lines().size() == 2 && !m.line(0)->everyLayer && m.line(0)->copies.empty());
         FV_CHECK(m.line(1)->p1 == QPointF(3, 4) && m.line(1)->width == 3 && m.line(1)->color == QColor(Qt::red));
@@ -516,7 +529,7 @@ int main(int argc, char** argv) {
         l.layerColors = false;   // all in one colour: apart now
         m.add(l);
         c.color = m.line(2)->color;
-        m.setCopies(2, "left", {c});
+        m.setPlaces(2, {}, false, "left", {c});
         m.separate(2);
         FV_CHECK(m.lines().size() == 4 && m.line(3)->color != m.line(2)->color);
     });
@@ -588,9 +601,9 @@ int main(int argc, char** argv) {
 
     fv::test::run("the lines go with the current view, and stay drawn on the other", [] {
         Fixture f;
-        FV_CHECK(!f.plugin.findChild<Tool*>()->snapshot());   // nothing to leave
+        FV_CHECK(!f.plugin.findChild<Tool*>()->snapshot({}));   // nothing to leave
         f.draw({10, 5}, {20, 5});
-        const std::unique_ptr<ui::CanvasTool> left(f.plugin.findChild<Tool*>()->snapshot());
+        const std::unique_ptr<ui::CanvasTool> left(f.plugin.findChild<Tool*>()->snapshot({}));
         FV_CHECK(left != nullptr);
         ui::ImageView other;
         other.resize(700, 500);
@@ -603,6 +616,124 @@ int main(int argc, char** argv) {
         f.host->setImageView(f.view);
         settle();
         FV_CHECK(f.curves()[0].series.values[0] == pixel(10, 5));
+    });
+
+    fv::test::run("a line kept to targets, whichever is shown", [] {
+        const auto flat = [](double v) { return fv::test::makeImage(kWidth, kHeight, [v](int x, int) { return v + x; }); };
+        Fixture f;
+        f.open("raw", flat(100));
+        f.open("corrected", flat(0));
+        f.show("raw");
+        f.draw({10, 5}, {20, 5});
+        FV_CHECK(f.curves().size() == 1 && f.curves()[0].series.title == "Cut line cut1, raw");
+        FV_CHECK(f.list()->topLevelItem(0)->text(3) == "raw" && f.list()->topLevelItem(0)->font(3).italic());
+
+        // It follows the view until it is kept to targets.
+        f.show("corrected");
+        FV_CHECK(f.curves()[0].series.values[0] == 10 && f.curves()[0].series.title == "Cut line cut1, corrected");
+        f.keepTo("raw");
+        FV_CHECK(f.curves().size() == 1 && f.curves()[0].series.values[0] == 110);
+        FV_CHECK(!f.list()->topLevelItem(0)->font(3).italic());
+        f.keepTo("corrected");
+        FV_CHECK(f.curves().size() == 2 && f.curves()[0].series.values[0] == 110 && f.curves()[1].series.values[0] == 10);
+        FV_CHECK(f.curves()[1].series.title == "Cut line cut1, corrected" && f.curves()[0].color != f.curves()[1].color);
+        f.show("raw");
+        FV_CHECK(f.curves()[0].series.values[0] == 110 && f.curves()[1].series.values[0] == 10);
+
+        // Moved: on both, at the same pixels.
+        f.drag({15, 5}, {17, 9});
+        FV_CHECK(f.isLine(0, 12, 9, 22, 9));
+        FV_CHECK(f.curves()[0].series.values[0] == 112 && f.curves()[1].series.values[0] == 12);
+        FV_CHECK(f.host->series("cutline:cut1:@corrected")->values[0] == 12.0);
+        const QJsonObject line = f.lines().at(0).toObject(), copy = line["copies"].toArray().at(0).toObject();
+        FV_CHECK(line["target"] == "raw" && copy["target"] == "corrected" && line["targets"].toArray().size() == 2);
+
+        // New pixels of the one not shown.
+        f.open("corrected", flat(500));
+        FV_CHECK(f.curves()[1].series.values[0] == 512 && f.curves()[0].series.values[0] == 112);
+
+        // Unticking the first leaves the other.
+        f.keepTo("raw", false);
+        FV_CHECK(f.curves().size() == 1 && f.curves()[0].series.values[0] == 512);
+        f.keepTo("");
+        FV_CHECK(f.curves()[0].series.values[0] == 112 && f.lines().at(0).toObject()["targets"].toArray().isEmpty());
+    });
+
+    fv::test::run("a closed target's last profile stays", [] {
+        const auto flat = [](double v) { return fv::test::makeImage(kWidth, kHeight, [v](int, int) { return v; }); };
+        Fixture f;
+        f.open("a", flat(1));
+        f.open("b", flat(2));
+        f.show("a");
+        f.draw({10, 5}, {20, 5});
+        f.keepTo("a");
+        f.keepTo("b");
+        f.close("b");
+        f.dock->show();
+        FV_CHECK(f.curves().size() == 2 && f.curves()[1].series.values.size() == 11 && f.curves()[1].series.values[0] == 2);
+        FV_CHECK(f.curves()[1].series.title == "Cut line cut1, b (closed)");
+        FV_CHECK(f.list()->topLevelItem(0)->child(0)->text(3) == "b (closed)");
+        // The first one closed, then unticked with the other closed: its profile is not lost.
+        f.show("a");
+        f.keepTo("a", false);
+        FV_CHECK(f.curves().size() == 1 && f.curves()[0].series.values[0] == 2 && f.infoHas("last profile"));
+        // One of its name opened again is measured again; a renamed one stays the line's.
+        f.open("b", flat(7));
+        FV_CHECK(f.curves()[0].series.values[0] == 7 && f.curves()[0].series.title == "Cut line cut1, b");
+        f.rename("b", "c");
+        FV_CHECK(f.curves()[0].series.title == "Cut line cut1, c" && f.curves()[0].series.values[0] == 7);
+    });
+
+    fv::test::run("on every layer of several targets", [] {
+        Fixture f;
+        for (const char* name : {"a", "b"}) {
+            f.targets[name].frame = outputs();
+            f.targets[name].revision = 1;
+        }
+        f.show("a");
+        f.draw({2, 3}, {12, 3});
+        f.keepTo("a");
+        f.keepTo("b");
+        f.panel->findChildren<QCheckBox*>().at(0)->setChecked(true);
+        settle();
+        FV_CHECK(f.curves().size() == 4);   // two layers of each
+        FV_CHECK(f.curves()[1].series.title == "Cut line cut1, right, a" && f.curves()[2].series.title == "Cut line cut1, left, b");
+        FV_CHECK(f.curves()[3].series.title == "Cut line cut1, right, b" && f.curves()[3].series.values[4] == f.curves()[1].series.values[4]);
+        FV_CHECK(f.curves()[3].color == f.curves()[2].color && f.curves()[1].color == f.curves()[0].color);
+        const Tool* tool = f.plugin.findChild<Tool*>();
+        Model& model = *f.plugin.findChild<Model*>();
+        FV_CHECK(tool->parts(*model.line(0)).size() == 2);   // of the one shown
+        model.separate(0);
+        settle();
+        FV_CHECK(model.lines().size() == 4 && model.line(3)->targets == std::vector<QString>{"b"});
+        FV_CHECK(f.curves().size() == 4 && f.curves()[3].series.values.size() == 11);
+    });
+
+    fv::test::run("a view draws only the lines measured on its target", [] {
+        const auto flat = [](double v) { return fv::test::makeImage(kWidth, kHeight, [v](int, int) { return v; }); };
+        Fixture f;
+        f.open("a", flat(1));
+        f.open("b", flat(2));
+        f.show("a");
+        f.draw({10, 5}, {20, 5});
+        const Tool& tool = *f.plugin.findChild<Tool*>();
+        const auto drawn = [&](const QString& target) {
+            return std::unique_ptr<ui::CanvasTool>(tool.snapshot(target)) != nullptr;
+        };
+        FV_CHECK(drawn("a") && !drawn("b"));   // it follows the current view, on a
+        f.keepTo("b");
+        const CutLine& line = *f.plugin.findChild<Model*>()->line(0);
+        FV_CHECK(!drawn("a") && drawn("b") && tool.parts(line).empty());
+        // Not drawn here, it is not picked up here either.
+        f.drag({15, 5}, {17, 9});
+        FV_CHECK(f.isLine(0, 10, 5, 20, 5));
+        f.show("b");
+        FV_CHECK(tool.parts(line).size() == 1);
+        f.keepTo("a");
+        FV_CHECK(drawn("a") && drawn("b"));
+        // In the colour of that target's curve.
+        FV_CHECK(partsOn(line, "a", false).at(0).color == f.curves()[1].color);
+        FV_CHECK(partsOn(line, "b", true).at(0).color == f.curves()[0].color);
     });
 
     return fv::test::report();

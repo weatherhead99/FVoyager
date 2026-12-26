@@ -569,6 +569,19 @@ FrameSettingsState TargetStore::describeSettings(const Frame& frame, const Frame
                                                  const std::function<std::vector<Region>(const Frame&)>& regions) {
     FrameSettingsState out;
     out.settings = settings;
+    const Frame shown = frameWithSettings(frame, settings, regions, &out.trimNotes);
+    const std::vector<WorldLayer> layers = worldLayers(shown);
+    const FrameWorld world = resolveWorld(layers, settings.world.value_or(WorldSettings{}));
+    out.worldSource = world.source();
+    out.worldDescription = world.description();
+    out.worldNotes = world.notes();
+    out.worldAxes = world.axes();
+    return out;
+}
+
+Frame TargetStore::frameWithSettings(const Frame& frame, const FrameSettings& settings,
+                                     const std::function<std::vector<Region>(const Frame&)>& regions,
+                                     std::vector<std::string>* trimNotes) {
     Frame shown = frame;
     if (settings.turns)
         for (std::size_t i = 0; i < shown.layers().size(); ++i) {
@@ -582,15 +595,14 @@ FrameSettingsState TargetStore::describeSettings(const Frame& frame, const Frame
         TrimResult trimmed = applyTrims(shown, base, regions ? regions(shown) : std::vector<Region>{}, *settings.trims);
         for (std::size_t i = 0; i < shown.layers().size() && i < trimmed.crops.size(); ++i)
             shown.layers()[i].crop = trimmed.crops[i];
-        out.trimNotes = std::move(trimmed.notes);
+        if (trimNotes) *trimNotes = std::move(trimmed.notes);
     }
-    const std::vector<WorldLayer> layers = worldLayers(shown);
-    const FrameWorld world = resolveWorld(layers, settings.world.value_or(WorldSettings{}));
-    out.worldSource = world.source();
-    out.worldDescription = world.description();
-    out.worldNotes = world.notes();
-    out.worldAxes = world.axes();
-    return out;
+    return shown;
+}
+
+Frame TargetStore::frameAsShown(const Target& target) {
+    return frameWithSettings(target.frame, target.settings,
+                             [&target](const Frame& turned) { return targetRegions(target, turned); });
 }
 
 std::vector<Region> TargetStore::targetRegions(const Target& target, const Frame& turned) {

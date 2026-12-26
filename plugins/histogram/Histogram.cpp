@@ -7,6 +7,7 @@
 #include "fv/ui/ImageView.h"
 #include "fv/ui/PlotNavigator.h"
 #include "fv/ui/SeriesPlot.h"
+#include "fv/ui/TargetPicker.h"
 #include "fv/ui/plugin/PluginHost.h"
 
 #include <QAction>
@@ -57,6 +58,8 @@ const char* rangeName(RangeMode r) {
 
 constexpr int kSourceRole = Qt::UserRole;   // of a list item
 constexpr int kPlotColumn = 1;
+constexpr int kTargetColumn = 2;
+constexpr QChar kSeparator(0x1f);   // of a kept histogram's key: in no name
 
 QString roiName(const QString& source) { return source.startsWith("roi:") ? source.mid(4) : QString(); }
 
@@ -104,7 +107,9 @@ double densityScale(const fv::ValueHistogram& h) {
 fv::Series countSeries(const Result& r, bool density) {
     const fv::ValueHistogram& h = r.histogram;
     fv::Series s;
-    s.title = Panel::tr("Histogram (%1)").arg(r.source).toStdString();
+    s.title = (r.target.isEmpty() ? Panel::tr("Histogram (%1)").arg(r.source)
+                                  : Panel::tr("Histogram (%1, %2)").arg(r.source, r.target))
+                  .toStdString();
     s.x = {Panel::tr("value").toStdString(), {}};
     if (density) s.y = {(h.cumulative ? Panel::tr("cumulative fraction") : Panel::tr("density")).toStdString(), {}};
     else s.y = {(h.cumulative ? Panel::tr("cumulative count") : Panel::tr("count")).toStdString(), {}};
@@ -195,6 +200,8 @@ std::optional<double> numberOrNone(const QJsonValue& v) {
 
 } // namespace
 
+QString Kept::key() const { return source + kSeparator + owner + kSeparator + target; }
+
 const std::map<std::string, fv::FitParameterSpec>& FitSettings::specs() const {
     static const std::map<std::string, fv::FitParameterSpec> none;
     const auto it = parameters.find(model);
@@ -271,8 +278,9 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
         if (isVisible()) recompute();
     });
 
-    list_ = new fv::ui::CurveList({tr("Histogram"), tr("Plot")});
+    list_ = new fv::ui::CurveList({tr("Histogram"), tr("Plot"), tr("Measured On")});
     list_->headerItem()->setToolTip(kPlotColumn, tr("Plot it"));
+    list_->headerItem()->setToolTip(kTargetColumn, tr("The target whose pixels are counted; in italics: whatever the view shows"));
     list_->setRootIsDecorated(false);
     list_->setContextMenuPolicy(Qt::CustomContextMenu);
     list_->setToolTip(tr("What is counted: tick to plot it; double-click a name (or right-click) to change its colour. "
@@ -343,6 +351,9 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     density_ = new QCheckBox(tr("Density"));
     density_->setToolTip(tr("Divide each histogram by its number of pixels and its bin width, to compare areas of "
                             "different sizes"));
+    targets_ = new fv::ui::TargetPicker;
+    targets_->setToolTip(tr("What the selected area is counted on: whatever the view shows, or the targets ticked, at the "
+                            "same pixel coordinates in each"));
     auto* exportButton = new QToolButton;
     exportButton->setText(tr("Export…"));
     exportButton->setToolTip(tr("Save the histograms plotted as CSV (bin edges and counts)"));
@@ -351,7 +362,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     copyButton->setToolTip(tr("Copy the histograms plotted as tab-separated text"));
     delete_ = new QToolButton;
     delete_->setText(tr("Delete"));
-    delete_->setToolTip(tr("Take the selected ROIs' histograms off the list (Delete); the ROIs stay. "
+    delete_->setToolTip(tr("Take the selected histograms of ROIs or of chosen targets off the list (Delete); the ROIs stay. "
                            "Right-click the list to have them back"));
     auto* fitButton = new QToolButton;
     fitButton->setText(tr("Fit…"));
@@ -399,6 +410,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     controls->addWidget(log_);
     controls->addWidget(cumulative_);
     controls->addWidget(density_);
+    controls->addWidget(targets_);
     controls->addWidget(delete_);
     controls->addWidget(grey);
     controls->addStretch(1);
@@ -412,7 +424,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     splitter->addWidget(list_);
     splitter->addWidget(plot_);
     splitter->setStretchFactor(1, 1);
-    splitter->setSizes({200, 600});
+    splitter->setSizes({300, 600});
     layout->addWidget(splitter, 1);
     layout->addWidget(info_);
     layout->addWidget(fitInfo_);
@@ -427,6 +439,9 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     });
     connect(list_, &QWidget::customContextMenuRequested, this, &Panel::showListMenu);
     connect(delete_, &QToolButton::clicked, this, &Panel::deleteSelected);
+    connect(targets_, &fv::ui::TargetPicker::pickedChanged, this, &Panel::setKeptTo);
+    connect(&host_, &fv::ui::PluginHost::targetsChanged, this, &Panel::targetsChanged);
+    connect(&host_, &fv::ui::PluginHost::targetRenamed, this, &Panel::renameTarget);
     connect(binRule_, &QComboBox::activated, this, &Panel::readControls);
     connect(bins_, &QSpinBox::editingFinished, this, &Panel::readControls);
     connect(binWidth_, &QLineEdit::editingFinished, this, &Panel::readControls);
@@ -443,7 +458,10 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings store, fv::ui::Plu
     connect(fitButton, &QToolButton::clicked, this, &Panel::openFitDialog);
     connect(&host_, &fv::ui::PluginHost::shownEntryChanged, this, &Panel::recallFit);
 
-    connect(&host_, &fv::ui::PluginHost::dataChanged, this, [this] { invalidate(); });
+    connect(&host_, &fv::ui::PluginHost::dataChanged, this, [this] {
+        invalidate(0, [this](const QString& key) { return !kept(key); });
+        targetsChanged();
+    });
     connect(&host_, &fv::ui::PluginHost::displayChanged, this, [this] {
         updateLevelMarkers();
         if (settings_.range == RangeMode::Levels) invalidate();
@@ -484,7 +502,8 @@ void Panel::greyRois() {
     std::set<std::string> grey;
     if (onScreen_ && fv::ui::SeriesPlot::greyOthers()) {
         std::set<QString> selected;
-        for (const QString& source : picked()) selected.insert(roiName(source));
+        for (const QString& key : picked())
+            if (const auto [source, owner] = sourceOf(key); owner == host_.shownTarget()) selected.insert(roiName(source));
         bool any = false;   // with none of them selected, none stands out
         for (const fv::Region& roi : host_.rois()) {
             if (selected.count(QString::fromStdString(roi.name)) > 0) any = true;
@@ -504,12 +523,128 @@ void Panel::showEvent(QShowEvent* event) {
 
 // --- the list ------------------------------------------------------------------------
 
+const Kept* Panel::kept(const QString& key) const {
+    for (const Kept& k : kept_)
+        if (k.key() == key) return &k;
+    return nullptr;
+}
+
+bool Panel::closed(const QString& key) const {
+    const Kept* k = kept(key);
+    return k && !host_.hasTarget(k->target);
+}
+
+std::pair<QString, QString> Panel::sourceOf(const QString& key) const {
+    if (const Kept* k = kept(key)) return {k->source, k->owner};
+    return {key, roiName(key).isEmpty() ? QString() : host_.shownTarget()};
+}
+
+std::vector<QString> Panel::keptTo(const QString& source, const QString& owner) const {
+    std::vector<QString> out;
+    for (const Kept& k : kept_)
+        if (k.source == source && k.owner == owner) out.push_back(k.target);
+    return out;
+}
+
+void Panel::setKeptTo(const std::vector<QString>& targets) {
+    std::set<std::pair<QString, QString>> areas;
+    for (const QString& key : picked()) areas.insert(sourceOf(key));
+    const auto main = sourceOf(settings_.source);
+    for (const auto& area : areas) {
+        const auto& [source, owner] = area;
+        const std::vector<QString> before = keptTo(source, owner);
+        const bool follows = owner.isEmpty() || owner == host_.shownTarget();   // it is listed as well
+        std::erase_if(kept_, [&](const Kept& k) {
+            if (k.source != source || k.owner != owner || std::find(targets.begin(), targets.end(), k.target) != targets.end())
+                return false;
+            plotted_.erase(k.key());
+            colors_.erase(k.key());
+            return true;
+        });
+        for (const QString& target : targets) {
+            if (std::find(before.begin(), before.end(), target) != before.end()) continue;
+            Kept k{source, owner, target, std::nullopt};
+            for (const fv::Region& roi : host_.rois())
+                if (follows && QString::fromStdString(roi.name) == roiName(source)) k.area = roi;
+            // The one kept to them stands in for the one that follows the view.
+            if (before.empty() && target == targets.front() && follows) colors_[k.key()] = colors_[source];
+            plotted_.insert(k.key());
+            stamps_[target] = host_.targetStamp(target);
+            kept_.push_back(std::move(k));
+        }
+        if (before.empty()) plotted_.erase(source);
+        if (targets.empty() && follows) plotted_.insert(source);
+    }
+    Settings s = settings_;
+    if (areas.count(main) > 0) {
+        if (!targets.empty()) {
+            if (!kept(s.source)) s.source = Kept{main.first, main.second, targets.front(), std::nullopt}.key();
+        } else s.source = main.second.isEmpty() || main.second == host_.shownTarget() ? main.first : QStringLiteral("image");
+    }
+    list_->clearSelection();
+    if (s.source != settings_.source) setSettings(s);
+    refreshSources();
+    publishSeries();
+    if (isVisible()) timer_->start(0);
+    updatePlot();
+}
+
+void Panel::targetsChanged() {
+    std::set<QString> changed;
+    for (const Kept& k : kept_)
+        if (const QByteArray now = host_.targetStamp(k.target); now != stamps_[k.target]) changed.insert(k.target);
+    for (const QString& target : changed) stamps_[target] = host_.targetStamp(target);
+    if (!changed.empty())
+        invalidate(0, [&](const QString& key) {
+            const Kept* k = kept(key);
+            return k && changed.count(k->target) > 0;
+        });
+    refreshSources();   // what is open, and closed
+}
+
+void Panel::renameTarget(const QString& from, const QString& to) {
+    // Closed ones that had the name go.
+    std::erase_if(kept_, [&](const Kept& k) { return k.target == to || k.owner == to; });
+    for (Kept& k : kept_) {
+        if (k.target != from && k.owner != from) continue;
+        const QString before = k.key();
+        if (k.target == from) k.target = to;
+        if (k.owner == from) k.owner = to;
+        const QString now = k.key();
+        if (settings_.source == before) settings_.source = result_.key = now;
+        if (plotted_.erase(before) > 0) plotted_.insert(now);
+        if (auto node = colors_.extract(before)) {
+            node.key() = now;
+            colors_.insert(std::move(node));
+        }
+        if (auto node = results_.extract(before)) {
+            node.key() = now;
+            node.mapped().result.key = now;
+            node.mapped().result.target = k.target;
+            if (computing_.erase(before) > 0) node.mapped().stale = true;
+            results_.insert(std::move(node));
+        }
+    }
+    if (!kept(settings_.source) && settings_.source.contains(kSeparator)) settings_.source = QStringLiteral("image");
+    refreshSources();
+    publishSeries();
+    targetsChanged();
+    updatePlot();
+}
+
 QString Panel::sourceName(const QString& source) const {
+    const Kept* k = kept(source);
+    return k ? tr("%1, %2").arg(areaName(source), fv::ui::TargetPicker::label(k->target, closed(source))) : areaName(source);
+}
+
+QString Panel::areaName(const QString& key) const {
+    const auto [source, owner] = sourceOf(key);
     if (source == "image") return tr("Whole image");
     if (source == "view") return tr("Visible area");
+    if (kept(key)) return tr("ROI %1").arg(roiName(source));
     const std::vector<fv::Region> rois = host_.rois();
     const bool there = std::any_of(rois.begin(), rois.end(), [&](const fv::Region& region) {
-        return QString::fromStdString(region.name) == roiName(source);
+        return QString::fromStdString(region.name) == roiName(key);
     });
     return (there ? tr("ROI %1") : tr("ROI %1 (gone)")).arg(roiName(source));
 }
@@ -532,7 +667,19 @@ void Panel::refreshSources() {
     }
     std::erase_if(deleted_, [&](const QString& source) { return rois.count(source) == 0; });   // a new one of the name is listed
     // A removed ROI: it stays while it is the main one, so the choice is visible.
-    if (std::find(sources.begin(), sources.end(), settings_.source) == sources.end()) sources.push_back(settings_.source);
+    if (std::find(sources.begin(), sources.end(), settings_.source) == sources.end() && !kept(settings_.source))
+        sources.push_back(settings_.source);
+    // Those kept to targets, each below the one of the same area that follows
+    // the view; the ROIs' of a target not shown at the end.
+    for (auto k = kept_.rbegin(); k != kept_.rend(); ++k) {
+        const bool here = k->owner.isEmpty() || k->owner == host_.shownTarget();
+        const auto at = here ? std::find(sources.begin(), sources.end(), k->source) : sources.end();
+        if (at == sources.end()) continue;
+        sources.insert(at + 1, k->key());
+        if (here && k->owner == k->target && rois.count(k->source) > 0) colors_[k->key()] = colors_[k->source];
+    }
+    for (const Kept& k : kept_)
+        if (std::find(sources.begin(), sources.end(), k.key()) == sources.end()) sources.push_back(k.key());
     for (const QString& source : sources) {
         if (colors_.count(source) > 0) continue;
         std::vector<QColor> used;
@@ -558,17 +705,26 @@ void Panel::refreshSources() {
         const QString& source = sources[static_cast<std::size_t>(i)];
         QTreeWidgetItem* item = list_->topLevelItem(i);
         item->setData(0, kSourceRole, source);
-        item->setText(0, sourceName(source));
+        item->setText(0, areaName(source));
+        const Kept* k = kept(source);
+        item->setToolTip(0, k && !k->owner.isEmpty() && k->owner != k->target ? tr("The ROI of %1").arg(k->owner) : QString());
+        item->setText(kTargetColumn, k ? fv::ui::TargetPicker::label(k->target, closed(source))
+                                       : host_.shownTarget().isEmpty() ? host_.displayName() : host_.shownTarget());
+        item->setToolTip(kTargetColumn, item->text(kTargetColumn));
         item->setIcon(0, fv::ui::CurveList::swatch(colors_[source]));
         item->setCheckState(kPlotColumn, plotted_.count(source) > 0 ? Qt::Checked : Qt::Unchecked);
         QFont font = list_->font();
-        font.setItalic(roiName(source).isEmpty());   // these two are always there
+        font.setItalic(!k && roiName(source).isEmpty());   // these two are always there
         item->setFont(0, font);
+        font.setItalic(!k);
+        item->setFont(kTargetColumn, font);
         if (source == settings_.source) list_->setCurrentItem(item, 0, QItemSelectionModel::NoUpdate);
         item->setSelected(selected.count(source) > 0);
     }
     const std::vector<QString> now = picked();
-    delete_->setEnabled(std::any_of(now.begin(), now.end(), [](const QString& source) { return !roiName(source).isEmpty(); }));
+    delete_->setEnabled(std::any_of(now.begin(), now.end(), [this](const QString& source) { return kept(source) || !roiName(source).isEmpty(); }));
+    const auto [area, owner] = sourceOf(settings_.source);
+    targets_->setTargets(host_.targets(), keptTo(area, owner));
 }
 
 std::vector<QString> Panel::picked() const {
@@ -612,7 +768,10 @@ void Panel::chooseColor() {
     if (!color) return;
     for (const QString& source : sources) {
         colors_[source] = *color;
-        if (!roiName(source).isEmpty()) host_.setRoiColor(roiName(source), *color);
+        const Kept* k = kept(source);
+        if (const QString roi = roiName(sourceOf(source).first);
+            !roi.isEmpty() && (!k || (k->owner == k->target && k->owner == host_.shownTarget())))
+            host_.setRoiColor(roi, *color);
     }
     refreshSources();
     updateFitPlot();
@@ -620,15 +779,17 @@ void Panel::chooseColor() {
 
 void Panel::deleteSelected() {
     bool any = false;
-    for (const QString& source : picked()) {
-        if (roiName(source).isEmpty()) continue;   // the image and the view stay
-        deleted_.insert(source);
+    const std::vector<QString> gone = picked();
+    for (const QString& source : gone) {
+        if (!kept(source) && roiName(source).isEmpty()) continue;   // the image and the view stay
+        if (kept(source)) std::erase_if(kept_, [&](const Kept& k) { return k.key() == source; });
+        else deleted_.insert(source);
         plotted_.erase(source);
         any = true;
     }
     if (!any) return;
     Settings s = settings_;
-    if (deleted_.count(s.source) > 0) s.source = QStringLiteral("image");
+    if (deleted_.count(s.source) > 0 || (s.source.contains(kSeparator) && !kept(s.source))) s.source = QStringLiteral("image");
     if (s.source != settings_.source) setSettings(s);
     refreshSources();
     publishSeries();
@@ -763,14 +924,25 @@ std::vector<QString> Panel::needed() const {
 }
 
 void Panel::invalidate(int delayMs, const QString& source) {
-    bool any = false;
+    if (source.isEmpty()) {
+        invalidate(delayMs, [](const QString&) { return true; });
+        return;
+    }
+    invalidate(delayMs, [&](const QString& key) {   // also when kept to targets
+        const auto [area, owner] = sourceOf(key);
+        return area == source && (owner.isEmpty() || owner == host_.shownTarget());
+    });
+}
+
+void Panel::invalidate(int delayMs, const std::function<bool(const QString&)>& which) {
+    bool any = which(settings_.source) || std::any_of(computing_.begin(), computing_.end(), which);
     for (auto& [name, computed] : results_)
-        if (source.isEmpty() || name == source) computed.stale = any = true;
-    any = any || source.isEmpty() || computing_.count(source) > 0;
+        if (which(name)) computed.stale = any = true;
     if (!any) return;
     if (host_.frame().empty())
-        for (const QString& name : offered_) host_.setSeriesMade(QStringLiteral("histogram:") + name, false);
-    if (isVisible() && (!timer_->isActive() || timer_->remainingTime() > delayMs || !source.isEmpty())) timer_->start(delayMs);
+        for (const QString& name : std::set<QString>(offered_))
+            if (!kept(name)) host_.setSeriesMade(QStringLiteral("histogram:") + name, false);
+    if (isVisible()) timer_->start(delayMs);
     // A consumer (FFT, Plot) recomputes one when it asks. While this panel is
     // open those it plots come by themselves.
     const std::vector<QString> coming = isVisible() ? needed() : std::vector<QString>{};
@@ -779,8 +951,8 @@ void Panel::invalidate(int delayMs, const QString& source) {
             host_.notifySeriesChanged(QStringLiteral("histogram:") + name);
     };
     for (const QString& name : std::set<QString>(offered_))
-        if (source.isEmpty() || name == source) tell(name);
-    if (!isVisible() && (source.isEmpty() || source == settings_.source))
+        if (which(name)) tell(name);
+    if (!isVisible() && which(settings_.source))
         host_.notifySeriesChanged(QStringLiteral("histogram"));
 }
 
@@ -799,17 +971,36 @@ void Panel::recompute() {
 void Panel::compute(std::vector<QString> sources, bool wait) {
     struct Job {
         Result result;
+        fv::Frame frame;
         std::optional<fv::Region> area;
     };
-    const fv::Frame& frame = host_.frame();
     std::vector<Job> jobs;
-    for (const QString& source : sources) {
-        results_[source].stale = false;
+    for (const QString& key : sources) {
+        Computed& last = results_[key];
+        last.stale = false;
+        const QString source = sourceOf(key).first;
         Job job;
         Result& r = job.result;
+        r.key = key;
         r.source = source;
-        r.target = host_.displayName();
-        r.plane = host_.plane();
+        Kept* keptTo = nullptr;
+        for (Kept& k : kept_)
+            if (k.key() == key) keptTo = &k;
+        if (keptTo) {
+            r.target = keptTo->target;
+            if (auto view = host_.target(keptTo->target)) {
+                job.frame = std::move(view->frame);
+                r.plane = view->plane;
+            } else if (!last.result.histogram.counts.empty()) {
+                continue;   // closed: the last one stays
+            } else {
+                r.error = tr("%1 is closed").arg(keptTo->target);
+            }
+        } else {
+            r.target = host_.displayName();
+            r.plane = host_.plane();
+            job.frame = host_.frame();
+        }
         if (source == "view") {
             const QRectF v = host_.viewRect();
             job.area = fv::Region{};
@@ -818,11 +1009,16 @@ void Panel::compute(std::vector<QString> sources, bool wait) {
             job.area->yMin = v.top();
             job.area->yMax = v.bottom();
         } else if (const QString roi = roiName(source); !roi.isEmpty()) {
-            for (const fv::Region& region : host_.rois())
+            std::vector<fv::Region> rois;
+            if (!keptTo || keptTo->owner == host_.shownTarget()) rois = host_.rois();
+            else if (auto owner = host_.target(keptTo->owner)) rois = std::move(owner->rois);
+            if (keptTo) job.area = keptTo->area;   // should it be gone
+            for (const fv::Region& region : rois)
                 if (QString::fromStdString(region.name) == roi) job.area = region;
+            if (keptTo) keptTo->area = job.area;
             if (!job.area) r.error = tr("no ROI named \"%1\"").arg(roi);
         }
-        if (frame.empty()) r.error = tr("no image");
+        if (job.frame.empty() && r.error.isEmpty()) r.error = tr("no image");
         jobs.push_back(std::move(job));
     }
     fv::HistogramSpec spec;
@@ -839,15 +1035,17 @@ void Panel::compute(std::vector<QString> sources, bool wait) {
     spec.bins.entropyM = settings_.entropyM;
     spec.cumulative = settings_.cumulative;
 
-    auto count = [frame, spec, jobs = std::move(jobs)]() mutable {
+    const bool remote =
+        std::any_of(jobs.begin(), jobs.end(), [](const Job& job) { return fv::frameServer(job.frame) != nullptr; });
+    auto count = [spec, jobs = std::move(jobs)]() mutable {
         std::vector<Result> out;
         for (Job& job : jobs) {
-            if (job.result.error.isEmpty()) computeHistogram(job.result, frame, job.area, spec);
+            if (job.result.error.isEmpty()) computeHistogram(job.result, job.frame, job.area, spec);
             out.push_back(std::move(job.result));
         }
         return out;
     };
-    if (!wait && fv::frameServer(frame)) {
+    if (!wait && remote) {
         computing_ = {sources.begin(), sources.end()};
         if (computing_.count(settings_.source) > 0) info_->setText(tr("Computing on the server…"));
         task_->run([this, count]() mutable -> std::function<void()> {
@@ -873,9 +1071,10 @@ void Panel::apply(std::vector<Result> results) {
     bool main = false;
     std::vector<QString> sources;
     for (Result& r : results) {
-        sources.push_back(r.source);
-        main = main || r.source == settings_.source;
-        results_[r.source].result = std::move(r);
+        const QString key = r.key;
+        sources.push_back(key);
+        main = main || key == settings_.source;
+        results_[key].result = std::move(r);
     }
     publishSeries();
     for (const QString& source : sources) host_.notifySeriesChanged(QStringLiteral("histogram:") + source);
@@ -888,7 +1087,8 @@ void Panel::mainChanged() {
         if (isVisible() && computing_.count(settings_.source) == 0) timer_->start(0);
         if (const auto it = results_.find(settings_.source); it == results_.end()) {
             result_ = {};
-            result_.source = settings_.source;
+            result_.key = settings_.source;
+            result_.source = sourceOf(settings_.source).first;
         } else {
             result_ = it->second.result;
         }
@@ -978,8 +1178,8 @@ void Panel::updatePlot() {
                        .arg(width, 0, 'g', 4);
     if (result_.widened)
         text += tr(" (merged: one bin each would need more than %L1)").arg(fv::kMaxHistogramBins);
-    if (plotted_.count(result_.source) == 0) text = tr("%1 (not plotted): %2").arg(sourceName(result_.source), text);
-    else if (plotted_.size() > 1) text = tr("%1: %2").arg(sourceName(result_.source), text);
+    if (plotted_.count(result_.key) == 0) text = tr("%1 (not plotted): %2").arg(sourceName(result_.key), text);
+    else if (plotted_.size() > 1 || kept(result_.key)) text = tr("%1: %2").arg(sourceName(result_.key), text);
     info_->setText(text);
 }
 
@@ -1105,8 +1305,8 @@ void Panel::updateFitPlot() {
     const std::vector<QString> selected = picked();
     std::vector<fv::ui::PlotCurve> curves;
     for (const Result* r : plottedResults()) {
-        curves.push_back({countSeries(*r, settings_.density), colors_[r->source], fv::ui::CurveStyle::Steps});
-        curves.back().selected = std::find(selected.begin(), selected.end(), r->source) != selected.end();
+        curves.push_back({countSeries(*r, settings_.density), colors_[r->key], fv::ui::CurveStyle::Steps});
+        curves.back().selected = std::find(selected.begin(), selected.end(), r->key) != selected.end();
     }
     if (plotted && fitShown_ && fitResult_ && !h.cumulative && !h.counts.empty()) {
         const double width = (h.edges.back() - h.edges.front()) / static_cast<double>(h.counts.size());
@@ -1143,7 +1343,7 @@ QString Panel::csv(QChar separator) const {
     out << "\n";
     for (const Result* r : results) {
         const fv::ValueHistogram& h = r->histogram;
-        QString source = r->source;
+        QString source = kept(r->key) ? r->source + QStringLiteral(" (") + r->target + QLatin1Char(')') : r->source;
         if (separator == ',' && (source.contains(',') || source.contains('"')))
             source = '"' + source.replace('"', QStringLiteral("\"\"")) + '"';
         for (std::size_t i = 0; i < h.counts.size(); ++i) {
@@ -1346,6 +1546,8 @@ QJsonObject Panel::resultJson() {
     const fv::ValueHistogram& h = r.histogram;
     QJsonObject json{{"source", r.source},
                        {"target", r.target},
+                       {"kept", kept(r.key) != nullptr},
+                       {"closed", closed(r.key)},
                        {"plane", static_cast<qint64>(r.plane)},
                        {"bins", static_cast<qint64>(h.counts.size())},
                        {"bin_rule", fv::binRuleName(settings_.binRule)},

@@ -7,6 +7,7 @@
 #include "Histogram.h"
 
 #include "fv/core/remote/RemoteServer.h"
+#include "fv/ui/CurveList.h"
 
 #include <QTimer>
 #include <QColorDialog>
@@ -457,7 +458,7 @@ int main(int argc, char** argv) {
         f.json({{"bins", "integer"}});
         const auto s = f.host->series("histogram");
         FV_CHECK(s && s->at(0) == 1.0 && s->at(1) == 2.0 && s->values.vector() == std::vector<double>({2500, 7500}));
-        FV_CHECK(s && s->title == "Histogram (image)" && s->y.label() == "count");
+        FV_CHECK(s && s->title == "Histogram (image, test.fits)" && s->y.label() == "count");
     });
 
     fv::test::run("copying", [] {
@@ -569,6 +570,79 @@ int main(int argc, char** argv) {
         Fixture again;
         FV_CHECK(again.panel->fitSettings().statistic == FitStatistic::LeastSquares);
         FV_CHECK(!again.panel->fitSettings().range);
+    });
+
+    fv::test::run("histograms kept to targets, whichever is shown", [] {
+        const auto flat = [](double v) { return fv::test::makeImage(100, 100, [v](int, int) { return v; }); };
+        Fixture f;
+        auto* list = f.panel->findChild<ui::CurveList*>();
+        const auto row = [&](int i) { return list->topLevelItem(i)->text(0) + "|" + list->topLevelItem(i)->text(2); };
+        f.open("raw", flat(100));
+        f.open("corrected", flat(5));
+        f.show("raw");
+        FV_CHECK(row(0) == "Whole image|raw" && list->topLevelItem(0)->font(2).italic());
+        f.keepTo("raw");
+        FV_CHECK(list->topLevelItemCount() == 3 && row(1) == "Whole image|raw" && !list->topLevelItem(1)->font(2).italic());
+        FV_CHECK(list->topLevelItem(0)->checkState(1) == Qt::Unchecked && list->topLevelItem(1)->checkState(1) == Qt::Checked);
+        FV_CHECK(f.json()["kept"].toBool() && f.json()["source"] == "image");
+        f.keepTo("corrected");
+        FV_CHECK(f.curves().size() == 2);
+        FV_CHECK(f.curves()[0].series.title == "Histogram (image, raw)" && f.curves()[1].series.title == "Histogram (image, corrected)");
+        const auto middle = [&](int i) {
+            const auto& edges = std::get<Series::Bins>(f.curves()[static_cast<std::size_t>(i)].series.position).edges;
+            return (edges[0] + edges[edges.size() - 1]) / 2;
+        };
+        FV_CHECK(std::abs(middle(0) - 100) < 1 && std::abs(middle(1) - 5) < 1);
+        f.show("corrected");
+        FV_CHECK(row(0) == "Whole image|corrected" && f.curves().size() == 2 && std::abs(middle(0) - 100) < 1);
+
+        // New pixels of one; the other closed; renamed.
+        f.open("corrected", flat(9));
+        FV_CHECK(std::abs(middle(1) - 9) < 1);
+        f.close("raw");
+        FV_CHECK(f.curves().size() == 2 && std::abs(middle(0) - 100) < 1 && row(1) == "Whole image|raw (closed)");
+        f.rename("corrected", "best");
+        FV_CHECK(row(2) == "Whole image|best" && f.curves()[1].series.title == "Histogram (image, best)");
+
+        // None ticked: the one that follows the view is plotted again.
+        f.keepTo("");
+        FV_CHECK(list->topLevelItemCount() == 2 && f.curves().size() == 1 && list->topLevelItem(0)->checkState(1) == Qt::Checked);
+    });
+
+    fv::test::run("an ROI's histogram kept to another target", [] {
+        Fixture f;
+        auto* list = f.panel->findChild<ui::CurveList*>();
+        f.open("a", fv::test::makeImage(100, 100, [](int, int) { return 1.0; }));
+        f.open("b", fv::test::makeImage(100, 100, [](int x, int) { return x < 50 ? 2.0 : 3.0; }));
+        f.show("a");
+        f.rois.push_back(f.roi("part", 0, 9));
+        f.host->notifyRoisChanged();
+        settle();
+        list->setCurrentItem(list->topLevelItem(2));
+        f.keepTo("a");
+        f.keepTo("b");
+        FV_CHECK(f.curves().size() == 3);   // with the whole image's
+        const auto total = [&](std::size_t i) {
+            const auto& v = f.curves()[i].series.values;
+            double sum = 0;
+            for (std::size_t j = 0; j < v.size(); ++j) sum += v[j];
+            return sum;
+        };
+        const double pixels = total(1);
+        FV_CHECK(pixels == 1000 && total(2) == pixels);
+        // Its own target not shown: its ROI is still where it was, and listed.
+        f.show("b");
+        FV_CHECK(f.curves().size() == 3 && total(1) == pixels && total(2) == pixels);
+        FV_CHECK(list->topLevelItem(2)->text(0) == "ROI part" && list->topLevelItem(2)->text(2) == "a");
+        // Delete takes one off the list.
+        list->setCurrentItem(list->topLevelItem(3));
+        list->clearSelection();
+        list->topLevelItem(3)->setSelected(true);
+        emit list->deleteRequested();
+        settle();
+        FV_CHECK(list->topLevelItemCount() == 3 && f.curves().size() == 2);
+        f.show("a");
+        FV_CHECK(list->topLevelItemCount() == 4 && list->topLevelItem(3)->text(2) == "a");
     });
 
     return fv::test::report();

@@ -33,6 +33,22 @@ follow the image, plane, levels, view and ROIs as they change.
   pixels, so the automatic rules give a small ROI wider bins, and more counts
   in each, than the whole image has. To compare histograms, tick *Density*.
 
+## Histograms of other targets
+
+The histograms follow the view at first: they are of the image it shows. To
+keep one on an image, or to compare several, select it and tick the targets in
+*On: …* above the plot. Each ticked target gets a histogram of its own in the
+list, whatever the view shows; the *Measured On* column names its target.
+Ticking the first one takes the histogram that follows the view off the plot;
+tick that again to have both.
+
+- **An ROI** keeps its pixel coordinates in every target. It still belongs to
+  the target it was drawn on, and is outlined only there. Moving it changes
+  all its histograms.
+- **New pixels** in a target change its histogram, even if no view shows it.
+- **A closed target** leaves its last histogram, marked *(closed)*.
+- **Delete**, or unticking the target, takes one off the list.
+
 ## Density
 
 Tick *Density* to compare areas of different sizes. Each histogram is divided

@@ -1,9 +1,12 @@
 #include "fv/ui/plugin/PluginHost.h"
 
+#include "fv/core/ImageDocument.h"
 #include "fv/ui/CanvasView.h"
 #include "fv/ui/ImageView.h"
 
+#include <QDataStream>
 #include <QDockWidget>
+#include <QIODevice>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
@@ -34,12 +37,18 @@ void PluginHost::connectView() {
     };
 }
 
-void PluginHost::snapshotTools(ImageView* view) {
+void PluginHost::snapshotTools(ImageView* view, const QString& target) {
     if (!view) return;
     CanvasView* canvas = view->canvas();
     canvas->clearOverlays();
     for (const QPointer<CanvasTool>& tool : tools_)
-        if (tool) canvas->addOverlay(tool->snapshot());
+        if (tool) canvas->addOverlay(tool->snapshot(target));
+}
+
+void PluginHost::snapshotOthers() {
+    if (!backend_.otherViews) return;
+    for (const auto& [view, target] : backend_.otherViews())
+        if (view != view_) snapshotTools(view, target);
 }
 
 void PluginHost::clearSnapshots(ImageView* view) {
@@ -49,7 +58,6 @@ void PluginHost::clearSnapshots(ImageView* view) {
 void PluginHost::setImageView(ImageView* view) {
     if (!view || view == view_) return;
     CanvasView* from = view_->canvas();
-    snapshotTools(view_);   // the view left keeps what the tools drew there
     view->canvas()->clearOverlays();
     view_ = view;
     connectView();
@@ -62,6 +70,7 @@ void PluginHost::setImageView(ImageView* view) {
     emit dataChanged();
     emit viewChanged();
     emit roisChanged();
+    snapshotOthers();   // the view left keeps what the tools drew there
 }
 
 CanvasView* PluginHost::canvas() const { return view_->canvas(); }
@@ -101,12 +110,7 @@ void PluginHost::addToolAction(QAction* action) {
 
 void PluginHost::addCanvasTool(CanvasTool* tool) {
     tools_.emplace_back(tool);
-    // Other views of the same target follow what it draws.
-    connect(tool, &CanvasTool::redrawn, this, [this] {
-        if (backend_.viewsLikeCurrent)
-            for (ImageView* v : backend_.viewsLikeCurrent())
-                if (v != view_) snapshotTools(v);
-    });
+    connect(tool, &CanvasTool::redrawn, this, &PluginHost::snapshotOthers);   // the other views follow what it draws
     view_->canvas()->addTool(tool);
 }
 
@@ -139,6 +143,31 @@ void PluginHost::closeTarget(const QString& name) {
 }
 
 bool PluginHost::hasTarget(const QString& name) const { return backend_.hasTarget && backend_.hasTarget(name); }
+QString PluginHost::shownTarget() const { return backend_.shownTarget ? backend_.shownTarget() : QString(); }
+std::vector<QString> PluginHost::targets() const {
+    return backend_.targets ? backend_.targets() : std::vector<QString>{};
+}
+std::optional<PluginHost::TargetView> PluginHost::target(const QString& name) const {
+    return backend_.target ? backend_.target(name) : std::nullopt;
+}
+
+QByteArray PluginHost::targetStamp(const QString& name) const {
+    const std::optional<TargetView> t = target(name);
+    if (!t) return {};
+    QByteArray stamp;
+    QDataStream out(&stamp, QIODevice::WriteOnly);
+    out << quint64(t->revision) << quint64(t->plane);
+    for (const fv::Layer& l : t->frame.layers()) {
+        const fv::Affine2D& m = l.toFrame;
+        out << quint64(reinterpret_cast<std::uintptr_t>(l.document.get()))
+            << quint64(l.document ? l.document->version() : 0) << l.visible;
+        // Where its corner and unit steps go: the transform, whatever it is kept as.
+        for (const auto& [x, y] : {m.apply(0, 0), m.apply(1, 0), m.apply(0, 1)}) out << x << y;
+        const fv::PixelRect shown = l.shownPixels();
+        for (const auto v : {shown.x0, shown.y0, shown.x1, shown.y1}) out << qint64(v);
+    }
+    return stamp;
+}
 
 void PluginHost::addSeries(const QString& id, const QString& title, const QString& section, SeriesSource fetch,
                            bool made) {

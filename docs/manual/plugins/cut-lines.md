@@ -17,8 +17,29 @@ width, colour, *Every layer* and *Colour by layer* together (see
 plot marks the matching point on every line plotted, in its colour, at the
 same distance along each; a shorter line has none past its end. A line has a gap where the
 image has no data. *Copy* puts the profiles plotted on the
-clipboard as text and *Export…* saves them as CSV. Lines stay when another
-image is shown and are re-measured on it.
+clipboard as text and *Export…* saves them as CSV.
+
+## Which image a line is measured on
+
+A line follows the view at first: it stays when another image is shown and is
+measured on that one. To keep a line on an image, or to compare several, such
+as an image before and after overscan correction, select the line and tick the
+targets in *On: …* above the plot. It then has one curve for each, whatever
+the view shows. The list's *Measured On* column names the target of every
+curve; it is in italics for a line that follows the view.
+
+- **The same pixels:** the line is at the same pixel coordinates in every
+  target. Nothing is matched up, so if one image is turned or its pixels are
+  numbered differently, the line lies on another part of it.
+- **On the image,** a line is drawn only in views that show a target it is
+  measured on. With several views, one that follows the view is drawn in the
+  current view and in others showing the same target.
+- **Moving the line** measures it again on all its targets, and new pixels in
+  a target change its curve, even if no view shows it.
+- **A closed target** leaves its last curve, marked *(closed)*. Untick it in
+  *On: …* to take the curve off.
+- Tick *What the view shows* to have the line follow the view again. With
+  *Every layer*, the line is repeated on the layers of each target.
 
 ## The same line on every amplifier
 

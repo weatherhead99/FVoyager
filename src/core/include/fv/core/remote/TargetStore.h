@@ -143,6 +143,13 @@ public:
     /// for the turned frame, since header sections turn with their layers.
     static FrameSettingsState describeSettings(const Frame& frame, const FrameSettings& settings,
                                                const std::function<std::vector<Region>(const Frame&)>& regions);
+    /// `frame` turned and trimmed by `settings` (a copy; the pixels are
+    /// shared), and what could not be trimmed. `regions` as above.
+    static Frame frameWithSettings(const Frame& frame, const FrameSettings& settings,
+                                   const std::function<std::vector<Region>(const Frame&)>& regions,
+                                   std::vector<std::string>* trimNotes = nullptr);
+    /// `target`'s frame as a view shows it: turned and trimmed.
+    static Frame frameAsShown(const Target& target);
     /// Checks the parts `settings` has; throws RemoteError(BadRequest).
     static void validateSettings(const FrameSettings& settings);
 

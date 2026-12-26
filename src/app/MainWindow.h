@@ -2,6 +2,7 @@
 
 #include "SettingsDialog.h"
 
+#include "fv/ui/plugin/PluginHost.h"
 #include "fv/core/Display.h"
 #include "fv/core/Ds9Regions.h"
 #include "fv/core/Frame.h"
@@ -60,7 +61,6 @@ class HduList;
 class ImageView;
 class LayerPanel;
 class MetadataTable;
-class PluginHost;
 enum class PanelGroup;
 class PluginManager;
 struct PluginInfo;
@@ -117,6 +117,8 @@ private:
     void createMenus();
     /// Loads the plugins and connects them to the window and the remote API.
     void loadPlugins();
+    /// PluginHost::target(): as a view shows it, or would.
+    std::optional<ui::PluginHost::TargetView> targetView(const std::string& name) const;
     void showPlugins();
     /// What the window shows, as plugins name it: the target's name.
     QString shownName() const;
