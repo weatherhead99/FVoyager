@@ -229,8 +229,8 @@ int main(int argc, char** argv) {
         FV_CHECK(f.panel->shownResult().histogram.counts.empty());
         f.json({{"bins", "integer"}});
         const auto s = f.host->series("histogram");
-        FV_CHECK(s && s->x == std::vector<double>({1.0, 2.0}) && s->y == std::vector<double>({2500, 7500}));
-        FV_CHECK(s && s->title == "Histogram (image)" && s->yLabel == "count");
+        FV_CHECK(s && s->at(0) == 1.0 && s->at(1) == 2.0 && s->values.vector() == std::vector<double>({2500, 7500}));
+        FV_CHECK(s && s->title == "Histogram (image)" && s->y.label() == "count");
     });
 
     fv::test::run("copying", [] {

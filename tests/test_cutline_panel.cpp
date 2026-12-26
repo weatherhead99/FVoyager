@@ -266,9 +266,9 @@ int main(int argc, char** argv) {
         f.draw({10, 9}, {20, 9});
         FV_CHECK(f.host->seriesList().size() == 2);
         const auto s = f.host->series("cutline:cut2");
-        FV_CHECK(s && s->x.size() == 11 && s->y.size() == 11);
-        FV_CHECK(s && s->x[4] == 4.0 && s->y[4] == pixel(14, 9));
-        FV_CHECK(s && s->title == "Cut line cut2" && s->xLabel == "distance along line [px]");
+        FV_CHECK(s && s->size() == 11 && s->equalStep() == 1.0);
+        FV_CHECK(s && s->at(4) == 4.0 && s->values[4] == pixel(14, 9));
+        FV_CHECK(s && s->title == "Cut line cut2" && s->x.label() == "distance along line [px]");
 
         QString asked;
         QObject::connect(f.host.get(), &ui::PluginHost::seriesRequested, f.panel, [&](const QString& id) { asked = id; });
