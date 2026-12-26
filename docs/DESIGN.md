@@ -3978,6 +3978,14 @@ Steps:
    (`LoadedTarget::listings`): the reader holds each file until its last
    layer is read, so a window that opened it again for its HDU list
    would wait for all of them.
+   A ring (`fv::ui::LoadingRing`, a child widget of the canvas, so its
+   turning never redraws the image) shows that something is read.
+   `ImageView` counts its own frame's pending layers; the window only
+   tells each view whether anything is read and whether it is for that
+   view (`ImageView::setReading`), which also ends the ring when a read
+   fails part way and leaves layers pending. While layers are awaited the
+   sidebar histograms use 250,000 samples instead of 4 million, because
+   they are made again for every batch on the GUI thread.
 4. **Partial reads (viewer done; the server next).** Images too large
    to hold comfortably are read in parts from disk as they are looked
    at. Decided with the user: read in parts above 20 % of physical
@@ -4739,18 +4747,11 @@ Steps:
   - *A shared HTTP layer in the core* (byte ranges, sign-in, a cache), so
     that Tiled, HTTPS/S3 and archives do not each bring their own.
   - *No format is special.* Mosaics and headers do not depend on FITS:
-    `loadFitsMosaic` takes any `ImageFile` (HDF5 mosaics work), and headers
-    are `Metadata` for every format. DETSEC, BIASSEC and the WCS keywords
-    are conventions read from `Metadata`, so an HDF5 file with those
-    attributes gets them too. What is left of FITS outside its reader:
-    names (`FitsHduInfo`, `FitsHduKind`, `loadFitsMosaic`, `FitsMosaic.h`,
-    `FitsSections.h`), to be renamed; includes of `FitsFile.h` in
-    `HduList.h`, `MainWindow.cpp` and `FitsMosaic.h`; CFITSIO's version
-    and check in `BuildInfo.cpp`; and one test of
-    `formatName() != "FITS"` in `planFitsMosaic`, which should ask the file
-    whether it knows its images' sizes without reading them. HDF5 does, so
-    that also lets its mosaics show before they are read (milestone 7,
-    step 3).
+    `loadMosaic` takes any `ImageFile`, and headers are `Metadata` for
+    every format. DETSEC, BIASSEC and the WCS keywords are conventions
+    read from `Metadata`, so an HDF5 file with those attributes gets them
+    too. What is left of FITS outside its reader: CFITSIO's version and
+    check in `BuildInfo.cpp`.
   - *The local formats ship by default,* in every package, FITS and HDF5
     included; a build may leave HDF5 out.
   - *Missing plugins* must say so: opening a file or address that a known
