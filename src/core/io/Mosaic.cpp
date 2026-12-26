@@ -118,7 +118,8 @@ Frame loadMosaic(const std::vector<ImageFile*>& files, const std::vector<std::sh
     for (std::size_t i = 0; i < frame.layers().size() && i < layout.placements.size(); ++i) {
         frame.layers()[i].toFrame = layout.placements[i].toFrame;
         frame.layers()[i].crop = layout.placements[i].crop;
-        frame.layers()[i].readout = layout.placements[i].readout;
+        frame.layers()[i].scan = layout.placements[i].scan;
+        frame.layers()[i].ccd = layout.placements[i].ccd;
     }
     frame.setLayoutName(std::move(layout.name));
     return frame;
@@ -168,7 +169,8 @@ std::optional<Frame> planMosaic(const std::vector<ImageFile*>& files,
     for (std::size_t i = 0; i < frame.layers().size() && i < layout.placements.size(); ++i) {
         frame.layers()[i].toFrame = layout.placements[i].toFrame;
         frame.layers()[i].crop = layout.placements[i].crop;
-        frame.layers()[i].readout = layout.placements[i].readout;
+        frame.layers()[i].scan = layout.placements[i].scan;
+        frame.layers()[i].ccd = layout.placements[i].ccd;
     }
     frame.setLayoutName(std::move(layout.name));
     return frame;

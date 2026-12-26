@@ -542,14 +542,16 @@ fv::Frame MainWindow::entryFrame(io::ImageFile& file, int hdu, const fv::Profile
         frame = fv::Frame::single(file.readImage(hdu));
     }
     if (!profile || frame.layers().size() != 1 || !fv::ProfileLayout::hasLayout(*profile)) return frame;
-    // Its readout when the profile knows it (for CCD Regions).
+    // Its scan order and CCD sections when the profile knows them (e.g. for CCD Regions).
     try {
         std::optional<fv::Metadata> primary;
         if (!file.hdus().empty()) primary = file.readHeader(file.hdus().front().index);
         const fv::ProfileLayout layout(*profile);
-        const fv::Layer& l = frame.layers().front();
-        frame.layers().front().readout =
-            layout.readout({&l.metadata(), l.width(), l.height(), primary ? &*primary : nullptr});
+        fv::Layer& l = frame.layers().front();
+        if (const auto p = layout.placement({&l.metadata(), l.width(), l.height(), primary ? &*primary : nullptr})) {
+            l.scan = p->scan;
+            l.ccd = p->ccd;
+        }
     } catch (const std::exception&) {
         // A malformed profile, or an unreadable primary header: no readout.
     }

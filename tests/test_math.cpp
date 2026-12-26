@@ -226,6 +226,8 @@ void testMosaics() {
     Layer e = layer("AMPE", image(3, 2, value(10)), "5E");
     e.toFrame = Affine2D::translation(0, 0);
     e.crop = PixelRect{1, 2, 0, 1};
+    e.scan = ScanOrder{true, false, true};
+    e.ccd = CcdSections{1, 0, 2, 2};
     Layer f = layer("AMPF", image(3, 2, value(20)), "5F");
     f.toFrame = Affine2D::translation(3, 0);
     im.frames["exp1"] = frameOf({e, f});
@@ -238,6 +240,8 @@ void testMosaics() {
     // Placement, crop and label carry over from the reference.
     FV_CHECK(r.frame.layers()[1].toFrame.tx == 3.0 && r.frame.layers()[0].crop == e.crop);
     FV_CHECK(r.frame.layers()[0].label == "5E");
+    FV_CHECK(r.frame.layers()[0].scan == e.scan && r.frame.layers()[0].ccd == e.ccd);
+    FV_CHECK(!r.frame.layers()[1].scan && !r.frame.layers()[1].ccd);
     FV_CHECK(r.plan.reference == "exp1" && r.plan.summary() == "2 layers, 3 × 2, float32");
     // A single-layer first input: the result follows the first with several.
     r = evaluate({"bias + exp1", {}, ResultType::Float32}, im.resolver());

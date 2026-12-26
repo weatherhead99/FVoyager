@@ -301,33 +301,31 @@ void Panel::updateCurrent() {
 
 std::optional<std::size_t> Panel::seriesColumn() const { return seriesColumn_; }
 
-fv::ui::DataSeries Panel::series() const {
-    fv::ui::DataSeries s;
+fv::Series Panel::series() const {
+    fv::Series s;
     const std::shared_ptr<fv::TableReader> reader = model_->reader();
     if (!reader || !seriesColumn_) {
-        s.title = tr("Table column (pick a numeric column in the Table panel)");
+        s.title = tr("Table column (pick a numeric column in the Table panel)").toStdString();
         return s;
     }
     const fv::TableColumn& col = reader->columns()[*seriesColumn_];
     const std::uint64_t rows = std::min(reader->rowCount(), kMaxSeriesRows);
-    s.title = tr("%1, column %2").arg(QString::fromStdString(reader->title()), QString::fromStdString(col.name));
-    if (rows < reader->rowCount()) s.title += tr(" (first %L1 rows)").arg(static_cast<qint64>(rows));
-    s.xLabel = tr("row");
-    s.yLabel = QString::fromStdString(col.name);
-    if (!col.unit.empty()) s.yLabel += QStringLiteral(" [%1]").arg(QString::fromStdString(col.unit));
+    QString title = tr("%1, column %2").arg(QString::fromStdString(reader->title()), QString::fromStdString(col.name));
+    if (rows < reader->rowCount()) title += tr(" (first %L1 rows)").arg(static_cast<qint64>(rows));
+    s.title = title.toStdString();
+    s.x = {tr("row").toStdString(), {}};
+    s.y = {col.name, col.unit};
     try {
         const fv::ColumnBlock block = readRange(*reader, *seriesColumn_, 0, rows);
-        s.x.reserve(block.rowCount());
-        s.y.reserve(block.rowCount());
-        for (std::size_t r = 0; r < block.rowCount(); ++r) {
-            s.x.push_back(static_cast<double>(r) + reader->firstRowNumber());
-            s.y.push_back(block.offsets[r] < block.offsets[r + 1] ? block.number(block.offsets[r])
-                                                                   : std::numeric_limits<double>::quiet_NaN());
-        }
+        std::vector<double> values;
+        values.reserve(block.rowCount());
+        for (std::size_t r = 0; r < block.rowCount(); ++r)
+            values.push_back(block.offsets[r] < block.offsets[r + 1] ? block.number(block.offsets[r])
+                                                                      : std::numeric_limits<double>::quiet_NaN());
+        s.position = fv::Series::Steps{static_cast<double>(reader->firstRowNumber()), 1.0};
+        s.values = std::move(values);
     } catch (const std::exception& e) {
-        s.title = tr("%1: %2").arg(QString::fromStdString(col.name), QString::fromLocal8Bit(e.what()));
-        s.x.clear();
-        s.y.clear();
+        s.title = tr("%1: %2").arg(QString::fromStdString(col.name), QString::fromLocal8Bit(e.what())).toStdString();
     }
     return s;
 }

@@ -7,6 +7,7 @@
 // "fft.phase", "fft.real" and "fft.imag", "fft.psd", "fft.autocorrelation").
 
 #include "fv/core/Fourier.h"
+#include "fv/core/Series.h"
 #include "fv/ui/plugin/LatestTask.h"
 #include "fv/ui/plugin/Plugin.h"
 #include "fv/ui/plugin/PluginSettings.h"
@@ -75,7 +76,7 @@ struct Result {
     // 1-D
     fv::Spectrum1D series;
     fv::SpectralSeries spectral;
-    QString xLabel;
+    fv::Quantity x;   ///< what the samples are spaced along
     double spacing = 1.0;
 };
 

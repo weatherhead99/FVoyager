@@ -716,14 +716,16 @@ void Plugin::publishSeries() {
         const QString name = l.name;
         host_->addSeries(id, tr("Cut line %1").arg(name), [this, name] {
             ensureProfiles();
-            fv::ui::DataSeries s;
+            fv::Series s;
             for (const CutLine& line : model_.lines())
                 if (line.name == name) {
-                    s.title = tr("Cut line %1").arg(name);
-                    s.xLabel = tr("distance along line [px]");
-                    s.yLabel = tr("value");
-                    s.x = line.profile.distance;
-                    s.y = line.profile.value;
+                    const std::vector<double>& distance = line.profile.distance;
+                    s.title = tr("Cut line %1").arg(name).toStdString();
+                    s.x = {tr("distance along line").toStdString(), "px"};
+                    s.y = {tr("value").toStdString(), {}};
+                    if (distance.size() > 1)   // lineProfile's samples are equally spaced
+                        s.position = fv::Series::Steps{0.0, distance.back() / static_cast<double>(distance.size() - 1)};
+                    s.values = line.profile.value;
                 }
             return s;
         });

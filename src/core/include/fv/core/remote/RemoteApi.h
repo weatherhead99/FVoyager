@@ -50,6 +50,9 @@ struct FV_CORE_EXPORT LayerData {
     /// Layer::ignoredSections, for plugins that show a layer's result with
     /// its header; not part of the wire protocol.
     std::vector<std::string> ignoredSections = {};
+    /// Layer::scan and Layer::ccd, likewise.
+    std::optional<ScanOrder> scan = std::nullopt;
+    std::optional<CcdSections> ccd = std::nullopt;
 };
 
 /// Create or update a named target (docs/DESIGN.md §8, "Targets").

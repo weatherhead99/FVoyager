@@ -373,11 +373,15 @@ void testBuildFrame() {
     ShowCommand expl{"e", {layer("a", filled(4, 4, 1)), layer("b", filled(4, 4, 1))}, "", false, false};
     expl.layers[1].toFrame = Affine2D::translation(10, 0);
     expl.layers[1].crop = PixelRect{0, 1, 0, 3};
+    expl.layers[1].scan = ScanOrder{true, false, false};
+    expl.layers[1].ccd = CcdSections{2, 0, 2, 4};
     f = TargetStore::buildFrame(expl);
     FV_CHECK(f.layoutName() == "explicit");
     FV_CHECK(f.layers()[0].toFrame == Affine2D{});
     FV_CHECK_NEAR(f.layers()[1].toFrame.tx, 10, 0);
     FV_CHECK(f.layers()[1].crop.has_value());
+    FV_CHECK(f.layers()[1].scan == expl.layers[1].scan && f.layers()[1].ccd == expl.layers[1].ccd);
+    FV_CHECK(!f.layers()[0].scan && !f.layers()[0].ccd);
 
     expl.layers[1].toFrame = Affine2D{0, 0, 0, 0, 0, 0};
     FV_CHECK_THROWS(TargetStore::buildFrame(expl), RemoteError);

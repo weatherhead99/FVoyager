@@ -15,11 +15,10 @@ The plugin SDK: `fv/ui/plugin/`, part of the `fvui` library. See
 :members:
 ```
 
-## DataSeries
+## Data series
 
-```{doxygenstruct} fv::ui::DataSeries
-:members:
-```
+The 1-D data plugins offer one another is [`fv::Series`](core-api.md), part
+of the core.
 
 ## CanvasTool
 

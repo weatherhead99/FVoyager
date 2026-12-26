@@ -22,6 +22,10 @@ add_executable(test_fourier test_fourier.cpp testing.h)
 target_link_libraries(test_fourier PRIVATE fv::core fv::warnings)
 add_test(NAME core.fourier COMMAND test_fourier)
 
+add_executable(test_series test_series.cpp testing.h)
+target_link_libraries(test_series PRIVATE fv::core fv::warnings)
+add_test(NAME core.series COMMAND test_series)
+
 # Overscan (bias) models and subtraction.
 add_executable(test_overscan test_overscan.cpp testing.h)
 target_link_libraries(test_overscan PRIVATE fv::core fv::warnings)
