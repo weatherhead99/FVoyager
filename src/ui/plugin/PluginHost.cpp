@@ -181,6 +181,13 @@ bool PluginHost::requestSeries(const QString& id) {
     return true;
 }
 
+bool PluginHost::plotSeries(const fv::Series& series) {
+    series.check();
+    if (!isSignalConnected(QMetaMethod::fromSignal(&PluginHost::plotRequested))) return false;
+    emit plotRequested(series);
+    return true;
+}
+
 remote::PluginResult PluginHost::callRemote(const std::string& plugin, const std::string& method,
                                             const std::string& paramsJson) {
     using remote::RemoteError;

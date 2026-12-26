@@ -190,6 +190,10 @@ public:
     /// Asks a plugin that shows series (e.g. FFT) to show `id`; false if
     /// none is loaded.
     bool requestSeries(const QString& id);
+    /// Adds a curve to the Plot panel, which keeps it as it is now. False if
+    /// the Plot plugin is not loaded. Throws std::invalid_argument if the
+    /// series' parts do not fit together.
+    bool plotSeries(const fv::Series& series);
 
     // --- for the application ---------------------------------------------
     /// Runs a remote method; plugin "" + "list" lists them. Throws
@@ -234,6 +238,8 @@ signals:
     void seriesChanged(const QString& id);
     /// requestSeries(): connected to by plugins that show series.
     void seriesRequested(const QString& id);
+    /// plotSeries(): connected to by the Plot plugin.
+    void plotRequested(const fv::Series& series);
     /// What PluginMemory's Entry scope refers to changed, or whether memory
     /// is available: plugins with per-file memory read it again.
     void shownEntryChanged();

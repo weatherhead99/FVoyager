@@ -165,6 +165,27 @@ if(FV_BUILD_VIEWER)
   add_test(NAME ui.image_math_panel COMMAND test_image_math_panel)
   set_tests_properties(ui.image_math_panel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+  # The plot of 1-D data, and the panels that use it, built from the plugins' sources; offscreen.
+  add_executable(test_series_plot test_series_plot.cpp testing.h)
+  target_link_libraries(test_series_plot PRIVATE fv::ui fv::core fv::warnings)
+  add_executable(test_plot_panel test_plot_panel.cpp testing.h
+                 ${PROJECT_SOURCE_DIR}/plugins/plot/Plot.h ${PROJECT_SOURCE_DIR}/plugins/plot/Plot.cpp)
+  target_include_directories(test_plot_panel PRIVATE ${PROJECT_SOURCE_DIR}/plugins/plot)
+  set(table_dir ${PROJECT_SOURCE_DIR}/plugins/table)
+  add_executable(test_table_plot test_table_plot.cpp testing.h ${table_dir}/Table.h ${table_dir}/Table.cpp
+                 ${table_dir}/TableModel.h ${table_dir}/TableModel.cpp ${table_dir}/PlotDialog.h ${table_dir}/PlotDialog.cpp)
+  target_include_directories(test_table_plot PRIVATE ${table_dir})
+  target_link_libraries(test_table_plot PRIVATE fv::cfitsio)
+  foreach(name plot_panel table_plot)
+    set_target_properties(test_${name} PROPERTIES AUTOMOC ON)
+    target_link_libraries(test_${name} PRIVATE fv::ui fv::core fv::warnings)
+  endforeach()
+  add_test(NAME ui.series_plot COMMAND test_series_plot)
+  add_test(NAME plugins.plot_panel COMMAND test_plot_panel)
+  add_test(NAME plugins.table_plot COMMAND test_table_plot)
+  set_tests_properties(ui.series_plot plugins.plot_panel plugins.table_plot
+                       PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
   # The view area (several views in one window), built from the app's source, offscreen.
   add_executable(test_view_area test_view_area.cpp testing.h
                  ${PROJECT_SOURCE_DIR}/src/app/ViewArea.h ${PROJECT_SOURCE_DIR}/src/app/ViewArea.cpp)

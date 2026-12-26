@@ -1,0 +1,216 @@
+// The plot of 1-D data: what is drawn, logarithmic axes, the point under the
+// mouse, and the curves as text. Offscreen.
+
+#include "testing.h"
+
+#include "fv/ui/PlotNavigator.h"
+#include "fv/ui/SeriesPlot.h"
+
+#include <QApplication>
+#include <QImage>
+#include <QMouseEvent>
+#include <QStringList>
+#include <qwt_scale_map.h>
+#include <qwt_text.h>
+
+#include <cmath>
+#include <limits>
+#include <vector>
+
+using namespace fv;
+using fv::ui::CurveStyle;
+using fv::ui::PlotCurve;
+using fv::ui::SeriesPlot;
+
+namespace {
+
+const double kNan = std::numeric_limits<double>::quiet_NaN();
+const QColor kRed(255, 0, 0), kGreen(0, 255, 0);
+
+PlotCurve curve(std::vector<double> y, QColor color = kRed) {
+    PlotCurve c;
+    c.series.title = "c";
+    c.series.x = {"row", ""};
+    c.series.y = {"flux", "Jy"};
+    c.series.values = std::move(y);
+    c.color = color;
+    return c;
+}
+
+PlotCurve scattered(std::vector<double> x, std::vector<double> y) {
+    PlotCurve c = curve(std::move(y));
+    c.series.x = {"signal", "ADU"};
+    c.series.position = Series::Points{std::move(x)};
+    return c;
+}
+
+struct Shown {
+    SeriesPlot plot;
+    Shown() {
+        plot.resize(500, 300);
+        plot.show();
+        QApplication::processEvents();
+    }
+    QImage image() {
+        QApplication::processEvents();
+        return plot.canvas()->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    }
+    QPoint at(double x, double y) const {
+        return {static_cast<int>(plot.canvasMap(QwtAxis::XBottom).transform(x)),
+                static_cast<int>(plot.canvasMap(QwtAxis::YLeft).transform(y))};
+    }
+    /// The colour is found within `reach` pixels of a point in the data.
+    bool has(const QImage& image, double x, double y, QColor color, int reach = 2) const {
+        const QPoint p = at(x, y);
+        for (int dy = -reach; dy <= reach; ++dy)
+            for (int dx = -reach; dx <= reach; ++dx)
+                if (image.valid(p + QPoint(dx, dy)) && image.pixelColor(p + QPoint(dx, dy)) == color) return true;
+        return false;
+    }
+    void move(QPointF pos) {
+        QMouseEvent e(QEvent::MouseMove, pos, plot.canvas()->mapToGlobal(pos), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(plot.canvas(), &e);
+    }
+};
+
+int count(const QImage& image, QColor color) {
+    int n = 0;
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x) n += image.pixelColor(x, y) == color;
+    return n;
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+
+    fv::test::run("lines, points and bins", [] {
+        Shown s;
+        s.plot.setCurves({curve({0, 10, 0, kNan, 0, 10})});
+        QImage i = s.image();
+        FV_CHECK(s.has(i, 0.5, 5, kRed) && s.has(i, 1.5, 5, kRed) && s.has(i, 4.5, 5, kRed));
+        FV_CHECK(!s.has(i, 3, 0, kRed));   // a gap at the NaN
+        FV_CHECK(s.plot.axisTitle(QwtAxis::XBottom).text() == "row" && s.plot.axisTitle(QwtAxis::YLeft).text() == "flux [Jy]");
+
+        s.plot.setCurves({scattered({30, 10, 20}, {3, 1, 2})});
+        i = s.image();
+        FV_CHECK(s.has(i, 30, 3, kRed) && s.has(i, 20, 2, kRed) && !s.has(i, 25, 2.5, kRed));
+
+        PlotCurve bins = curve({4, 8});
+        bins.series.position = Series::Bins{{{0.0, 1.0, 5.0}}};
+        s.plot.setCurves({bins});
+        i = s.image();
+        FV_CHECK(s.has(i, 0.5, 4, kRed) && s.has(i, 3, 8, kRed) && s.has(i, 1, 6, kRed) && !s.has(i, 0.5, 8, kRed));
+
+        PlotCurve hidden = curve({1, 2}, kGreen);
+        hidden.visible = false;
+        hidden.series.y = {"other", ""};
+        s.plot.setCurves({curve({1, 2}), hidden});
+        FV_CHECK(count(s.image(), kGreen) == 0 && s.plot.axisTitle(QwtAxis::YLeft).text() == "flux [Jy]");
+    });
+
+    fv::test::run("a spike in a long curve stays visible", [] {
+        std::vector<double> y(2'000'000, 0.0);
+        y[1'234'567] = 100.0;
+        y[1'234'590] = -50.0;
+        Shown s;
+        s.plot.setCurves({curve(std::move(y))});
+        const QImage i = s.image();
+        FV_CHECK(s.has(i, 1'234'567, 100, kRed) && s.has(i, 1'234'567, 50, kRed) && s.has(i, 1'234'590, -50, kRed));
+        FV_CHECK(!s.has(i, 1'000'000, 50, kRed));
+    });
+
+    fv::test::run("error bars and excluded points", [] {
+        PlotCurve c = scattered({10, 20, 30}, {10, 20, 30});
+        c.series.error = {{5.0, 0.0, 5.0}};
+        c.series.xError = {{4.0, 0.0, kNan}};
+        c.series.excluded = {false, false, true};
+        Shown s;
+        s.plot.setCurves({c});
+        const QImage i = s.image();
+        FV_CHECK(s.has(i, 10, 14, kRed) && s.has(i, 10, 6, kRed) && s.has(i, 13, 10, kRed) && s.has(i, 7, 10, kRed));
+        FV_CHECK(!s.has(i, 20, 23, kRed));
+        FV_CHECK(!s.has(i, 30, 30, kRed, 4));                       // excluded: not in the full colour,
+        FV_CHECK(i.pixelColor(s.at(30, 30)).red() > 60);            // but there
+        FV_CHECK(s.plot.note().isEmpty());
+        PlotCurve many = curve(std::vector<double>(20'001, 1.0));
+        many.series.error = std::vector<double>(20'001, 1.0);
+        s.plot.setCurves({many});
+        FV_CHECK(s.plot.note().contains("error bars not shown"));
+    });
+
+    fv::test::run("logarithmic axes", [] {
+        Shown s;
+        s.plot.setCurves({scattered({-1, 0, 1, 100, 10000}, {5, 5, 1, 0, 1e6})});
+        FV_CHECK(s.plot.note().isEmpty());
+        s.plot.setLogarithmic(true, true);
+        FV_CHECK(s.plot.note().contains("3") && s.plot.note().contains("not shown"));
+        const QImage i = s.image();
+        FV_CHECK(s.has(i, 1, 1, kRed) && s.has(i, 10000, 1e6, kRed));
+        FV_CHECK(std::abs(s.at(100, 1000).x() - (s.at(1, 1).x() + s.at(10000, 1).x()) / 2) <= 1);
+        s.plot.setLogarithmic(false, false);
+        FV_CHECK(s.plot.note().isEmpty() && s.plot.canvasMap(QwtAxis::XBottom).s1() < 0);
+        // Nothing to show at all.
+        s.plot.setLogarithmic(true, true);
+        s.plot.setCurves({scattered({-1}, {-1})});
+        s.image();
+        s.plot.setCurves({});
+        s.image();
+        // Empty bins on a logarithmic axis.
+        PlotCurve bins = curve({100, 0, 10});
+        bins.series.position = Series::Bins{{{1.0, 2.0, 3.0, 4.0}}};
+        s.plot.setCurves({bins});
+        FV_CHECK(s.has(s.image(), 1.5, 100, kRed) && s.has(s.image(), 3.5, 10, kRed));
+    });
+
+    fv::test::run("the point under the mouse", [] {
+        Shown s;
+        s.plot.setCurves({::curve({0, 10, 0}), ::curve({5, 5, 5}, kGreen)});
+        s.image();
+        int heard = 0, curve = -2;
+        qsizetype point = -2;
+        QObject::connect(&s.plot, &SeriesPlot::pointHovered, [&](int c, qsizetype p) {
+            ++heard;
+            curve = c;
+            point = p;
+        });
+        s.move(s.at(1.1, 9));
+        FV_CHECK(heard == 1 && curve == 0 && point == 1);
+        s.move(s.at(1.1, 6));
+        FV_CHECK(curve == 1);
+        QEvent leave(QEvent::Leave);
+        QApplication::sendEvent(s.plot.canvas(), &leave);
+        FV_CHECK(curve == -1);
+
+        s.plot.setCurves({scattered({10, 20, 30}, {1, 2, 3})});
+        s.image();
+        s.move(s.at(20, 2) + QPoint(4, 4));
+        FV_CHECK(point == 1);
+        s.move(s.at(15, 1.5));   // near none
+        FV_CHECK(curve == -1);
+    });
+
+    fv::test::run("as text", [] {
+        Shown s;
+        FV_CHECK(s.plot.text('\t').isEmpty());
+        s.plot.setCurves({curve({1.5, kNan})});
+        FV_CHECK(s.plot.text('\t') == "row\tflux [Jy]\n0\t1.5\n1\tnan\n");
+
+        PlotCurve a = scattered({0.1, 2}, {3, 4});
+        a.series.title = "a, \"b\"";
+        a.series.error = {{0.5, 0.25}};
+        a.series.excluded = {false, true};
+        a.series.details = {{{"exposures", ""}, std::vector<std::string>{"1+2", "3+4"}}};
+        PlotCurve b = curve({7});
+        b.series.position = Series::Bins{{{0.0, 2.0}}};
+        s.plot.setCurves({a, b});
+        const QStringList lines = s.plot.text(',').split('\n');
+        FV_CHECK(lines.value(0) == "curve,low,high,\"signal [ADU], row\",flux [Jy],y error,excluded,exposures");
+        FV_CHECK(lines.value(1) == "\"a, \"\"b\"\"\",,,0.1,3,0.5,0,1+2");
+        FV_CHECK(lines.value(2) == "\"a, \"\"b\"\"\",,,2,4,0.25,1,3+4");
+        FV_CHECK(lines.value(3) == "c,0,2,1,7,,0,");
+    });
+
+    return fv::test::report();
+}

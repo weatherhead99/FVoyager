@@ -8,7 +8,7 @@ any loading errors. Extra plugin directories go in `FV_PLUGIN_PATH`.
 
 ## Zooming the plots
 
-Plots in the plugin panels (cut lines, histogram, FFT, overscan): right-drag zooms
+Plots in the plugin panels (cut lines, histogram, FFT, overscan, plot): right-drag zooms
 about the point you pressed (drag right / up to zoom in on the x / y
 axis, left / down to zoom out), left-drag scrolls; double-click, or
 right-click without dragging ▸ *Reset Zoom*, shows everything again. A
@@ -27,5 +27,6 @@ overscan
 ccd-regions
 archon
 table
+plot
 spacenav
 ```

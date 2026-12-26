@@ -1,0 +1,7 @@
+{
+  "id": "plot",
+  "name": "Plot",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "description": "Plots 1-D data over one another: table columns, and what the other panels offer (cut lines, histogram, overscan profile), with error bars, logarithmic axes, copying and CSV export."
+}
