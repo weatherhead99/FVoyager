@@ -171,8 +171,15 @@ public:
     /// The lines as they are now that are measured on `target`.
     fv::ui::CanvasTool* snapshot(const QString& target) const override;
 
+    /// Whether a new line is being dragged out.
+    bool isDrawing() const { return drag_ && drag_->handle == Handle::New; }
+
     /// A click on the canvas outside any line deselects.
     void canvasClicked(QPointF frame);
+
+signals:
+    /// A new line was dragged out to its end.
+    void lineDrawn();
 
 private:
     enum class Handle { None, Start, End, Body, New };

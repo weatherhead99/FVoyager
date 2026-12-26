@@ -329,9 +329,11 @@ bool Tool::mousePress(const fv::ui::CanvasMouseEvent& e) {
     if (!isActive()) return false;
     CutLine line;
     line.p0 = line.p1 = snap(e.frame);
+    drag_ = Drag{Handle::New, -1, line, e.frame, e.screen};   // before adding it: isDrawing()
     const int index = model_->add(line);
+    drag_->index = index;
+    drag_->original = *model_->line(index);
     model_->select(index);
-    drag_ = Drag{Handle::New, index, *model_->line(index), e.frame, e.screen};
     return true;
 }
 
@@ -366,6 +368,7 @@ void Tool::mouseRelease(const fv::ui::CanvasMouseEvent& e) {
         return;
     }
     if (canvas()) canvas()->setActiveTool(nullptr);   // one line per activation, like ROIs
+    emit lineDrawn();
 }
 
 void Tool::cancelDrag() {
@@ -980,10 +983,15 @@ void Plugin::initialize(fv::ui::PluginHost& host) {
     // The panel's own shortcut, beside L for drawing (as Ctrl+R / Ctrl+Shift+R
     // pair Regions and ROIs; Ctrl+L is Layers).
     dock->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
-    // Show the plot when the first line is drawn.
+    // Show the plot when a line is added; one being drawn, once it is
+    // finished: the panel takes room from the image, which would move under
+    // the mouse.
     connect(&model_, &Model::changed, this, [this, dock, count = std::size_t{0}]() mutable {
-        if (model_.lines().size() > count && !dock->isVisible()) dock->show();
+        if (model_.lines().size() > count && !tool_->isDrawing() && !dock->isVisible()) dock->show();
         count = model_.lines().size();
+    });
+    connect(tool_, &Tool::lineDrawn, dock, [dock] {
+        if (!dock->isVisible()) dock->show();
     });
 
     connect(&model_, &Model::changed, this, &Plugin::scheduleProfiles);

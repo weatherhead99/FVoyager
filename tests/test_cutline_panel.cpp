@@ -125,6 +125,19 @@ int main(int argc, char** argv) {
         FV_CHECK(m.line(m.add({}))->name == "cut9");   // names are not used again
     });
 
+    fv::test::run("the panel opens once a line is finished, not under the mouse", [] {
+        Fixture f;
+        using fv::test::mouse;
+        f.toolActions[0]->setChecked(true);
+        mouse(f.canvas(), QEvent::MouseButtonPress, f.screen({10, 5}));
+        mouse(f.canvas(), QEvent::MouseMove, f.screen({15, 5}));
+        QApplication::processEvents();
+        FV_CHECK(f.lines().size() == 1 && !f.dock->isVisible());
+        mouse(f.canvas(), QEvent::MouseMove, f.screen({20, 5}));
+        mouse(f.canvas(), QEvent::MouseButtonRelease, f.screen({20, 5}));
+        FV_CHECK(f.dock->isVisible() && f.isLine(0, 10, 5, 20, 5));
+    });
+
     fv::test::run("drawing a line plots its profile", [] {
         Fixture f;
         FV_CHECK(!f.dock->isVisible());
