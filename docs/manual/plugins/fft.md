@@ -46,7 +46,11 @@ segments trades the detail for less noise, in one dimension and in two:
 | *Bartlett's method* | Side by side, without a window |
 | *Welch's method* | Overlapping (*Overlap*, 50 % at first), each with the *Window*; choosing it turns on a Hann window if there was none |
 
-*Segment* is the number of samples along each axis: longer segments resolve
+Bartlett's method is by definition the one without a window, so *Window* is
+greyed out. For segments side by side with a window, choose Welch's method with
+an *Overlap* of 0 %.
+
+*Segment length* is the number of samples along each axis: longer segments resolve
 finer frequencies, shorter ones average more. What is left at the far edges
 after the last whole segment is not used. *Subtract mean* removes each
 segment's own mean, so slow gradients count less with shorter segments.

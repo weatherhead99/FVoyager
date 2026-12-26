@@ -163,8 +163,6 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget*
                          "variance; the autocorrelation, its Fourier transform, against lag"));
     window_ = new QComboBox;
     window_->addItems({tr("No window"), tr("Hann window"), tr("Hamming window")});
-    window_->setToolTip(tr("Taper the edges before transforming, to reduce leakage from the discontinuity "
-                           "between opposite edges"));
     subtractMean_ = new QCheckBox(tr("Subtract mean"));
     subtractMean_->setToolTip(tr("Remove the mean first, so zero frequency does not dominate"));
     logMagnitude_ = new QCheckBox(tr("Log"));
@@ -172,7 +170,7 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget*
     method_ = new QComboBox;
     method_->addItems({tr("One periodogram"), tr("Bartlett's method"), tr("Welch's method")});
     method_->setToolTip(tr("Average over segments for less noise at coarser frequencies: Bartlett's side by side "
-                           "without a window, Welch's overlapping with one"));
+                           "without a window, Welch's overlapping with one (with 0 % overlap: side by side)"));
     average_ = new QComboBox;
     average_->addItems({tr("Mean of segments"), tr("Median of segments")});
     average_->setToolTip(tr("The median is hardly moved by a few segments with something bright in them, such as a "
@@ -180,17 +178,19 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget*
     segment_ = new QSpinBox;
     segment_->setRange(2, 65536);
     segment_->setStepType(QAbstractSpinBox::AdaptiveDecimalStepType);
-    segment_->setPrefix(tr("Segment "));
     segment_->setKeyboardTracking(false);
     segment_->setToolTip(tr("Samples along each axis of a segment (all of a shorter axis): longer segments resolve finer "
                             "frequencies, shorter ones average more"));
+    segmentLabel_ = new QLabel(tr("Segment length"));
+    segmentLabel_->setBuddy(segment_);
     overlap_ = new QSpinBox;
     overlap_->setRange(0, static_cast<int>(std::lround(100.0 * fv::SpectralSpec::kMaxOverlap)));
     overlap_->setSingleStep(5);
-    overlap_->setPrefix(tr("Overlap "));
     overlap_->setSuffix(tr(" %"));
     overlap_->setKeyboardTracking(false);
     overlap_->setToolTip(tr("How much neighbouring segments share; 50 % suits a Hann window"));
+    overlapLabel_ = new QLabel(tr("Overlap"));
+    overlapLabel_->setBuddy(overlap_);
     normalise_ = new QCheckBox(tr("Divide by lag 0"));
     normalise_->setToolTip(tr("Show the autocorrelation, 1 at lag 0; unticked, the autocovariance in data units², the "
                               "variance at lag 0"));
@@ -257,7 +257,8 @@ Panel::Panel(fv::ui::PluginHost& host, fv::ui::PluginSettings settings, QWidget*
     spectralRow_ = new QWidget;
     auto* spectral = new QHBoxLayout(spectralRow_);
     spectral->setContentsMargins(0, 0, 0, 0);
-    for (QWidget* w : std::initializer_list<QWidget*>{method_, average_, segment_, overlap_, normalise_})
+    for (QWidget* w : std::initializer_list<QWidget*>{method_, average_, segmentLabel_, segment_, overlapLabel_, overlap_,
+                                                      normalise_})
         spectral->addWidget(w);
     spectral->addStretch(1);
     auto* layout = new QVBoxLayout(this);
@@ -384,15 +385,22 @@ void Panel::syncControls() {
     subtractMean_->setChecked(settings_.subtractMean);
     logMagnitude_->setChecked(settings_.logMagnitude);
     logMagnitude_->setVisible((form == Form::Polar || form == Form::Psd) && !sourceIsImage());
-    window_->setEnabled(!spectral || settings_.method != fv::SpectralMethod::Bartlett);
+    const bool windowless = spectral && settings_.method == fv::SpectralMethod::Bartlett;
+    window_->setEnabled(!windowless);
+    window_->setToolTip(windowless ? tr("Bartlett's method has no window. For segments side by side with one, choose "
+                                        "Welch's method with 0 % overlap")
+                                   : tr("Taper the edges before transforming, to reduce leakage from the discontinuity "
+                                        "between opposite edges"));
     spectralRow_->setVisible(spectral);
     method_->setCurrentIndex(static_cast<int>(settings_.method));
     average_->setCurrentIndex(static_cast<int>(settings_.average));
     average_->setVisible(averaged);
     segment_->setValue(settings_.segment);
     segment_->setVisible(averaged);
+    segmentLabel_->setVisible(averaged);
     overlap_->setValue(static_cast<int>(std::lround(100.0 * settings_.overlap)));
     overlap_->setVisible(settings_.method == fv::SpectralMethod::Welch);
+    overlapLabel_->setVisible(settings_.method == fv::SpectralMethod::Welch);
     normalise_->setChecked(settings_.normalise);
     normalise_->setVisible(form == Form::Autocorrelation);
     autoUpdate_->setChecked(settings_.autoUpdate);

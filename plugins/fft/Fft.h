@@ -139,7 +139,9 @@ private:
     QWidget* spectralRow_ = nullptr;   ///< the PSD's and autocorrelation's controls
     QComboBox* method_ = nullptr;
     QComboBox* average_ = nullptr;
+    QLabel* segmentLabel_ = nullptr;
     QSpinBox* segment_ = nullptr;
+    QLabel* overlapLabel_ = nullptr;
     QSpinBox* overlap_ = nullptr;      ///< percent
     QCheckBox* normalise_ = nullptr;
     QCheckBox* logMagnitude_ = nullptr;
